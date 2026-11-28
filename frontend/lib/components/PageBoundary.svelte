@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Keeps one page's failure to that page: the sidebar, the other pages and the window carry on, and the page can be tried again.
   import type { Snippet } from "svelte";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 
   let { children }: { children: Snippet } = $props();
 
@@ -14,16 +15,107 @@
 <svelte:boundary onerror={report}>
   {@render children()}
   {#snippet failed(error, reset)}
-    <div class="failed" role="alert">
-      <strong>This page ran into a problem</strong>
-      {#if describe(error)}<p>{describe(error)}</p>{/if}
-      <button class="btn small" type="button" onclick={reset}>Try again</button>
-    </div>
+    <section class="failed surface" role="alert">
+      <div class="message">
+        <span class="icon" aria-hidden="true"><CircleAlert size={20} /></span>
+        <div>
+          <h2>This page couldn't load</h2>
+          <p>Something went wrong while opening this page. Try again, or choose another page from the sidebar.</p>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn small" type="button" onclick={reset}><RefreshCw size={13} /> Try again</button>
+      </div>
+      {#if describe(error)}
+        <details class="diagnostics">
+          <summary>Show technical details</summary>
+          <pre>{describe(error)}</pre>
+        </details>
+      {/if}
+    </section>
   {/snippet}
 </svelte:boundary>
 
 <style>
-  .failed { display: grid; justify-items: center; gap: 8px; max-width: 460px; margin: 64px auto; color: var(--text-2); font-size: 13px; text-align: center; }
-  strong { color: var(--text-1); font-size: 14.5px; }
-  p { margin: 0; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
+  .failed {
+    display: grid;
+    gap: 16px;
+    max-width: 560px;
+    margin: clamp(32px, 8vh, 72px) auto;
+    padding: 20px;
+    color: var(--text-2);
+  }
+
+  .message {
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+  }
+
+  .icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border: 1px solid color-mix(in srgb, var(--warn) 25%, transparent);
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--warn) 10%, transparent);
+    color: var(--warn);
+  }
+
+  h2 {
+    margin: 1px 0 5px;
+    color: var(--text-1);
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  p {
+    margin: 0;
+    color: var(--text-3);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .actions {
+    display: flex;
+    padding-left: 51px;
+  }
+
+  .diagnostics {
+    margin-left: 51px;
+    border-top: 1px solid var(--glass-border);
+    padding-top: 12px;
+    color: var(--text-3);
+    font-size: 12px;
+  }
+
+  summary {
+    width: fit-content;
+    cursor: pointer;
+  }
+
+  summary:hover {
+    color: var(--text-2);
+  }
+
+  pre {
+    max-height: 160px;
+    overflow: auto;
+    margin: 10px 0 0;
+    border-radius: var(--radius-sm);
+    padding: 10px;
+    background: var(--input-fill);
+    color: var(--text-2);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 560px) {
+    .failed { margin: 24px auto; padding: 16px; }
+    .actions, .diagnostics { margin-left: 0; padding-left: 0; }
+  }
 </style>

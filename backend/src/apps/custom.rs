@@ -134,6 +134,7 @@ pub struct CustomStatus {
     version: Option<String>,
     available: Option<String>,
     activated: bool,
+    ptb_available: bool,
     ptb_patched: bool,
 }
 pub async fn statuses(app: &AppHandle) -> Vec<CustomStatus> {
@@ -144,12 +145,14 @@ pub async fn statuses(app: &AppHandle) -> Vec<CustomStatus> {
             .iter()
             .map(|entry| {
                 let (installed, version) = detect(entry, &registered);
-                let ptb_patched = entry.id == "Custom.BetterDiscord"
-                    && betterdiscord_ptb_patched(&expand_env("%LOCALAPPDATA%"));
+                let local_app_data = expand_env("%LOCALAPPDATA%");
+                let ptb_available = discord_ptb_available(&entry.id, &local_app_data);
+                let ptb_patched = discord_mod_ptb_patched(&entry.id, &local_app_data);
                 (
                     installed || ptb_patched,
                     version,
                     installed && is_activated(entry),
+                    ptb_available,
                     ptb_patched,
                 )
             })
@@ -161,7 +164,7 @@ pub async fn statuses(app: &AppHandle) -> Vec<CustomStatus> {
     let lookups = CATALOG
         .iter()
         .zip(&local)
-        .map(|(entry, (installed, version, _, _))| async move {
+        .map(|(entry, (installed, version, _, _, _))| async move {
             match (version.as_deref(), *installed) {
                 (Some(current), true) if !entry.self_updating => {
                     resolver::resolve(app, &entry.id, &entry.resolver)
@@ -178,16 +181,17 @@ pub async fn statuses(app: &AppHandle) -> Vec<CustomStatus> {
         .iter()
         .zip(local)
         .zip(available)
-        .map(
-            |((entry, (installed, version, activated, ptb_patched)), available)| CustomStatus {
+        .map(|((entry, (installed, version, activated, ptb_available, ptb_patched)), available)| {
+            CustomStatus {
                 id: entry.id.clone(),
                 installed,
                 version,
                 available,
                 activated,
+                ptb_available,
                 ptb_patched,
-            },
-        )
+            }
+        })
         .collect()
 }
 fn detect(entry: &CustomApp, registered: &[Registered]) -> (bool, Option<String>) {
@@ -230,12 +234,34 @@ fn activation_in_effect(entry: &CustomApp) -> bool {
     resolved_paths.iter().all(|p| patch_is_current(p))
 }
 
-fn betterdiscord_ptb_patched(local_app_data: &str) -> bool {
+fn discord_ptb_resources(id: &str, local_app_data: &str) -> Option<PathBuf> {
+    if !matches!(id, "Custom.BetterDiscord" | "Custom.Vencord") {
+        return None;
+    }
     resolve_path(&format!(r"{local_app_data}\DiscordPTB\app-*\resources"))
-        .is_some_and(|resources| {
+}
+
+fn discord_ptb_available(id: &str, local_app_data: &str) -> bool {
+    discord_ptb_resources(id, local_app_data).is_some_and(|resources| {
+        resources.join("app.asar").is_file() || resources.join("app").is_dir()
+    })
+}
+
+fn discord_mod_ptb_patched(id: &str, local_app_data: &str) -> bool {
+    let Some(resources) = discord_ptb_resources(id, local_app_data) else {
+        return false;
+    };
+    match id {
+        "Custom.BetterDiscord" => {
             resources.join("app").join("index.js").is_file()
                 && resources.join("betterdiscord.app.asar").is_file()
-        })
+        }
+        "Custom.Vencord" => {
+            let archive = resources.join("_app.asar");
+            archive.is_file() && patch_is_current(&archive)
+        }
+        _ => false,
+    }
 }
 
 /// A patch file (e.g. Discord's app/index.js or _app.asar) is current only if
@@ -919,18 +945,54 @@ pub async fn apps_activate(id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn apps_unpatch_betterdiscord_ptb(jobs: State<'_, Jobs>) -> Result<(), String> {
-    let _job = jobs.start_exclusive("Custom.BetterDiscord")?;
+pub async fn apps_patch_discord_ptb(id: String, jobs: State<'_, Jobs>) -> Result<(), String> {
+    run_discord_ptb_action(&id, true, jobs).await
+}
+
+#[tauri::command]
+pub async fn apps_unpatch_discord_ptb(id: String, jobs: State<'_, Jobs>) -> Result<(), String> {
+    run_discord_ptb_action(&id, false, jobs).await
+}
+
+fn discord_ptb_args(id: &str, patch: bool) -> Result<&'static [&'static str], String> {
+    match (id, patch) {
+        ("Custom.BetterDiscord", true) => Ok(&["install", "--channel", "ptb"]),
+        ("Custom.BetterDiscord", false) => Ok(&["uninstall", "--channel", "ptb"]),
+        ("Custom.Vencord", true) => Ok(&["-install", "-branch", "ptb"]),
+        ("Custom.Vencord", false) => Ok(&["-uninstall", "-branch", "ptb"]),
+        _ => Err(format!("{id} does not support Discord PTB patching.")),
+    }
+}
+
+async fn run_discord_ptb_action(
+    id: &str,
+    patch: bool,
+    jobs: State<'_, Jobs>,
+) -> Result<(), String> {
+    let entry = find(id)?;
+    let args = discord_ptb_args(id, patch)?;
+    let _job = jobs.start_exclusive(id)?;
     let local_app_data = expand_env("%LOCALAPPDATA%");
-    if !betterdiscord_ptb_patched(&local_app_data) {
+    let patched = discord_mod_ptb_patched(id, &local_app_data);
+    if patched == patch {
         return Ok(());
     }
-    let entry = find("Custom.BetterDiscord")?;
-    let cli = installed_exe(entry)
-        .ok_or("BetterDiscord CLI was not found in the MYLE install location.")?;
-    run_activation_tool(&cli, &["uninstall", "--channel", "ptb"]).await?;
-    if betterdiscord_ptb_patched(&local_app_data) {
-        return Err("BetterDiscord is still patched in Discord PTB.".into());
+    if patch && !discord_ptb_available(id, &local_app_data) {
+        return Err("Discord PTB is not installed.".into());
+    }
+    let cli = installed_exe(entry).ok_or_else(|| {
+        format!(
+            "{} installer CLI was not found in the MYLE install location.",
+            entry.name
+        )
+    })?;
+    run_activation_tool(&cli, args).await?;
+    if discord_mod_ptb_patched(id, &local_app_data) != patch {
+        return Err(if patch {
+            format!("{} did not patch Discord PTB.", entry.name)
+        } else {
+            format!("{} is still patched in Discord PTB.", entry.name)
+        });
     }
     Ok(())
 }
@@ -1016,11 +1078,45 @@ mod tests {
             std::fs::write(resources.join("betterdiscord.app.asar"), "archive").unwrap();
         }
         let root = local.to_str().unwrap();
-        assert!(!betterdiscord_ptb_patched(root));
+        assert!(!discord_mod_ptb_patched("Custom.BetterDiscord", root));
         std::fs::write(latest.join("betterdiscord.app.asar"), "archive").unwrap();
-        assert!(betterdiscord_ptb_patched(root));
+        assert!(discord_mod_ptb_patched("Custom.BetterDiscord", root));
         std::fs::remove_file(latest.join("betterdiscord.app.asar")).unwrap();
-        assert!(!betterdiscord_ptb_patched(root));
+        assert!(!discord_mod_ptb_patched("Custom.BetterDiscord", root));
+    }
+
+    #[test]
+    fn vencord_ptb_patch_detects_the_latest_discord_build() {
+        let local = crate::test_dirs::temp_dir("vencord-ptb");
+        let old = local.join(r"DiscordPTB\app-1.0.9\resources");
+        let latest = local.join(r"DiscordPTB\app-1.0.10\resources");
+        for resources in [&old, &latest] {
+            std::fs::create_dir_all(resources).unwrap();
+            std::fs::write(resources.join("app.asar"), "discord archive").unwrap();
+        }
+
+        let root = local.to_str().unwrap();
+        assert!(discord_ptb_available("Custom.Vencord", root));
+        assert!(!discord_mod_ptb_patched("Custom.Vencord", root));
+        std::fs::write(old.join("_app.asar"), "old patch").unwrap();
+        assert!(!discord_mod_ptb_patched("Custom.Vencord", root));
+        std::fs::write(latest.join("_app.asar"), "current patch").unwrap();
+        assert!(discord_mod_ptb_patched("Custom.Vencord", root));
+        std::fs::remove_file(latest.join("_app.asar")).unwrap();
+        assert!(!discord_mod_ptb_patched("Custom.Vencord", root));
+    }
+
+    #[test]
+    fn discord_ptb_actions_use_only_the_known_mod_installers() {
+        assert_eq!(
+            discord_ptb_args("Custom.Vencord", true).unwrap(),
+            &["-install", "-branch", "ptb"]
+        );
+        assert_eq!(
+            discord_ptb_args("Custom.Vencord", false).unwrap(),
+            &["-uninstall", "-branch", "ptb"]
+        );
+        assert!(discord_ptb_args("Unknown.App", true).is_err());
     }
     fn resolved_with_digest(digest: Option<&str>) -> Resolved {
         Resolved {

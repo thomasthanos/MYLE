@@ -92,10 +92,13 @@
       {/if}
     </span>
     <div class="chips">
-      {#if wandUpdate && wandStatus.latestVersion}
+      {#if wandUpdate && !app.disabledReason && wandStatus.latestVersion}
         <span class="chip update" title="Update available: v{wandStatus.latestVersion}">
           Update v{wandStatus.latestVersion}
         </span>
+      {/if}
+      {#if app.disabledReason}
+        <span class="chip unavailable">Unavailable</span>
       {/if}
       <span class="chip">{app.category}</span>
     </div>
@@ -115,6 +118,11 @@
       </div>
       <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => creativeState.cancel(app)}>
         <X size={16} />
+      </button>
+    {:else if app.disabledReason}
+      <button class="btn primary" disabled title={app.disabledReason}>
+        <Wrench size={14} />
+        Disabled until rebuilt
       </button>
     {:else if showWandLaunch}
       {#if wandUpdate}
@@ -198,6 +206,11 @@
     border-color: color-mix(in srgb, var(--accent) 40%, transparent);
     color: var(--accent);
     font-weight: 600;
+  }
+  .chip.unavailable {
+    border-color: rgb(255 190 90 / 0.3);
+    background: rgb(255 190 90 / 0.08);
+    color: var(--warning, #f0b45a);
   }
 
   h3 { margin-top: 2px; font-size: 15.5px; }

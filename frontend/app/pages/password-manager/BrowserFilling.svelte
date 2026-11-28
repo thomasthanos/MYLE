@@ -10,6 +10,7 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Download from "@lucide/svelte/icons/download";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import Globe from "@lucide/svelte/icons/globe";
   import Wrench from "@lucide/svelte/icons/wrench";
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
@@ -114,6 +115,26 @@
   const notListening = $derived(!!setup?.enabled && setup.serverListening === false);
   const registered = $derived(!!setup?.enabled && !setup.registrationError);
   const connected = $derived(registered && !!setup?.lastContact && !notListening && !setup?.elevated);
+  const installedBrowsers = $derived(setup?.installedBrowsers ?? []);
+  const hasInstalledExtension = $derived(connected || installedBrowsers.some((b) => b.extensionInstalled));
+  const showChromeStore = $derived(
+    !hasInstalledExtension &&
+      !firefox &&
+      storeUrl.startsWith("https://") &&
+      (installedBrowsers.length === 0 || installedBrowsers.some((b) => b.family === "chromium")),
+  );
+  const showFirefoxStore = $derived(
+    !hasInstalledExtension &&
+      firefoxStoreUrl.startsWith("https://") &&
+      (installedBrowsers.length === 0 || installedBrowsers.some((b) => b.family === "firefox")),
+  );
+  const detectedNames = $derived(installedBrowsers.map((b) => b.name).join(", "));
+  const showChromiumCard = $derived(
+    installedBrowsers.length === 0 || installedBrowsers.some((b) => b.family === "chromium"),
+  );
+  const showFirefoxCard = $derived(
+    installedBrowsers.length === 0 || installedBrowsers.some((b) => b.family === "firefox"),
+  );
   /** A start MYLE turned away after the last good one: worth saying. */
   const refusal = $derived(
     setup?.lastRefusal && (!setup.lastContact || setup.lastRefusal.at > setup.lastContact.at) ? setup.lastRefusal : null,
@@ -211,6 +232,7 @@
               {:else if !setup.enabled}Turn it on to fill in logins in Chrome, Edge, Brave, Vivaldi, Opera, Firefox, Zen, LibreWolf and other Chromium or Firefox browsers.
               {:else if !registered}{setup.registrationError}
               {:else if connected && setup.lastContact}Last active {ago(setup.lastContact.at)}. Secure end-to-end bridge.
+              {:else if detectedNames}Detected on this PC: {detectedNames}. Add the extension below, then click any sign-in field.
               {:else}Add the extension below, then click any sign-in field.{/if}
             </p>
           </div>
@@ -270,15 +292,15 @@
       {/if}
 
       <!-- Store Options -->
-      {#if storeUrl.startsWith("https://") || firefoxStoreUrl.startsWith("https://")}
+      {#if showChromeStore || showFirefoxStore}
         <div class="store-row">
           <div class="store-buttons">
-            {#if !firefox && storeUrl.startsWith("https://")}
+            {#if showChromeStore}
               <button type="button" class="btn primary store" onclick={openStore}>
                 <Download size={15} /> Install from Chrome Web Store
               </button>
             {/if}
-            {#if firefoxStoreUrl.startsWith("https://")}
+            {#if showFirefoxStore}
               <button type="button" class="btn primary store" onclick={openFirefoxStore}>
                 <Download size={15} /> Install from Firefox Add-ons
               </button>
@@ -346,87 +368,89 @@
 
             <!-- Browser Cards Side by Side -->
             <div class="browser-grid">
-              <!-- Chromium Card -->
-              <div class="browser-card">
-                <div class="browser-head">
-                  <span class="browser-icon">🌐</span>
-                  <span class="browser-name">Chrome, Edge, Brave, Vivaldi, Opera</span>
-                </div>
-                <div class="steps-list">
-                  <div class="step-item">
-                    <span class="step-num">1</span>
-                    <div class="step-content">
-                      <span>Open extensions page:</span>
-                      <div class="url-chips">
-                        {#if extensionsPage && extensionsPage !== "chrome://extensions"}
-                          <button type="button" class="chip active-browser-chip" onclick={() => copy(extensionsPage)}>
-                            <Copy size={11} /> {extensionsPage}
+              {#if showChromiumCard}
+                <!-- Chromium Card -->
+                <div class="browser-card">
+                  <div class="browser-head">
+                    <span class="browser-icon chromium"><Globe size={15} /></span>
+                    <span class="browser-name">Chrome, Edge, Brave, Vivaldi, Opera</span>
+                  </div>
+                  <div class="steps-list">
+                    <div class="step-item">
+                      <span class="step-num">1</span>
+                      <div class="step-content">
+                        <span>Open extensions page:</span>
+                        <div class="url-chips">
+                          <button type="button" class="chip" class:active-browser-chip={extensionsPage === "chrome://extensions"} onclick={() => copy("chrome://extensions")}>
+                            <Copy size={11} /> chrome://extensions
                           </button>
-                        {/if}
-                        <button type="button" class="chip" onclick={() => copy("chrome://extensions")}>
-                          <Copy size={11} /> chrome://extensions
-                        </button>
-                        <button type="button" class="chip" onclick={() => copy("edge://extensions")}>
-                          <Copy size={11} /> edge://extensions
-                        </button>
-                        <button type="button" class="chip" onclick={() => copy("vivaldi://extensions")}>
-                          <Copy size={11} /> vivaldi://extensions
-                        </button>
-                        <button type="button" class="chip" onclick={() => copy("opera://extensions")}>
-                          <Copy size={11} /> opera://extensions
-                        </button>
+                          <button type="button" class="chip" class:active-browser-chip={extensionsPage === "edge://extensions"} onclick={() => copy("edge://extensions")}>
+                            <Copy size={11} /> edge://extensions
+                          </button>
+                          <button type="button" class="chip" class:active-browser-chip={extensionsPage === "brave://extensions"} onclick={() => copy("brave://extensions")}>
+                            <Copy size={11} /> brave://extensions
+                          </button>
+                          <button type="button" class="chip" class:active-browser-chip={extensionsPage === "vivaldi://extensions"} onclick={() => copy("vivaldi://extensions")}>
+                            <Copy size={11} /> vivaldi://extensions
+                          </button>
+                          <button type="button" class="chip" class:active-browser-chip={extensionsPage === "opera://extensions"} onclick={() => copy("opera://extensions")}>
+                            <Copy size={11} /> opera://extensions
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="step-item">
+                      <span class="step-num">2</span>
+                      <div class="step-content">
+                        <span>Turn on <b>Developer mode</b> (toggle at top right).</span>
+                      </div>
+                    </div>
+                    <div class="step-item">
+                      <span class="step-num">3</span>
+                      <div class="step-content">
+                        <span>Click <b>Load unpacked</b>, then paste the folder path above into the window's address bar. MYLE keeps its folders hidden, so they don't show in the list.</span>
                       </div>
                     </div>
                   </div>
-                  <div class="step-item">
-                    <span class="step-num">2</span>
-                    <div class="step-content">
-                      <span>Turn on <b>Developer mode</b> (toggle at top right).</span>
-                    </div>
-                  </div>
-                  <div class="step-item">
-                    <span class="step-num">3</span>
-                    <div class="step-content">
-                      <span>Click <b>Load unpacked</b>, then paste the folder path above into the window's address bar. MYLE keeps its folders hidden, so they don't show in the list.</span>
-                    </div>
-                  </div>
                 </div>
-              </div>
+              {/if}
 
-              <!-- Firefox Card -->
-              <div class="browser-card">
-                <div class="browser-head">
-                  <span class="browser-icon">🦊</span>
-                  <span class="browser-name">Firefox, Zen, LibreWolf, Waterfox, Floorp</span>
-                </div>
-                <div class="steps-list">
-                  <div class="step-item">
-                    <span class="step-num">1</span>
-                    <div class="step-content">
-                      <span>Open debugging page:</span>
-                      <div class="url-chips">
-                        <button type="button" class="chip" onclick={() => copy("about:debugging#/runtime/this-firefox")}>
-                          <Copy size={11} /> about:debugging
-                        </button>
+              {#if showFirefoxCard}
+                <!-- Firefox Card -->
+                <div class="browser-card">
+                  <div class="browser-head">
+                    <span class="browser-icon firefox">🦊</span>
+                    <span class="browser-name">Firefox, Zen, LibreWolf, Waterfox, Floorp</span>
+                  </div>
+                  <div class="steps-list">
+                    <div class="step-item">
+                      <span class="step-num">1</span>
+                      <div class="step-content">
+                        <span>Open debugging page:</span>
+                        <div class="url-chips">
+                          <button type="button" class="chip" class:active-browser-chip={firefox} onclick={() => copy("about:debugging#/runtime/this-firefox")}>
+                            <Copy size={11} /> about:debugging
+                          </button>
+                        </div>
+                        <small class="step-sub">→ Click "This Firefox" (or This Zen, This LibreWolf).</small>
                       </div>
-                      <small class="step-sub">→ Click "This Firefox" (or This Zen, This LibreWolf).</small>
+                    </div>
+                    <div class="step-item">
+                      <span class="step-num">2</span>
+                      <div class="step-content">
+                        <span>Click <b>Load Temporary Add-on</b>.</span>
+                      </div>
+                    </div>
+                    <div class="step-item">
+                      <span class="step-num">3</span>
+                      <div class="step-content">
+                        <span>Choose <code>firefox/manifest.json</code> in that folder.</span>
+                      </div>
                     </div>
                   </div>
-                  <div class="step-item">
-                    <span class="step-num">2</span>
-                    <div class="step-content">
-                      <span>Click <b>Load Temporary Add-on</b>.</span>
-                    </div>
-                  </div>
-                  <div class="step-item">
-                    <span class="step-num">3</span>
-                    <div class="step-content">
-                      <span>Choose <code>firefox/manifest.json</code> in that folder.</span>
-                    </div>
-                  </div>
+                  <p class="firefox-note">Local installation bundled with MYLE. Works seamlessly while browser is open.</p>
                 </div>
-                <p class="firefox-note">Local installation bundled with MYLE. Works seamlessly while browser is open.</p>
-              </div>
+              {/if}
             </div>
           </div>
         {/if}
@@ -457,7 +481,7 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    width: min(620px, 100%);
+    width: min(940px, 92vw);
     max-height: calc(100dvh - clamp(24px, 6vh, 48px));
     border-radius: var(--radius-xl, 18px);
     border: 1px solid var(--glass-border);
@@ -467,10 +491,30 @@
   .dialog-body {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 22px 24px;
+    gap: 16px;
+    padding: 24px 28px;
     overflow-y: auto;
     overflow-x: hidden;
+  }
+
+  @media (min-width: 1550px) and (min-height: 850px), (min-width: 2200px) {
+    .dialog {
+      width: min(1160px, 88vw);
+    }
+    .dialog-body {
+      gap: 18px;
+      padding: 28px 34px;
+    }
+  }
+
+  @media (max-height: 750px), (max-width: 1050px) {
+    .dialog {
+      width: min(760px, 94vw);
+    }
+    .dialog-body {
+      gap: 10px;
+      padding: 16px 20px;
+    }
   }
 
   .dialog-body::-webkit-scrollbar {
@@ -816,15 +860,15 @@
   /* Browser Grid */
   .browser-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+    gap: 14px;
   }
 
   .browser-card {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px;
+    gap: 12px;
+    padding: 16px 18px;
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, 0.08);
     background: var(--surface-fill);
@@ -833,23 +877,45 @@
   .browser-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   }
 
   .browser-icon {
-    font-size: 1.1rem;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 0.95rem;
+  }
+
+  .browser-icon.chromium {
+    color: rgb(var(--accent-soft-rgb));
+    background: rgb(var(--accent-rgb) / 0.12);
+    border-color: rgb(var(--accent-rgb) / 0.25);
+  }
+
+  .browser-icon.firefox {
+    background: rgba(251, 146, 60, 0.12);
+    border-color: rgba(251, 146, 60, 0.25);
   }
 
   .browser-name {
     font-size: 0.88rem;
     font-weight: 650;
     color: var(--text-1);
+    line-height: 1.3;
   }
 
   .steps-list {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 11px;
   }
 
   .step-item {
@@ -862,8 +928,9 @@
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    width: 20px;
-    height: 20px;
+    width: 21px;
+    height: 21px;
+    margin-top: 1px;
     border-radius: 50%;
     background: rgb(var(--accent-rgb) / 0.15);
     border: 1px solid rgb(var(--accent-rgb) / 0.3);
@@ -874,11 +941,13 @@
 
   .step-content {
     display: flex;
+    flex: 1;
+    min-width: 0;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
     font-size: 0.82rem;
     color: var(--text-2);
-    line-height: 1.4;
+    line-height: 1.45;
   }
 
   .step-sub {
@@ -891,26 +960,39 @@
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
-    margin-top: 3px;
+    margin-top: 2px;
   }
 
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 3px 8px;
-    border-radius: 6px;
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 4px 9px;
+    border-radius: 7px;
     border: 1px solid rgb(var(--accent-rgb) / 0.25);
     background: rgb(var(--accent-rgb) / 0.08);
     color: rgb(var(--accent-soft-rgb));
     font-family: var(--font-mono, monospace);
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     cursor: pointer;
     transition: all 140ms ease;
   }
   .chip:hover {
     background: rgb(var(--accent-rgb) / 0.18);
     border-color: rgb(var(--accent-rgb) / 0.45);
+    color: #fff;
+  }
+  .chip.active-browser-chip {
+    border-color: rgba(74, 222, 128, 0.45);
+    background: rgba(74, 222, 128, 0.12);
+    color: #86efac;
+  }
+  .chip.active-browser-chip:hover {
+    border-color: rgba(74, 222, 128, 0.7);
+    background: rgba(74, 222, 128, 0.22);
     color: #fff;
   }
 

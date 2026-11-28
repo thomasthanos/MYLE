@@ -27,6 +27,8 @@ struct CreativeApp {
     size_hint: Option<u64>,
     /// Optional `"sha256:…"` of the package.
     digest: Option<String>,
+    /// Explains why an entry is temporarily unavailable, if disabled.
+    disabled_reason: Option<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -93,6 +95,12 @@ fn find(id: &str) -> Result<CreativeApp, String> {
         .find(|a| a.id == id)
         .ok_or_else(|| format!("unknown item: {id}"))
 }
+fn ensure_enabled(app: &CreativeApp) -> Result<(), String> {
+    match app.disabled_reason.as_deref() {
+        Some(reason) => Err(format!("{} is unavailable: {reason}", app.name)),
+        None => Ok(()),
+    }
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreativeAppInfo {
@@ -105,6 +113,7 @@ pub struct CreativeAppInfo {
     /// False while the entry has no download link yet.
     configured: bool,
     action_label: String,
+    disabled_reason: Option<String>,
 }
 #[tauri::command]
 pub fn creative_catalog() -> Vec<CreativeAppInfo> {
@@ -119,6 +128,7 @@ pub fn creative_catalog() -> Vec<CreativeAppInfo> {
             description: a.description,
             category: a.category,
             size_hint: a.size_hint,
+            disabled_reason: a.disabled_reason,
         })
         .collect()
 }
@@ -178,6 +188,7 @@ pub async fn creative_install(
     on_event: Channel<JobEvent>,
 ) -> Result<JobOutcome, String> {
     let entry = find(&id)?;
+    ensure_enabled(&entry)?;
     let job = jobs.start(&id)?;
     // Everything lands in Downloads, where the user can see it, and stays there: an installer that relaunches itself must not have its file deleted from under it.
     let work_dir = downloads_dir();
@@ -762,6 +773,8 @@ pub fn creative_wand_enhancer_available(wand: State<'_, WandEnhancer>) -> bool {
 
 #[tauri::command]
 pub fn creative_wand_enhancer_launch(wand: State<'_, WandEnhancer>) -> Result<String, String> {
+    let entry = find(WAND_ENHANCER_ID)?;
+    ensure_enabled(&entry)?;
     let mut session = wand.0.lock().unwrap_or_else(|p| p.into_inner());
     let path = session.installed_path().ok_or("Download Wand Enhancer to run it.")?;
     if session.is_running()? {
@@ -926,6 +939,25 @@ mod tests {
         assert_eq!(
             Setup::WandEnhancer.action_label(),
             "Download & Build"
+        );
+    }
+    #[test]
+    fn disabled_creative_apps_cannot_be_started() {
+        let app = CreativeApp {
+            id: "creative.wandenhancer".into(),
+            name: "Wand Enhancer".into(),
+            description: String::new(),
+            category: "Tools".into(),
+            icon: None,
+            source: None,
+            setup: Setup::WandEnhancer,
+            size_hint: None,
+            digest: None,
+            disabled_reason: Some("Temporarily unavailable until it has been rebuilt.".into()),
+        };
+        assert_eq!(
+            ensure_enabled(&app),
+            Err("Wand Enhancer is unavailable: Temporarily unavailable until it has been rebuilt.".into())
         );
     }
     #[test]

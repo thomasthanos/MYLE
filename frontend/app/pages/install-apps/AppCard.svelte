@@ -14,12 +14,14 @@
   const job = $derived(appsState.jobs[app.id.toLowerCase()]);
   const selected = $derived(appsState.isSelected(app));
   const showActivate = $derived(!!app.activateLabel && status !== "missing" && status !== "unknown" && !info?.activated && !job);
-  const ptbStatus = $derived(app.id === "Custom.BetterDiscord" && status === "installed"
-    ? info?.ptbPatched === undefined ? "PTB status unknown" : info.ptbPatched ? "PTB patched" : "PTB unpatched"
+  const supportsPtb = $derived(app.id === "Custom.BetterDiscord" || app.id === "Custom.Vencord");
+  const ptbStatus = $derived(supportsPtb && status === "installed"
+    ? !info || info.ptbAvailable === undefined ? "PTB status unknown" : !info.ptbAvailable ? "PTB not installed" : info.ptbPatched ? "PTB patched" : "PTB unpatched"
     : undefined);
   const patchTip = $derived(ptbStatus
-    ? [info?.version && `BetterDiscord ${info.version}`, info?.activated !== undefined && `Stable ${info.activated ? "patched" : "unpatched"}`, ptbStatus].filter(Boolean).join("\n")
+    ? [info?.version && `${app.name} ${info.version}`, info?.activated !== undefined && `Stable ${info.activated ? "patched" : "unpatched"}`, ptbStatus].filter(Boolean).join("\n")
     : undefined);
+  const showPatchPtb = $derived(supportsPtb && status === "installed" && info?.ptbAvailable === true && info.ptbPatched === false && !job);
   const statusText = $derived.by(() => {
     switch (status) {
       case "update": return `Update ${info?.version ?? ""} → ${info?.available ?? ""}`.replace("  ", " ");
@@ -53,7 +55,8 @@
     {/if}
   </div>
   <div class="actions">
-    {#if info?.ptbPatched && !job}<button class="icon-btn" data-tip="Unpatch Discord PTB" aria-label="Unpatch Discord PTB" disabled={appsState.externallyLocked} onclick={() => appsState.unpatchBetterDiscordPtb(app)}><Undo2 size={16} /></button>{/if}
+    {#if showPatchPtb}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.patchDiscordPtb(app)}>Patch PTB</button>{/if}
+    {#if info?.ptbPatched && !job}<button class="icon-btn" data-tip="Unpatch Discord PTB" aria-label="Unpatch Discord PTB" disabled={appsState.externallyLocked} onclick={() => appsState.unpatchDiscordPtb(app)}><Undo2 size={16} /></button>{/if}
     {#if showActivate}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.activate(app)}>{app.activateLabel}</button>{/if}
     {#if job}
       <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => appsState.cancel(app)}><X size={16} /></button>

@@ -16,6 +16,8 @@ export interface CreativeApp {
   configured: boolean;
   /** "Download & Setup", or "Download & Extract" for plain packages. */
   actionLabel: string;
+  /** Explains why an entry is temporarily unavailable, if disabled. */
+  disabledReason?: string | null;
 }
 export interface Job {
   phase: Stage;

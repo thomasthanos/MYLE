@@ -313,6 +313,8 @@ pub struct BrowserSetup {
     registration_error: Option<String>,
     /// The browser that asked last, and when.
     last_contact: Option<browser::Contact>,
+    /// Supported browsers installed on this PC.
+    installed_browsers: Vec<browser::InstalledBrowser>,
     /// The last start of the host it turned away (another browser, say).
     last_refusal: Option<browser::Refusal>,
     vault: Status,
@@ -430,6 +432,7 @@ pub fn passwords_browser_get(app: AppHandle, state: State<'_, PasswordsState>) -
         local_version,
         local_update,
         registration_error,
+        installed_browsers: browser::installed_browsers(contact.as_ref()),
         last_contact: contact,
         last_refusal: browser::last_refusal(),
         vault: status,

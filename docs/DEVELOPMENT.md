@@ -206,7 +206,7 @@ Icons come from <a href="https://lucide.dev/icons"><img alt="Lucide" src="https:
 - **Long lists** are virtualised (`DiskAnalyzer`'s folder list) or drawn to a canvas (`Treemap`).
 - **Motion** is a token (`--dur-fast`, `--dur-med`, `--ease-out`), and every animation respects `prefers-reduced-motion`.
 - **Text** is sentence case, buttons say what they do, and a destructive action always asks first (`.danger` in the confirm dialog).
-- **Failures stay on their page.** `ContentArea` wraps each page in `lib/components/PageBoundary.svelte`: an error while a page draws shows "This page ran into a problem" with Try again, and the sidebar and other pages carry on. A promise nothing awaits ends in `.catch`, so a failed call never surfaces as an unhandled rejection.
+- **Failures stay on their page.** `ContentArea` wraps each page in `lib/components/PageBoundary.svelte`: an error while a page draws shows a recovery message, a Try again action, and collapsed technical details; the sidebar and other pages carry on. A promise nothing awaits ends in `.catch`, so a failed call never surfaces as an unhandled rejection.
 
 ---
 
@@ -272,13 +272,14 @@ An app store on top of **winget**: `frontend/app/pages/install-apps/` and `backe
 - **A hash mismatch** asks first; agreeing briefly opens a UAC prompt to set `InstallerHashOverride`, installs, and closes it again.
 - **Special apps:** the resolver finds the latest link (6-hour cache). A malformed SHA-256 is always rejected. An executable installer needs either a valid SHA-256 or a valid Authenticode signature from a publisher pinned in the catalog (e.g. NVIDIA Corporation).
 - **Safety:** the UI sends ids only. URLs and command lines exist only in the JSON baked into the binary.
-- **Vencord / BetterDiscord:** installing downloads the official tool (`VencordInstallerCli.exe` / `bdcli.exe`) and immediately patches Discord Stable. Status comes from the newest `app-*` folder in `%LOCALAPPDATA%\Discord\app-*\resources`; if a Discord update wipes the patch, "Patch Discord" reappears. The two declare `conflicts` with each other, so installing one asks for confirmation while the other is active.
+- **Vencord / BetterDiscord:** installing downloads the official tool (`VencordInstallerCli.exe` / `bdcli.exe`) and immediately patches Discord Stable. Status comes from the newest `app-*` folder in `%LOCALAPPDATA%\Discord\app-*\resources`; if a Discord update wipes the patch, "Patch Discord" reappears. When Discord PTB is installed, the cards report its patch status and allow patching or unpatching PTB through the matching official CLI. The two declare `conflicts` with each other, so installing one asks for confirmation while the other is active.
 
 ### Creative Suite
 
 Cards for **your own** packages (zip or installer): download with progress, extraction, running the setup, cleaning up temp files. `frontend/app/pages/creative-hub/`, `backend/src/apps/creative.rs`.
 
 The list is only `backend/catalog/creative-apps.json`, baked into the exe: the user cannot change it, so a change needs a new build.
+An entry can set `disabledReason` to display an unavailable state and block its install/launch actions until it is ready again.
 
 ```jsonc
 {

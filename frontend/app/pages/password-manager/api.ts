@@ -138,6 +138,11 @@ export interface BrowserContact {
   /** The extension's version, when it says (1.5.1 and later). */
   version?: string;
 }
+export interface InstalledBrowser {
+  name: string;
+  family: "chromium" | "firefox";
+  extensionInstalled: boolean;
+}
 export interface BrowserSetup {
   enabled: boolean;
   /** The extension's folder, for "Load unpacked". */
@@ -145,6 +150,7 @@ export interface BrowserSetup {
   /** Why a browser would not find MYLE, if one would not. */
   registrationError: string | null;
   lastContact: BrowserContact | null;
+  installedBrowsers?: InstalledBrowser[];
   /** The last start MYLE turned away: another browser, say. */
   lastRefusal: { program: string; reason: string; at: number } | null;
   vault: VaultStatus;
@@ -541,6 +547,7 @@ function previewApi(): PasswordsApi {
         lastContact: connected
           ? { browser: "Edge", at: seconds - 95, copy: new URLSearchParams(location.search).has("folder-copy") ? "folder" : "store" }
           : null,
+        installedBrowsers: [{ name: "Edge", family: "chromium", extensionInstalled: connected }],
         lastRefusal: null,
         vault: status,
         now: seconds,

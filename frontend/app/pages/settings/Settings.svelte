@@ -107,6 +107,26 @@
     );
   });
 
+  const installedBrowsers = $derived(browser?.installedBrowsers ?? []);
+  const installedWithExtension = $derived(installedBrowsers.filter((b) => b.extensionInstalled));
+  const hasInstalledExtension = $derived(!!browser?.lastContact || installedWithExtension.length > 0);
+  const showChromeInstall = $derived(
+    !hasInstalledExtension &&
+      EXTENSION_URL.startsWith("https://") &&
+      (installedBrowsers.length === 0 || installedBrowsers.some((b) => b.family === "chromium")),
+  );
+  const showFirefoxInstall = $derived(
+    !hasInstalledExtension &&
+      FIREFOX_EXTENSION_URL.startsWith("https://") &&
+      (installedBrowsers.length === 0 || installedBrowsers.some((b) => b.family === "firefox")),
+  );
+
+  function formatBrowserList(names: string[]): string {
+    if (names.length <= 1) return names[0] ?? "";
+    if (names.length === 2) return `${names[0]} or ${names[1]}`;
+    return `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+  }
+
   /** The extension's state in a few words: what the user can do next. */
   const extensionState = $derived.by(() => {
     if (browserError) return { title: "Browser connection unknown", detail: browserError };
@@ -114,6 +134,16 @@
     if (!browser.enabled) return { title: "Browser filling is off", detail: "Turn it on in Password Manager → Browser filling." };
     if (browser.registrationError) return { title: "Cannot reach MYLE", detail: browser.registrationError };
     if (browser.lastContact) return { title: `Connected to ${browser.lastContact.browser}`, detail: "Autofill is active on web login fields." };
+    if (installedWithExtension.length > 0) {
+      return {
+        title: `Installed in ${formatBrowserList(installedWithExtension.map((b) => b.name))}`,
+        detail: "Open your browser to connect and fill passwords.",
+      };
+    }
+    if (installedBrowsers.length > 0) {
+      const names = formatBrowserList(installedBrowsers.map((b) => b.name));
+      return { title: "Not connected yet", detail: `Install the extension in ${names} to fill passwords.` };
+    }
     return { title: "Not connected yet", detail: "Install extension to fill passwords in browser." };
   });
 
@@ -289,38 +319,44 @@
           <p>Windows startup options and background tray behavior.</p>
         </header>
         <div class="panel rows">
-          <label class="row" hidden={!showing.startWindows}>
-            <span class="row-icon"><Power size={13} /></span>
-            <span class="text">
-              <strong>Start with Windows</strong>
-              <small>{startup.canChange ? "Opens MYLE when you sign in to Windows." : "Available in installed app."}</small>
-            </span>
-            <input type="checkbox" class="switch" checked={startup.enabled} disabled={!startup.canChange || startupBusy} onchange={(e) => void setStartup("enabled", e.currentTarget.checked)} />
-          </label>
-          <label class="row" hidden={!showing.startMinimized}>
-            <span class="row-icon"><Minimize2 size={13} /></span>
-            <span class="text">
-              <strong>Start minimized</strong>
-              <small>
-                {startup.enabled
-                  ? "Waits in system tray instead of opening on screen."
-                  : "Turn on “Start with Windows” first."}
-              </small>
-            </span>
-            <input type="checkbox" class="switch" checked={startup.minimized} disabled={!startup.enabled || startupBusy} onchange={(e) => void setStartup("minimized", e.currentTarget.checked)} />
-          </label>
-          <label class="row" hidden={!showing.tray}>
-            <span class="row-icon"><PanelBottomClose size={13} /></span>
-            <span class="text">
-              <strong>Keep running in the tray</strong>
-              <small>
-                {keepInTray
-                  ? "Closing window keeps MYLE in tray (Ctrl+Shift+L works)."
-                  : "Closing window quits MYLE completely."}
-              </small>
-            </span>
-            <input type="checkbox" class="switch" checked={keepInTray} onchange={(e) => void setKeepInTray(e.currentTarget.checked)} />
-          </label>
+          {#if showing.startWindows}
+            <label class="row">
+              <span class="row-icon"><Power size={13} /></span>
+              <span class="text">
+                <strong>Start with Windows</strong>
+                <small>{startup.canChange ? "Opens MYLE when you sign in to Windows." : "Available in installed app."}</small>
+              </span>
+              <input type="checkbox" class="switch" checked={startup.enabled} disabled={!startup.canChange || startupBusy} onchange={(e) => void setStartup("enabled", e.currentTarget.checked)} />
+            </label>
+          {/if}
+          {#if showing.startMinimized && startup.enabled}
+            <label class="row">
+              <span class="row-icon"><Minimize2 size={13} /></span>
+              <span class="text">
+                <strong>Start minimized</strong>
+                <small>
+                  {startup.enabled
+                    ? "Waits in system tray instead of opening on screen."
+                    : "Turn on “Start with Windows” first."}
+                </small>
+              </span>
+              <input type="checkbox" class="switch" checked={startup.minimized} disabled={!startup.enabled || startupBusy} onchange={(e) => void setStartup("minimized", e.currentTarget.checked)} />
+            </label>
+          {/if}
+          {#if showing.tray}
+            <label class="row">
+              <span class="row-icon"><PanelBottomClose size={13} /></span>
+              <span class="text">
+                <strong>Keep running in the tray</strong>
+                <small>
+                  {keepInTray
+                    ? "Closing window keeps MYLE in tray (Ctrl+Shift+L works)."
+                    : "Closing window quits MYLE completely."}
+                </small>
+              </span>
+              <input type="checkbox" class="switch" checked={keepInTray} onchange={(e) => void setKeepInTray(e.currentTarget.checked)} />
+            </label>
+          {/if}
         </div>
       </section>
 
@@ -501,12 +537,12 @@
               {#if extensionState.detail}<small>{extensionState.detail}</small>{/if}
             </span>
             <button class="btn small" onclick={() => (showBrowserSetup = true)}>Browser Setup</button>
-            {#if browser?.lastContact?.copy !== "firefox" && EXTENSION_URL.startsWith("https://")}
+            {#if showChromeInstall}
               <button class="btn small primary" onclick={() => open(EXTENSION_URL)}>
                 <Download size={12} /> Install from Chrome Web Store
               </button>
             {/if}
-            {#if FIREFOX_EXTENSION_URL.startsWith("https://")}
+            {#if showFirefoxInstall}
               <button class="btn small primary" onclick={() => open(FIREFOX_EXTENSION_URL)}>
                 <Download size={12} /> Install from Firefox Add-ons
               </button>
@@ -602,8 +638,7 @@
   /* --- Section Groups (Crisp, zero-bloat headings) --- */
   .group { display: grid; gap: 4px; scroll-margin-top: 10px; }
   .group[hidden],
-  .panel[hidden],
-  .row[hidden] { display: none; }
+  .panel[hidden] { display: none; }
   .group-head { display: flex; align-items: center; justify-content: space-between; padding-left: 2px; }
   .group-head h2 { font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-3); margin: 0; }
   .group-head p { display: none; /* Hide verbose subtitle to prevent any scroll overflow */ }
@@ -617,8 +652,10 @@
 
   .version-pill { padding: 1px 7px; border: 1px solid rgb(var(--accent-rgb) / 0.28); border-radius: 999px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); font-family: var(--font-mono); font-size: 10px; font-weight: 600; white-space: nowrap; }
 
-  .row { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 8px; cursor: pointer; transition: background var(--dur-fast); }
-  .row + .row { border-top: 1px solid rgb(255 255 255 / 0.04); border-top-left-radius: 0; border-top-right-radius: 0; }
+  .row { --row-radius: 8px; display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 0; cursor: pointer; transition: background var(--dur-fast); }
+  .row:first-child { border-top-left-radius: var(--row-radius); border-top-right-radius: var(--row-radius); }
+  .row:last-child { border-bottom-left-radius: var(--row-radius); border-bottom-right-radius: var(--row-radius); }
+  .row + .row { border-top: 1px solid rgb(255 255 255 / 0.04); }
   .row:hover { background: var(--hover); }
   .row:has(input:disabled) { cursor: default; }
   .row:has(input:disabled) .text { opacity: 0.7; }
@@ -637,9 +674,11 @@
   /* --- Accordion Details --- */
   .more { border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--surface-fill); overflow: hidden; transition: border-color var(--dur-fast); }
   .more:hover { border-color: rgb(var(--accent-rgb) / 0.35); }
-  .more-summary { display: flex; width: 100%; text-align: left; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; cursor: pointer; user-select: none; color: var(--text-2); font-size: 11.5px; font-weight: 500; transition: background var(--dur-fast), color var(--dur-fast); }
+  .more.open { border-color: rgb(var(--accent-rgb) / 0.28); }
+  .more-summary { display: flex; width: 100%; text-align: left; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; cursor: pointer; user-select: none; color: var(--text-2); font-size: 11.5px; font-weight: 500; scale: none; translate: none; transition: background var(--dur-fast), color var(--dur-fast); }
   .more-summary:focus-visible { outline-offset: -2px; }
-  .more-summary:hover { background: var(--hover); color: var(--text-1); }
+  .more.open > .more-summary { background: rgb(var(--accent-rgb) / 0.08); color: var(--text-1); }
+  .more-summary:hover { background: rgb(var(--accent-rgb) / 0.12); color: var(--text-1); }
   .more-label { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .more-label :global(svg) { flex: none; color: rgb(var(--accent-soft-rgb)); }
   .more-chevron { display: grid; place-items: center; color: var(--text-3); transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1); }
@@ -762,7 +801,7 @@
     .group-head p { display: block; font-size: 12px; color: var(--text-3); margin: 0; }
     .panel { padding: 16px 18px; gap: 12px; border-radius: 14px; }
     .panel.rows { padding: 5px; }
-    .row { padding: 9px 12px; gap: 12px; border-radius: 9px; }
+    .row { --row-radius: 9px; padding: 9px 12px; gap: 12px; }
     .row-icon { width: 32px; height: 32px; border-radius: 8px; }
     strong { font-size: 13.5px; }
     small { font-size: 12px; line-height: 1.35; }

@@ -192,6 +192,7 @@
         "id": "creative.wandenhancer",
         "name": "Wand Enhancer",
         "description": "Advanced UX and interoperability extension for Wand (WeMod) app.",
+        "disabledReason": "Temporarily unavailable until it has been rebuilt.",
         "category": "Tools",
         "icon": "/icons/Wand-Enhancer.svg",
         "sizeHint": 2060288,

@@ -17,7 +17,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use winreg::RegKey;
-use winreg::enums::HKEY_CURRENT_USER;
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use zeroize::Zeroizing;
 use super::PasswordsState;
 use super::hello::Consent;
@@ -228,6 +228,227 @@ pub struct Contact {
     #[serde(default)]
     pub version: String,
 }
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledBrowser {
+    pub name: String,
+    /// `"chromium"` or `"firefox"`.
+    pub family: String,
+    /// Whether the MYLE Passwords extension was found in this browser's profile(s).
+    pub extension_installed: bool,
+}
+
+struct BrowserSpec {
+    exe: &'static str,
+    name: &'static str,
+    family: &'static str,
+    /// Relative to `%LocalAppData%`, `%ProgramFiles%`, or `%ProgramFiles(x86)%`.
+    exe_paths: &'static [&'static str],
+    /// Relative to `%LocalAppData%` (Chromium) or `%AppData%` (Firefox / Opera).
+    data_dir: Option<(&'static str, &'static str)>,
+}
+
+const BROWSER_SPECS: [BrowserSpec; 13] = [
+    BrowserSpec {
+        exe: "chrome.exe",
+        name: "Chrome",
+        family: "chromium",
+        exe_paths: &[r"Google\Chrome\Application\chrome.exe"],
+        data_dir: Some(("LOCALAPPDATA", r"Google\Chrome\User Data")),
+    },
+    BrowserSpec {
+        exe: "msedge.exe",
+        name: "Edge",
+        family: "chromium",
+        exe_paths: &[r"Microsoft\Edge\Application\msedge.exe"],
+        data_dir: Some(("LOCALAPPDATA", r"Microsoft\Edge\User Data")),
+    },
+    BrowserSpec {
+        exe: "brave.exe",
+        name: "Brave",
+        family: "chromium",
+        exe_paths: &[r"BraveSoftware\Brave-Browser\Application\brave.exe"],
+        data_dir: Some(("LOCALAPPDATA", r"BraveSoftware\Brave-Browser\User Data")),
+    },
+    BrowserSpec {
+        exe: "vivaldi.exe",
+        name: "Vivaldi",
+        family: "chromium",
+        exe_paths: &[r"Vivaldi\Application\vivaldi.exe"],
+        data_dir: Some(("LOCALAPPDATA", r"Vivaldi\User Data")),
+    },
+    BrowserSpec {
+        exe: "opera.exe",
+        name: "Opera",
+        family: "chromium",
+        exe_paths: &[r"Programs\Opera\opera.exe", r"Programs\Opera GX\opera.exe", r"Opera\opera.exe", r"Opera GX\opera.exe"],
+        data_dir: Some(("APPDATA", r"Opera Software\Opera Stable")),
+    },
+    BrowserSpec {
+        exe: "arc.exe",
+        name: "Arc",
+        family: "chromium",
+        exe_paths: &[r"Programs\Arc\Arc.exe"],
+        data_dir: Some(("LOCALAPPDATA", r"Packages\TheBrowserCompany.Arc_ttt1ap7aakyb4\LocalCache\Local\Arc\User Data")),
+    },
+    BrowserSpec {
+        exe: "chromium.exe",
+        name: "Chromium",
+        family: "chromium",
+        exe_paths: &[r"Chromium\Application\chrome.exe", r"Chromium\Application\chromium.exe"],
+        data_dir: Some(("LOCALAPPDATA", r"Chromium\User Data")),
+    },
+    BrowserSpec {
+        exe: "thorium.exe",
+        name: "Thorium",
+        family: "chromium",
+        exe_paths: &[r"Thorium\Application\thorium.exe"],
+        data_dir: Some(("LOCALAPPDATA", r"Thorium\User Data")),
+    },
+    BrowserSpec {
+        exe: "firefox.exe",
+        name: "Firefox",
+        family: "firefox",
+        exe_paths: &[r"Mozilla Firefox\firefox.exe"],
+        data_dir: Some(("APPDATA", r"Mozilla\Firefox\Profiles")),
+    },
+    BrowserSpec {
+        exe: "zen.exe",
+        name: "Zen",
+        family: "firefox",
+        exe_paths: &[r"Zen Browser\zen.exe", r"Programs\Zen Browser\zen.exe"],
+        data_dir: Some(("APPDATA", r"zen\Profiles")),
+    },
+    BrowserSpec {
+        exe: "librewolf.exe",
+        name: "LibreWolf",
+        family: "firefox",
+        exe_paths: &[r"LibreWolf\librewolf.exe"],
+        data_dir: Some(("APPDATA", r"librewolf\Profiles")),
+    },
+    BrowserSpec {
+        exe: "waterfox.exe",
+        name: "Waterfox",
+        family: "firefox",
+        exe_paths: &[r"Waterfox\waterfox.exe"],
+        data_dir: Some(("APPDATA", r"Waterfox\Profiles")),
+    },
+    BrowserSpec {
+        exe: "floorp.exe",
+        name: "Floorp",
+        family: "firefox",
+        exe_paths: &[r"Ablaze Floorp\floorp.exe", r"Programs\Ablaze Floorp\floorp.exe"],
+        data_dir: Some(("APPDATA", r"Floorp\Profiles")),
+    },
+];
+
+fn app_path_exists(exe: &str) -> bool {
+    let subkey = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if let Ok(key) = RegKey::predef(hive).open_subkey(&subkey)
+            && let Ok(raw) = key.get_value::<String, _>("")
+        {
+            let trimmed = raw.trim().trim_matches('"');
+            if !trimmed.is_empty() && Path::new(trimmed).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn known_exe_exists(rel_paths: &[&str]) -> bool {
+    for var in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
+        let Some(base) = std::env::var_os(var) else { continue };
+        let base = PathBuf::from(base);
+        for rel in rel_paths {
+            if base.join(rel).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn chromium_profile_has_extension(user_data: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(user_data) else { return false };
+    for entry in entries.flatten() {
+        let profile = entry.path();
+        if !profile.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name != "Default" && !name.starts_with("Profile ") {
+            continue;
+        }
+        let ext_dir = profile.join("Extensions");
+        for id in CHROME_EXTENSION_IDS {
+            let dir = ext_dir.join(id);
+            if dir.is_dir()
+                && std::fs::read_dir(&dir)
+                    .map(|mut d| d.next().is_some())
+                    .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn firefox_profiles_have_extension(profiles_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(profiles_dir) else { return false };
+    for entry in entries.flatten() {
+        let profile = entry.path();
+        if !profile.is_dir() {
+            continue;
+        }
+        if profile
+            .join("extensions")
+            .join(format!("{FIREFOX_EXTENSION_ID}.xpi"))
+            .is_file()
+        {
+            return true;
+        }
+        if let Ok(text) = std::fs::read_to_string(profile.join("extensions.json"))
+            && text.contains(FIREFOX_EXTENSION_ID)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Detects supported browsers installed on this PC and whether the MYLE
+/// Passwords extension is already installed in each.
+pub fn installed_browsers(last_contact: Option<&Contact>) -> Vec<InstalledBrowser> {
+    let mut found = Vec::new();
+    for spec in &BROWSER_SPECS {
+        let contacted = last_contact.is_some_and(|c| c.browser.eq_ignore_ascii_case(spec.name));
+        let installed = contacted || app_path_exists(spec.exe) || known_exe_exists(spec.exe_paths);
+        if !installed {
+            continue;
+        }
+        let ext_in_profile = spec
+            .data_dir
+            .and_then(|(var, rel)| std::env::var_os(var).map(|b| PathBuf::from(b).join(rel)))
+            .is_some_and(|dir| {
+                if spec.family == "firefox" {
+                    firefox_profiles_have_extension(&dir)
+                } else {
+                    chromium_profile_has_extension(&dir)
+                }
+            });
+        found.push(InstalledBrowser {
+            name: spec.name.to_string(),
+            family: spec.family.to_string(),
+            extension_installed: contacted || ext_in_profile,
+        });
+    }
+    found
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Refusal {
@@ -2267,5 +2488,24 @@ mod tests {
     fn the_pipe_is_per_user_and_ours() {
         assert!(pipe_name().starts_with(r"\\.\pipe\myle-passwords-"));
         assert_eq!(pipe_name(), pipe_name());
+    }
+    #[test]
+    fn detects_extension_in_chromium_and_firefox_profiles() {
+        let base = std::env::temp_dir().join(format!("myle-browser-detect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let chrome = base.join("chrome");
+        let ext_ver = chrome.join("Default").join("Extensions").join(CHROME_STORE_ID).join("1.0.0_0");
+        std::fs::create_dir_all(&ext_ver).unwrap();
+        assert!(chromium_profile_has_extension(&chrome));
+        assert!(!chromium_profile_has_extension(&base.join("missing")));
+
+        let ff = base.join("firefox");
+        let ff_ext = ff.join("abc.default-release").join("extensions");
+        std::fs::create_dir_all(&ff_ext).unwrap();
+        assert!(!firefox_profiles_have_extension(&ff));
+        std::fs::write(ff_ext.join(format!("{FIREFOX_EXTENSION_ID}.xpi")), b"zip").unwrap();
+        assert!(firefox_profiles_have_extension(&ff));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

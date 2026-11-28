@@ -24,7 +24,7 @@ const APPS = [
 ];
 const catalog = { packs: [], apps: APPS };
 /** A check report with the same shape `apps_installed` returns. */
-function report(updateCount = 20) {
+function report(updateCount = 20, custom = []) {
   const updates = [
     { id: "Spotify.Spotify", name: "Spotify", version: "Unknown", available: "1.2.80.4" },
     { id: "Discord.Discord", name: "Discord", version: "1.0.9258", available: "1.0.9259" },
@@ -39,12 +39,13 @@ function report(updateCount = 20) {
     updates,
     winget: updates.map((u) => ({ id: u.id, name: u.name, version: u.version, available: u.available })),
     wingetError: null,
-    custom: [],
+    custom,
   };
 }
 function harness(initial = report(), shown = Promise.resolve()) {
   const current = { report: initial, checks: 0 };
   const installs = [];
+  const ptbActions = [];
   const context = vm.createContext({
     message: (error) => (error instanceof Error ? error.message : String(error)),
     require, exports: {}, console,
@@ -83,13 +84,22 @@ function harness(initial = report(), shown = Promise.resolve()) {
       installCustom: async () => ({ result: "done", note: null }),
       cancel: async () => {},
       activate: async () => {},
-      unpatchBetterDiscordPtb: async () => {},
+      patchDiscordPtb: async (id) => {
+        ptbActions.push(["patch", id]);
+        const status = current.report.custom.find((item) => item.id === id);
+        if (status) status.ptbPatched = true;
+      },
+      unpatchDiscordPtb: async (id) => {
+        ptbActions.push(["unpatch", id]);
+        const status = current.report.custom.find((item) => item.id === id);
+        if (status) status.ptbPatched = false;
+      },
       exportList: async () => true,
       importList: async () => null,
     },
   });
   vm.runInContext(code, context);
-  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, report: () => current.report, dropUpdate(id) {
+  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, ptbActions, report: () => current.report, dropUpdate(id) {
     current.report.updates = current.report.updates.filter((u) => u.id !== id);
     current.report.winget = current.report.winget.filter((p) => p.id !== id);
   } };
@@ -106,6 +116,25 @@ test("leaving Install Apps before startup completes skips the automatic WinGet c
   h.nav.current = "install-apps";
   await h.state.init();
   assert.equal(h.checks(), 1);
+});
+test("Discord PTB patch and unpatch actions work for Vencord", async () => {
+  const h = harness(report(20, [{
+    id: "Custom.Vencord",
+    installed: true,
+    version: null,
+    available: null,
+    activated: true,
+    ptbAvailable: true,
+    ptbPatched: false,
+  }]));
+  const app = { id: "Custom.Vencord", name: "Vencord", source: "custom", category: "Communication" };
+  await h.state.checkInstalled();
+  await h.state.patchDiscordPtb(app);
+  assert.deepEqual(h.ptbActions, [["patch", "Custom.Vencord"]]);
+  assert.equal(h.state.statuses["custom.vencord"].ptbPatched, true);
+  await h.state.unpatchDiscordPtb(app);
+  assert.deepEqual(h.ptbActions, [["patch", "Custom.Vencord"], ["unpatch", "Custom.Vencord"]]);
+  assert.equal(h.state.statuses["custom.vencord"].ptbPatched, false);
 });
 test("WinGet update cards are grouped by package family or recognizable product name", async () => {
   const cases = [

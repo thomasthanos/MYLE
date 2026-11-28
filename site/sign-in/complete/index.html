@@ -3,35 +3,62 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0a0d15" />
+    <meta name="theme-color" content="#060911" />
     <meta name="robots" content="noindex, nofollow" />
     <title>You're signed in | Make Your Life Easier</title>
     <link rel="icon" href="/assets/app-icon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
     <link rel="stylesheet" href="/assets/site.css" />
     <link rel="stylesheet" href="/assets/motion.css" />
     <link rel="stylesheet" href="/assets/sign-in.css" />
+    <link rel="stylesheet" href="/assets/spatial.css" />
+    <script src="/assets/spatial.js" defer></script>
   </head>
-  <body class="signin-site">
+  <body class="signin-site spatial-site">
+    <canvas class="ambient-backdrop" aria-hidden="true"></canvas>
     <header class="signin-header">
       <a class="brand" href="/">
         <img src="/assets/app-icon.svg" width="34" height="34" alt="" />
         <span>Make Your Life Easier</span>
       </a>
+      <span class="sp-micro sp-header-label">auth://callback</span>
     </header>
-    <main class="signin-main">
-      <section class="signin-card" aria-labelledby="signin-heading">
-        <div class="signin-art" aria-hidden="true">
-          <div class="signin-emblem">
+    <main class="signin-main sp-stage">
+      <section class="signin-card spatial-panel" data-spatial aria-labelledby="signin-heading">
+        <span class="sp-glare" aria-hidden="true"></span>
+        <span class="sp-rim" aria-hidden="true"></span>
+        <div class="sp-layer sp-z45 signin-art" data-reveal aria-hidden="true">
+          <div class="signin-emblem orbital-badge">
+            <svg class="orbital-rings" viewBox="0 0 200 200">
+              <circle class="ring ring-a" cx="100" cy="100" r="92" pathLength="1" />
+              <circle class="ring ring-b" cx="100" cy="100" r="80" pathLength="1" />
+              <circle class="ring-dot" cx="100" cy="8" r="2.4" />
+            </svg>
             <span class="signin-ripple"></span>
             <span class="signin-ripple"></span>
             <img src="/assets/app-icon.svg" width="112" height="112" alt="" />
-            <span class="signin-mark"></span>
+            <span class="signin-mark sp-mark">
+              <span class="sp-shock"></span>
+              <svg viewBox="0 0 24 24"><path class="sp-mark-path" pathLength="1" d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+            </span>
             <span class="signin-sparks"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
           </div>
         </div>
-        <h1 id="signin-heading">You're signed in</h1>
-        <p class="signin-copy">Return to the MYLE app to continue.</p>
-        <p class="signin-note">You can close this browser tab.</p>
+        <p class="sp-layer sp-z20 sp-micro sp-label" data-reveal>status · verified</p>
+        <h1 id="signin-heading" class="sp-layer sp-z20" data-reveal>You're signed in</h1>
+        <p class="signin-copy sp-layer sp-z20" data-reveal>Return to the MYLE app to continue.</p>
+        <div class="sp-steps sp-layer sp-z30" data-reveal role="list" aria-label="Sign-in steps">
+          <span class="sp-steps-pill" aria-hidden="true"></span>
+          <span class="sp-step sp-micro" role="listitem">Account</span>
+          <span class="sp-step sp-micro" role="listitem">Session</span>
+          <span class="sp-step sp-micro" role="listitem">App</span>
+        </div>
+        <div class="sp-layer sp-z30 sp-actions" data-reveal>
+          <button type="button" class="magnetic-button" data-magnetic data-close-tab><span>Close this tab</span></button>
+        </div>
+        <p class="signin-note sp-layer sp-z20" data-reveal>You can close this browser tab.</p>
       </section>
     </main>
   </body>

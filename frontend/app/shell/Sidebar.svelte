@@ -230,6 +230,7 @@
   .top.more-below { --fade-bottom: 22px; }
   /* The actual sidebar height sets the rhythm, including window scaling. */
   .section + .section { margin-top: clamp(6px, calc(3cqh - 10px), 14px); }
+  .sidebar:not(.collapsed) .section + .section { margin-top: clamp(4px, calc(2.6cqh - 9px), 12px); }
   .section-heading { display: flex; align-items: center; gap: 8px; min-height: 22px; margin: 0 0 clamp(3px, calc(1.5cqh - 6px), 6px); padding: 0 12px; color: var(--text-1); font-size: clamp(13px, 1.6cqh, 15px); font-weight: 700; line-height: 1.35; white-space: nowrap; }
   .section-heading::after { content: ""; flex: 1; min-width: 16px; height: 1px; background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.35), transparent); }
   .section-heading :global(svg) { flex: none; }
@@ -237,8 +238,10 @@
   .collapsed .section + .section { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgb(255 255 255 / 0.08); }
   .group { display: grid; gap: 2px; }
   .section .group { gap: clamp(0px, calc(1cqh - 5px), 5px); }
+  .sidebar:not(.collapsed) .section .group { gap: clamp(0px, calc(0.8cqh - 4px), 4px); }
   .collapsed .section .group { gap: clamp(0px, calc(1cqh - 5px), 2px); }
   .item { position: relative; display: flex; align-items: center; width: 100%; height: clamp(26px, 5cqh, 40px); border-radius: var(--radius-md); color: var(--text-2); overflow: hidden; transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast), scale 140ms var(--ease-out); }
+  .sidebar:not(.collapsed) .item { height: clamp(26px, 4.8cqh, 38px); }
   .item:hover { background: var(--control-face), var(--hover); color: var(--text-1); box-shadow: var(--btn-sheen); }
   .item:active { scale: 0.96; background: var(--control-face-press), var(--press); box-shadow: var(--btn-sheen-press); transition-duration: var(--dur-fast), var(--dur-fast), 50ms, 50ms; }
   /* Inside the rounded item, so the ring is never cut by the panel's edge. */

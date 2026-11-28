@@ -41,6 +41,7 @@ export interface AppStatus {
   version?: string;
   available?: string;
   activated?: boolean;
+  ptbAvailable?: boolean;
   ptbPatched?: boolean;
 }
 export interface Job {
@@ -328,6 +329,7 @@ class InstallAppsState {
           version: c.version ?? undefined,
           available: c.available ?? undefined,
           activated: c.activated,
+          ptbAvailable: c.ptbAvailable,
           ptbPatched: c.ptbPatched,
         };
       }
@@ -566,16 +568,35 @@ class InstallAppsState {
       this.#releaseGate();
     }
   }
-  async unpatchBetterDiscordPtb(app: AppEntry) {
+  async patchDiscordPtb(app: AppEntry) {
+    const k = key(app.id);
+    if (this.statuses[k]?.ptbAvailable !== true || this.statuses[k]?.ptbPatched !== false || this.jobs[k] || !operationGate.begin("install-apps")) return;
+    this.jobs[k] = { mode: "install", phase: "installing", progress: null, note: "Patching Discord PTB…" };
+    this.#activations++;
+    try {
+      await api.patchDiscordPtb(app.id);
+      const status = this.statuses[k];
+      if (status) status.ptbPatched = true;
+      toast.success(`${app.name} patched Discord PTB.`);
+      await this.checkInstalled();
+    } catch (err) {
+      toast.error(`Could not patch Discord PTB: ${message(err)}`);
+    } finally {
+      delete this.jobs[k];
+      this.#activations--;
+      this.#releaseGate();
+    }
+  }
+  async unpatchDiscordPtb(app: AppEntry) {
     const k = key(app.id);
     if (!this.statuses[k]?.ptbPatched || this.jobs[k] || !operationGate.begin("install-apps")) return;
     this.jobs[k] = { mode: "install", phase: "installing", progress: null, note: "Unpatching Discord PTB…" };
     this.#activations++;
     try {
-      await api.unpatchBetterDiscordPtb();
+      await api.unpatchDiscordPtb(app.id);
       const status = this.statuses[k];
       if (status) status.ptbPatched = false;
-      toast.success("BetterDiscord removed from Discord PTB.");
+      toast.success(`${app.name} removed from Discord PTB.`);
       await this.checkInstalled();
     } catch (err) {
       toast.error(`Could not unpatch Discord PTB: ${message(err)}`);
