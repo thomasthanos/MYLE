@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts" generics="T extends string = string">
+  import { tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Popover from "./Popover.svelte";
@@ -37,35 +38,88 @@
   }: Props = $props();
 
   const selectedLabel = $derived(options.find((item) => item.value === value)?.label ?? value);
+  const listboxId = $props.id();
+  let open = $state(false);
+  let triggerButton = $state<HTMLButtonElement>();
+  let listbox = $state<HTMLDivElement>();
+
+  function restoreFocus() {
+    triggerButton?.focus({ preventScroll: true });
+  }
+
+  async function openWithFocus() {
+    open = true;
+    await tick();
+    if (!open) return;
+    const option = listbox?.querySelector<HTMLElement>("[aria-selected='true']") ??
+      listbox?.querySelector<HTMLElement>("[role='option']");
+    option?.focus();
+  }
+
+  async function navigate(event: KeyboardEvent) {
+    const { key } = event;
+    if (key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      open = false;
+      restoreFocus();
+      return;
+    }
+    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+    event.preventDefault();
+    if (!open || document.activeElement === triggerButton) {
+      await openWithFocus();
+      if (key !== "Home" && key !== "End") return;
+    }
+    if (!open || !listbox) return;
+    const items = [...listbox.querySelectorAll<HTMLButtonElement>("[role='option']")];
+    const current = items.findIndex((item) => item === document.activeElement);
+    if (key === "Home") items[0]?.focus();
+    else if (key === "End") items.at(-1)?.focus();
+    else items[Math.max(0, Math.min(items.length - 1, current + (key === "ArrowDown" ? 1 : -1)))]?.focus();
+  }
+
+  function onFocusOut(event: FocusEvent) {
+    if (!open) return;
+    const next = event.relatedTarget;
+    const container = event.currentTarget;
+    const leaving = next instanceof Node && container instanceof Node && !container.contains(next);
+    const returning = next === triggerButton && event.target instanceof Node && listbox?.contains(event.target);
+    if (leaving || returning) open = false;
+  }
 
   function pick(next: T, close: () => void) {
     close();
+    restoreFocus();
     if (next === value) return;
     if (onchange) onchange(next);
     else value = next;
   }
 </script>
 
-<div class="select" class:full={fullWidth} style:min-width={minWidth}>
-  <Popover {align} {placement}>
-    {#snippet trigger({ toggle, open })}
+<div class="select" class:full={fullWidth} style:min-width={minWidth} onfocusout={onFocusOut}>
+  <Popover {align} {placement} bind:open>
+    {#snippet trigger({ toggle })}
       <button
         type="button"
+        bind:this={triggerButton}
         class="btn select-btn"
         class:small={size === "sm"}
         class:open
         {disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}
-        onclick={toggle}
+        onkeydown={navigate}
+        onclick={(event) => !open && event.detail === 0 ? void openWithFocus() : toggle()}
       >
         <span class="label">{selectedLabel}</span>
         <ChevronDown size={14} class="chevron" />
       </button>
     {/snippet}
     {#snippet children({ close })}
-      <div class="menu select-menu" role="listbox" aria-label={ariaLabel}>
+      <div class="menu select-menu" id={listboxId} bind:this={listbox} role="listbox" tabindex="-1" aria-label={ariaLabel} onkeydown={navigate}>
         {#each options as option (option.value)}
           {@const active = option.value === value}
           <button
@@ -73,6 +127,7 @@
             class="menu-item"
             class:active
             role="option"
+            tabindex="-1"
             aria-selected={active}
             onclick={() => pick(option.value, close)}
           >
@@ -105,7 +160,8 @@
 
   .select-btn.open :global(.chevron) { transform: rotate(180deg); color: rgb(var(--accent-soft-rgb)); }
 
-  .select-menu { display: grid; min-width: 100%; max-height: 240px; overflow-y: auto; gap: 4px; padding: 8px; border: 1px solid rgb(255 255 255 / 0.1); border-radius: 10px; background: var(--float-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 28px -6px rgb(0 0 0 / 0.75); }
+  .select-menu { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 100%; max-height: 240px; overflow-y: auto; gap: 4px; padding: 8px; border: 1px solid var(--glass-border); border-radius: 10px; background: var(--float-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 28px -6px rgb(0 0 0 / 0.75); }
 
   .select-menu :global(.menu-item) { min-height: 38px; padding: 8px 12px; }
+  .select-menu .label { white-space: normal; overflow-wrap: anywhere; }
 </style>

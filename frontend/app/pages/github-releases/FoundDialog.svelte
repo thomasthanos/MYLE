@@ -6,6 +6,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { toast } from "../../../lib/toast.svelte";
   import { messageOf, type FoundRepo } from "./api";
   import { githubReleases as gr } from "./state.svelte";
@@ -37,7 +38,7 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && !working && onclose()} />
 
 <div class="backdrop" role="presentation" transition:fade={{ duration: 140 }} {@attach portal}>
-  <div class="dialog glass glass--3" role="dialog" aria-modal="true" aria-labelledby="gr-found-title" transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
+  <div class="dialog glass glass--3" role="dialog" aria-modal="true" aria-labelledby="gr-found-title" tabindex="-1" {@attach dialogFocus} transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
     <header>
       <h2 id="gr-found-title">{found.length} {found.length === 1 ? "repository" : "repositories"} found</h2>
       <button class="icon-btn" aria-label="Close" onclick={onclose}><X size={16} /></button>

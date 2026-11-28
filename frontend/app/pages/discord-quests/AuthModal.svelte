@@ -16,6 +16,7 @@
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { toast } from "../../../lib/toast.svelte";
   import { discordQuests } from "./state.svelte";
   import { looksLikeToken, parseTokenInput } from "./model";
@@ -35,12 +36,8 @@
   const ready = $derived(understood && clean.length >= 40 && !discordQuests.authBusy);
 
   onMount(() => {
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const frame = requestAnimationFrame(() => input?.focus());
-    return () => {
-      cancelAnimationFrame(frame);
-      if (previouslyFocused?.isConnected) previouslyFocused.focus();
-    };
+    return () => cancelAnimationFrame(frame);
   });
 
   function onPaste(event: ClipboardEvent) {
@@ -96,6 +93,7 @@
     aria-labelledby="quest-token-title"
     aria-describedby="quest-token-why"
     tabindex="-1"
+    {@attach dialogFocus}
     transition:scale={{ start: 0.97, duration: 170, easing: cubicOut }}
   >
     <div class="dialog-body">

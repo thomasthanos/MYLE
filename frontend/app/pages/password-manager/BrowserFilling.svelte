@@ -14,6 +14,7 @@
   import Wrench from "@lucide/svelte/icons/wrench";
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { toast } from "../../../lib/toast.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { passwordsApi as api, type BrowserSetup } from "./api";
@@ -187,6 +188,8 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="browser-filling-title"
+    tabindex="-1"
+    {@attach dialogFocus}
     transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}
   >
     <div class="dialog-body">

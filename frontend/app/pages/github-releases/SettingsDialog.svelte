@@ -20,6 +20,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { confirm } from "../../../lib/confirm.svelte";
   import { portal } from "../../../lib/portal";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { toast } from "../../../lib/toast.svelte";
   import { githubReleasesApi as api, messageOf, problemOf, type GhStatus, type ProviderId, type ProviderView } from "./api";
   import GithubMark from "./GithubMark.svelte";
@@ -278,7 +279,7 @@
 </script>
 <svelte:window onkeydown={(e) => e.key === "Escape" && !connecting && onclose()} />
 <div class="backdrop" role="presentation" transition:fade={{ duration: 140 }} {@attach portal}>
-  <div class="dialog glass glass--3" role="dialog" aria-modal="true" aria-labelledby="gr-settings-title" transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
+  <div class="dialog glass glass--3" role="dialog" aria-modal="true" aria-labelledby="gr-settings-title" tabindex="-1" {@attach dialogFocus} transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
     <header>
       <div>
         <h2 id="gr-settings-title">GitHub Releases settings</h2>
