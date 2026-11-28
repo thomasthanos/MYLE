@@ -15,6 +15,7 @@
   import Select, { type SelectOption } from "../../../lib/components/Select.svelte";
   import CloudLogo from "../../../lib/components/CloudLogo.svelte";
   import { formatDate, gameSavesState as gs, samePath } from "./state.svelte";
+  let { onguide }: { onguide: () => void } = $props();
   const scheduleOptions: SelectOption<BackupSchedule>[] = [{ value: "off", label: "Off" }, { value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }];
   const storeOptions: SelectOption<RootStore>[] = [
     { value: "steam", label: "Steam" }, { value: "epic", label: "Epic Games" }, { value: "gog", label: "GOG" }, { value: "gogGalaxy", label: "GOG Galaxy" },
@@ -64,6 +65,7 @@
           <h2 id="backup-folder-heading">Backup folder</h2>
           <p>Choose where your safe copies live.</p>
         </div>
+        <button type="button" class="btn small ghost" onclick={onguide}>Setup guide</button>
       </div>
       <div class="folder-setting">
         <div class="section-meta">

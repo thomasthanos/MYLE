@@ -78,6 +78,7 @@ fn detect_dropbox(out: &mut Vec<CloudFolder>) {
 const MY_DRIVE: &[&str] = &[
     "My Drive",
     "MyDrive",
+    "Το Drive μου",
     "Ο Δίσκος μου",
     "Meine Ablage",
     "Mon Drive",
@@ -328,9 +329,13 @@ mod tests {
     fn my_drive_is_found_inside_a_mount_in_any_language() {
         let root = std::env::temp_dir().join(format!("myle-gdrive-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("Ο Δίσκος μου")).unwrap();
+        let greek = "Το Drive μου";
+        fs::create_dir_all(root.join(greek)).unwrap();
         fs::create_dir_all(root.join(".shortcut-targets-by-id")).unwrap();
-        assert_eq!(google_my_drive(&root), Some(root.join("Ο Δίσκος μου")));
+        fs::create_dir_all(root.join("Shared drives")).unwrap();
+        assert!(is_google_drive_folder(greek));
+        assert!(is_google_drive_folder("Ο Δίσκος μου"));
+        assert_eq!(google_my_drive(&root), Some(root.join(greek)));
         let _ = fs::remove_dir_all(&root);
     }
 }

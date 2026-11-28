@@ -672,8 +672,7 @@
   :global(.switch:checked::before) { transform: translateX(16px) !important; }
 
   /* --- Accordion Details --- */
-  .more { border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--surface-fill); overflow: hidden; transition: border-color var(--dur-fast); }
-  .more:hover { border-color: rgb(var(--accent-rgb) / 0.35); }
+  .more { border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--surface-fill); overflow: hidden; }
   .more.open { border-color: rgb(var(--accent-rgb) / 0.28); }
   .more-summary { display: flex; width: 100%; text-align: left; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; cursor: pointer; user-select: none; color: var(--text-2); font-size: 11.5px; font-weight: 500; scale: none; translate: none; transition: background var(--dur-fast), color var(--dur-fast); }
   .more-summary:focus-visible { outline-offset: -2px; }

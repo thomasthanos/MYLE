@@ -48,6 +48,7 @@ export interface CustomGame {
 }
 export interface GameSavesSettings {
   backupFolder: string | null;
+  backupFolderChosen?: boolean;
   schedule: BackupSchedule;
   scheduleTime: string;
   scheduleWeekday: ScheduleWeekday;
@@ -78,6 +79,12 @@ export const CLOUD_PROVIDERS: { id: CloudProvider; name: string }[] = [
   { id: "mega", name: "MEGA" },
   { id: "oneDrive", name: "OneDrive" },
 ];
+/** WinGet packages offered during first-time cloud setup. */
+export const BACKUP_CLOUD_CLIENTS = {
+  googleDrive: { name: "Google Drive", packageId: "Google.GoogleDrive" },
+  mega: { name: "MEGA", packageId: "Mega.MEGASync" },
+} as const;
+export type BackupCloudClient = keyof typeof BACKUP_CLOUD_CLIENTS;
 export interface DetectedFolder {
   provider: CloudProvider;
   /** Which account, when a provider has several ("Dropbox Business"). */

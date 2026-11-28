@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { isTauri } from "@tauri-apps/api/core";
   import { slide } from "svelte/transition";
   import Archive from "@lucide/svelte/icons/archive";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
@@ -19,12 +20,44 @@
   import GameSaveRow from "./GameSaveRow.svelte";
   import GameSavesToolbar from "./GameSavesToolbar.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
+  import SetupGuide from "./SetupGuide.svelte";
+  import { readFlag, writeFlag } from "../../../lib/storage";
   import SnapshotPicker from "./SnapshotPicker.svelte";
   import type { GameFailure, GameSavesTab } from "./api";
   import { formatBytes, formatDate, gameSavesState as state } from "./state.svelte";
   onMount(() => {
     void state.init();
   });
+  const SETUP_SEEN = "myle.gameSaves.setupSeen";
+  const CLOUD_REFRESH_MS = 5_000;
+  let checkedSetup = false;
+  $effect(() => {
+    if (checkedSetup || state.loading || !state.scanResult || !state.page.engineAvailable) return;
+    checkedSetup = true;
+    if (!readFlag(SETUP_SEEN, false) && !state.page.settings.backupFolderChosen &&
+        state.page.settings.schedule === "off" && state.backupGames === 0 && !state.scanResult.backupUnreachable) {
+      state.setupOpen = true;
+    }
+  });
+  $effect(() => {
+    if ((!state.setupOpen && !state.settingsOpen) || !isTauri()) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void state.refreshCloudFolders().catch(() => {});
+    };
+    refresh();
+    const timer = setInterval(refresh, CLOUD_REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  });
+  function finishSetup() {
+    state.setupOpen = false;
+    writeFlag(SETUP_SEEN, true);
+  }
   /** Games that failed for the same reason share it: said once, not per game. */
   function byReason(items: GameFailure[]) {
     const groups = new Map<string, GameFailure[]>();
@@ -95,8 +128,11 @@
       </div>
     </div>
   {/if}
+  {#if state.setupOpen}
+    <SetupGuide onfinish={finishSetup} />
+  {/if}
   {#if state.settingsOpen}
-    <div transition:slide={{ duration: 190 }}><SettingsPanel /></div>
+    <div transition:slide={{ duration: 190 }}><SettingsPanel onguide={() => (state.setupOpen = true)} /></div>
   {/if}
   {#if !state.page.engineAvailable && !state.loading}
     <div class="banner warning surface" role="alert">

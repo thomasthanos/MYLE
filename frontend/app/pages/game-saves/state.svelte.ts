@@ -7,7 +7,9 @@ import { nav } from "../../../lib/nav.svelte";
 import { notifyChange, onStorageRestored, readFlag, readJson, writeFlag, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
 import {
+  BACKUP_CLOUD_CLIENTS,
   CLOUD_PROVIDERS,
+  type BackupCloudClient,
   gameSavesApi,
   type BackupSchedule,
   type CloudProvider,
@@ -30,6 +32,7 @@ import {
   type ScheduleWeekday,
 } from "./api";
 import { errorMessage as message } from "../../../lib/errors";
+import type { Stage } from "../install-apps/api";
 import { formatBytes, formatDate, formatRelative } from "../../../lib/format";
 /** Windows paths, compared as Windows does: case and a trailing slash aside. */
 export function samePath(a: string, b: string) {
@@ -108,6 +111,7 @@ class GameSavesState {
   /* The games the last backup or restore could not handle, and why. Stays on the page until dismissed or the next operation. */
   failures = $state<{ kind: "backup" | "restore"; items: GameFailure[] } | null>(null);
   settingsOpen = $state(readFlag(KEY.settingsOpen, false));
+  setupOpen = $state(false);
   /** Covers by Steam app id, as `data:` URLs. */
   covers = $state<Record<number, string>>({});
   /** Covers missing from this PC may be fetched from Steam (it then learns which games). */
@@ -123,6 +127,9 @@ class GameSavesState {
   operation = $state<OperationView | null>(null);
   cancelling = $state(false);
   settingsBusy = $state<string | null>(null);
+  cloudInstall = $state<{ provider: BackupCloudClient; stage: Stage; progress: number | null } | null>(null);
+  cloudSetupProvider = $state<BackupCloudClient | null>(null);
+  #cloudFolderRequest: Promise<void> | null = null;
   readonly autoBackupPending = new SvelteSet<string>();
   #autoBackupDesired = new Map<string, boolean>();
   #autoBackupConfirmed = new Map<string, boolean>();
@@ -707,12 +714,16 @@ class GameSavesState {
     }
   }
   async chooseBackupFolder() {
+    let chosen = false;
     let changed = false;
     await this.setting("backupFolder", async () => {
       const settings = await gameSavesApi.pickBackupFolder();
-      if (settings) changed = this.applyBackupFolder(settings);
+      if (!settings) return;
+      changed = this.applyBackupFolder(settings);
+      chosen = true;
     });
     if (changed) await this.refresh();
+    return chosen;
   }
   /* Account import may reconnect this install to existing backups. The previous list describes another folder and must be checked again. */
   async applySyncedSettings(settings: GameSavesSettings) {
@@ -748,11 +759,13 @@ class GameSavesState {
   /** Backs up into a cloud folder: a detected one, or one the user points to. */
   async useCloudFolder(provider: CloudProvider, folder: DetectedFolder | null) {
     const before = this.page.settings.backupFolder;
+    let chosen = false;
     let changed = false;
     await this.setting("backupFolder", async () => {
       const settings = await gameSavesApi.useCloudFolder(provider, folder?.path ?? null);
       if (!settings) return;
       changed = this.applyBackupFolder(settings);
+      chosen = true;
       const name = folder?.label ?? CLOUD_PROVIDERS.find((item) => item.id === provider)?.name ?? provider;
       const moved = !!before && !samePath(before, settings.backupFolder ?? "");
       toast.success(
@@ -761,6 +774,7 @@ class GameSavesState {
       );
     });
     if (changed) await this.refresh();
+    return chosen;
   }
   async openBackupFolder() {
     try {
@@ -769,12 +783,54 @@ class GameSavesState {
       toast.error(`Could not open the backup folder: ${message(error)}`);
     }
   }
+  /** Refreshes only the folder choices. Multiple triggers share the same read. */
+  refreshCloudFolders(): Promise<void> {
+    this.#cloudFolderRequest ??= gameSavesApi.detectCloudFolders()
+      .then((folders) => {
+        const current = this.page.cloudFolders;
+        if (current.length !== folders.length || folders.some((folder, index) => {
+          const previous = current[index];
+          return folder.provider !== previous.provider || folder.label !== previous.label ||
+            !samePath(folder.path, previous.path) || !samePath(folder.backupPath, previous.backupPath);
+        })) {
+          this.page.cloudFolders = folders;
+        }
+      })
+      .finally(() => { this.#cloudFolderRequest = null; });
+    return this.#cloudFolderRequest;
+  }
   async detectCloudFolders() {
     await this.setting("cloudFolders", async () => {
-      this.page.cloudFolders = await gameSavesApi.detectCloudFolders();
+      await this.refreshCloudFolders();
       const count = this.page.cloudFolders.length;
       toast.info(count ? `Found ${count} cloud folder${count === 1 ? "" : "s"}.` : "No cloud folders were found on this PC.");
     });
+  }
+  async installCloudClient(provider: BackupCloudClient) {
+    if (!isTauri() || this.cloudInstall) return;
+    const client = BACKUP_CLOUD_CLIENTS[provider];
+    this.cloudInstall = { provider, stage: "resolving", progress: null };
+    try {
+      const { api } = await import("../install-apps/api");
+      const result = await api.installWinget(client.packageId, "install", (event) => {
+        const install = this.cloudInstall;
+        if (!install) return;
+        if (event.event === "stage") {
+          install.stage = event.data.stage;
+          install.progress = null;
+        } else if (event.event === "progress") {
+          install.progress = event.data.fraction;
+        }
+      });
+      if (result.result === "hashMismatch") throw new Error("WinGet could not verify the installer.");
+      if (result.result === "cancelled") return;
+      this.cloudSetupProvider = provider;
+      await this.refreshCloudFolders().catch(() => {});
+    } catch (error) {
+      toast.error(`Could not install ${client.name}. ${message(error)}`);
+    } finally {
+      this.cloudInstall = null;
+    }
   }
   async setSchedule(schedule: BackupSchedule, time: string, weekday: ScheduleWeekday) {
     await this.setting("schedule", async () => {
