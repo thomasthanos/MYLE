@@ -160,17 +160,17 @@
     {/if}
     <span class="spacer"></span>
     {#if gameSaves.tab === "pc"}
-      {#if gameSaves.pendingGames.length}
+      {#if gameSaves.scheduledPendingGames.length}
         <!-- One click for what needs it; the arrow narrows it down. -->
         <div class="split" class:secondary={gameSaves.selectedGames.length > 0}>
           <button
             class="btn split-main"
             class:primary={!gameSaves.selectedGames.length}
             disabled={gameSaves.locked}
-            title="Back up every game that needs its first backup or has new progress"
+            title="Back up new or changed saves for games marked Scheduled"
             onclick={() => gameSaves.backupPending("both")}
           >
-            <Archive size={15} /> Back up what's new ({gameSaves.pendingGames.length})
+            <Archive size={15} /> Back up what's new ({gameSaves.scheduledPendingGames.length})
           </button>
           <Popover align="end">
             {#snippet trigger({ toggle, open })}
@@ -194,7 +194,11 @@
           </Popover>
         </div>
       {:else if gameSaves.scanResult && !gameSaves.selectedGames.length}
-        <span class="all-done"><CircleCheck size={14} /> Every save is backed up</span>
+        {#if gameSaves.pendingGames.length}
+          <span class="all-done">Select games to back them up manually</span>
+        {:else}
+          <span class="all-done"><CircleCheck size={14} /> Every save is backed up</span>
+        {/if}
       {/if}
       {#if gameSaves.selectedGames.length}
         <button class="btn primary action" disabled={gameSaves.locked} onclick={() => gameSaves.backupSelected()}>

@@ -184,10 +184,11 @@ class GameSavesState {
   readonly selectionLocked = $derived(this.busy || this.loading || (!!this.settingsBusy && this.settingsBusy !== "autoBackup"));
   readonly listLocked = $derived(this.busy);
   readonly pendingGames = $derived((this.scanResult?.onThisPc ?? []).filter((game) => game.hasLocalData && (game.status === "notBackedUp" || game.status === "changedSinceBackup")));
+  readonly scheduledPendingGames = $derived(this.pendingGames.filter((game) => game.autoBackup));
   readonly protectedGames = $derived((this.scanResult?.onThisPc ?? []).filter((game) => game.status === "backedUp").length);
-  /** Saves never backed up, and saves changed since their last backup. */
-  readonly newGames = $derived(this.pendingGames.filter((game) => game.status === "notBackedUp"));
-  readonly changedGames = $derived(this.pendingGames.filter((game) => game.status === "changedSinceBackup"));
+  /** Scheduled games eligible for the two bulk backup options. */
+  readonly newGames = $derived(this.scheduledPendingGames.filter((game) => game.status === "notBackedUp"));
+  readonly changedGames = $derived(this.scheduledPendingGames.filter((game) => game.status === "changedSinceBackup"));
   readonly localGames = $derived(this.scanResult?.stats.localGames ?? 0);
   readonly backupGames = $derived(this.scanResult?.stats.backupGames ?? 0);
   readonly totalBytes = $derived(this.scanResult?.stats.totalBytes ?? 0);
@@ -351,7 +352,7 @@ class GameSavesState {
   selectPending() {
     if (this.selectionLocked) return;
     this.setTab("pc");
-    for (const game of this.pendingGames) this.selected.add(game.id);
+    for (const game of this.scheduledPendingGames) this.selected.add(game.id);
     this.setFilter("all");
     this.setQuery("");
   }
@@ -586,9 +587,9 @@ class GameSavesState {
   async backupSelected() {
     await this.backup(this.selectedGames.map((game) => game.id));
   }
-  /* Backs up, in one go, the games whose saves were never backed up ("new"), changed since their backup ("changed"), or both. */
+  /* Backs up scheduled games with new saves, changed saves, or both. */
   async backupPending(which: "both" | "new" | "changed") {
-    const games = which === "new" ? this.newGames : which === "changed" ? this.changedGames : this.pendingGames;
+    const games = which === "new" ? this.newGames : which === "changed" ? this.changedGames : this.scheduledPendingGames;
     if (!games.length) return;
     const count = `${games.length} ${games.length === 1 ? "game" : "games"}`;
     const title = {
@@ -596,21 +597,17 @@ class GameSavesState {
       new: `Make the first backup of ${count}?`,
       changed: `Back up the new progress of ${count}?`,
     }[which];
-    await this.backup(games.map((game) => game.id), title);
+    await this.backup(games.map((game) => game.id), { title, scheduledOnly: true });
   }
   async backupChanged() {
-    const ids = (this.scanResult?.onThisPc ?? [])
-      .filter(
-        (game) => game.autoBackup && (game.status === "changedSinceBackup" || game.status === "notBackedUp"),
-      )
-      .map((game) => game.id);
+    const ids = this.scheduledPendingGames.map((game) => game.id);
     if (!ids.length) {
       toast.info("No new or changed saves are enabled for automatic backup.");
       return;
     }
-    await this.backup(ids);
+    await this.backup(ids, { scheduledOnly: true });
   }
-  private async backup(gameIds: string[], title?: string) {
+  private async backup(gameIds: string[], { title, scheduledOnly = false }: { title?: string; scheduledOnly?: boolean } = {}) {
     if (this.locked || !this.page.engineAvailable || !gameIds.length) return;
     if (!this.page.settings.backupFolder) {
       toast.info("Choose a backup folder first.");
@@ -625,6 +622,13 @@ class GameSavesState {
     if (!ok || this.#lockedAfterAnswer()) return;
     await this.#stopDiscovery();
     if (this.#lockedAfterAnswer()) return;
+    if (scheduledOnly) {
+      const scheduledIds = new Set(this.scheduledPendingGames.map((game) => game.id));
+      if (gameIds.some((id) => !scheduledIds.has(id))) {
+        toast.info("The scheduled backup list changed. Review it and try again.");
+        return;
+      }
+    }
     this.beginOperation("backup", "preparing");
     try {
       const result = await gameSavesApi.backup(gameIds, this.onEvent);

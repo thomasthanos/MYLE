@@ -69,10 +69,12 @@ test("automatic backup saves are serialized without blocking list selection", as
   const wait = deferred(); const calls = [];
   api.setGameAutoBackup = (id, enabled) => { calls.push([id, enabled]); return calls.length === 1 ? wait.promise : Promise.resolve({ ...state.page.settings, autoBackupExcludedGameIds: ["a", "b"] }); };
   const saving = state.setAutoBackup(state.games[0], false);
+  assert.deepEqual(state.scheduledPendingGames.map((game) => game.id), ["b"]);
   await settle();
   assert.equal(state.locked, true);
   assert.equal(state.selectionLocked, false);
   const second = state.setAutoBackup(state.games[1], false);
+  assert.equal(state.scheduledPendingGames.length, 0);
   state.toggleSelected(state.games[1]);
   assert.deepEqual([...state.selected], ["b"]);
   assert.deepEqual(calls, [["a", false]]);
@@ -109,6 +111,7 @@ test("a rejected automatic backup change restores both tabs and unlocks", async 
   assert.equal(state.scanResult.onThisPc[0].autoBackup, true);
   assert.equal(state.scanResult.inBackup[0].autoBackup, true);
   assert.equal(state.settingsBusy, null);
+  assert.equal(state.scheduledPendingGames.length, 2);
 });
 test("changing backup folder drops old snapshots and refreshes the new folder", async () => {
   state.tab = "backup"; state.selected.add("a"); state.snapshotChoices = { a: "latest" };
@@ -371,8 +374,12 @@ test("restore refuses a snapshot that is no longer in the scan", async () => {
   assert.deepEqual(calls, []);
   assert.equal(confirmState.current, null);
 });
-test("one click backs up the new, the changed, or both, whatever is selected", async () => {
-  state.scanResult = scan({ onThisPc: [entry("new"), entry("changed", { status: "changedSinceBackup", hasBackup: true }), entry("fine", { status: "backedUp", hasBackup: true }), entry("gone", { hasLocalData: false })] });
+test("bulk backup handles new and changed scheduled games, and manual games can be selected separately", async () => {
+  state.scanResult = scan({ onThisPc: [
+    entry("new"), entry("changed", { status: "changedSinceBackup", hasBackup: true }),
+    entry("manual-new", { autoBackup: false }), entry("manual-changed", { autoBackup: false, status: "changedSinceBackup", hasBackup: true }),
+    entry("fine", { status: "backedUp", hasBackup: true }), entry("gone", { hasLocalData: false }),
+  ] });
   state.selected.add("fine");
   const calls = [];
   api.backup = async (ids) => { calls.push(ids); return { kind: "backup", processedGames: ids.length, failedGames: [], failures: [] }; };
@@ -383,6 +390,25 @@ test("one click backs up the new, the changed, or both, whatever is selected", a
     confirmState.answer(true); await backingUp;
   }
   assert.deepEqual(calls, [["new"], ["changed"], ["new", "changed"]]);
+  state.clearSelection();
+  state.selectPending();
+  assert.deepEqual([...state.selected], ["new", "changed"]);
+  state.clearSelection();
+  state.toggleSelected(state.games[2]);
+  const manualBackup = state.backupSelected();
+  confirmState.answer(true); await manualBackup;
+  assert.deepEqual(calls.at(-1), ["manual-new"]);
+});
+test("bulk backup asks for a new confirmation if a game switches to manual", async () => {
+  const calls = [];
+  api.backup = async (ids) => { calls.push(ids); return { kind: "backup", processedGames: ids.length, failedGames: [], failures: [] }; };
+  api.scan = async () => state.scanResult;
+  api.setGameAutoBackup = async () => ({ ...state.page.settings, autoBackupExcludedGameIds: ["a"] });
+  const backingUp = state.backupPending("both");
+  assert.ok(confirmState.current);
+  await state.setAutoBackup(state.games[0], false);
+  confirmState.answer(true); await backingUp;
+  assert.deepEqual(calls, []);
 });
 test("the filters count their games, and a partly ticked list says so", () => {
   state.scanResult = scan({ onThisPc: [entry("a"), entry("b", { status: "changedSinceBackup" }), entry("c", { status: "backedUp" }), entry("d", { status: "error" })] });

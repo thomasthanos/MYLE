@@ -178,7 +178,7 @@
         <button class="btn backup-now" disabled={settingsLocked || !gs.page.settings.backupFolder} onclick={() => gs.backupChanged()}>
           <Archive size={16} /> Back up changed saves now
         </button>
-        <p class="helper">{gs.page.settings.backupFolder ? "Only new and changed saves are copied." : "Choose a backup folder first."}</p>
+        <p class="helper">{gs.page.settings.backupFolder ? "Copies new and changed saves for games marked Scheduled." : "Choose a backup folder first."}</p>
       </div>
     </article>
     <article class="setting-card surface folders-card" aria-labelledby="game-folders-heading">

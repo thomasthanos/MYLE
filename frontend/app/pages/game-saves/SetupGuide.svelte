@@ -106,10 +106,11 @@
       <button type="button" class="btn small ghost back" disabled={locked} onclick={() => go(1)}><ChevronLeft size={14} /> Back</button>
     </div>
   {:else}
-    {@const count = gs.pendingGames.length}
+    {@const count = gs.scheduledPendingGames.length}
     <div class="step">
       <h3 tabindex="-1" bind:this={heading}>Make your first backup</h3>
-      <p>{count ? `${count} ${count === 1 ? "game has" : "games have"} saves ready to back up.`
+      <p>{count ? `${count} ${count === 1 ? "scheduled game has" : "scheduled games have"} saves ready to back up.`
+        : gs.pendingGames.length ? "Select games on the On this PC tab to back up their saves manually."
         : gs.localGames ? "No new or changed saves need a backup." : "No saves have been found yet. Try scanning again after you play a game."}</p>
       <div class="actions">
         {#if count}
