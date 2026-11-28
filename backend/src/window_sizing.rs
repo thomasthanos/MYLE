@@ -1,4 +1,4 @@
-// ! Opens the main window at a size that matches the user's screen: ! 4K -> ~1440p, 2K -> ~1080p, 1080p -> ~720p (physical pixels), centered.
+//! Centers the main window on the selected display and sizes it in physical pixels.
 use tauri::{LogicalSize, Manager, Monitor, PhysicalSize, Runtime, WebviewWindow};
 
 use crate::window_placement::{cursor_monitor, place_on_monitor};
@@ -19,8 +19,8 @@ pub fn fitted_size(target: (u32, u32), minimum: (u32, u32)) -> (u32, u32) {
 }
 /// Window size for a monitor, in physical pixels.
 ///
-/// The tier comes from the monitor's short side, so ultrawide and portrait
-/// screens are classified by their real pixel density class.
+/// The monitor's short side determines the size tier. Above the small-screen
+/// tier, displays with an aspect ratio of 2:1 or wider use it to set the width.
 pub fn target_size(monitor: (u32, u32), work_area: (u32, u32)) -> (u32, u32) {
     let short_side = monitor.0.min(monitor.1);
     let (width, height) = match short_side {
@@ -32,10 +32,13 @@ pub fn target_size(monitor: (u32, u32), work_area: (u32, u32)) -> (u32, u32) {
             percent(work_area.1, SMALL_SCREEN_PERCENT),
         ),
     };
-    (
-        width.min(percent(work_area.0, MAX_WORK_AREA_PERCENT)),
-        height.min(percent(work_area.1, MAX_WORK_AREA_PERCENT)),
-    )
+    let height = height.min(percent(work_area.1, MAX_WORK_AREA_PERCENT));
+    let width = if short_side >= 1080 && monitor.0 / 2 >= monitor.1 {
+        (u64::from(monitor.0) * u64::from(height) / u64::from(monitor.1)) as u32
+    } else {
+        width
+    };
+    (width.min(percent(work_area.0, MAX_WORK_AREA_PERCENT)), height)
 }
 fn percent(value: u32, pct: u32) -> u32 {
     value * pct / 100
@@ -124,8 +127,13 @@ mod tests {
         assert_eq!(target_size((1920, 1080), (1920, 1032)), (1280, 720));
     }
     #[test]
-    fn ultrawide_uses_its_height_class() {
-        assert_eq!(target_size((3440, 1440), (3440, 1392)), (1920, 1080));
+    fn ultrawide_uses_its_height_class_and_aspect_ratio() {
+        assert_eq!(target_size((3440, 1440), (3440, 1392)), (2580, 1080));
+    }
+    #[test]
+    fn ultrawide_accounts_for_a_reduced_work_area() {
+        assert_eq!(target_size((3440, 1440), (3440, 960)), (2178, 912));
+        assert_eq!(target_size((3440, 1440), (2400, 1392)), (2280, 1080));
     }
     #[test]
     fn portrait_screen_is_clamped_to_its_width() {

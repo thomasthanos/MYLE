@@ -232,11 +232,12 @@ The main window is sized for the screen the cursor is on, in physical pixels:
 | Screen | Window |
 |---|---|
 | 4K (2160p) | 2560×1440 |
-| 2K (1440p) | 1920×1080 |
+| 2560×1440 (QHD) | 1920×1080 |
+| 3440×1440 (ultrawide) | 2580×1080 |
 | 1080p | 1280×720 |
 | smaller | 90% of the usable area |
 
-It never exceeds 95% of the area outside the taskbar (`src/window_sizing.rs`). While it is minimised or hidden in the tray, the web view is asked to keep little in memory (`src/webview_memory.rs`).
+Ultrawide displays at 1080p or above use their aspect ratio to set the window width. The target size is capped at 95% of the work area outside the taskbar before applying the DPI-aware window minimum (`src/window_sizing.rs`). While it is minimised or hidden in the tray, the web view is asked to keep little in memory (`src/webview_memory.rs`).
 
 ### Shared backend modules
 
