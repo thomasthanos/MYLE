@@ -6,9 +6,10 @@
   import { onMount, type Component } from "svelte";
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { canOpen, pages, type PageId } from "./pages/registry";
-  import { isSidebarToggle, pageForShortcut } from "../lib/sidebar";
+  import { pages, type PageId } from "./pages/registry";
+  import { canOpen, isSidebarToggle, pageForShortcut } from "../lib/sidebar";
   import { nav } from "../lib/nav.svelte";
+  import { settings } from "../lib/settings.svelte";
   import { account } from "./account/account.svelte";
   import type { WindowsTarget } from "./pages/password-manager/state.svelte";
   import { mainReady, whenShown } from "../lib/startup";
@@ -144,7 +145,7 @@
     }
     // Ctrl+1 … Ctrl+9, Ctrl+0 and Ctrl+. (lib/sidebar.ts), unless a dialog is open.
     const page = pageForShortcut(
-      pages.filter((p) => canOpen(p, account.owner)),
+      pages.filter((p) => canOpen(p, account.owner, settings.showDiscordQuests)),
       e,
     );
     if (page && !document.querySelector('[aria-modal="true"], dialog[open]')) {

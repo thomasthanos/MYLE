@@ -1,5 +1,6 @@
 // Every page of the app. Add an entry here and it shows up in the sidebar.
 import type { Component } from "svelte";
+import Gift from "@lucide/svelte/icons/gift";
 import IconInstallApps from "../../lib/icons/IconInstallApps.svelte";
 import IconSpotifyHub from "../../lib/icons/IconSpotifyHub.svelte";
 import IconGameSaves from "../../lib/icons/IconGameSaves.svelte";
@@ -49,6 +50,9 @@ const defs = [
   { id: "steam-helper", label: "Steam Game Helper", group: "apps", icon: IconSteamHelper,
     load: () => import("./steam-helper/SteamHelper.svelte"),
     description: "Free games, this week's picks and the best deals on Steam." },
+  { id: "discord-quests", label: "Discord Quests", group: "apps", icon: Gift, numbered: false,
+    load: () => import("./discord-quests/DiscordQuests.svelte"),
+    description: "Open Quest Home in Discord." },
   { id: "password-manager", label: "Password Manager", group: "data", icon: IconPasswords, fill: true,
     load: () => import("./password-manager/PasswordManager.svelte"),
     description: "Your logins, encrypted on this PC before they are saved or synced." },
@@ -79,7 +83,3 @@ const defs = [
 ] as const satisfies readonly PageDef[];
 export type PageId = (typeof defs)[number]["id"];
 export const pages: readonly (PageDef & { id: PageId })[] = defs;
-/** Whether the page can be shown, given whether the owner is signed in. */
-export function canOpen(page: PageDef, owner: boolean): boolean {
-  return !page.ownerOnly || owner;
-}

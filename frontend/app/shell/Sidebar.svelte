@@ -5,14 +5,15 @@
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import { badges } from "../../lib/badges.svelte";
   import { nav } from "../../lib/nav.svelte";
-  import { GROUP_LABELS, SIDEBAR_SHORTCUT, nextFocus, sections, shortcutOf, tooltipPosition } from "../../lib/sidebar";
+  import { settings } from "../../lib/settings.svelte";
+  import { GROUP_LABELS, SIDEBAR_SHORTCUT, canOpen, nextFocus, sections, shortcutOf, tooltipPosition } from "../../lib/sidebar";
   import { account } from "../account/account.svelte";
-  import { canOpen, pages, type PageDef } from "../pages/registry";
+  import { pages, type PageDef } from "../pages/registry";
   import type { PageModules } from "./page-modules.svelte";
 
   let { modules }: { modules: PageModules } = $props();
 
-  const shown = $derived(pages.filter((p) => canOpen(p, account.owner)));
+  const shown = $derived(pages.filter((p) => canOpen(p, account.owner, settings.showDiscordQuests)));
   const topSections = $derived(sections(shown));
   const bottomPages = $derived(shown.filter((p) => p.group === "bottom"));
 
@@ -107,7 +108,7 @@
     const { id, load } = page;
     if (!load || id === nav.current || modules.loaded[id]) return;
     preloadTimer = setTimeout(() => {
-      if (canOpen(page, account.owner)) void modules.load(id, load);
+      if (canOpen(page, account.owner, settings.showDiscordQuests)) void modules.load(id, load);
     }, PRELOAD_DELAY_MS);
   }
 

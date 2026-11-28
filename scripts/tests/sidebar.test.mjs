@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { isSidebarToggle, nextFocus, pageForShortcut, sections, shortcutOf, tooltipPosition } from "../../frontend/lib/sidebar.ts";
+import { canOpen, isSidebarToggle, nextFocus, pageForShortcut, sections, shortcutOf, tooltipPosition } from "../../frontend/lib/sidebar.ts";
 // The registry's order and groups (frontend/app/pages/registry.ts).
 const registry = readFileSync(new URL("../../frontend/app/pages/registry.ts", import.meta.url), "utf8");
 const all = [...registry.matchAll(/\{ id: "([a-z-]+)",\s+label: "[^"]+",\s+group: "([a-z]+)",([^\n]*)/g)].map(
@@ -14,14 +14,14 @@ for (const page of all) {
 const everyone = all.filter((page) => !page.ownerOnly);
 const keys = (key, extra = {}) => ({ key, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, ...extra });
 test("the registry lists every page once, grouped", () => {
-  assert.equal(all.length, 14);
+  assert.equal(all.length, 15);
   assert.equal(new Set(all.map((page) => page.id)).size, all.length);
   assert.equal(all[0].id, "install-apps", "the page the app opens on comes first");
   assert.ok(all.every((page) => page.lazy), "only the selected launch destination should load its page module");
   assert.deepEqual(
     sections(all).map((section) => [section.group, section.pages.map((page) => page.id)]),
     [
-      ["apps", ["install-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper"]],
+      ["apps", ["install-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper", "discord-quests"]],
       ["data", ["password-manager", "game-saves"]],
       ["system", ["windows-optimization", "system-cleaner", "system-maintenance"]],
       ["owner", ["project-backups", "github-releases", "steam-automation"]],
@@ -34,6 +34,16 @@ test("Auto Clicker and Steam Game Helper are available to everyone with sequenti
   assert.equal(shortcutOf(everyone, "auto-clicker"), "Ctrl+4");
   assert.ok(everyone.some((page) => page.id === "steam-helper"));
   assert.equal(shortcutOf(everyone, "steam-helper"), "Ctrl+5");
+});
+test("Discord Quests follows the local setting for owners and other users", () => {
+  const quests = all.find((page) => page.id === "discord-quests");
+  assert.ok(quests, "Discord Quests has a sidebar entry");
+  for (const owner of [false, true]) {
+    assert.equal(canOpen(quests, owner, false), false);
+    assert.equal(canOpen(quests, owner, true), true);
+  }
+  assert.equal(shortcutOf(all, quests.id), null);
+  assert.equal(canOpen(all.find((page) => page.id === "project-backups"), false, true), false);
 });
 test("the owner-only pages are their own group, loaded only when opened", () => {
   const owner = all.filter((page) => page.ownerOnly);

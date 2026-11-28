@@ -10,6 +10,7 @@
   import Download from "@lucide/svelte/icons/download";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import FolderSync from "@lucide/svelte/icons/folder-sync";
+  import Gift from "@lucide/svelte/icons/gift";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Minimize2 from "@lucide/svelte/icons/minimize-2";
   import Moon from "@lucide/svelte/icons/moon";
@@ -154,6 +155,7 @@
   const words: Record<string, string> = {
     account: "account sign in sign out discord google sync cloud profile saved data preferences backup login",
     theme: "appearance theme dark light navy matte slate blurple discord charcoal black grey gray colour color blue default look",
+    discordQuests: "appearance sidebar quest home desktop mobile video game rewards",
     startWindows: "startup start with windows sign in boot launch autostart",
     startMinimized: "startup minimized minimised tray hidden background launch",
     tray: "tray close quit background notification area clock shortcut ctrl shift l browser filling",
@@ -175,6 +177,7 @@
   const showing = $derived({
     account: shows("account", "Account & sync"),
     theme: shows("theme", "Theme"),
+    discordQuests: shows("discordQuests", "Show Discord Quests"),
     startWindows: shows("startWindows", "Start with Windows"),
     startMinimized: shows("startMinimized", "Start minimized"),
     tray: shows("tray", "Keep running in the tray"),
@@ -185,7 +188,7 @@
 
   const sectionShown = $derived<Record<SectionId, boolean>>({
     account: showing.account,
-    appearance: showing.theme,
+    appearance: showing.theme || showing.discordQuests,
     extension: showing.extension,
     startup: showing.startWindows || showing.startMinimized || showing.tray,
     updates: showing.updates,
@@ -379,9 +382,9 @@
       <section id="settings-appearance" class="group" hidden={hiddenSection("appearance")} aria-labelledby="appearance-heading">
         <header class="group-head">
           <h2 id="appearance-heading">Appearance</h2>
-          <p>Pick a theme.</p>
+          <p>Theme and sidebar.</p>
         </header>
-        <div class="panel appearance-panel">
+        <div class="panel appearance-panel" hidden={!showing.theme}>
           <div class="setting-head">
             <span class="row-icon"><Moon size={13} /></span>
             <span class="text">
@@ -451,6 +454,23 @@
               </div>
             </button>
           </div>
+        </div>
+        <div class="panel rows" hidden={!showing.discordQuests}>
+          <label class="row">
+            <span class="row-icon"><Gift size={13} aria-hidden="true" /></span>
+            <span class="text">
+              <strong id="discord-quests-label">Show Discord Quests</strong>
+              <small id="discord-quests-hint">Add a shortcut to Quest Home to the sidebar on this PC.</small>
+            </span>
+            <input
+              type="checkbox"
+              class="switch"
+              aria-labelledby="discord-quests-label"
+              aria-describedby="discord-quests-hint"
+              checked={settings.showDiscordQuests}
+              onchange={(event) => settings.setShowDiscordQuests(event.currentTarget.checked)}
+            />
+          </label>
         </div>
       </section>
 
@@ -569,6 +589,7 @@
   /* --- Section Groups (Crisp, zero-bloat headings) --- */
   .group { display: grid; gap: 4px; scroll-margin-top: 10px; }
   .group[hidden],
+  .panel[hidden],
   .row[hidden] { display: none; }
   .group-head { display: flex; align-items: center; justify-content: space-between; padding-left: 2px; }
   .group-head h2 { font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-3); margin: 0; }

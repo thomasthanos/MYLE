@@ -5,6 +5,10 @@ export const TOP_GROUPS: readonly NavGroup[] = ["apps", "data", "system", "owner
 export const GROUP_LABELS: Record<NavGroup, string> = { apps: "Apps & Tools", data: "Your Data", system: "System", owner: "Owner Tools", bottom: "App" };
 export interface NavEntry { id: string; group: NavGroup; numbered?: boolean }
 export interface NavSection<T extends NavEntry> { group: NavGroup; pages: T[] }
+/** Access rules shared by navigation, page loading, and hover prefetch. */
+export function canOpen(page: { id: string; ownerOnly?: boolean }, owner: boolean, showDiscordQuests: boolean): boolean {
+  return (!page.ownerOnly || owner) && (page.id !== "discord-quests" || showDiscordQuests);
+}
 /* The upper list's groups, each with its pages in registry order; empty groups (the owner's, for everyone else) are left out. */
 export function sections<T extends NavEntry>(pages: readonly T[]): NavSection<T>[] {
   return TOP_GROUPS.map((group) => ({ group, pages: pages.filter((page) => page.group === group) })).filter((section) => section.pages.length > 0);

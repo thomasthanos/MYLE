@@ -2,7 +2,9 @@
   import { untrack } from "svelte";
   import { nav } from "../../lib/nav.svelte";
   import { account } from "../account/account.svelte";
-  import { canOpen, pages } from "../pages/registry";
+  import { settings } from "../../lib/settings.svelte";
+  import { canOpen } from "../../lib/sidebar";
+  import { pages } from "../pages/registry";
   import type { PageModules } from "./page-modules.svelte";
   import PageBoundary from "../../lib/components/PageBoundary.svelte";
   import PageHeader from "../../lib/components/PageHeader.svelte";
@@ -11,12 +13,12 @@
 
   let { modules, launchKnown }: { modules: PageModules; launchKnown: boolean } = $props();
 
-  // An owner-only page someone else lands on (a link, a sign-out while it is open) gives way to the first page. Before the first answer about the account is in, the first page shows without forgetting where to go.
+  // An unavailable page gives way to the first one. Keep owner destinations pending until account access is known.
   const asked = $derived(pages.find((p) => p.id === nav.current));
-  const allowed = $derived(!!asked && canOpen(asked, account.owner));
+  const allowed = $derived(!!asked && canOpen(asked, account.owner, settings.showDiscordQuests));
   const def = $derived(allowed && asked ? asked : pages[0]);
   $effect(() => {
-    if (launchKnown && !allowed && account.accessKnown) nav.go(pages[0].id);
+    if (launchKnown && !allowed && (!asked?.ownerOnly || account.accessKnown)) nav.go(pages[0].id);
   });
   const loadError = $derived(modules.errors[def.id]);
   $effect(() => {
