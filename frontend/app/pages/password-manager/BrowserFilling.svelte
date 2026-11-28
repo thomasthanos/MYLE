@@ -2,7 +2,7 @@
   import LocalExtensionUpdate from "../../../lib/components/LocalExtensionUpdate.svelte";
   import { onMount } from "svelte";
   import { cubicOut } from "svelte/easing";
-  import { fade, scale } from "svelte/transition";
+  import { fade, scale, slide } from "svelte/transition";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
@@ -309,119 +309,124 @@
         </button>
 
         {#if showSteps}
-          <!-- Path Bar -->
-          <div class="folder-card">
-            <div class="folder-header">
-              <span class="folder-title">Extension Folder (Local Files)</span>
-              <span class="folder-badge">Ready</span>
-            </div>
-            <div class="path-row">
-              <code class="path-code" title={setup?.extensionDir ?? undefined}>
-                {setup?.extensionDir ?? "The extension's folder was not found."}
-              </code>
-              {#if setup?.extensionDir}
-                <button
-                  type="button"
-                  class="btn small secondary"
-                  title="Copy the folder path"
-                  onclick={() => copy(setup!.extensionDir!)}
-                >
-                  <Copy size={13} /> Copy Path
-                </button>
-                <button
-                  type="button"
-                  class="btn small primary"
-                  title="Open folder in Windows Explorer"
-                  onclick={openLocal}
-                >
-                  <FolderOpen size={13} /> Open Folder
-                </button>
-              {/if}
-            </div>
-          </div>
-
-          <!-- Browser Cards Side by Side -->
-          <div class="browser-grid">
-            <!-- Chromium Card -->
-            <div class="browser-card">
-              <div class="browser-head">
-                <span class="browser-icon">🌐</span>
-                <span class="browser-name">Chrome, Edge, Brave, Vivaldi, Opera</span>
+          <div
+            class="local-setup-details"
+            transition:slide={{ duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 220, easing: cubicOut }}
+          >
+            <!-- Path Bar -->
+            <div class="folder-card">
+              <div class="folder-header">
+                <span class="folder-title">Extension Folder (Local Files)</span>
+                <span class="folder-badge">Ready</span>
               </div>
-              <div class="steps-list">
-                <div class="step-item">
-                  <span class="step-num">1</span>
-                  <div class="step-content">
-                    <span>Open extensions page:</span>
-                    <div class="url-chips">
-                      {#if extensionsPage && extensionsPage !== "chrome://extensions"}
-                        <button type="button" class="chip active-browser-chip" onclick={() => copy(extensionsPage)}>
-                          <Copy size={11} /> {extensionsPage}
+              <div class="path-row">
+                <code class="path-code" title={setup?.extensionDir ?? undefined}>
+                  {setup?.extensionDir ?? "The extension's folder was not found."}
+                </code>
+                {#if setup?.extensionDir}
+                  <button
+                    type="button"
+                    class="btn small secondary"
+                    title="Copy the folder path"
+                    onclick={() => copy(setup!.extensionDir!)}
+                  >
+                    <Copy size={13} /> Copy Path
+                  </button>
+                  <button
+                    type="button"
+                    class="btn small primary"
+                    title="Open folder in Windows Explorer"
+                    onclick={openLocal}
+                  >
+                    <FolderOpen size={13} /> Open Folder
+                  </button>
+                {/if}
+              </div>
+            </div>
+
+            <!-- Browser Cards Side by Side -->
+            <div class="browser-grid">
+              <!-- Chromium Card -->
+              <div class="browser-card">
+                <div class="browser-head">
+                  <span class="browser-icon">🌐</span>
+                  <span class="browser-name">Chrome, Edge, Brave, Vivaldi, Opera</span>
+                </div>
+                <div class="steps-list">
+                  <div class="step-item">
+                    <span class="step-num">1</span>
+                    <div class="step-content">
+                      <span>Open extensions page:</span>
+                      <div class="url-chips">
+                        {#if extensionsPage && extensionsPage !== "chrome://extensions"}
+                          <button type="button" class="chip active-browser-chip" onclick={() => copy(extensionsPage)}>
+                            <Copy size={11} /> {extensionsPage}
+                          </button>
+                        {/if}
+                        <button type="button" class="chip" onclick={() => copy("chrome://extensions")}>
+                          <Copy size={11} /> chrome://extensions
                         </button>
-                      {/if}
-                      <button type="button" class="chip" onclick={() => copy("chrome://extensions")}>
-                        <Copy size={11} /> chrome://extensions
-                      </button>
-                      <button type="button" class="chip" onclick={() => copy("edge://extensions")}>
-                        <Copy size={11} /> edge://extensions
-                      </button>
-                      <button type="button" class="chip" onclick={() => copy("vivaldi://extensions")}>
-                        <Copy size={11} /> vivaldi://extensions
-                      </button>
-                      <button type="button" class="chip" onclick={() => copy("opera://extensions")}>
-                        <Copy size={11} /> opera://extensions
-                      </button>
+                        <button type="button" class="chip" onclick={() => copy("edge://extensions")}>
+                          <Copy size={11} /> edge://extensions
+                        </button>
+                        <button type="button" class="chip" onclick={() => copy("vivaldi://extensions")}>
+                          <Copy size={11} /> vivaldi://extensions
+                        </button>
+                        <button type="button" class="chip" onclick={() => copy("opera://extensions")}>
+                          <Copy size={11} /> opera://extensions
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="step-item">
+                    <span class="step-num">2</span>
+                    <div class="step-content">
+                      <span>Turn on <b>Developer mode</b> (toggle at top right).</span>
+                    </div>
+                  </div>
+                  <div class="step-item">
+                    <span class="step-num">3</span>
+                    <div class="step-content">
+                      <span>Click <b>Load unpacked</b>, then paste the folder path above into the window's address bar. MYLE keeps its folders hidden, so they don't show in the list.</span>
                     </div>
                   </div>
                 </div>
-                <div class="step-item">
-                  <span class="step-num">2</span>
-                  <div class="step-content">
-                    <span>Turn on <b>Developer mode</b> (toggle at top right).</span>
-                  </div>
-                </div>
-                <div class="step-item">
-                  <span class="step-num">3</span>
-                  <div class="step-content">
-                    <span>Click <b>Load unpacked</b>, then paste the folder path above into the window's address bar. MYLE keeps its folders hidden, so they don't show in the list.</span>
-                  </div>
-                </div>
               </div>
-            </div>
 
-            <!-- Firefox Card -->
-            <div class="browser-card">
-              <div class="browser-head">
-                <span class="browser-icon">🦊</span>
-                <span class="browser-name">Firefox, Zen, LibreWolf, Waterfox, Floorp</span>
-              </div>
-              <div class="steps-list">
-                <div class="step-item">
-                  <span class="step-num">1</span>
-                  <div class="step-content">
-                    <span>Open debugging page:</span>
-                    <div class="url-chips">
-                      <button type="button" class="chip" onclick={() => copy("about:debugging#/runtime/this-firefox")}>
-                        <Copy size={11} /> about:debugging
-                      </button>
+              <!-- Firefox Card -->
+              <div class="browser-card">
+                <div class="browser-head">
+                  <span class="browser-icon">🦊</span>
+                  <span class="browser-name">Firefox, Zen, LibreWolf, Waterfox, Floorp</span>
+                </div>
+                <div class="steps-list">
+                  <div class="step-item">
+                    <span class="step-num">1</span>
+                    <div class="step-content">
+                      <span>Open debugging page:</span>
+                      <div class="url-chips">
+                        <button type="button" class="chip" onclick={() => copy("about:debugging#/runtime/this-firefox")}>
+                          <Copy size={11} /> about:debugging
+                        </button>
+                      </div>
+                      <small class="step-sub">→ Click "This Firefox" (or This Zen, This LibreWolf).</small>
                     </div>
-                    <small class="step-sub">→ Click "This Firefox" (or This Zen, This LibreWolf).</small>
+                  </div>
+                  <div class="step-item">
+                    <span class="step-num">2</span>
+                    <div class="step-content">
+                      <span>Click <b>Load Temporary Add-on</b>.</span>
+                    </div>
+                  </div>
+                  <div class="step-item">
+                    <span class="step-num">3</span>
+                    <div class="step-content">
+                      <span>Choose <code>firefox/manifest.json</code> in that folder.</span>
+                    </div>
                   </div>
                 </div>
-                <div class="step-item">
-                  <span class="step-num">2</span>
-                  <div class="step-content">
-                    <span>Click <b>Load Temporary Add-on</b>.</span>
-                  </div>
-                </div>
-                <div class="step-item">
-                  <span class="step-num">3</span>
-                  <div class="step-content">
-                    <span>Choose <code>firefox/manifest.json</code> in that folder.</span>
-                  </div>
-                </div>
+                <p class="firefox-note">Local installation bundled with MYLE. Works seamlessly while browser is open.</p>
               </div>
-              <p class="firefox-note">Local installation bundled with MYLE. Works seamlessly while browser is open.</p>
             </div>
           </div>
         {/if}
@@ -690,13 +695,19 @@
   .local-setup-section {
     display: flex;
     flex-direction: column;
-    gap: 12px;
     min-width: 0;
     padding: clamp(8px, 1vw, 14px);
     border: 1px solid rgb(var(--accent-rgb) / 0.42);
     border-radius: var(--radius-lg);
     background: var(--bg-1);
     box-shadow: var(--panel-depth);
+  }
+
+  .local-setup-details {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 12px;
   }
 
   .steps-toggle {
@@ -740,6 +751,10 @@
   }
   .chevron.open {
     transform: rotate(180deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chevron { transition: none; }
   }
 
   /* Folder Card */
