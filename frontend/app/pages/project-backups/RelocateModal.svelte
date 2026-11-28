@@ -12,7 +12,7 @@
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
-  import { dialogFocus } from "../game-saves/dialog-focus";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { projectBackupsApi as api, type CandidateFolder, type DriveInfo, type Project, type ProjectRelocation } from "./api";
   import { projectBackupsState as pb } from "./state.svelte";
 

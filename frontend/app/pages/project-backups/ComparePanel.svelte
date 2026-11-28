@@ -14,7 +14,7 @@
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
   import { readJson, writeJson } from "../../../lib/storage";
-  import { dialogFocus } from "../game-saves/dialog-focus";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import {
     projectBackupsApi as api,
     SOURCE_ID,

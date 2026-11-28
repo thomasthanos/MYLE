@@ -8,7 +8,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
-  import { dialogFocus } from "../game-saves/dialog-focus";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { projectBackupsApi as api, type Preview } from "./api";
   import PreviewList from "./PreviewList.svelte";
   import { parseLines, projectBackupsState as pb } from "./state.svelte";

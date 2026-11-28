@@ -19,7 +19,7 @@
   import { confirm, confirmState } from "../../../lib/confirm.svelte";
   import { portal } from "../../../lib/portal";
   import { toast } from "../../../lib/toast.svelte";
-  import { dialogFocus } from "../game-saves/dialog-focus";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { steamAutomationApi as api, type Achievement, type GameAchievements, type LibraryGame } from "./api";
   import { ACHIEVEMENT_SORTS, achievementProgress, changeText, filterAchievements, messageOf, namesToChange, percentText, plural, rarity, sortAchievements, type AchievementFilter, type AchievementSort } from "./model";
   import { steamAutomationState as page } from "./state.svelte";

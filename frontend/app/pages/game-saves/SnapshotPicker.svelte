@@ -9,7 +9,7 @@
   import X from "@lucide/svelte/icons/x";
   import Select from "../../../lib/components/Select.svelte";
   import { portal } from "../../../lib/portal";
-  import { dialogFocus } from "./dialog-focus";
+  import { dialogFocus } from "../../../lib/dialog-focus";
   import { formatBytes, formatDate, gameSavesState as gs } from "./state.svelte";
 
   let cancelButton = $state<HTMLButtonElement>();

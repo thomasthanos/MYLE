@@ -1,22 +1,35 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { fade, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { confirmState } from "../confirm.svelte";
+  import { dialogFocus } from "../dialog-focus";
   import { portal } from "../portal";
 
   let confirmButton = $state<HTMLButtonElement>();
+  let cancelButton = $state<HTMLButtonElement>();
 
   $effect(() => {
-    if (confirmState.current) confirmButton?.focus();
+    const current = confirmState.current;
+    if (!current) return;
+    const initial = current.danger ? cancelButton : confirmButton;
+    const frame = requestAnimationFrame(() => initial?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
   });
 
-  function onKeydown(e: KeyboardEvent) {
-    if (confirmState.current && e.key === "Escape") confirmState.answer(false);
-  }
+  onMount(() => {
+    function onKeydown(event: KeyboardEvent) {
+      if (!confirmState.current || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      confirmState.answer(false);
+    }
+    // A confirmation can sit on top of a dialog that also handles Escape.
+    window.addEventListener("keydown", onKeydown, true);
+    return () => window.removeEventListener("keydown", onKeydown, true);
+  });
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 {#if confirmState.current}
   {@const c = confirmState.current}
@@ -26,15 +39,18 @@
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
+      aria-describedby="confirm-message"
+      tabindex="-1"
+      {@attach dialogFocus}
       transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}
     >
       <div class="head">
         {#if c.danger}<span class="warn"><TriangleAlert size={20} /></span>{/if}
         <h2 id="confirm-title">{c.title}</h2>
       </div>
-      <p class="message selectable">{c.message}</p>
+      <p class="message selectable" id="confirm-message">{c.message}</p>
       <div class="actions">
-        <button class="btn" onclick={() => confirmState.answer(false)}>{c.cancelLabel ?? "Cancel"}</button>
+        <button bind:this={cancelButton} class="btn" onclick={() => confirmState.answer(false)}>{c.cancelLabel ?? "Cancel"}</button>
         <button bind:this={confirmButton} class="btn primary" class:danger={c.danger} onclick={() => confirmState.answer(true)}>
           {c.confirmLabel ?? "OK"}
         </button>
@@ -55,7 +71,10 @@
   }
 
   .dialog {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     width: min(460px, 100%);
+    max-height: calc(var(--modal-viewport-height) - 48px);
     padding: 22px 22px 18px;
     border-radius: var(--radius-xl);
   }
@@ -73,6 +92,7 @@
 
   h2 {
     font-size: 17px;
+    overflow-wrap: anywhere;
   }
 
   .message {
@@ -86,8 +106,11 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 20px;
   }
+
+  .actions .btn { max-width: 100%; height: auto; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
 </style>

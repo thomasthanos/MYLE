@@ -8,7 +8,7 @@
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
   import { gameSavesState as gs, samePath } from "./state.svelte";
-  import { dialogFocus } from "./dialog-focus";
+  import { dialogFocus } from "../../../lib/dialog-focus";
 
   const editing = gs.editingCustomGame;
   let name = $state(editing?.name ?? "");
