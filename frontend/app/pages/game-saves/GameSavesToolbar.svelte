@@ -290,11 +290,12 @@
 
   .split { display: inline-flex; align-items: stretch; }
   .split-main, .split-arrow { background: rgb(255 255 255 / 0.05); filter: none; scale: 1; translate: none; }
-  .split-main.primary, .split-arrow.primary { background: var(--accent); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18); }
+  .split-main.primary, .split-arrow.primary { background: var(--control-face), var(--btn-primary); color: var(--btn-primary-text); box-shadow: var(--btn-sheen); }
   .split:has(> .split-main:not(:disabled)):hover .split-main,
   .split:has(> .split-main:not(:disabled)):hover .split-arrow { background: rgb(255 255 255 / 0.09); }
   .split:has(> .split-main:not(:disabled)):hover .split-main.primary,
-  .split:has(> .split-main:not(:disabled)):hover .split-arrow.primary { background: color-mix(in srgb, var(--accent), white 8%); }
+  .split:has(> .split-main:not(:disabled)):hover .split-arrow.primary { background: var(--control-face), var(--btn-primary-hover); box-shadow: var(--btn-sheen-hover); }
+  .split-main.primary:active:not(:disabled), .split-arrow.primary:active:not(:disabled) { background: var(--control-face-press), var(--btn-primary-press); box-shadow: var(--btn-sheen-press); }
   .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0; }
   .split-arrow { width: 34px; padding: 0; justify-content: center; border-left: 1px solid rgb(255 255 255 / 0.18); border-top-left-radius: 0; border-bottom-left-radius: 0; }
   .split :global(.popover) { display: flex; }

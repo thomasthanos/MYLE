@@ -29,7 +29,7 @@
   const TAB_KEY = "myle.system-cleaner.tab";
   let tab = $state<Tool>(readJson(TAB_KEY, "cleanup", (v) => tools.some((t) => t.id === v)));
   let diskOpened = $state(false);
-  let scanButton: HTMLButtonElement;
+  let scanButton = $state<HTMLButtonElement>();
   let toolbar: HTMLElement;
 
   function selectTab(id: Tool) {
@@ -74,7 +74,7 @@
       toolbar.focus({ preventScroll: true });
       void cleanerState.scan();
     } else if (document.activeElement === document.body) {
-      scanButton.focus({ preventScroll: true });
+      scanButton?.focus({ preventScroll: true });
     }
   }
 </script>
@@ -103,17 +103,48 @@
   </div>
 
   <div class="actions">
-    <div class="action-group" role="group" aria-label="Scan">
-      <button class="btn" type="button" bind:this={scanButton} disabled={locked || cleanerState.appElevated === null} onclick={() => cleanerState.scan()}><RadarIcon size={15} /> Scan</button>
+    <div class="action-group" role="group" aria-label="Scan options">
       {#if cleanerState.canScanSystemFolders}
-        <button class="btn" type="button" disabled={locked} onclick={() => cleanerState.allowAdmin()}><ShieldCheck size={15} /> Scan system folders</button>
+        <button
+          class="btn primary glow-cta"
+          type="button"
+          disabled={locked}
+          title="Recommended: includes system folders. Windows will ask for administrator approval."
+          onclick={() => cleanerState.allowAdmin()}
+        >
+          <ShieldCheck size={15} /> Scan system folders <span class="recommended-label">Recommended</span>
+        </button>
+        <button
+          class="btn"
+          type="button"
+          bind:this={scanButton}
+          disabled={locked || cleanerState.appElevated === null}
+          title="Scan without requesting administrator approval"
+          onclick={() => cleanerState.scan()}
+        >
+          <RadarIcon size={15} /> Scan without admin
+        </button>
+      {:else}
+        <button
+          class="btn primary glow-cta"
+          type="button"
+          bind:this={scanButton}
+          disabled={locked || cleanerState.appElevated === null}
+          title={cleanerState.appElevated ? "Scans user and system folders with administrator permissions" : "Scan available folders"}
+          onclick={() => cleanerState.scan()}
+        >
+          {#if cleanerState.appElevated}<ShieldCheck size={15} />{:else}<RadarIcon size={15} />{/if}
+          {cleanerState.appElevated ? "Scan user and system folders" : "Scan"}
+        </button>
       {/if}
     </div>
     <div class="action-group" role="group" aria-label="Selection and cleanup">
-      <button class="btn select-all" type="button" disabled={locked || !cleanerState.bulkSelectable.length} title={cleanerState.scanned ? "Select Downloads from its card." : "Run a scan to see the available categories."} onclick={() => cleanerState.toggleAll()}>
-        <CheckCheck size={15} />
-        {cleanerState.allTicked ? "Deselect all" : "Select all"}
-      </button>
+      {#if cleanerState.scanned}
+        <button class="btn select-all" type="button" disabled={locked || !cleanerState.bulkSelectable.length} title="Select Downloads from its card." onclick={() => cleanerState.toggleAll()}>
+          <CheckCheck size={15} />
+          {cleanerState.allTicked ? "Deselect all" : "Select all"}
+        </button>
+      {/if}
       <button class="btn primary" type="button" disabled={locked || !selectedCount} onclick={() => cleanerState.clean()}>
         <Sparkles size={15} />
         Clean selected
@@ -178,6 +209,7 @@
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-left: auto; }
   .action-group { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
   .select-all:not(:hover) { background: transparent; box-shadow: none; }
+  .recommended-label { padding: 2px 6px; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 999px; background: rgb(255 255 255 / 0.1); font-size: 10px; font-weight: 600; }
   .hero-footer { display: flex; align-items: center; justify-content: space-between; flex: 1 0 100%; gap: 8px; min-width: 0; padding-top: 4px; border-top: 1px solid var(--divider); }
   .status { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fluid-xs); }
   .status :global(svg) { flex: none; }
