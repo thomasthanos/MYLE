@@ -2,6 +2,8 @@
   import BrowserFilling from "../password-manager/BrowserFilling.svelte";
   import LocalExtensionUpdate from "../../../lib/components/LocalExtensionUpdate.svelte";
   import { onMount } from "svelte";
+  import { cubicOut } from "svelte/easing";
+  import { slide } from "svelte/transition";
   import { getVersion } from "@tauri-apps/api/app";
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -42,6 +44,7 @@
   let browser = $state<BrowserSetup | null>(null);
   let browserError = $state("");
   let showBrowserSetup = $state(false);
+  let showSyncedData = $state(false);
   let version = $state("");
   const update = $derived(settingsUpdater.view);
 
@@ -252,8 +255,13 @@
         </header>
         <div class="stack">
           <AccountCard />
-          <details class="more">
-            <summary class="more-summary">
+          <div class="more" class:open={showSyncedData}>
+            <button
+              type="button"
+              class="more-summary"
+              aria-expanded={showSyncedData}
+              onclick={() => (showSyncedData = !showSyncedData)}
+            >
               <span class="more-label">
                 <FolderSync size={13} />
                 <span>What is saved in your account vs. this PC</span>
@@ -261,11 +269,16 @@
               <span class="more-chevron" aria-hidden="true">
                 <ChevronDown size={13} />
               </span>
-            </summary>
-            <div class="more-body">
-              <SyncedData />
-            </div>
-          </details>
+            </button>
+            {#if showSyncedData}
+              <div
+                class="more-body"
+                transition:slide={{ duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180, easing: cubicOut }}
+              >
+                <SyncedData />
+              </div>
+            {/if}
+          </div>
         </div>
       </section>
 
@@ -624,15 +637,18 @@
   /* --- Accordion Details --- */
   .more { border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--surface-fill); overflow: hidden; transition: border-color var(--dur-fast); }
   .more:hover { border-color: rgb(var(--accent-rgb) / 0.35); }
-  .more-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; cursor: pointer; user-select: none; list-style: none; color: var(--text-2); font-size: 11.5px; font-weight: 500; transition: background var(--dur-fast), color var(--dur-fast); }
-  .more-summary::-webkit-details-marker { display: none; }
+  .more-summary { display: flex; width: 100%; text-align: left; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; cursor: pointer; user-select: none; color: var(--text-2); font-size: 11.5px; font-weight: 500; transition: background var(--dur-fast), color var(--dur-fast); }
+  .more-summary:focus-visible { outline-offset: -2px; }
   .more-summary:hover { background: var(--hover); color: var(--text-1); }
   .more-label { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .more-label :global(svg) { flex: none; color: rgb(var(--accent-soft-rgb)); }
   .more-chevron { display: grid; place-items: center; color: var(--text-3); transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1); }
-  .more[open] .more-chevron { transform: rotate(180deg); color: rgb(var(--accent-soft-rgb)); }
-  .more[open] .more-summary { border-bottom: 1px solid var(--glass-border); }
-  .more-body { padding: 6px; background: rgb(0 0 0 / 0.15); }
+  .more.open .more-chevron { transform: rotate(180deg); color: rgb(var(--accent-soft-rgb)); }
+  .more-body { padding: 6px; border-top: 1px solid var(--glass-border); background: rgb(0 0 0 / 0.15); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .more-chevron { transition: none; }
+  }
 
   /* --- Themes Radio Cards --- */
   .themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
