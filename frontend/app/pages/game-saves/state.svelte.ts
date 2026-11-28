@@ -4,7 +4,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { badges } from "../../../lib/badges.svelte";
 import { confirm, confirmState } from "../../../lib/confirm.svelte";
 import { nav } from "../../../lib/nav.svelte";
-import { notifyChange, readFlag, readJson, writeFlag, writeJson } from "../../../lib/storage";
+import { notifyChange, onStorageRestored, readFlag, readJson, writeFlag, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
 import {
   CLOUD_PROVIDERS,
@@ -264,7 +264,7 @@ class GameSavesState {
     this.tab = readJson(KEY.tab, this.tab, oneOf("pc", "backup"));
     this.filter = readJson(KEY.filter, this.filter, oneOf("all", "changed", "notBackedUp", "backedUp", "problems"));
   }
-  /* For the app's preload: the last saved list, without running the engine, so the page opens on it (and the sidebar badge counts changed saves from the start). Opening the page still checks. Its covers come once the window is open (`loadCovers`). */
+  /* Load the saved list for the sidebar badge. Opening the page checks again and loads covers. */
   async preload() {
     if (this.scanResult || this.#initialized) return;
     try {
@@ -491,9 +491,11 @@ class GameSavesState {
     this.#watching = true;
     const check = () => void this.#backgroundCheck();
     const onFocus = () => { if (Date.now() - this.#lastRefresh > FOCUS_CHECK_MS) check() };
-    const first = setTimeout(check, WATCH_FIRST_MS);
+    const first = setTimeout(() => {
+      window.addEventListener("focus", onFocus);
+      check();
+    }, WATCH_FIRST_MS);
     const every = setInterval(check, WATCH_EVERY_MS);
-    window.addEventListener("focus", onFocus);
     this.#stopWatching = () => {
       clearTimeout(first);
       clearInterval(every);
@@ -1022,8 +1024,10 @@ class GameSavesState {
   }
 }
 export const gameSavesState = new GameSavesState();
+const stopPreferenceReload = onStorageRestored(() => gameSavesState.reloadChoices());
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
+    stopPreferenceReload();
     gameSavesState.stopWatcher();
     void gameSavesState.stopDiscovery();
   });

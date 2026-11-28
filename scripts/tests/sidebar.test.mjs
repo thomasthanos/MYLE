@@ -17,6 +17,7 @@ test("the registry lists every page once, grouped", () => {
   assert.equal(all.length, 14);
   assert.equal(new Set(all.map((page) => page.id)).size, all.length);
   assert.equal(all[0].id, "install-apps", "the page the app opens on comes first");
+  assert.ok(all.every((page) => page.lazy), "only the selected launch destination should load its page module");
   assert.deepEqual(
     sections(all).map((section) => [section.group, section.pages.map((page) => page.id)]),
     [

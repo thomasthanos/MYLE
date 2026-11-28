@@ -41,10 +41,16 @@ fn picks_key(filters: Filters, week: i64) -> String {
 }
 #[tauri::command]
 pub async fn steam_helper_free(state: State<'_, SteamHelperState>, force: bool, saved: bool) -> Result<Section<FreeOffer>, String> {
-    let api = state.store()?;
     let cache = DiskCache::new(folder()?);
     let now = now();
-    let mut section = if saved { saved_section(&cache, "free", now) } else { through_cache(&cache, "free", force, now, || free_right_now(&*api)).await };
+    let mut section = if saved {
+        saved_section(&cache, "free", now)
+    } else {
+        through_cache(&cache, "free", force, now, || async {
+            let api = state.store()?;
+            free_right_now(&*api).await
+        }).await
+    };
     section.items = live_offers(section.items, now);
     Ok(section)
 }
@@ -55,7 +61,6 @@ pub async fn steam_helper_picks(
     force: bool,
     saved: bool,
 ) -> Result<Section<Game>, String> {
-    let api = state.store()?;
     let folder = folder()?;
     let now = now();
     let week = this_week(now)?;
@@ -64,7 +69,10 @@ pub async fn steam_helper_picks(
     if saved {
         return Ok(saved_section(&cache, &picks_key(filters, week), now));
     }
-    Ok(through_cache(&cache, &picks_key(filters, week), force, now, || weekly_picks(&*api, &file, filters, week)).await)
+    Ok(through_cache(&cache, &picks_key(filters, week), force, now, || async {
+        let api = state.store()?;
+        weekly_picks(&*api, &file, filters, week).await
+    }).await)
 }
 #[tauri::command]
 pub async fn steam_helper_row(
@@ -74,14 +82,16 @@ pub async fn steam_helper_row(
     force: bool,
     saved: bool,
 ) -> Result<Section<Game>, String> {
-    let api = state.store()?;
     let cache = DiskCache::new(folder()?);
     let name = if kind == RowKind::Deals { "deals" } else { "free-to-play" };
     let key = format!("{name}-{}", filters.key());
     if saved {
         return Ok(saved_section(&cache, &key, now()));
     }
-    Ok(through_cache(&cache, &key, force, now(), || row(&*api, kind, filters)).await)
+    Ok(through_cache(&cache, &key, force, now(), || async {
+        let api = state.store()?;
+        row(&*api, kind, filters).await
+    }).await)
 }
 /// Hands a game to Steam's own install window, which adds it to the library. Takes only a number,
 /// so nothing else can be opened through it.

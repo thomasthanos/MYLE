@@ -163,9 +163,8 @@ pub struct Tree {
     exts: Vec<String>,
     ext_ids: HashMap<String, u16>,
     pub inaccessible: Vec<u32>,
-    /// Children sorted by size, largest first, per size mode: a folder's
-    /// sorted children are at the same positions as its id range.
-    order: [Option<Vec<u32>>; 2],
+    /// Children sorted by size, largest first, for folders already read in each mode.
+    order: [HashMap<u32, Vec<u32>>; 2],
     top: [Option<Vec<u32>>; 2],
     ranks: [Option<Vec<u8>>; 2],
 }
@@ -181,7 +180,7 @@ impl Tree {
             exts: vec![String::new()],
             ext_ids: HashMap::new(),
             inaccessible: Vec::new(),
-            order: [None, None],
+            order: [HashMap::new(), HashMap::new()],
             top: [None, None],
             ranks: [None, None],
         };
@@ -372,22 +371,14 @@ impl Tree {
         path
     }
     // ------------------------------------------------------------------ Children
-    fn sorted(&mut self, mode: SizeMode) -> &[u32] {
-        if self.order[mode.slot()].is_none() {
-            let mut order: Vec<u32> = (0..self.nodes.len() as u32).collect();
-            for folder in &self.folders {
-                let range = folder.first as usize..(folder.first + folder.count) as usize;
-                sort_by_size(&mut order[range], &self.nodes, mode);
-            }
-            self.order[mode.slot()] = Some(order);
-        }
-        self.order[mode.slot()].as_deref().unwrap_or_default()
-    }
     /// A page of `id`'s children, plus what is left after it.
     pub fn children(&mut self, id: u32, offset: usize, limit: usize, sort: SortKey, mode: SizeMode) -> Page {
         let range = self.child_range(id);
         let mut ids: Vec<u32> = if sort == SortKey::Size {
-            self.sorted(mode)[range.start as usize..range.end as usize].to_vec()
+            self.order[mode.slot()]
+                .entry(id)
+                .or_insert_with(|| sorted_children(range, &self.nodes, mode))
+                .clone()
         } else {
             range.collect()
         };
@@ -533,8 +524,7 @@ impl Tree {
     /// under `min_bytes` are merged, per folder, into one block.
     pub fn treemap(&mut self, id: u32, depth: u8, min_bytes: u64, mode: SizeMode, cap: usize) -> Treemap {
         let ranks = self.ranks(mode).to_vec();
-        self.sorted(mode);
-        let order = self.order[mode.slot()].take().unwrap_or_default();
+        let mut order = std::mem::take(&mut self.order[mode.slot()]);
         let mut out = Treemap {
             scan_id: self.scan_id,
             ids: Vec::new(),
@@ -559,9 +549,9 @@ impl Tree {
                 out.truncated = true;
                 break;
             }
-            let range = self.child_range(node);
+            let sorted = order.entry(node).or_insert_with(|| sorted_children(self.child_range(node), &self.nodes, mode));
             let mut rest = (0u32, 0u64);
-            for &child in &order[range.start as usize..range.end as usize] {
+            for &child in sorted.iter() {
                 if self.is_removed(child) {
                     continue;
                 }
@@ -586,7 +576,7 @@ impl Tree {
                 out.names.push(format!("{} smaller item{}", rest.0, if rest.0 == 1 { "" } else { "s" }));
             }
         }
-        self.order[mode.slot()] = Some(order);
+        self.order[mode.slot()] = order;
         out
     }
     fn push_treemap(
@@ -644,18 +634,22 @@ impl Tree {
         let mut stack = vec![id];
         while let Some(at) = stack.pop() {
             self.nodes[at as usize].flags |= flag::REMOVED;
+            if self.nodes[at as usize].kind == Kind::Dir {
+                for order in &mut self.order {
+                    order.remove(&at);
+                }
+            }
             stack.extend(self.child_range(at));
         }
         // The folders above shrank: their place among their siblings may have changed.
         let trail = self.trail(node.parent);
-        for slot in 0..2 {
-            let Some(mut order) = self.order[slot].take() else { continue };
-            let mode = if slot == 0 { SizeMode::Size } else { SizeMode::Alloc };
-            for &folder in &trail {
-                let range = self.child_range(folder);
-                sort_by_size(&mut order[range.start as usize..range.end as usize], &self.nodes, mode);
+        for mode in [SizeMode::Size, SizeMode::Alloc] {
+            let order = &mut self.order[mode.slot()];
+            for folder in &trail {
+                if let Some(ids) = order.get_mut(folder) {
+                    sort_by_size(ids, &self.nodes, mode);
+                }
             }
-            self.order[slot] = Some(order);
         }
         self.top = [None, None];
         (node.size, node.alloc)
@@ -666,7 +660,10 @@ impl Tree {
             + self.folders.capacity() * size_of::<Folder>()
             + self.names.capacity()
             + self.exts.iter().map(|e| e.capacity() + size_of::<String>()).sum::<usize>()
-            + self.order.iter().flatten().map(|o| o.capacity() * 4).sum::<usize>()
+            + self.order.iter().map(|order| {
+                order.capacity() * size_of::<(u32, Vec<u32>)>()
+                    + order.values().map(|ids| ids.capacity() * size_of::<u32>()).sum::<usize>()
+            }).sum::<usize>()
     }
 }
 pub const STALE: &str = "These results are from an earlier scan. Scan again.";
@@ -677,6 +674,11 @@ fn pick(total: (u64, u64, u64), mode: SizeMode) -> u64 {
         SizeMode::Size => total.0,
         SizeMode::Alloc => total.1,
     }
+}
+fn sorted_children(range: std::ops::Range<u32>, nodes: &[Node], mode: SizeMode) -> Vec<u32> {
+    let mut ids: Vec<u32> = range.collect();
+    sort_by_size(&mut ids, nodes, mode);
+    ids
 }
 /// Largest first; equal sizes keep the listing's order.
 fn sort_by_size(ids: &mut [u32], nodes: &[Node], mode: SizeMode) {
@@ -821,6 +823,26 @@ pub mod tests {
         let by_name = tree.children(0, 0, 10, SortKey::Name, SizeMode::Size);
         assert_eq!(tree.name(by_name.ids[0]), "docs");
         assert_eq!(tree.name(by_name.ids[4]), "video.mp4");
+    }
+    #[test]
+    fn browsing_a_folder_does_not_index_unopened_descendants() {
+        let mut tree = Tree::new(7, PathBuf::from(r"C:\Data"), 0);
+        let root_items = tree.add_children(
+            0,
+            &listing(&[("archives", entry(Kind::Dir, 0, 0)), ("recent.txt", entry(Kind::File, 500, 512))]),
+        );
+        let archives = root_items.start;
+        let recent = archives + 1;
+        let files = vec![("archive.zip", entry(Kind::File, 4000, 4096)); 20_000];
+        tree.add_children(archives, &listing(&files));
+        tree.finish();
+        let before = tree.memory();
+        let page = tree.children(0, 0, 100, SortKey::Size, SizeMode::Size);
+        assert_eq!(page.ids, [archives, recent]);
+        assert!(tree.memory() < before + 4096, "listing two root children must not index all 20,000 archive files");
+        let map = tree.treemap(0, 1, 1, SizeMode::Alloc, 20_000);
+        assert_eq!(map.ids, [0, archives, recent]);
+        assert!(tree.memory() < before + 4096, "a map that stops at the root's children must not index their contents");
     }
     #[test]
     fn the_largest_files_and_a_filter() {

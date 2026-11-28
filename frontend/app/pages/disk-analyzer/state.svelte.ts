@@ -2,7 +2,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { SvelteSet } from "svelte/reactivity";
 import { confirm, type ConfirmOptions } from "../../../lib/confirm.svelte";
-import { readJson, writeJson } from "../../../lib/storage";
+import { onStorageRestored, readJson, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
 import {
   diskApi,
@@ -109,6 +109,7 @@ class DiskAnalyzerState {
   #area = { width: 0, height: 0 };
   #treemapArea = 0;
   #treemapRequest = 0;
+  #pendingTreemapArea: { request: number; area: number } | null = null;
   #navigationRequest = 0;
   #treeRequest = 0;
   #scanRequest = 0;
@@ -191,6 +192,9 @@ class DiskAnalyzerState {
       }
       this.done = done;
       if (done.fallback) toast.info(`The fast scan was not possible (${done.fallback.replace(/\.$/, "")}), so the drive was scanned folder by folder.`);
+      this.root = done.rootNode;
+      const { id, name, size, alloc } = done.rootNode;
+      this.trail = [{ id, name, size, alloc }];
       this.current = done.rootId;
       this.expanded.add(done.rootId);
       this.phase = "ready";
@@ -240,14 +244,11 @@ class DiskAnalyzerState {
   async #afterScan() {
     const done = this.done;
     if (!done) return;
-    try {
-      await Promise.all([this.#loadRoot(), this.#loadTrail(done.rootId), this.loadChildren(done.rootId)]);
-    } catch (err) {
-      if (this.scanId === done.scanId) toast.error(`The results could not be read: ${message(err)}`);
-      return;
-    }
+    const treemapRequest = this.#treemapRequest;
+    await this.loadChildren(done.rootId);
     if (this.scanId !== done.scanId) return;
-    await this.loadTreemap();
+    // The canvas may have requested its map while the folder list was loading.
+    if (treemapRequest === this.#treemapRequest) await this.loadTreemap();
     if (this.scanId !== done.scanId) return;
     if (this.view === "files") void this.loadTopFiles();
     if (this.view === "types") void this.loadExtensions();
@@ -388,7 +389,8 @@ class DiskAnalyzerState {
   /* The treemap's size on screen. A much bigger or smaller one asks for a new payload; the layout itself follows every change. */
   setArea(width: number, height: number) {
     this.#area = { width, height };
-    const before = this.#treemapArea;
+    const pending = this.#pendingTreemapArea;
+    const before = pending?.request === this.#treemapRequest ? pending.area : this.#treemapArea;
     const now = width * height;
     if (!before || now > before * 1.5 || now < before / 1.5) void this.loadTreemap();
   }
@@ -397,15 +399,19 @@ class DiskAnalyzerState {
     const { width, height } = this.#area;
     if (scanId === null || width < 8 || height < 8) return;
     const request = ++this.#treemapRequest;
+    const area = width * height;
+    this.#pendingTreemapArea = { request, area };
     const total = this.currentSize || (this.root ? sizeOf(this.root, this.sizeMode) : 0);
-    const minBytes = Math.max(1, Math.floor((total * MIN_PIXELS) / (width * height)));
+    const minBytes = Math.max(1, Math.floor((total * MIN_PIXELS) / area));
     try {
       const payload = await diskApi.treemap(scanId, this.current, DEPTH, minBytes, this.sizeMode);
       if (request !== this.#treemapRequest || this.scanId !== scanId) return;
       this.treemap = payload;
-      this.#treemapArea = width * height;
+      this.#treemapArea = area;
     } catch (err) {
       if (request === this.#treemapRequest && this.scanId === scanId) toast.error(`The treemap could not be drawn: ${message(err)}`);
+    } finally {
+      if (this.#pendingTreemapArea?.request === request) this.#pendingTreemapArea = null;
     }
   }
   /** Shows a folder in the treemap. */
@@ -612,3 +618,5 @@ class DiskAnalyzerState {
   }
 }
 export const diskState = new DiskAnalyzerState();
+const stopPreferenceReload = onStorageRestored(() => diskState.reloadChoices());
+import.meta.hot?.dispose(stopPreferenceReload);

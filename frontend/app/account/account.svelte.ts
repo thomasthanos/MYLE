@@ -45,7 +45,7 @@ export class AccountState {
   #pushTimer: ReturnType<typeof setTimeout> | undefined;
   readonly signedIn = $derived(this.profile !== null);
   /** Once per run, from the app shell: restores the session and syncs. */
-  async init() {
+  async init(afterShown?: Promise<void>) {
     if (!isTauri() || this.#started) return;
     this.#started = true;
     const epoch = this.#authEpoch;
@@ -56,7 +56,9 @@ export class AccountState {
       this.accessKnown = true;
     });
     // Checked again now and then (the backend skips it when it checked lately).
-    window.addEventListener("focus", () => void this.refreshAccess());
+    window.addEventListener("focus", () => {
+      if (this.accessKnown && this.profile) void this.refreshAccess();
+    });
     try {
       const profile = await accountApi.profile();
       if (epoch !== this.#authEpoch) return;
@@ -66,8 +68,11 @@ export class AccountState {
       this.profile = null;
     }
     if (this.profile) {
+      const userId = this.profile.id;
+      if (afterShown) await afterShown;
+      if (!this.#isCurrent(epoch, userId)) return;
       await this.refreshAccess();
-      void this.sync();
+      if (this.#isCurrent(epoch, userId)) void this.sync();
     } else {
       this.accessKnown = true;
     }

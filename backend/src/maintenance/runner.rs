@@ -1,18 +1,17 @@
-// ! Runs one maintenance action and reports what it printed. ! ! Live output from an elevated program is the awkward part. `run_elevated` ! only hands back an exit code, and `Start-Process -RedirectStandardOutput` ! buffers through a .NET writer that never flushes until the process ends — ! a ten-minute `sfc` scan would show nothing and then everything. So the ! redirect is done by `cmd.exe` instead: the log file handle *is* the tool's ! stdout, every write lands immediately, and cmd opens it shareable, so this ! process can read the file while the tool is still writing to it.
+//! Runs one maintenance action and reports what it printed. The elevated worker copies the tool's
+//! combined output to a log it creates and holds open for the whole run. MYLE tails that log.
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use super::tasks::{Step, system32};
-use crate::apps::process::{encode_command, hidden, run_elevated};
+use crate::apps::process::{ERROR_CANCELLED, encode_command, hidden, run_elevated};
 use crate::console::{Line, LineSplitter};
 use crate::download::err;
 use crate::apps::process::ps_quote;
 const POLL: Duration = Duration::from_millis(180);
-/// How long to keep draining the log after the program exited, in case the
-/// last write lands just after the process does.
-const FINAL_DRAINS: usize = 6;
 const DISK_SCAN: &str = include_str!("disk_scan.ps1");
+const ELEVATED_OUTPUT: &str = include_str!("elevated_output.ps1");
 /// Where a run is told about a program starting, as opposed to UAC still being
 /// on screen with nothing running yet.
 pub enum Phase {
@@ -148,10 +147,9 @@ async fn watch(
             }
         }
     };
-    // Whatever the tool wrote just before exiting.
-    for _ in 0..FINAL_DRAINS {
-        tail.drain(on_line).await;
-        tokio::time::sleep(POLL).await;
+    // The worker finishes writing before returning the exit code.
+    if tail.drain(on_line).await && !started && code != ERROR_CANCELLED {
+        on_phase(Phase::Started);
     }
     tail.finish(on_line);
     Ok(code)
@@ -236,61 +234,56 @@ fn emit_all(bytes: &[u8], on_line: &mut (dyn FnMut(Line) + Send)) {
     }
 }
 // --------------------------------------------------------------------------- Script generation
-/// The `cmd.exe` argument tail that runs one step and appends its output to
-/// `log`. `/d` skips AutoRun scripts; `/s` makes cmd strip only the outer pair
-/// of quotes and take the rest verbatim, which is the one quoting form that
-/// behaves the same on every Windows version.
-fn cmd_tail(exe: &Path, args: &str, log: &Path) -> String {
+/// Runs one step with stderr merged into stdout. `/d` skips AutoRun scripts
+/// and `/s` strips only the outer pair of quotes.
+fn cmd_tail(exe: &Path, args: &str) -> String {
     let mut command = format!("\"{}\"", exe.display());
     if !args.is_empty() {
         command.push(' ');
         command.push_str(args);
     }
-    format!("/d /s /c \"{command} >> \"{}\" 2>&1\"", log.display())
+    format!("/d /s /c \"{command} 2>&1\"")
 }
-fn start_process(tail: &str, extra: &str) -> String {
-    format!(
-        "$p = Start-Process -FilePath {} -ArgumentList {} -NoNewWindow -PassThru{extra}\n",
-        ps_quote(&system32("cmd.exe").to_string_lossy()),
-        ps_quote(tail)
-    )
+fn step_command(exe: &Path, args: &str, stop: Option<&Path>) -> String {
+    let tail = ps_quote(&cmd_tail(exe, args));
+    let stop = stop.map_or_else(|| "$null".to_string(), |path| ps_quote(&path.to_string_lossy()));
+    format!("Invoke-MyleStep {tail} {stop}")
 }
 /// The start of every script: runs nothing unless the run's folder is still
 /// the plain, empty folder `Workspace::new` made (a link swapped in for it
 /// would steer the elevated writes elsewhere).
 ///
-/// The check alone left a moment before `cmd` opened the log by name, in
-/// which the folder could still be swapped for a link and the elevated
-/// output steered into any file. So the folder is then pinned: a file of the
-/// script's own is held open inside it (without delete sharing, which keeps
-/// the folder from being renamed or replaced while it is open), a random mark
-/// written through that handle is read back through the path (the path leads
-/// to this very folder), and the folder is checked once more.
+/// Pins the folder, verifies its path through the pin, then exclusively creates
+/// the log. Every step writes through the same retained handle.
 fn script_start(log: &Path) -> String {
     let dir = log.parent().unwrap_or(log);
     let pin = dir.join(PIN_FILE);
     format!(
-        "$ErrorActionPreference = 'SilentlyContinue'\n\
-         $d = Get-Item -LiteralPath {dir} -Force\n\
-         if (-not $d -or -not $d.PSIsContainer -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) -or \
-         (Test-Path -LiteralPath {log})) {{ exit 5 }}\n\
+        "{ELEVATED_OUTPUT}\n\
+         $d = Get-Item -LiteralPath {dir} -Force -ErrorAction SilentlyContinue\n\
+         if (-not $d -or -not $d.PSIsContainer -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) {{ exit 5 }}\n\
          try {{\n  \
            $mark = [guid]::NewGuid().ToString('N')\n  \
-           $pin = [IO.File]::Open({pin}, 'CreateNew', 'ReadWrite', 'Read')\n  \
+           $pin = New-MyleFile {pin} 'ReadWrite'\n  \
            $bytes = [Text.Encoding]::ASCII.GetBytes($mark)\n  \
            $pin.Write($bytes, 0, $bytes.Length)\n  \
            $pin.Flush()\n  \
            $back = [IO.File]::Open({pin}, 'Open', 'Read', 'ReadWrite')\n  \
-           $read = New-Object byte[] 64\n  \
-           $count = $back.Read($read, 0, 64)\n  \
+           $read = [byte[]]::new(64)\n  \
+           $count = $back.Read($read, 0, $read.Length)\n  \
            $back.Dispose()\n  \
            if ([Text.Encoding]::ASCII.GetString($read, 0, $count) -ne $mark) {{ exit 5 }}\n\
+           $d = Get-Item -LiteralPath {dir} -Force\n  \
+           if (-not $d.PSIsContainer -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) {{ exit 5 }}\n  \
+           $logStream = New-MyleFile {log} 'Write'\n\
          }} catch {{ exit 5 }}\n\
-         $d = Get-Item -LiteralPath {dir} -Force\n\
-         if (-not $d -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) {{ exit 5 }}\n",
+         $commandShell = {shell}\n\
+         $taskkill = {taskkill}\n",
         dir = ps_quote(&dir.to_string_lossy()),
         log = ps_quote(&log.to_string_lossy()),
         pin = ps_quote(&pin.to_string_lossy()),
+        shell = ps_quote(&system32("cmd.exe").to_string_lossy()),
+        taskkill = ps_quote(&system32("taskkill.exe").to_string_lossy()),
     )
 }
 /// The file `script_start` holds open in the run's folder.
@@ -299,12 +292,10 @@ const PIN_FILE: &str = ".pin";
 fn batch_script(steps: &[Step], log: &Path) -> String {
     let mut script = script_start(log);
     for step in steps {
-        script.push_str(&start_process(
-            &cmd_tail(&system32(step.exe), step.args, log),
-            " -Wait",
-        ));
+        let command = step_command(&system32(step.exe), step.args, None);
+        script.push_str(&format!("$code = {command}\n"));
         if !step.allow_failure {
-            script.push_str("if ($p.ExitCode -ne 0) { exit $p.ExitCode }\n");
+            script.push_str("if ($code -ne 0) { exit $code }\n");
         }
     }
     script.push_str("exit 0\n");
@@ -326,21 +317,8 @@ fn disk_script(log: &Path, stop: &Path) -> String {
 }
 fn watched_script(exe: &Path, args: &str, log: &Path, stop: &Path) -> String {
     let mut script = script_start(log);
-    script.push_str(&start_process(
-        &cmd_tail(exe, args, log),
-        "",
-    ));
-    // Windows PowerShell 5.1 otherwise releases the process handle while polling HasExited, leaving ExitCode null (and `exit $null` reports 0).
-    script.push_str("$null = $p.Handle\n");
-    script.push_str(&format!(
-        "while (-not $p.HasExited) {{\n  \
-           if (Test-Path -LiteralPath {}) {{ & {} /PID $p.Id /T /F | Out-Null; break }}\n  \
-           Start-Sleep -Milliseconds 200\n\
-         }}\n",
-        ps_quote(&stop.to_string_lossy()),
-        ps_quote(&system32("taskkill.exe").to_string_lossy()),
-    ));
-    script.push_str("$p.WaitForExit()\nexit $p.ExitCode\n");
+    let command = step_command(exe, args, Some(stop));
+    script.push_str(&format!("exit ({command})\n"));
     script
 }
 #[cfg(test)]
@@ -357,21 +335,20 @@ mod tests {
         }
     }
     #[test]
-    fn the_cmd_tail_quotes_the_program_and_the_log_but_not_the_arguments() {
+    fn the_cmd_tail_merges_output_into_its_inherited_stream() {
         let tail = cmd_tail(
             Path::new(r"C:\Windows\System32\sfc.exe"),
             "/scannow",
-            Path::new(r"C:\Temp\out.log"),
         );
         assert_eq!(
             tail,
-            r#"/d /s /c ""C:\Windows\System32\sfc.exe" /scannow >> "C:\Temp\out.log" 2>&1""#
+            r#"/d /s /c ""C:\Windows\System32\sfc.exe" /scannow 2>&1""#
         );
     }
     #[test]
     fn a_step_without_arguments_has_no_stray_space() {
-        let tail = cmd_tail(Path::new(r"C:\x\a.exe"), "", Path::new(r"C:\t.log"));
-        assert_eq!(tail, r#"/d /s /c ""C:\x\a.exe" >> "C:\t.log" 2>&1""#);
+        let tail = cmd_tail(Path::new(r"C:\x\a.exe"), "");
+        assert_eq!(tail, r#"/d /s /c ""C:\x\a.exe" 2>&1""#);
     }
     #[test]
     fn the_batch_script_keeps_the_steps_in_order_and_stops_at_the_first_failure() {
@@ -387,7 +364,7 @@ mod tests {
         // Two hard steps guard their exit code; the optional third does not.
         assert_eq!(
             script
-                .matches("if ($p.ExitCode -ne 0) { exit $p.ExitCode }")
+                .matches("if ($code -ne 0) { exit $code }")
                 .count(),
             2
         );
@@ -407,9 +384,7 @@ mod tests {
         assert!(script.contains(r"'C:\Temp\out.stop'"));
         assert!(script.contains("Test-Path"));
         assert!(script.contains("taskkill.exe"));
-        assert!(script.contains("$p.WaitForExit()"));
-        assert!(script.contains("exit $p.ExitCode"));
-        assert!(!script.contains("-Wait"), "it must poll, not block");
+        assert!(script.contains("exit (Invoke-MyleStep"));
     }
     /// The whole point of the fixed table: nothing else can reach the shell.
     #[test]
@@ -571,6 +546,39 @@ mod tests {
             text.chars().any(|c| c.is_ascii_alphabetic()),
             "got: {text:?}"
         );
+    }
+    #[tokio::test]
+    async fn both_streams_reach_the_reader_before_the_tool_exits() {
+        let workspace = Workspace::new("selftest-live").unwrap();
+        let seen_file = ps_quote(&workspace.stop.to_string_lossy());
+        let worker = format!(
+            "$ProgressPreference = 'SilentlyContinue'\n\
+             [Console]::WriteLine('stdout')\n\
+             [Console]::Error.WriteLine('stderr')\n\
+             $clock = [Diagnostics.Stopwatch]::StartNew()\n\
+             while (-not (Test-Path -LiteralPath {seen_file})) {{\n\
+               if ($clock.ElapsedMilliseconds -gt 5000) {{ exit 1 }}\n\
+               Start-Sleep -Milliseconds 30\n\
+             }}\n\
+             [Console]::WriteLine('finished')\n\
+             exit 7\n"
+        );
+        let mut script = script_start(&workspace.log);
+        let args = powershell_args(&worker).join(" ");
+        let command = step_command(&crate::apps::process::powershell(), &args, None);
+        script.push_str(&format!("exit ({command})\n"));
+
+        let mut lines = Vec::new();
+        let code = watch(script, &workspace, false, &mut |_| {}, &mut |line| {
+            if line.text == "stderr" {
+                std::fs::write(&workspace.stop, b"").unwrap();
+            }
+            lines.push(line.text);
+        })
+        .await
+        .unwrap();
+        assert_eq!(code, 7);
+        assert_eq!(lines, ["stdout", "stderr", "finished"]);
     }
     /// Cancellation goes through the sentinel file, because this process is not
     /// allowed to kill an elevated child.

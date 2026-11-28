@@ -627,6 +627,13 @@ impl WandSession {
 }
 
 impl WandEnhancer {
+    /// Deletes a file left by a previous run, unless this session already downloaded its own copy.
+    pub fn clear_stale(&self) {
+        let session = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if !session.ready && !session.closing && let Ok(path) = wand_enhancer_exe_path() {
+            remove_wand_exe(&path);
+        }
+    }
     pub fn shutdown(&self) {
         if let Ok(path) = wand_enhancer_exe_path() {
             self.0.lock().unwrap_or_else(|p| p.into_inner()).close(&path);
@@ -731,13 +738,6 @@ pub async fn creative_wand_enhancer_status(app: AppHandle) -> WandEnhancerStatus
         installed_version,
         latest_version,
         update_available,
-    }
-}
-
-/// Clears the old installed copy and any file left by a crash.
-pub fn clear_wand_enhancer() {
-    if let Ok(path) = wand_enhancer_exe_path() {
-        remove_wand_exe(&path);
     }
 }
 

@@ -13,19 +13,23 @@ type UpdateView =
   | { state: "error"; message: string };
 class SettingsUpdater {
   view = $state<UpdateView>({ state: "idle" });
-  #busy = false;
-  async check() {
-    if (this.#busy) return;
+  #busy = $state(false);
+  get busy() { return this.#busy; }
+  async check({ deferred = false } = {}): Promise<boolean> {
+    if (this.#busy || (deferred && this.view.state !== "idle")) return false;
     this.#busy = true;
-    this.view = { state: "checking" };
+    if (!deferred) this.view = { state: "checking" };
     try {
-      const result = await checkForUpdate();
+      const result = await checkForUpdate(deferred ? "deferred" : undefined);
       if (result.status === "available") this.view = { state: "available", latest: result.latest, asset: result.asset };
       else if (result.status === "upToDate") this.view = { state: "upToDate", latest: result.latest };
       else if (result.status === "justUpdated") this.view = { state: "upToDate", latest: result.current };
-      else this.view = { state: "error", message: "Updates are not configured in this build." };
+      else if (result.status === "notConfigured") this.view = { state: "error", message: "Updates are not configured in this build." };
+      else if (!deferred) this.view = { state: "idle" };
+      return result.status === "available";
     } catch (error) {
-      this.view = { state: "error", message: message(error) };
+      if (!deferred) this.view = { state: "error", message: message(error) };
+      return false;
     } finally {
       this.#busy = false;
     }

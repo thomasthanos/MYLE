@@ -6,16 +6,19 @@ import { ScriptTarget, ModuleKind, transpileModule } from "typescript";
 
 const source = readFileSync(new URL("../../frontend/lib/startup.ts", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?;\r?\n/gm, "").replace(/^export /gm, "");
-const executable = transpileModule(source + "\nglobalThis.startup = { whenShown };", {
+const executable = transpileModule(source + "\nglobalThis.startup = { mainReady, whenShown };", {
   compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.ESNext },
 }).outputText;
 
 function harness({ visible = false, delayedRegistration = false } = {}) {
   const listeners = new Set(), timers = new Map();
+  const frames = [], invocations = [];
   let nextTimer = 0, register;
   const registration = new Promise(resolve => { register = resolve; });
   const context = vm.createContext({
     isTauri: () => true,
+    invoke: async (command) => { invocations.push(command); },
+    requestAnimationFrame: (callback) => { frames.push(callback); },
     getCurrentWindow: () => ({ isVisible: async () => visible }),
     listen: (_event, callback) => {
       listeners.add(callback);
@@ -27,11 +30,21 @@ function harness({ visible = false, delayedRegistration = false } = {}) {
   });
   vm.runInContext(executable, context);
   return {
-    whenShown: context.startup.whenShown, listeners, timers, register,
+    ...context.startup, listeners, timers, register, frames, invocations,
     show: () => { for (const listener of [...listeners]) listener(); },
     expire: () => { for (const [id, callback] of [...timers]) { timers.delete(id); callback(); } },
   };
 }
+
+test("a hidden webview with suspended animation frames still reports readiness once", () => {
+  const h = harness();
+  h.mainReady();
+  assert.deepEqual(h.invocations, []);
+  h.expire();
+  assert.deepEqual(h.invocations, ["main_ready"]);
+  while (h.frames.length) h.frames.shift()();
+  assert.deepEqual(h.invocations, ["main_ready"]);
+});
 
 test("an already visible window releases its startup listener and fallback timer", async () => {
   const h = harness({ visible: true });

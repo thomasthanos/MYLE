@@ -1,16 +1,21 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { isTauri } from "@tauri-apps/api/core";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import PageHeader from "../../../lib/components/PageHeader.svelte";
+  import { schedulePreload } from "../../preload";
   import AppCard from "./AppCard.svelte";
   import SelectionBar from "./SelectionBar.svelte";
   import Toolbar from "./Toolbar.svelte";
   import { appsState, type AppEntry } from "./state.svelte";
 
   onMount(() => {
-    void appsState.init();
-    return () => appsState.forgetRecent();
+    const cancel = isTauri() ? schedulePreload((signal) => appsState.init(signal)) : undefined;
+    return () => {
+      cancel?.();
+      appsState.forgetRecent();
+    };
   });
 
   const nothingShown = $derived(appsState.shownCount === 0 && !appsState.showCatalog);

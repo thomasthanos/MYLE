@@ -6,7 +6,7 @@ import { confirm } from "../../../lib/confirm.svelte";
 import { nav } from "../../../lib/nav.svelte";
 import { operationGate } from "../../../lib/operation-gate.svelte";
 import { whenShown } from "../../../lib/startup";
-import { readJson, writeJson } from "../../../lib/storage";
+import { onStorageRestored, readJson, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
 import { api, type JobEvent, type JobOutcome, type Mode, type PackageLinks, type Stage } from "./api";
 import { CATEGORIES, categorize, isCategory, type Category } from "./categories";
@@ -265,8 +265,8 @@ class InstallAppsState {
     }
   }
   /** First visit: load the custom catalog and check what is installed. */
-  async init() {
-    if (!isTauri()) return;
+  async init(signal?: AbortSignal) {
+    if (!isTauri() || signal?.aborted) return;
     if (!this.#initialized) {
       this.#initialized = true;
       try {
@@ -286,10 +286,10 @@ class InstallAppsState {
         toast.error(`Could not load the custom apps: ${message(err)}`);
       }
     }
-    this.#watchFocus();
-    // winget is the heaviest part of the start: it waits for the window to open.
     await whenShown();
-    if (Date.now() - this.#lastCheck > RECHECK_AFTER_MS) await this.checkInstalled();
+    if (signal?.aborted || nav.current !== "install-apps" || document.visibilityState !== "visible") return;
+    this.#watchFocus();
+    if (!this.busy && Date.now() - this.#lastCheck > RECHECK_AFTER_MS) await this.checkInstalled();
   }
   /** Re-reads installed apps when the user comes back to the window. */
   #watchFocus() {
@@ -849,3 +849,5 @@ class InstallAppsState {
   }
 }
 export const appsState = new InstallAppsState();
+const stopPreferenceReload = onStorageRestored(() => appsState.reloadChoices());
+import.meta.hot?.dispose(stopPreferenceReload);

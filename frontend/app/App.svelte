@@ -2,30 +2,37 @@
   import ConfirmHost from "../lib/components/ConfirmHost.svelte";
   import TooltipHost from "../lib/components/TooltipHost.svelte";
   import ContextMenuHost from "../lib/components/ContextMenuHost.svelte";
-  import WhatsNewHost from "../lib/components/WhatsNewHost.svelte";
-  import TaskbarPin from "../lib/components/TaskbarPin.svelte";
   import { whatsNew } from "../lib/whats-new.svelte";
-  import { onMount } from "svelte";
+  import { onMount, type Component } from "svelte";
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { canOpen, pages, type PageId } from "./pages/registry";
   import { isSidebarToggle, pageForShortcut } from "../lib/sidebar";
   import { nav } from "../lib/nav.svelte";
   import { account } from "./account/account.svelte";
-  import { gameSavesState } from "./pages/game-saves/state.svelte";
-  import { passwords, type WindowsTarget } from "./pages/password-manager/state.svelte";
-  import { mainReady } from "../lib/startup";
-  import { preloadApp } from "./preload";
+  import type { WindowsTarget } from "./pages/password-manager/state.svelte";
+  import { mainReady, whenShown } from "../lib/startup";
+  import { toast } from "../lib/toast.svelte";
+  import { schedulePreload } from "./preload";
   import ContentArea from "./shell/ContentArea.svelte";
   import { PageModules } from "./shell/page-modules.svelte";
   import Sidebar from "./shell/Sidebar.svelte";
   import Titlebar from "./shell/Titlebar.svelte";
 
   let maximized = $state(false);
+  let launchKnown = $state(!isTauri());
+  let NotesHost = $state<Component>();
+  let PinOffer = $state<Component>();
   const modules = new PageModules();
   // Modals cover the frame, or the whole window while it is maximized (tokens.css, lib/portal.ts).
   $effect(() => {
     document.documentElement.classList.toggle("maximized", maximized);
+  });
+
+  $effect(() => {
+    if (whatsNew.shown && !NotesHost) {
+      void import("../lib/components/WhatsNewHost.svelte").then(({ default: Host }) => { NotesHost = Host; }).catch(() => {});
+    }
   });
 
   // Notices changed project folders for the owner, whichever page is open. Only the page's state is loaded here; the page itself stays lazy.
@@ -36,6 +43,7 @@
     projectBackupsStarted = account.owner;
     const start = projectBackupsStarted;
     void import("./pages/project-backups/state.svelte").then(({ projectBackupsState }) => {
+      if (start !== account.owner) return;
       if (start) return projectBackupsState.startDetection();
       projectBackupsState.stopDetection();
       projectBackupsState.forget();
@@ -45,40 +53,85 @@
   });
 
   onMount(() => {
-    // Notices game saves changed by playing, whichever page is open.
-    gameSavesState.startWatcher();
-    // Restores the signed-in account and syncs settings with it.
-    void account.init();
     if (!isTauri()) return;
-    // Drawn: the window can open as soon as the splash is done.
-    mainReady();
-    // Every page's data while the splash shows; pictures and the rest once open.
-    void preloadApp();
-    // The notes of the versions an update brought, once per version.
-    void whatsNew.checkAfterStart();
-    // The browser extension asked for the vault (to unlock it, or when it started the app), or a scheduled backup's notice asked for Game Saves.
-    void invoke<PageId | null>("start_page")
-      .then((page) => {
-        if (!page) return;
-        nav.go(page);
-        // Started by the extension for a sign-in: it asks to be unlocked.
-        if (page === "password-manager") void passwords.wantUnlock();
-      })
-      .catch(() => {});
-    const unlisten = listen<PageId>("myle-navigate", (event) => nav.go(event.payload));
+    let disposed = false;
+    let navigated = false;
+    const initialPage = nav.current;
+    let stopGameWatcher: (() => void) | undefined;
+    let unlockRequest: Promise<void> | null = null;
+
+    function navigate(page: PageId) {
+      if (disposed) return;
+      navigated = true;
+      nav.go(page);
+      launchKnown = true;
+    }
+
+    function openVault() {
+      if (disposed) return;
+      navigate("password-manager");
+      unlockRequest ??= import("./pages/password-manager/state.svelte")
+        .then(({ passwords }) => { if (!disposed) return passwords.wantUnlock(); })
+        .catch(() => {})
+        .finally(() => { unlockRequest = null; });
+    }
+
+    const unlisten = listen<PageId>("myle-navigate", (event) => navigate(event.payload));
     const unlistenUnlock = listen("myle-unlock-wanted", () => {
-      nav.go("password-manager");
-      void passwords.wantUnlock();
+      openVault();
     });
     const unlistenWindows = listen<WindowsTarget>("passwords-windows-target", (event) => {
-      passwords.windowsTarget = event.payload;
-      nav.go("password-manager");
+      if (disposed) return;
+      navigate("password-manager");
+      void import("./pages/password-manager/state.svelte").then(({ passwords }) => {
+        if (!disposed) passwords.windowsTarget = event.payload;
+      }).catch(() => {});
+    });
+    // Select the launch destination before mounting any page. A newer IPC navigation takes precedence.
+    void invoke<PageId | null>("start_page").then((page) => {
+      if (disposed || navigated || nav.current !== initialPage || !page) return;
+      if (page === "password-manager") openVault();
+      else navigate(page);
+    }).catch(() => {}).finally(() => {
+      if (disposed) return;
+      launchKnown = true;
+      mainReady();
+    });
+
+    const shown = whenShown();
+    void account.init(shown);
+    // Save-change notifications also work when MYLE starts directly in the tray.
+    void shown.then(async () => {
+      if (disposed) return;
+      const { gameSavesState } = await import("./pages/game-saves/state.svelte");
+      if (disposed) return;
+      gameSavesState.startWatcher();
+      stopGameWatcher = () => gameSavesState.stopWatcher();
+    }).catch(() => {});
+    const cancelPreload = schedulePreload(async (signal) => {
+      const { gameSavesState } = await import("./pages/game-saves/state.svelte");
+      if (!signal.aborted) await gameSavesState.preload();
+    });
+    const cancelNotices = schedulePreload(async (signal) => {
+      const { default: Pin } = await import("../lib/components/TaskbarPin.svelte");
+      if (signal.aborted) return;
+      PinOffer = Pin;
+      await whatsNew.checkAfterStart();
+      if (signal.aborted) return;
+      const { settingsUpdater } = await import("../lib/updater-state.svelte");
+      if (signal.aborted) return;
+      if (await settingsUpdater.check({ deferred: true }) && !signal.aborted) {
+        toast.info("A MYLE update is available.", { label: "Open Settings", run: () => nav.go("settings") });
+      }
     });
     return () => {
-      gameSavesState.stopWatcher();
-      void unlisten.then((off) => off());
-      void unlistenUnlock.then((off) => off());
-      void unlistenWindows.then((off) => off());
+      disposed = true;
+      cancelPreload();
+      cancelNotices();
+      stopGameWatcher?.();
+      void unlisten.then((off) => off()).catch(() => {});
+      void unlistenUnlock.then((off) => off()).catch(() => {});
+      void unlistenWindows.then((off) => off()).catch(() => {});
     };
   });
 
@@ -107,11 +160,11 @@
   <div class="app-backdrop" aria-hidden="true"></div>
   <Titlebar bind:maximized />
   <Sidebar {modules} />
-  <ContentArea {modules} />
+  <ContentArea {modules} {launchKnown} />
 </div>
 
-<TaskbarPin />
-<WhatsNewHost />
+{#if PinOffer}<PinOffer />{/if}
+{#if NotesHost}<NotesHost />{/if}
 <ConfirmHost />
 <TooltipHost />
 <ContextMenuHost appActions />

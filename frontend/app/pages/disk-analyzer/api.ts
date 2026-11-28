@@ -37,6 +37,7 @@ export interface ScanDone {
   scanId: number;
   rootId: number;
   root: string;
+  rootNode: NodeView;
   files: number;
   dirs: number;
   bytes: number;

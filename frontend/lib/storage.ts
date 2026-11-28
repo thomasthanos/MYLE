@@ -1,9 +1,18 @@
 // localStorage wrappers that never throw (storage can be blocked or unavailable). Every write is also announced to one listener: account sync uses it to notice changed preferences without each page having to report them.
 type ChangeListener = (key: string) => void;
 let listener: ChangeListener | null = null;
+const restoreListeners = new Set<() => void>();
 /** Registers the (single) listener told about every write. */
 export function onStorageChange(fn: ChangeListener): void {
   listener = fn;
+}
+/** Open features can re-read their preferences after an account restore. */
+export function onStorageRestored(reload: () => void): () => void {
+  restoreListeners.add(reload);
+  return () => { restoreListeners.delete(reload); };
+}
+export function notifyStorageRestored(): void {
+  for (const reload of restoreListeners) reload();
 }
 /** Announces a change kept outside localStorage (e.g. Game Saves settings). */
 export function notifyChange(key: string): void {

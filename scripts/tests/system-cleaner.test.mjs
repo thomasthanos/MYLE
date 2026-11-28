@@ -165,17 +165,18 @@ async function scanAll(downloadItems = [], { elevated = false, deferScan = false
   scans = 0;
   cleanerApi.isElevated = async () => elevated;
   cleanerApi.categories = async () => categories;
-  cleanerApi.scan = async (onEvent) => {
+  cleanerApi.scan = async (onEvent, ids) => {
     scans++;
     const event = scans > 1 ? remeasureEvent : measureEvent;
-    answer(onEvent, categories.map((category) => category.adminOnly
+    answer(onEvent, categories.filter(({ id }) => ids === undefined || ids.includes(id)).map((category) => category.adminOnly
       ? { event: "category", data: { id: category.id, bytes: 0, files: 0, locked: true } }
       : event(category.id)));
     return { bytes: 0, locked: [] };
   };
-  cleanerApi.scanElevated = async (onEvent) => {
+  cleanerApi.scanElevated = async (onEvent, ids) => {
     const prefetch = scans > 1 ? remeasureEvent("prefetch") : measureEvent("prefetch");
-    answer(onEvent, [{ event: "category", data: { id: "temp", bytes: 0, files: 0, locked: false } }, prefetch]);
+    const events = [{ event: "category", data: { id: "temp", bytes: 0, files: 0, locked: false } }, prefetch];
+    answer(onEvent, events.filter(({ data }) => ids === undefined || ids.includes(data.id)));
     return { bytes: prefetch.data.bytes, locked: [] };
   };
   cleanerApi.adminReady = async () => true;
@@ -416,6 +417,33 @@ test("a category with nothing freed still reports which bytes are confirmed in u
     id: "temp", title: "Temporary Files", freed: 0, remaining: 400,
     inUse: 1, inUseBytes: 250, otherSkipped: 1, systemFoldersSkipped: true,
   }]);
+});
+test("cleanup measures only the categories it cleaned in each pass", async () => {
+  await scanAll([], { elevated: true });
+  state.toggle("prefetch");
+  const checked = [];
+  cleanerApi.scan = async (emit, ids) => {
+    checked.push(["user", ids]);
+    emit(remeasureEvent("temp"));
+    emit(remeasureEvent("recycle-bin"));
+    return { bytes: 400, locked: [] };
+  };
+  cleanerApi.scanElevated = async (emit, ids) => {
+    checked.push(["system", ids]);
+    emit({ event: "category", data: { id: "temp", bytes: 50, files: 1, locked: false } });
+    return { bytes: 50, locked: [] };
+  };
+  const summary = { freed: 600, files: 1, skipped: 0, skippedBytes: 0, adminSkipped: 0, adminSkippedBytes: 0, locked: [] };
+  cleanerApi.clean = async () => summary;
+  cleanerApi.cleanElevated = async () => summary;
+  const running = state.clean();
+  await settle();
+  assert.ok(confirmState.current);
+  confirmState.answer(true);
+  await running;
+  assert.deepEqual(checked, [["user", ["temp", "recycle-bin"]], ["system", ["temp"]]]);
+  assert.equal(state.sizes.temp.bytes, 450);
+  assert.equal(state.sizes.prefetch.bytes, 2_000, "an untouched category keeps its original measurement");
 });
 test("without the administrator pass, what the system folders kept is still counted as left", async () => {
   await scanAll();

@@ -1,7 +1,7 @@
 //! Runs the four features on their own: each tick looks at the world, decides, and acts.
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use super::achievements::{AchievementList, AchievementTool, HelperTool, UnlockQueue, next_delay_secs};
@@ -484,6 +484,15 @@ pub(crate) fn needs_refresh(status: &Status, signed_in: bool) -> bool {
 pub(crate) fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<SteamAutomationState>();
+        let account = app.state::<crate::account::AccountState>();
+        tokio::select! {
+            _ = tokio::time::sleep(FIRST_TICK) => {}
+            _ = state.poked() => {}
+        }
+        // Owner access changes wake the worker. Other users never need these resources.
+        while !account.is_owner(&app) {
+            state.poked().await;
+        }
         let (Ok(spawner), Ok(community), Ok(folder)) = (HelperSpawner::new(), state.community(), folder()) else {
             return;
         };
@@ -498,16 +507,12 @@ pub(crate) fn start(app: AppHandle) {
         engine.activity = Activity::load(&activity_file);
         let mut last_generation = 0;
         let mut next_refresh = 0;
-        tokio::time::sleep(FIRST_TICK).await;
         loop {
             // Anyone but the owner: Steam's state, the session and the library are not even read.
-            if !app.state::<crate::account::AccountState>().is_owner(&app) {
+            if !account.is_owner(&app) {
                 engine.rest();
                 state.set_status(Status::default());
-                tokio::select! {
-                    _ = tokio::time::sleep(TICK) => {}
-                    _ = state.poked() => {}
-                }
+                state.poked().await;
                 continue;
             }
             engine.take_lists(state.take_fresh_lists());
@@ -532,39 +537,50 @@ pub(crate) fn start(app: AppHandle) {
                         Job::Selling => settings.inventory_on,
                         Job::Unlocking => state.started(&settings).achievements,
                     };
+                    if !wanted || settings.paused {
+                        return false;
+                    }
                     let ours = runner.running();
                     let real = steam_state::read().and_then(|steam| real_game(&steam.running, &ours));
-                    wanted && !settings.paused && real.is_none() && app.state::<crate::account::AccountState>().is_owner(&app)
+                    real.is_none() && app.state::<crate::account::AccountState>().is_owner(&app)
                 })
             };
+            let started = state.started(&settings);
+            let manual = state.manual();
+            let has_work = started != Started::default() || settings.inventory_on || !manual.is_empty();
             let input = TickInput {
                 steam: steam_state::read(),
                 session: session.clone(),
-                started: state.started(&settings),
-                manual: state.manual(),
+                started,
+                manual,
                 library: state.library_games(),
                 keep_going,
                 pressed: state.take_pressed(),
                 settings,
                 user_paused: state.paused(),
-                is_owner: app.state::<crate::account::AccountState>().is_owner(&app),
+                is_owner: account.is_owner(&app),
             };
             let status = engine.tick(input, now()).await;
             if status.ready && engine.activity_to_save() {
                 engine.activity.save(&activity_file);
             }
-            let refresh_now = needs_refresh(&status, session.is_some()) && now() >= next_refresh;
+            let needs_refresh = needs_refresh(&status, session.is_some());
+            let keep_ticking = has_work || needs_refresh || !status.running.is_empty();
             state.set_status(status);
-            if refresh_now {
+            if needs_refresh && now() >= next_refresh {
                 next_refresh = now() + SESSION_RETRY_SECS;
                 if refresh_session(&app).await {
                     engine.mark_session_refreshed();
                     continue;
                 }
             }
-            tokio::select! {
-                _ = tokio::time::sleep(TICK) => {}
-                _ = state.poked() => {}
+            if keep_ticking || state.status_is_watched(Instant::now()) {
+                tokio::select! {
+                    _ = tokio::time::sleep(TICK) => {}
+                    _ = state.poked() => {}
+                }
+            } else {
+                state.poked().await;
             }
         }
     });
@@ -572,7 +588,6 @@ pub(crate) fn start(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeSet, HashMap};
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
     use super::*;
@@ -588,7 +603,7 @@ mod tests {
         from_cookies(&[("steamLoginSecure".to_string(), format!("{id}%7C%7Ct")), ("sessionid".to_string(), "s".to_string())]).unwrap()
     }
     fn steam(running: &[u32]) -> SteamState {
-        SteamState { path: PathBuf::from("x"), active_user: ME, running: running.to_vec() }
+        SteamState { active_user: ME, running: running.to_vec() }
     }
     fn badges(drops: u32) -> String {
         format!(r#"<div class="badge_row is_link"><a href="x/gamecards/{GAME}/"></a> 9.0 hrs on record <span class="progress_info_bold">{drops} card drops remaining</span><div class="badge_title">Portal 2 &nbsp;<span></span></div></div>"#)

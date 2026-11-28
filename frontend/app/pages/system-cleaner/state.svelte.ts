@@ -2,7 +2,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { SvelteSet } from "svelte/reactivity";
 import { confirm } from "../../../lib/confirm.svelte";
-import { readFlag, readJson, writeFlag, writeJson } from "../../../lib/storage";
+import { onStorageRestored, readFlag, readJson, writeFlag, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
 import { cleanerApi, formatSize, type CleanerCategory, type CleanEvent } from "./api";
 import { playCleanComplete, prepareCleanAudio, stopCleanAudio } from "./clean-sound";
@@ -268,6 +268,7 @@ class CleanerState {
     const selectedBefore = chosen.reduce((sum, c) => sum + (this.sizes[c.id]?.bytes ?? 0), 0);
     // Admin folders are included only when the scan's prompt was approved.
     const systemSteps = chosen.filter((c) => c.mayNeedAdmin);
+    const systemIds = systemSteps.map(({ id }) => id);
     const withAdmin = this.adminGranted && systemSteps.length > 0;
     const adminReady = withAdmin && (await cleanerApi.adminReady().catch(() => false)); // the scan's helper still runs: no second prompt
     const adminLine = withAdmin
@@ -329,7 +330,7 @@ class CleanerState {
         let systemDone = 0;
         report(systemStart, systemSteps[0]?.title);
         try {
-          const elevated = await cleanerApi.cleanElevated(systemSteps.map(({ id }) => id), (e) => {
+          const elevated = await cleanerApi.cleanElevated(systemIds, (e) => {
             if (e.event === "progress") return;
             this.#applyCleaned(outcomes, e.data, true);
             systemDone++;
@@ -346,7 +347,7 @@ class CleanerState {
       // What is really left, measured again, rather than the scan minus what was freed; the bytes of the skipped files are a lower bound.
       report(total - 1);
       this.settling = true;
-      if (ids.length) await this.#remeasure(ids, withAdmin && adminNote === null);
+      if (ids.length) await this.#remeasure(ids, withAdmin && adminNote === null ? systemIds : []);
       if (withDownloads) await this.#measureDownloads();
       for (const { id } of chosen) {
         this.cleaned.add(id);
@@ -411,15 +412,16 @@ class CleanerState {
     this.sizes[id] = { bytes: Math.max(0, before.bytes - bytes), files: Math.max(0, before.files - files), locked: before.locked };
   }
   /* Measures `ids` again after a clean; the system folders only through the helper that is still running, so this never asks for approval. */
-  async #remeasure(ids: string[], admin: boolean) {
-    const wanted = new Set(ids);
+  async #remeasure(ids: string[], systemIds: string[]) {
     const next: Record<string, Measured> = {};
     try {
-      await cleanerApi.scan((e) => { if (wanted.has(e.data.id)) next[e.data.id] = { bytes: e.data.bytes, files: e.data.files, locked: e.data.locked }; });
-      if (admin && (await cleanerApi.adminReady())) {
+      await cleanerApi.scan(({ data }) => {
+        next[data.id] = { bytes: data.bytes, files: data.files, locked: data.locked };
+      }, ids);
+      if (systemIds.length && (await cleanerApi.adminReady())) {
         await cleanerApi.scanElevated(({ data }) => {
-          if (wanted.has(data.id)) next[data.id] = addSystemMeasurement(next[data.id], data);
-        });
+          next[data.id] = addSystemMeasurement(next[data.id], data);
+        }, systemIds);
       }
     } catch {
       return;
@@ -431,3 +433,5 @@ class CleanerState {
   }
 }
 export const cleanerState = new CleanerState();
+const stopPreferenceReload = onStorageRestored(() => cleanerState.reloadSelection());
+import.meta.hot?.dispose(stopPreferenceReload);

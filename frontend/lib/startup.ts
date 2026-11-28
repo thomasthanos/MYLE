@@ -5,10 +5,24 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 /** Opens anyway if the hand-over never says so (a broken splash, a reload). */
 const GIVE_UP_MS = 15_000;
 let shown: Promise<void> | null = null;
+/** Hidden webviews can suspend animation frames while they wait to be shown. */
+export function afterPaint(work: () => void) {
+  let finished = false;
+  function finish() {
+    if (finished) return;
+    finished = true;
+    clearTimeout(fallback);
+    work();
+  }
+  const fallback = setTimeout(finish, 180);
+  requestAnimationFrame(() => {
+    if (!finished) requestAnimationFrame(finish);
+  });
+}
 /** Tells the backend the main page has drawn: the window can open. */
 export function mainReady() {
   if (!isTauri()) return;
-  requestAnimationFrame(() => requestAnimationFrame(() => void invoke("main_ready").catch(() => {})));
+  afterPaint(() => void invoke("main_ready").catch(() => {}));
 }
 /** Resolves once the main window is open (or in the tray, started at sign-in). */
 export function whenShown(): Promise<void> {

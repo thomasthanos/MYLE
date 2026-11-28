@@ -3,6 +3,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { afterPaint } from "../lib/startup";
   import {
     checkForUpdate,
     finishStartup,
@@ -44,7 +45,7 @@
   );
   const stepIndex = $derived(steps.indexOf(currentStep));
 
-  let updater = { checkForUpdate, installUpdate, finishStartup };
+  let updater = { checkForUpdate: () => checkForUpdate("startup"), installUpdate, finishStartup };
 
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -64,9 +65,7 @@
       return;
     }
     // Show the window only after the first frame is painted (no blank flash), and only then let the main window load, so the two don't compete.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => void getCurrentWindow().show().finally(() => void splashShown())),
-    );
+    afterPaint(() => void getCurrentWindow().show().catch(() => {}).then(splashShown).catch(() => {}));
     void getVersion().then((v) => (version = v));
     void run();
   });

@@ -24,9 +24,10 @@ let instance = 0;
 async function settingsHarness() {
   const checking = deferred(), installing = deferred();
   const errors = [];
+  const checkModes = [];
   let checks = 0, installs = 0, onEvent;
   const native = {
-    check: () => { checks++; return checking.promise; },
+    check: (mode) => { checks++; checkModes.push(mode); return checking.promise; },
     install: (_asset, callback) => { installs++; onEvent = callback; return installing.promise; },
   };
   globalThis.__updaterNative = native;
@@ -34,7 +35,7 @@ async function settingsHarness() {
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL?.includes("updater-state.svelte.ts")) {
-        if (specifier === "./updater") return { url: "data:text/javascript," + encodeURIComponent("export const checkForUpdate=()=>globalThis.__updaterNative.check(); export const installUpdate=(a,e)=>globalThis.__updaterNative.install(a,e); export const formatBytes=b=>`${b} B`;"), shortCircuit: true };
+        if (specifier === "./updater") return { url: "data:text/javascript," + encodeURIComponent("export const checkForUpdate=(mode)=>globalThis.__updaterNative.check(mode); export const installUpdate=(a,e)=>globalThis.__updaterNative.install(a,e); export const formatBytes=b=>`${b} B`;"), shortCircuit: true };
         if (specifier === "./errors") return { url: new URL("../../frontend/lib/errors.ts", import.meta.url).href, shortCircuit: true };
         if (specifier === "./toast.svelte") return { url: "data:text/javascript," + encodeURIComponent("export const toast={error:m=>globalThis.__updaterErrors.push(m)};"), shortCircuit: true };
       }
@@ -61,8 +62,28 @@ async function settingsHarness() {
     vm.runInContext(executable, context);
     return context.page;
   };
-  return { mount, checking, installing, errors, event: (event) => onEvent(event), get checks() { return checks; }, get installs() { return installs; } };
+  return { mount, settingsUpdater, checking, installing, errors, checkModes, event: (event) => onEvent(event), get checks() { return checks; }, get installs() { return installs; } };
 }
+test("a deferred startup check can offer an update without starting installation", async () => {
+  const h = await settingsHarness();
+  const running = h.settingsUpdater.check({ deferred: true });
+  assert.deepEqual(h.checkModes, ["deferred"]);
+  assert.equal(h.settingsUpdater.view.state, "idle");
+  assert.equal(h.settingsUpdater.busy, true);
+  h.checking.resolve(available);
+  assert.equal(await running, true);
+  assert.equal(h.settingsUpdater.busy, false);
+  assert.equal(h.mount().view.state, "available");
+  assert.equal(h.installs, 0);
+});
+test("background retry failure leaves manual update controls ready", async () => {
+  const h = await settingsHarness();
+  const running = h.settingsUpdater.check({ deferred: true });
+  h.checking.reject(new Error("offline"));
+  assert.equal(await running, false);
+  assert.equal(h.mount().view.state, "idle");
+  assert.equal(h.errors.length, 0);
+});
 test("splash respects a total withdrawn after a stale manifest size is exceeded", () => {
   const functionSource = splashSource.slice(splashSource.indexOf("  function onProgress("), splashSource.indexOf("  function timeLeft("));
   const context = { performance: { now: () => 1000 }, sample: { at: 0, bytes: 0 }, speed: 0, lastMeta: 0, assetSize: 100, progress: null, percent: null, transfer: "", rate: "", SPEED_WINDOW_MS: 500, META_EVERY_MS: 250, formatBytes: (bytes) => `${bytes} B`, timeLeft: () => "1s left" };

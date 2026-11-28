@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Notify;
 use super::achievements::{AchievementList, AchievementTool, HelperTool, SetOutcome};
@@ -22,6 +22,8 @@ use crate::steam_helper::commands::SteamHelperState;
 use crate::steam_helper::store::StoreApi;
 /// How long the card and inventory lists are kept before Steam is asked again.
 const DROPS_FRESH_SECS: u64 = 600;
+/// The page asks every few seconds while it is visible. Keep it current across ticks.
+const STATUS_WATCH: Duration = Duration::from_secs(120);
 const LOGIN_LABEL: &str = "steam-login";
 const REFRESH_LABEL: &str = "steam-refresh";
 const LOGIN_PAGE: &str = "https://steamcommunity.com/login/home/?goto=";
@@ -39,7 +41,8 @@ const MOST_ACHIEVEMENTS: usize = 10_000;
 const LONGEST_NAME: usize = 128;
 #[derive(Default)]
 pub struct SteamAutomationState {
-    session: Mutex<Option<Session>>,
+    /// `None` until loaded, then `Some(None)` until the owner signs in to Steam.
+    session: Mutex<Option<Option<Session>>>,
     settings: Mutex<Option<Settings>>,
     status: Mutex<Status>,
     /// Empty until the first look at the saved switches.
@@ -56,6 +59,7 @@ pub struct SteamAutomationState {
     pressed: Mutex<Pressed>,
     library: Mutex<Option<Vec<LibraryGame>>>,
     poke: Notify,
+    last_status_request: Mutex<Option<Instant>>,
     runner: OnceLock<Arc<ProcessRunner<HelperSpawner>>>,
     /// The engine's job for helpers, so the page's own helpers end with MYLE too.
     job: OnceLock<Arc<JobObject>>,
@@ -68,18 +72,15 @@ pub struct SteamAutomationState {
 impl SteamAutomationState {
     pub(crate) fn session(&self) -> Option<Session> {
         let mut session = self.session.lock().unwrap_or_else(|p| p.into_inner());
-        if session.is_none() {
-            *session = folder().ok().and_then(|folder| session::load(&folder.join("session.bin")));
-        }
-        session.clone()
+        session.get_or_insert_with(|| folder().ok().and_then(|folder| session::load(&folder.join("session.bin")))).clone()
     }
     fn set_session(&self, new: Session) -> Result<(), String> {
         let folder = folder()?;
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         new.save(&folder.join("session.bin"))?;
-        *self.session.lock().unwrap_or_else(|p| p.into_inner()) = Some(new);
+        *self.session.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(new));
         self.note_new_session();
-        self.poke.notify_one();
+        self.wake();
         Ok(())
     }
     pub(crate) fn community(&self) -> Result<Arc<HttpCommunity>, String> {
@@ -104,7 +105,7 @@ impl SteamAutomationState {
     fn note_refused(&self, error: &CommunityError) {
         if *error == CommunityError::SignedOut {
             self.rejected.store(true, Ordering::SeqCst);
-            self.poke.notify_one();
+            self.wake();
         }
     }
     pub(crate) fn take_rejected(&self) -> bool {
@@ -165,6 +166,17 @@ impl SteamAutomationState {
     pub(crate) fn set_status(&self, status: Status) {
         *self.status.lock().unwrap_or_else(|p| p.into_inner()) = status;
     }
+    pub(crate) fn status_is_watched(&self, now: Instant) -> bool {
+        self.last_status_request.lock().unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|last| now.saturating_duration_since(last) < STATUS_WATCH)
+    }
+    fn observe_status(&self, now: Instant) {
+        let mut last = self.last_status_request.lock().unwrap_or_else(|p| p.into_inner());
+        if last.is_none_or(|last| now.saturating_duration_since(last) >= STATUS_WATCH) {
+            self.wake();
+        }
+        *last = Some(last.map_or(now, |last| last.max(now)));
+    }
     pub(crate) fn set_runner(&self, runner: Arc<ProcessRunner<HelperSpawner>>) {
         let _ = self.runner.set(runner);
     }
@@ -177,12 +189,16 @@ impl SteamAutomationState {
     }
     fn note_list(&self, appid: u32, list: Option<AchievementList>) {
         self.fresh_lists.lock().unwrap_or_else(|p| p.into_inner()).push((appid, list));
+        self.wake();
     }
     pub(crate) fn take_fresh_lists(&self) -> Vec<(u32, Option<AchievementList>)> {
         std::mem::take(&mut *self.fresh_lists.lock().unwrap_or_else(|p| p.into_inner()))
     }
     pub(crate) async fn poked(&self) {
         self.poke.notified().await;
+    }
+    pub(crate) fn wake(&self) {
+        self.poke.notify_one();
     }
     /// Stops everything that acts on the account.
     pub(crate) fn stop_all(&self) {
@@ -205,10 +221,17 @@ pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 #[tauri::command]
-pub fn steam_automation_status(state: State<'_, SteamAutomationState>) -> Status {
+pub async fn steam_automation_status(state: State<'_, SteamAutomationState>) -> Result<Status, String> {
+    state.observe_status(Instant::now());
+    let account = tauri::async_runtime::spawn_blocking(super::steam_state::active_persona)
+        .await
+        .map_err(|error| error.to_string())?;
     let mut status = state.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    status.steam_account = super::steam_state::active_persona();
-    status
+    if !status.ready {
+        state.wake();
+    }
+    status.steam_account = account;
+    Ok(status)
 }
 #[tauri::command]
 pub fn steam_automation_settings(state: State<'_, SteamAutomationState>) -> Settings {
@@ -218,7 +241,7 @@ pub fn steam_automation_settings(state: State<'_, SteamAutomationState>) -> Sett
 pub fn steam_automation_set_settings(state: State<'_, SteamAutomationState>, settings: Settings) -> Result<(), String> {
     settings::save(&folder()?.join("settings.json"), &settings)?;
     *state.settings.lock().unwrap_or_else(|p| p.into_inner()) = Some(settings);
-    state.poke.notify_one();
+    state.wake();
     Ok(())
 }
 #[tauri::command]
@@ -226,7 +249,7 @@ pub fn steam_automation_pause(state: State<'_, SteamAutomationState>, paused: bo
     let settings = Settings { paused, ..state.settings() };
     settings::save(&folder()?.join("settings.json"), &settings)?;
     *state.settings.lock().unwrap_or_else(|p| p.into_inner()) = Some(settings);
-    state.poke.notify_one();
+    state.wake();
     Ok(())
 }
 /// Starts or stops one feature for now. The automatic switches only decide what happens when MYLE opens.
@@ -244,7 +267,7 @@ pub fn steam_automation_set_started(state: State<'_, SteamAutomationState>, feat
     if on {
         state.pressed.lock().unwrap_or_else(|p| p.into_inner()).all = true;
     }
-    state.poke.notify_one();
+    state.wake();
     Ok(())
 }
 /// Idles one game by hand, or stops it.
@@ -258,7 +281,7 @@ pub fn steam_automation_idle_game(state: State<'_, SteamAutomationState>, appid:
         manual.remove(&appid);
     }
     drop(manual);
-    state.poke.notify_one();
+    state.wake();
 }
 /// Stops everything that is running, by feature and by hand. The automatic switches stay as they are.
 #[tauri::command]
@@ -266,7 +289,7 @@ pub fn steam_automation_stop_all(state: State<'_, SteamAutomationState>) {
     *state.started.lock().unwrap_or_else(|p| p.into_inner()) = Some(Started::default());
     state.manual.lock().unwrap_or_else(|p| p.into_inner()).clear();
     state.stop_all();
-    state.poke.notify_one();
+    state.wake();
 }
 /// The games with card drops left, kept for a few minutes because each page takes seconds to read.
 #[tauri::command]
@@ -617,6 +640,27 @@ mod tests {
         assert_eq!(state.session_generation(), 2);
     }
     #[test]
+    fn status_requests_wake_a_parked_engine_and_extend_the_watch() {
+        use futures_util::FutureExt;
+        let state = SteamAutomationState::default();
+        let start = Instant::now();
+        assert!(!state.status_is_watched(start));
+
+        state.observe_status(start);
+        assert!(state.status_is_watched(start));
+        assert!(state.poked().now_or_never().is_some());
+
+        state.observe_status(start + Duration::from_secs(60));
+        assert!(state.status_is_watched(start + Duration::from_secs(150)));
+        assert!(state.poked().now_or_never().is_none());
+
+        let reopened = start + Duration::from_secs(181);
+        assert!(!state.status_is_watched(reopened));
+        state.observe_status(reopened);
+        assert!(state.status_is_watched(reopened));
+        assert!(state.poked().now_or_never().is_some());
+    }
+    #[test]
     fn only_the_owners_profile_means_steam_took_the_session() {
         let accepted = |url: &str| shows_own_profile(&url.parse().unwrap());
         assert!(accepted("https://steamcommunity.com/profiles/76561198000000001/"));
@@ -628,7 +672,7 @@ mod tests {
     /// A state already signed in, so nothing is read from this PC's saved session.
     fn signed_in_state() -> SteamAutomationState {
         let state = SteamAutomationState::default();
-        *state.session.lock().unwrap() = Some(session("t"));
+        *state.session.lock().unwrap() = Some(Some(session("t")));
         state
     }
     #[tokio::test]

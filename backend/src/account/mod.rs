@@ -122,6 +122,9 @@ impl AccountState {
         if !owner {
             stop_owner_only_work(app);
         }
+        if let Some(state) = app.try_state::<crate::steam_automation::commands::SteamAutomationState>() {
+            state.wake();
+        }
         let _ = app.emit(ACCESS_EVENT, owner);
     }
 }

@@ -11,18 +11,13 @@ use winreg::enums::HKEY_CURRENT_USER;
 const ACCOUNT_BITS: u64 = 0xFFFF_FFFF;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SteamState {
-    pub path: PathBuf,
     pub active_user: u32,
     pub running: Vec<u32>,
 }
 /// `None` when Steam is not running with somebody signed in.
 pub(crate) fn read() -> Option<SteamState> {
     let steam = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam").ok()?;
-    let path: String = steam.get_value("SteamPath").ok()?;
-    let active_user: u32 = steam.open_subkey("ActiveProcess").ok()?.get_value("ActiveUser").ok()?;
-    if active_user == 0 {
-        return None;
-    }
+    let (_, active_user) = active_login(&steam)?;
     let mut running = Vec::new();
     if let Ok(apps) = steam.open_subkey("Apps") {
         for name in apps.enum_keys().flatten() {
@@ -34,7 +29,12 @@ pub(crate) fn read() -> Option<SteamState> {
             }
         }
     }
-    Some(SteamState { path: PathBuf::from(path), active_user, running })
+    Some(SteamState { active_user, running })
+}
+fn active_login(steam: &RegKey) -> Option<(String, u32)> {
+    let path: String = steam.get_value("SteamPath").ok()?;
+    let active_user: u32 = steam.open_subkey("ActiveProcess").ok()?.get_value("ActiveUser").ok()?;
+    (active_user != 0).then_some((path, active_user))
 }
 /// The Steam client's process id, 0 when it has closed.
 pub(crate) fn steam_pid() -> u32 {
@@ -42,9 +42,10 @@ pub(crate) fn steam_pid() -> u32 {
 }
 /// The name Steam shows for the account signed in to the client, from its own login list.
 pub(crate) fn active_persona() -> Option<String> {
-    let state = read()?;
-    let text = std::fs::read_to_string(state.path.join("config").join("loginusers.vdf")).ok()?;
-    persona_of(&text, state.active_user)
+    let steam = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam").ok()?;
+    let (path, active_user) = active_login(&steam)?;
+    let text = std::fs::read_to_string(PathBuf::from(path).join("config").join("loginusers.vdf")).ok()?;
+    persona_of(&text, active_user)
 }
 /// The persona of the account whose low 32 bits are `active_user`, out of `loginusers.vdf`.
 pub(crate) fn persona_of(text: &str, active_user: u32) -> Option<String> {

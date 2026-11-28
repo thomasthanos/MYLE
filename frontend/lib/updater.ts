@@ -11,6 +11,7 @@ export type UpdateCheck =
   | { status: "upToDate"; current: string; latest: string }
   | { status: "available"; current: string; latest: string; notes: string; asset: UpdateAsset }
   | { status: "notConfigured"; current: string }
+  | { status: "deferred" }
   /** Started by the previous version right after it updated this one. */
   | { status: "justUpdated"; current: string };
 export type DownloadEvent =
@@ -19,8 +20,8 @@ export type DownloadEvent =
   | { event: "verifying" }
   | { event: "installing" }
   | { event: "restarting"; data: { version: string } };
-export function checkForUpdate(): Promise<UpdateCheck> {
-  return invoke<UpdateCheck>("check_for_update");
+export function checkForUpdate(mode?: "startup" | "deferred"): Promise<UpdateCheck> {
+  return invoke<UpdateCheck>("check_for_update", mode ? { mode } : undefined);
 }
 /* Downloads, verifies and installs the update, then starts the new version; this app exits once its window is up, so the promise only resolves in demo mode. */
 export function installUpdate(asset: UpdateAsset, onEvent: (e: DownloadEvent) => void): Promise<void> {
@@ -32,7 +33,7 @@ export function installUpdate(asset: UpdateAsset, onEvent: (e: DownloadEvent) =>
 export function splashShown(): Promise<void> {
   return invoke<void>("splash_shown");
 }
-/* The update check is done: the main window opens as soon as it has drawn, then the splash closes. */
+/* The splash is done: the main window opens as soon as it has drawn. */
 export function finishStartup(): Promise<void> {
   return invoke<void>("finish_startup");
 }

@@ -1,9 +1,17 @@
 // ! Discord-style updater. ! ! 1. `check_for_update` reads the update feed on Cloudflare R2 ! (`UPDATE_FEED`, published by `release.yml`) and compares its version ! with the running one. When the feed cannot be reached it asks the ! GitHub Releases API instead, which `release.yml` publishes as well. ! 2. `install_update` downloads the installer while streaming progress to ! the splash, verifies its SHA-256 (from the feed, or the digest GitHub ! publishes for every asset), runs it silently and exits the app. The ! installer relaunches the new version (`/R`).
+use std::fs::File;
+use std::io::{self, Seek};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
 use crate::apps::Jobs;
 use crate::download::{self, err, parse_sha256_digest};
 use crate::shown_window;
@@ -17,25 +25,8 @@ static UPDATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 pub fn is_updating() -> bool {
     UPDATING.load(std::sync::atomic::Ordering::Relaxed)
 }
-/// Set while the splash is asking the feed (and maybe GitHub) for a newer
-/// version. Both requests together can take longer than the watchdog waits.
-static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn is_checking() -> bool {
-    CHECKING.load(std::sync::atomic::Ordering::Relaxed)
-}
-/// Clears `CHECKING` however the check ends.
-struct CheckingGuard;
-impl CheckingGuard {
-    fn start() -> Self {
-        CHECKING.store(true, std::sync::atomic::Ordering::Relaxed);
-        Self
-    }
-}
-impl Drop for CheckingGuard {
-    fn drop(&mut self) {
-        CHECKING.store(false, std::sync::atomic::Ordering::Relaxed);
-    }
-}
+/// A timed-out or failed splash lookup can be retried once after the main window opens.
+static STARTUP_RETRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Update feed on the R2 bucket behind downloads.thomast.uk. It is a file of
 /// its own: the old Electron app reads `latest.yml` from the same bucket, and
 /// that is left alone.
@@ -60,9 +51,10 @@ const RELEASE_SIGNERS: &[&str] = &[
     "858E7A6EEA4472A1FBA22A6709A5997687BBCA0C",
 ];
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+const STARTUP_CHECK_BUDGET: Duration = Duration::from_millis(1200);
 const USER_AGENT: &str = "MYLE-Updater";
-/// Where downloaded installers wait to run. The installer relaunches the app,
-/// so the file can only be removed on a later start.
+/// Where downloaded installers wait to run. The next start clears any stage
+/// left behind while the setup was still running.
 pub fn update_dir() -> std::path::PathBuf {
     std::env::temp_dir()
         .join("MakeYourLifeEasier")
@@ -95,6 +87,7 @@ pub enum UpdateCheck {
     NotConfigured {
         current: String,
     },
+    Deferred,
     /// Started by the previous version right after it updated us: no need to
     /// ask the network again.
     JustUpdated {
@@ -153,8 +146,25 @@ struct GhAsset {
     #[serde(default)]
     digest: Option<String>,
 }
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateCheckMode {
+    #[default]
+    Manual,
+    Startup,
+    Deferred,
+}
 #[tauri::command]
-pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheck, String> {
+pub async fn check_for_update(app: AppHandle, mode: Option<UpdateCheckMode>) -> Result<UpdateCheck, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mode = mode.unwrap_or_default();
+    if matches!(mode, UpdateCheckMode::Deferred) && !STARTUP_RETRY.swap(false, Relaxed) {
+        return Ok(UpdateCheck::Deferred);
+    }
+    if matches!(mode, UpdateCheckMode::Manual) {
+        STARTUP_RETRY.store(false, Relaxed);
+    }
     let current = app.package_info().version.clone();
     #[cfg(debug_assertions)]
     if let Some(mode) = demo::mode() {
@@ -172,18 +182,42 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheck, String> {
             current: current.to_string(),
         });
     }
-    let _checking = CheckingGuard::start();
-    let client = download::http_client(USER_AGENT)?;
-    // R2 first: no rate limit, unlike GitHub's 60 anonymous calls an hour per address. GitHub is the fallback while the feed is unreachable or broken.
-    let check = match check_feed(&client, &current).await {
-        Ok(check) => check,
-        Err(error) => {
-            log(&format!("update feed unavailable, asking GitHub: {error}"));
-            check_github(&client, &current).await?
+    let check = if matches!(mode, UpdateCheckMode::Startup) {
+        match within_startup_budget(discover_update(&current), STARTUP_CHECK_BUDGET).await {
+            Ok(Some(check)) => check,
+            incomplete => {
+                if let Err(error) = incomplete {
+                    log(&format!("startup update lookup deferred: {error}"));
+                }
+                STARTUP_RETRY.store(true, Relaxed);
+                return Ok(UpdateCheck::Deferred);
+            }
         }
+    } else {
+        discover_update(&current).await?
     };
     remember_offer(&check);
     Ok(check)
+}
+async fn within_startup_budget(
+    lookup: impl std::future::Future<Output = Result<UpdateCheck, String>>,
+    budget: Duration,
+) -> Result<Option<UpdateCheck>, String> {
+    match tokio::time::timeout(budget, lookup).await {
+        Ok(result) => result.map(Some),
+        Err(_) => Ok(None),
+    }
+}
+async fn discover_update(current: &Version) -> Result<UpdateCheck, String> {
+    let client = download::http_client(USER_AGENT)?;
+    // R2 first: no rate limit, unlike GitHub's 60 anonymous calls an hour per address. GitHub is the fallback while the feed is unreachable or broken.
+    match check_feed(&client, current).await {
+        Ok(check) => Ok(check),
+        Err(error) => {
+            log(&format!("update feed unavailable, asking GitHub: {error}"));
+            check_github(&client, current).await
+        }
+    }
 }
 /// The installer the last check offered. `install_update` takes its asset
 /// from the page, so it only installs exactly this one: the page cannot
@@ -286,13 +320,14 @@ pub async fn install_update(
     }
     UPDATING.store(true, std::sync::atomic::Ordering::Relaxed);
     let _reset = ResetUpdating;
-    let file_name = download::file_name_from(&asset.name, ASSET_NAME);
-    let path = update_dir().join(file_name);
+    let (stage, slot) = tauri::async_runtime::spawn_blocking(|| StagedUpdate::create(&update_dir()))
+        .await
+        .map_err(err)??;
     let mut started = false;
-    let actual = download::download_to(
+    download::download_reserved(
         &download::http_client(USER_AGENT)?,
         &asset.url,
-        &path,
+        &stage.path,
         Some(asset.size),
         |downloaded, total| {
             let event = if started {
@@ -303,23 +338,15 @@ pub async fn install_update(
             };
             let _ = on_event.send(event);
         },
-        || false,
     )
     .await?;
     let _ = on_event.send(DownloadEvent::Verifying);
-    if actual != expected {
-        let _ = tokio::fs::remove_file(&path).await;
-        return Err("the downloaded update failed SHA-256 verification".into());
-    }
-    if let Err(error) = signed_by_myle(&path).await {
-        let _ = tokio::fs::remove_file(&path).await;
-        return Err(error);
-    }
+    let installer = stage.verify(slot, expected).await?;
     let _ = on_event.send(DownloadEvent::Installing);
     // The seamless way, as the old app's updater did it: everything slow happens while we are still on screen. The setup swaps the files in place while we run (Windows lets a running program be renamed), the new version starts, and we close once its window is up.
     if let Some(exe) = installed_exe() {
         let dir = exe.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-        match live_install(&path, &dir).await? {
+        match live_install(&installer, &dir).await? {
             LiveInstall::Installed => {
                 let _ = on_event.send(DownloadEvent::Restarting {
                     version: asset.version.clone().unwrap_or_else(|| asset_version(&asset.name)),
@@ -347,21 +374,145 @@ pub async fn install_update(
         }
     }
     // Per-user install: no UAC prompt. `/P` shows the setup's progress window, which starts at once, waits for this app to quit, and opens the new version half a second before it closes itself. `/UPDATE` keeps shortcuts as the user left them; `/R` asks for the relaunch.
-    let mut setup = tokio::process::Command::new(&path);
-    setup.args(["/P", "/UPDATE", "/R"]);
     // The folder this copy runs from (last, as the setup reads it), not
     // whichever install the registry names: with two installs the one that
     // was running would be restarted as "updated" without being touched.
-    if let Some(dir) = installed_exe().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)) {
-        setup.arg(format!("/D={}", dir.display()));
-    }
-    let mut setup = setup.spawn().map_err(err)?;
+    let install_dir = installed_exe().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let mut setup = installer.spawn(&["/P", "/UPDATE", "/R"], install_dir.as_deref())?;
     // Stay on screen until the setup's window is up, so there is never a moment with neither; the setup waits for us to quit before it copies.
     wait_for_setup_window(&mut setup, Duration::from_secs(10)).await?;
     // The setup owns the remainder of the install once its window is shown.
     app.exit(0);
     Ok(())
 }
+
+struct StagedUpdate {
+    path: PathBuf,
+    directories: Vec<File>,
+}
+
+impl StagedUpdate {
+    fn create(root: &Path) -> Result<(Self, File), String> {
+        let root = std::path::absolute(root).map_err(err)?;
+        if root.components().any(|part| matches!(part, Component::ParentDir)) {
+            return Err("The update folder contains a parent directory reference.".into());
+        }
+
+        // Pin every ancestor in order so no directory on the way to the executable can be replaced.
+        let ancestors: Vec<_> = root.ancestors().filter(|dir| dir.is_absolute()).collect();
+        let mut directories = Vec::with_capacity(ancestors.len() + 1);
+        for path in ancestors.into_iter().rev() {
+            let directory = match pin_update_directory(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match std::fs::create_dir(path) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(error) => return Err(err(error)),
+                    }
+                    pin_update_directory(path)
+                }
+                result => result,
+            };
+            directories.push(directory.map_err(err)?);
+        }
+        let directory = root.join(uuid::Uuid::new_v4().simple().to_string());
+        std::fs::create_dir(&directory).map_err(err)?;
+        directories.push(pin_update_directory(&directory).map_err(err)?);
+        let stage = Self {
+            path: directory.join(ASSET_NAME),
+            directories,
+        };
+
+        // Keep the new file at this name while the downloader opens its own writers.
+        let slot = File::options()
+            .write(true)
+            .create_new(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&stage.path)
+            .map_err(err)?;
+        Ok((stage, slot))
+    }
+
+    async fn verify(self, slot: File, expected: String) -> Result<VerifiedUpdate, String> {
+        tauri::async_runtime::spawn_blocking(move || {
+            drop(slot);
+            let mut file = self.pin_file()?;
+            if download::hash_open_file(&mut file)? != expected {
+                return Err("the downloaded update failed SHA-256 verification".into());
+            }
+            file.rewind().map_err(err)?;
+            release_signature(authenticode_signer(&self.path, &file))?;
+            Ok(VerifiedUpdate {
+                _file: file,
+                stage: self,
+            })
+        })
+        .await
+        .map_err(err)?
+    }
+
+    fn pin_file(&self) -> Result<File, String> {
+        let file = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&self.path)
+            .map_err(err)?;
+        let attributes = file.metadata().map_err(err)?.file_attributes();
+        if attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err("The downloaded update is not a regular file.".into());
+        }
+        Ok(file)
+    }
+}
+
+impl Drop for StagedUpdate {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        drop(self.directories.pop());
+        if let Some(directory) = self.path.parent() {
+            let _ = std::fs::remove_dir(directory);
+        }
+    }
+}
+
+fn pin_update_directory(path: &Path) -> io::Result<File> {
+    let directory = File::options()
+        .access_mode(FILE_LIST_DIRECTORY)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let attributes = directory.metadata()?.file_attributes();
+    if attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != FILE_ATTRIBUTE_DIRECTORY {
+        return Err(io::Error::other(format!(
+            "The update folder {} is not a regular directory.",
+            path.display()
+        )));
+    }
+    Ok(directory)
+}
+
+struct VerifiedUpdate {
+    // Drop the read lock before the stage attempts to clean up the file.
+    _file: File,
+    stage: StagedUpdate,
+}
+
+impl VerifiedUpdate {
+    fn spawn(
+        &self,
+        arguments: &[&str],
+        install_dir: Option<&Path>,
+    ) -> Result<tokio::process::Child, String> {
+        let mut installer = tokio::process::Command::new(&self.stage.path);
+        installer.args(arguments);
+        if let Some(dir) = install_dir {
+            installer.arg(format!("/D={}", dir.display()));
+        }
+        installer.spawn().map_err(err)
+    }
+}
+
 /// This program, when it runs from its install folder (the setup leaves its
 /// file list there). A copy elsewhere, a dev build, would only restart itself.
 pub(crate) fn installed_exe() -> Option<std::path::PathBuf> {
@@ -386,13 +537,8 @@ pub(crate) fn installed_copy() -> Option<std::path::PathBuf> {
 }
 /// Runs the setup silently in live mode and waits for it: it only swaps
 /// files, so a minute is far more than it needs.
-async fn live_install(setup: &std::path::Path, dir: &std::path::Path) -> Result<LiveInstall, String> {
-    let mut child = tokio::process::Command::new(setup)
-        .args(["/S", "/UPDATE", "/LIVE"])
-        // This copy's folder (see `install_update`).
-        .arg(format!("/D={}", dir.display()))
-        .spawn()
-        .map_err(err)?;
+async fn live_install(setup: &VerifiedUpdate, dir: &std::path::Path) -> Result<LiveInstall, String> {
+    let mut child = setup.spawn(&["/S", "/UPDATE", "/LIVE"], Some(dir))?;
     let status = match wait_for_setup(&mut child, Duration::from_secs(60)).await {
         Ok(status) => status,
         Err(error) => return Ok(LiveInstall::Pending { child: Box::new(child), error }),
@@ -592,8 +738,9 @@ fn allowed_download(url: &str) -> bool {
 /// MYLE's certificate is its own (no public authority issued it), so a chain
 /// that ends at a root Windows does not trust is accepted here, and the
 /// signer is pinned instead (`RELEASE_SIGNERS`).
-fn authenticode_signer(path: &std::path::Path) -> Result<String, String> {
+fn authenticode_signer(path: &Path, installer: &File) -> Result<String, String> {
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::Cryptography::{CERT_SHA1_HASH_PROP_ID, CertGetCertificateContextProperty};
     use windows_sys::Win32::Security::WinTrust::{
         WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL,
@@ -605,6 +752,7 @@ fn authenticode_signer(path: &std::path::Path) -> Result<String, String> {
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
         pcwszFilePath: wide.as_ptr(),
+        hFile: installer.as_raw_handle(),
         ..Default::default()
     };
     let mut data = WINTRUST_DATA {
@@ -618,8 +766,8 @@ fn authenticode_signer(path: &std::path::Path) -> Result<String, String> {
         ..Default::default()
     };
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    // SAFETY: `data`, `file` and `wide` outlive both calls; the state the
-    // first call opens is read only in between and closed by the second.
+    // SAFETY: the buffers and open installer outlive both calls. The first
+    // call opens provider state, and the second closes it after reading.
     let status = unsafe { WinVerifyTrust(std::ptr::null_mut(), &mut action, (&raw mut data).cast()) };
     let signer = if status != 0 && status != CERT_E_UNTRUSTEDROOT {
         Err(format!("0x{:08X}", status as u32))
@@ -659,13 +807,6 @@ fn release_signature(signer: Result<String, String>) -> Result<(), String> {
         return Err("the downloaded update is not signed by MYLE; it was not installed".into());
     }
     Ok(())
-}
-async fn signed_by_myle(path: &std::path::Path) -> Result<(), String> {
-    let path = path.to_path_buf();
-    let signer = tauri::async_runtime::spawn_blocking(move || authenticode_signer(&path))
-        .await
-        .map_err(|e| e.to_string())?;
-    release_signature(signer)
 }
 fn evaluate_feed(current: &Version, feed: Feed) -> Result<UpdateCheck, String> {
     let latest = parse_tag(&feed.version)?;
@@ -778,6 +919,66 @@ mod demo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn startup_defers_a_slow_lookup_and_keeps_a_ready_answer() {
+        let slow = std::future::pending::<Result<UpdateCheck, String>>();
+        let timeout = within_startup_budget(slow, Duration::ZERO).await.unwrap();
+        assert!(timeout.is_none());
+
+        let ready = std::future::ready(Ok(UpdateCheck::UpToDate { current: "12.0.4".into(), latest: "12.0.4".into() }));
+        let result = within_startup_budget(ready, Duration::from_secs(1)).await.unwrap();
+        assert!(matches!(result, Some(UpdateCheck::UpToDate { .. })));
+    }
+    #[test]
+    fn updater_staging_reserves_distinct_slots_and_removes_abandoned_files() {
+        let root = crate::test_dirs::temp_dir("update-staging").join("update");
+        let (first, first_slot) = StagedUpdate::create(&root).unwrap();
+        let (second, second_slot) = StagedUpdate::create(&root).unwrap();
+        assert_ne!(first.path, second.path);
+        assert_eq!(first_slot.metadata().unwrap().len(), 0);
+        std::fs::write(&first.path, b"synthetic update fixture").unwrap();
+        let first_path = first.path.clone();
+        drop(first_slot);
+        drop(first);
+        assert!(!first_path.parent().unwrap().exists());
+        assert!(second.path.is_file());
+        drop(second_slot);
+    }
+    #[tokio::test]
+    async fn updater_staging_checks_the_digest_and_signature_on_the_pinned_file() {
+        let root = crate::test_dirs::temp_dir("update-verification").join("update");
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        for (contents, reason) in [(b"bad", "SHA-256"), (b"abc", "not properly signed")] {
+            let (stage, slot) = StagedUpdate::create(&root).unwrap();
+            std::fs::write(&stage.path, contents).unwrap();
+            let path = stage.path.clone();
+            let message = stage.verify(slot, expected.into()).await.err().unwrap();
+            assert!(message.contains(reason), "{message}");
+            assert!(!path.parent().unwrap().exists());
+        }
+    }
+    #[test]
+    fn updater_staging_holds_the_installer_for_reading_and_blocks_writers() {
+        use std::io::Read;
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        let root = crate::test_dirs::temp_dir("update-pin").join("update");
+        let (stage, slot) = StagedUpdate::create(&root).unwrap();
+        std::fs::write(&stage.path, b"abc").unwrap();
+        drop(slot);
+
+        let mut file = stage.pin_file().unwrap();
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "abc");
+        assert!(File::open(&stage.path).is_ok());
+        assert!(File::options().write(true).open(&stage.path).is_err());
+        assert!(File::options()
+            .access_mode(DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&root)
+            .is_err());
+    }
     fn hidden_command(program: &str) -> tokio::process::Command {
         let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         let mut command = tokio::process::Command::new(
@@ -1042,12 +1243,13 @@ mod tests {
     }
     #[test]
     fn an_unsigned_or_altered_file_has_no_signer() {
+        let signer_for = |path: &Path| authenticode_signer(path, &File::open(path).unwrap());
         let scratch = std::env::temp_dir().join(format!("myle-authenticode-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
         // This test program itself: unsigned.
         let unsigned = scratch.join("unsigned.exe");
         std::fs::copy(std::env::current_exe().unwrap(), &unsigned).unwrap();
-        assert!(authenticode_signer(&unsigned).is_err());
+        assert!(signer_for(&unsigned).is_err());
         // An installed MYLE (on a developer's PC): signed with one of the
         // release certificates (whichever its version was), and an altered
         // copy of it refused. Not present on CI runners.
@@ -1055,13 +1257,13 @@ mod tests {
             .map(|local| std::path::PathBuf::from(local).join(r"ThomasThanos\MakeYourLifeEasier\uninstall.exe"))
             .filter(|path| path.is_file());
         if let Some(installed) = installed {
-            let signer = authenticode_signer(&installed).expect("an installed MYLE is signed");
+            let signer = signer_for(&installed).expect("an installed MYLE is signed");
             assert!(RELEASE_SIGNERS.contains(&signer.as_str()), "{signer} is not a release certificate");
             let mut bytes = std::fs::read(&installed).unwrap();
             bytes[600] ^= 0xFF;
             let altered = scratch.join("altered.exe");
             std::fs::write(&altered, bytes).unwrap();
-            assert!(authenticode_signer(&altered).is_err());
+            assert!(signer_for(&altered).is_err());
         }
         let _ = std::fs::remove_dir_all(scratch);
     }

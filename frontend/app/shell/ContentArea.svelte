@@ -3,47 +3,27 @@
   import { nav } from "../../lib/nav.svelte";
   import { account } from "../account/account.svelte";
   import { canOpen, pages } from "../pages/registry";
-  import { whenShown } from "../../lib/startup";
   import type { PageModules } from "./page-modules.svelte";
   import PageBoundary from "../../lib/components/PageBoundary.svelte";
   import PageHeader from "../../lib/components/PageHeader.svelte";
   import PageLoading from "./PageLoading.svelte";
   import Toaster from "../../lib/components/Toaster.svelte";
 
-  let { modules }: { modules: PageModules } = $props();
+  let { modules, launchKnown }: { modules: PageModules; launchKnown: boolean } = $props();
 
   // An owner-only page someone else lands on (a link, a sign-out while it is open) gives way to the first page. Before the first answer about the account is in, the first page shows without forgetting where to go.
   const asked = $derived(pages.find((p) => p.id === nav.current));
   const allowed = $derived(!!asked && canOpen(asked, account.owner));
   const def = $derived(allowed && asked ? asked : pages[0]);
   $effect(() => {
-    if (!allowed && account.accessKnown) nav.go(pages[0].id);
+    if (launchKnown && !allowed && account.accessKnown) nav.go(pages[0].id);
   });
   const loadError = $derived(modules.errors[def.id]);
   $effect(() => {
     const { id, load } = def;
-    if (load) untrack(() => void modules.load(id, load));
+    if (launchKnown && load) untrack(() => void modules.load(id, load));
   });
-  // Parse secondary pages one at a time while idle, after the main window is
-  // visible. Owner-only modules remain unavailable to other accounts.
-  $effect(() => {
-    const owner = account.owner;
-    let cancelled = false;
-    const idle = () => new Promise<void>((resolve) =>
-      "requestIdleCallback" in window ? requestIdleCallback(() => resolve(), { timeout: 3000 }) : setTimeout(resolve, 1500));
-    void (async () => {
-      await whenShown();
-      for (const page of pages) {
-        if (cancelled) return;
-        if (!page.load || !canOpen(page, owner) || modules.loaded[page.id]) continue;
-        await idle();
-        if (cancelled) return;
-        await modules.load(page.id, page.load);
-      }
-    })();
-    return () => { cancelled = true; };
-  });
-  const Page = $derived(def.component ?? modules.loaded[def.id]);
+  const Page = $derived(launchKnown ? modules.loaded[def.id] : undefined);
   let scroller = $state<HTMLDivElement>();
   // Ignore the scroll events caused by swapping pages.
   let restoring = false;

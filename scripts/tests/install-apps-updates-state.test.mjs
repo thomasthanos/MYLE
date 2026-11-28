@@ -7,7 +7,8 @@ import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { compileModule } from "svelte/compiler";
 import { autoUpdateCards } from "../../frontend/app/pages/install-apps/updates.ts";
 import { CATEGORIES, categorize, isCategory } from "../../frontend/app/pages/install-apps/categories.ts";
-const source = readFileSync(new URL("../../frontend/app/pages/install-apps/state.svelte.ts", import.meta.url), "utf8");
+const source = readFileSync(new URL("../../frontend/app/pages/install-apps/state.svelte.ts", import.meta.url), "utf8")
+  .replace(/^import\.meta\.hot\?\.dispose\(stopPreferenceReload\);\r?\n/m, "");
 const transpile = (text, module = ModuleKind.ESNext) => transpileModule(text, {
   compilerOptions: { target: ScriptTarget.ESNext, module },
 }).outputText;
@@ -41,8 +42,8 @@ function report(updateCount = 20) {
     custom: [],
   };
 }
-function harness(initial = report()) {
-  const current = { report: initial };
+function harness(initial = report(), shown = Promise.resolve()) {
+  const current = { report: initial, checks: 0 };
   const installs = [];
   const context = vm.createContext({
     message: (error) => (error instanceof Error ? error.message : String(error)),
@@ -54,17 +55,20 @@ function harness(initial = report()) {
     isCategory,
     autoUpdateCards,
     readJson: (_key, fallback) => fallback,
+    onStorageRestored: () => () => {},
     writeJson: () => {},
     toast: { info() {}, error() {}, success() {} },
     confirm: async () => true,
     nav: { current: "install-apps" },
     operationGate: { lockedFor: () => false, begin: () => true, end: () => {} },
-    whenShown: async () => {},
+    whenShown: () => shown,
+    window: { addEventListener() {} },
+    document: { visibilityState: "visible", addEventListener() {} },
     SvelteSet: Set,
     setTimeout: () => 0,
     clearTimeout: () => {},
     api: {
-      installed: async () => current.report,
+      installed: async () => { current.checks++; return current.report; },
       customCatalog: async () => [],
       search: async () => [],
       packageLinks: async () => ({ homepage: null, iconDomain: null }),
@@ -85,12 +89,24 @@ function harness(initial = report()) {
     },
   });
   vm.runInContext(code, context);
-  return { state: context.appsState, installs, report: () => current.report, dropUpdate(id) {
+  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, report: () => current.report, dropUpdate(id) {
     current.report.updates = current.report.updates.filter((u) => u.id !== id);
     current.report.winget = current.report.winget.filter((p) => p.id !== id);
   } };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+test("leaving Install Apps before startup completes skips the automatic WinGet check", async () => {
+  let handOver;
+  const h = harness(report(), new Promise((resolve) => { handOver = resolve; }));
+  const initializing = h.state.init();
+  h.nav.current = "settings";
+  handOver();
+  await initializing;
+  assert.equal(h.checks(), 0);
+  h.nav.current = "install-apps";
+  await h.state.init();
+  assert.equal(h.checks(), 1);
+});
 test("WinGet update cards are grouped by package family or recognizable product name", async () => {
   const cases = [
     ["Microsoft.DotNet.SDK.10", "Microsoft .NET SDK", "Development"],

@@ -4,7 +4,6 @@ import { confirm } from "../../../lib/confirm.svelte";
 import { nav } from "../../../lib/nav.svelte";
 import { operationGate } from "../../../lib/operation-gate.svelte";
 import { toast } from "../../../lib/toast.svelte";
-import { appsState } from "../install-apps/state.svelte";
 import {
   spotifyHubApi,
   type PurgePreview,
@@ -68,7 +67,7 @@ class SpotifyHubState {
   readonly activeJob = $derived(this.liveJob ?? this.snapshot?.activeJob ?? null);
   readonly activeAction = $derived(this.startingAction ?? this.activeJob?.action ?? null);
   readonly ownBusy = $derived(this.activeAction !== null);
-  readonly installAppsBusy = $derived(appsState.busy || operationGate.lockedFor("spotify-hub"));
+  readonly installAppsBusy = $derived(operationGate.lockedFor("spotify-hub"));
   readonly locked = $derived(this.ownBusy || this.installAppsBusy);
   statusOf(action: SpotifyHubAction): HubCardStatus {
     return this.activeAction === action ? "Running" : this.statuses[action];
@@ -80,8 +79,8 @@ class SpotifyHubState {
   progressOf(action: SpotifyHubAction): number | null {
     return this.activeAction === action ? (this.activeJob?.progress ?? null) : null;
   }
-  /* `force` after an action; a plain page visit reuses a fresh detection. The app's preload leaves the online update check for later. */
-  async load(force = false, { checkUpdates = true } = {}) {
+  /* `force` after an action; a plain page visit reuses a fresh detection. */
+  async load(force = false) {
     if (!isTauri() || this.loading) return;
     if (!force && this.snapshot && !this.error && Date.now() - this.#loadedAt < FRESH_MS) return;
     this.loading = true;
@@ -95,7 +94,7 @@ class SpotifyHubState {
     } finally {
       this.loading = false;
     }
-    if (checkUpdates && this.snapshot && !this.error && !this.ownBusy) await this.checkUpdates();
+    if (this.snapshot && !this.error && !this.ownBusy) await this.checkUpdates();
   }
   async checkUpdates() {
     if (!isTauri() || this.locked || this.checkingUpdates || !this.snapshot?.spicetify.healthy) return;
@@ -171,16 +170,19 @@ class SpotifyHubState {
       || (marketplace && compareVersions(marketplace, this.releases.marketplace) < 0)) return "Update";
     return cli && marketplace ? "Up to date" : "Repair";
   }
-  prepareSpotifyInstall() {
-    if (this.locked) return;
-    appsState.prepareInstall("Spotify.Spotify");
-    nav.rememberScroll("install-apps", 0);
-    nav.go("install-apps");
-  }
   async install() {
     if (this.checkingUpdates || this.locked) return;
     if (!this.snapshot?.desktop.installed) {
-      this.prepareSpotifyInstall();
+      const from = nav.current;
+      try {
+        const { appsState } = await import("../install-apps/state.svelte");
+        if (this.locked || nav.current !== from) return;
+        appsState.prepareInstall("Spotify.Spotify");
+        nav.rememberScroll("install-apps", 0);
+        nav.go("install-apps");
+      } catch (error) {
+        toast.error(`Could not open Install Apps: ${message(error)}`);
+      }
       return;
     }
     const label = this.installLabel();

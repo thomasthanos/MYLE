@@ -1,6 +1,6 @@
 // ! Streaming HTTP downloads with progress reporting and SHA-256 hashing, ! shared by the app updater and the Install Apps page. ! ! Large files from servers that support byte ranges are fetched over a few ! connections at once: hosts such as Google Drive cap the speed of each ! connection, not of the download.
 use std::io::SeekFrom;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -68,7 +68,7 @@ pub async fn download_file(
     let result = fetch(
         client,
         url,
-        dest,
+        OutputFile::Path(dest),
         size_hint,
         on_progress,
         is_cancelled,
@@ -80,16 +80,75 @@ pub async fn download_file(
     }
     result
 }
-async fn fetch(
+
+/// Downloads into a file whose name is already reserved by the caller.
+/// Each writer opens the file itself without following a reparse point.
+pub(crate) async fn download_reserved(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
+    size_hint: Option<u64>,
+    on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    fetch(client, url, OutputFile::Reserved(dest), size_hint, on_progress, || false, false)
+        .await
+        .map(|_| ())
+}
+
+#[derive(Clone, Copy)]
+enum OutputFile<'a> {
+    Path(&'a Path),
+    Reserved(&'a Path),
+}
+
+impl<'a> OutputFile<'a> {
+    fn path(self) -> &'a Path {
+        match self {
+            Self::Path(path) | Self::Reserved(path) => path,
+        }
+    }
+
+    /// An initial length resets a transfer. A range writer leaves the length alone.
+    async fn open_writer(self, length: Option<u64>) -> Result<tokio::fs::File, String> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true);
+        match self {
+            Self::Path(_) => options.create(length.is_some()).truncate(length.is_some()),
+            Self::Reserved(_) => options.read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT),
+        };
+        let file = options.open(self.path()).await.map_err(err)?;
+        if matches!(self, Self::Reserved(_)) {
+            let attributes = file.metadata().await.map_err(err)?.file_attributes();
+            if attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return Err("The reserved download is not a regular file.".into());
+            }
+        }
+        if let Some(length) = length
+            && (length != 0 || matches!(self, Self::Reserved(_)))
+        {
+            file.set_len(length).await.map_err(err)?;
+        }
+        Ok(file)
+    }
+}
+
+async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    dest: OutputFile<'_>,
     size_hint: Option<u64>,
     mut on_progress: impl FnMut(u64, Option<u64>),
     is_cancelled: impl Fn() -> bool,
     want_hash: bool,
 ) -> Result<Option<String>, String> {
-    if let Some(dir) = dest.parent() {
+    if let OutputFile::Path(path) = dest
+        && let Some(dir) = path.parent()
+    {
         tokio::fs::create_dir_all(dir).await.map_err(err)?;
     }
     // Asking for the whole file as a range tells, in the same request, whether the server can serve parts: 206 and a total, or a plain 200.
@@ -126,7 +185,7 @@ async fn fetch(
             Ok(()) => {
                 on_progress(total, Some(total));
                 return if want_hash {
-                    hash_file(dest).await.map(Some)
+                    hash_file(dest.path()).await.map(Some)
                 } else {
                     Ok(None)
                 };
@@ -194,7 +253,7 @@ async fn finish_writes(
 /// One connection, written as it arrives and hashed on the way.
 async fn stream(
     response: reqwest::Response,
-    dest: &Path,
+    dest: OutputFile<'_>,
     size_hint: Option<u64>,
     mut on_progress: impl FnMut(u64, Option<u64>),
     is_cancelled: impl Fn() -> bool,
@@ -222,7 +281,7 @@ async fn stream(
     on_progress(0, total);
     let mut file = BufWriter::with_capacity(
         WRITE_BUFFER,
-        tokio::fs::File::create(dest).await.map_err(err)?,
+        dest.open_writer(Some(0)).await?,
     );
     let mut hasher = want_hash.then(Sha256::new);
     let mut downloaded = 0u64;
@@ -312,14 +371,12 @@ fn split_ranges(total: u64, count: u64) -> Vec<(u64, u64)> {
 async fn segmented(
     client: &reqwest::Client,
     url: &str,
-    dest: &Path,
+    dest: OutputFile<'_>,
     total: u64,
     on_progress: &mut impl FnMut(u64, Option<u64>),
     is_cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    let file = tokio::fs::File::create(dest).await.map_err(err)?;
-    file.set_len(total).await.map_err(err)?;
-    drop(file);
+    drop(dest.open_writer(Some(total)).await?);
     let done = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let parts = split_ranges(total, SEGMENTS)
@@ -328,7 +385,7 @@ async fn segmented(
             let part = fetch_range(
                 client.clone(),
                 url.to_string(),
-                dest.to_path_buf(),
+                dest,
                 start,
                 end,
                 done.clone(),
@@ -372,20 +429,13 @@ async fn segmented(
 async fn fetch_range(
     client: reqwest::Client,
     url: String,
-    path: PathBuf,
+    dest: OutputFile<'_>,
     start: u64,
     end: u64,
     done: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let mut file = BufWriter::with_capacity(
-        WRITE_BUFFER,
-        tokio::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .await
-            .map_err(err)?,
-    );
+    let mut file = BufWriter::with_capacity(WRITE_BUFFER, dest.open_writer(None).await?);
     let result = async {
         let mut position = start;
         let mut failures = 0;
@@ -465,21 +515,25 @@ async fn fetch_range(
 async fn hash_file(path: &Path) -> Result<String, String> {
     let path = path.to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Read;
         let mut file = std::fs::File::open(&path).map_err(err)?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0u8; 1024 * 1024];
-        loop {
-            let read = file.read(&mut buffer).map_err(err)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-        Ok(to_hex(&hasher.finalize()))
+        hash_open_file(&mut file)
     })
     .await
     .map_err(err)?
+}
+
+pub(crate) fn hash_open_file(file: &mut std::fs::File) -> Result<String, String> {
+    use std::io::Read;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(err)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(to_hex(&hasher.finalize()))
 }
 /// Error text used when a job was cancelled by the user.
 pub const CANCELLED: &str = "cancelled";
@@ -541,6 +595,29 @@ pub fn err(e: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_reserved_destination_reuses_the_file_for_each_writer() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let path = crate::test_dirs::temp_dir("reserved-download").join("update.exe");
+        let output = OutputFile::Reserved(&path);
+        assert!(output.open_writer(Some(6)).await.is_err());
+        let slot = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .unwrap();
+        drop(output.open_writer(Some(6)).await.unwrap());
+        let mut writer = output.open_writer(None).await.unwrap();
+        writer.seek(SeekFrom::Start(2)).await.unwrap();
+        writer.write_all(b"data").await.unwrap();
+        writer.flush().await.unwrap();
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), b"\0\0data");
+        assert_eq!(slot.metadata().unwrap().len(), 6);
+    }
     #[tokio::test]
     async fn pending_writes_finish_even_when_the_transfer_failed() {
         let mut file = BufWriter::with_capacity(64, Vec::new());

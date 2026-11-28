@@ -494,15 +494,15 @@
             <span class="row-icon"><Rocket size={13} /></span>
             <span class="text">
               <strong>MYLE {version ? `v${version}` : "(dev preview)"}</strong>
-              <small>Auto updates via downloads.thomast.uk</small>
+              <small>Automatic update checks via downloads.thomast.uk</small>
             </span>
             <span class="version-pill">{version ? `v${version}` : "dev"}</span>
           </div>
           <div class="update" aria-live="polite">
-            {#if update.state === "idle"}
-              <span class="status"><span class="ok-dot" aria-hidden="true"></span> Automatic updates active</span>
-            {:else if update.state === "checking"}
+            {#if update.state === "checking" || (update.state === "idle" && settingsUpdater.busy)}
               <span class="status"><LoaderCircle size={13} class="spin" /> Checking…</span>
+            {:else if update.state === "idle"}
+              <span class="status"><span class="ok-dot" aria-hidden="true"></span> Automatic checks active</span>
             {:else if update.state === "upToDate"}
               <span class="status ok"><CircleCheck size={13} /> Up to date</span>
             {:else if update.state === "available"}
@@ -527,7 +527,7 @@
             {:else if update.state === "error"}
               <span class="status error" title={update.message}>{update.message}</span>
             {/if}
-            {#if update.state === "idle" || update.state === "upToDate" || update.state === "error"}
+            {#if !settingsUpdater.busy && (update.state === "idle" || update.state === "upToDate" || update.state === "error")}
               <button class="btn small" onclick={check}><RefreshCw size={12} /> Check</button>
             {/if}
           </div>

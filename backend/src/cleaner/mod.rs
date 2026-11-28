@@ -100,12 +100,17 @@ pub struct CleanSummary {
 fn pick(ids: &[String]) -> Vec<&'static Category> {
     ids.iter().filter_map(|id| targets::find(id)).collect()
 }
+fn scan_categories(ids: Option<&[String]>) -> impl Iterator<Item = &'static Category> {
+    targets::CATEGORIES
+        .iter()
+        .filter(move |category| ids.is_none_or(|ids| ids.iter().any(|id| id == category.id)))
+}
 // --------------------------------------------------------------------------- Scan
 #[tauri::command]
-pub async fn cleaner_scan(on_event: Channel<ScanEvent>) -> Result<ScanSummary, String> {
+pub async fn cleaner_scan(ids: Option<Vec<String>>, on_event: Channel<ScanEvent>) -> Result<ScanSummary, String> {
     let handle = tauri::async_runtime::spawn_blocking(move || {
         let mut summary = ScanSummary::default();
-        for category in targets::CATEGORIES {
+        for category in scan_categories(ids.as_deref()) {
             let measured = measure(category);
             summary.bytes += measured.bytes;
             if measured.locked {
@@ -170,9 +175,8 @@ pub async fn cleaner_admin_ready() -> bool {
 /// Measures only the system folders. The caller adds these figures to its
 /// existing user scan. The helper asks for approval the first time it starts.
 #[tauri::command]
-pub async fn cleaner_scan_elevated(on_event: Channel<ScanEvent>) -> Result<ScanSummary, String> {
-    let locked: Vec<&'static Category> = targets::CATEGORIES
-        .iter()
+pub async fn cleaner_scan_elevated(ids: Option<Vec<String>>, on_event: Channel<ScanEvent>) -> Result<ScanSummary, String> {
+    let locked: Vec<&'static Category> = scan_categories(ids.as_deref())
         .filter(|c| c.targets().iter().any(|t| t.admin))
         .collect();
     let totals = elevated::run(&locked, elevated::Action::Measure).await?;
@@ -398,6 +402,14 @@ mod tests {
     fn unknown_ids_are_dropped_rather_than_guessed() {
         assert_eq!(pick(&["temp".into(), "nope".into()]).len(), 1);
         assert!(pick(&[r"..\..\Windows".into()]).is_empty());
+    }
+    #[test]
+    fn a_scan_accepts_only_matching_categories_when_ids_are_supplied() {
+        let ids = ["prefetch".to_string(), "unknown".to_string(), "prefetch".to_string()];
+        let selected: Vec<_> = scan_categories(Some(&ids)).map(|category| category.id).collect();
+        assert_eq!(selected, ["prefetch"]);
+        assert_eq!(scan_categories(Some(&[])).count(), 0);
+        assert_eq!(scan_categories(None).count(), targets::CATEGORIES.len());
     }
     #[test]
     fn events_serialize_for_the_page() {

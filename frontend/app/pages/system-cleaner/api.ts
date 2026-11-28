@@ -57,12 +57,13 @@ export const cleanerApi = {
   downloadsDelete: (paths: string[]) => invoke<import("./downloads").Outcome>("cleaner_downloads_delete", { paths }),
   categories: () => invoke<CleanerCategory[]>("cleaner_categories"),
   isElevated: () => invoke<boolean>("cleaner_is_elevated"),
-  scan: (onEvent: (e: ScanEvent) => void) => invoke<ScanSummary>("cleaner_scan", { onEvent: channel(onEvent) }),
+  scan: (onEvent: (e: ScanEvent) => void, ids?: string[]) =>
+    invoke<ScanSummary>("cleaner_scan", { ids, onEvent: channel(onEvent) }),
   /** The app or its administrator helper can access system folders. */
   adminReady: () => invoke<boolean>("cleaner_admin_ready"),
   /** Reports the system folders only, to be added to the user scan. */
-  scanElevated: (onEvent: (e: ScanEvent) => void) =>
-    invoke<ScanSummary>("cleaner_scan_elevated", { onEvent: channel(onEvent) }),
+  scanElevated: (onEvent: (e: ScanEvent) => void, ids?: string[]) =>
+    invoke<ScanSummary>("cleaner_scan_elevated", { ids, onEvent: channel(onEvent) }),
   clean: (ids: string[], onEvent: (e: CleanEvent) => void) =>
     invoke<CleanSummary>("cleaner_clean", { ids, onEvent: channel(onEvent) }),
   cleanElevated: (ids: string[], onEvent: (e: CleanEvent) => void) =>

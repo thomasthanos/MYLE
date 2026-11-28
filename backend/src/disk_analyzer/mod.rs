@@ -198,6 +198,7 @@ pub struct ScanDone {
     root_id: u32,
     /// The scanned folder, as Windows shows it.
     root: String,
+    root_node: NodeView,
     files: u64,
     dirs: u64,
     bytes: u64,
@@ -228,7 +229,7 @@ pub enum ScanEvent {
         /// A fast scan's step: "approval", "table" or "build"; none for a walk.
         phase: Option<&'static str>,
     },
-    Done(ScanDone),
+    Done(Box<ScanDone>),
     Cancelled,
 }
 impl ScanEvent {
@@ -332,10 +333,12 @@ fn finish_scan(
             return Err(error);
         }
     };
+    let guard = Guard::for_this_pc(&tree.root);
     let done = ScanDone {
         scan_id: tree.scan_id,
         root_id: 0,
         root: tree.root.display().to_string(),
+        root_node: view(&tree, &guard, 0),
         files: tree.files(0) as u64,
         dirs: tree.dirs(0) as u64,
         bytes: tree.size(0, SizeMode::Size),
@@ -348,12 +351,11 @@ fn finish_scan(
         method,
         fallback,
     };
-    let guard = Guard::for_this_pc(&tree.root);
     if !state.keep(cancel, tree, guard) {
         let _ = on_event.send(ScanEvent::Cancelled);
         return Ok(None);
     }
-    let _ = on_event.send(ScanEvent::Done(done.clone()));
+    let _ = on_event.send(ScanEvent::Done(Box::new(done.clone())));
     Ok(Some(done))
 }
 /// The drive's letter, when `root` is a whole fixed NTFS drive.
@@ -389,7 +391,7 @@ pub async fn disk_analyzer_clear(state: State<'_, DiskAnalyzerState>) -> Result<
     .await
 }
 // --------------------------------------------------------------------------- Slices of the result
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeView {
     id: u32,
@@ -875,8 +877,28 @@ mod tests {
         assert_eq!(json["kind"], "link");
         assert_eq!(json["protected"], true, "links are never removed");
         assert_eq!(json["hasChildren"], false);
-        let root = serde_json::to_value(view(&tree, &guard, 0)).unwrap();
-        assert_eq!(root["protected"], true, "the scanned folder itself");
+        let root_node = view(&tree, &guard, 0);
+        let done = ScanDone {
+            scan_id: tree.scan_id,
+            root_id: root_node.id,
+            root: tree.root.display().to_string(),
+            files: u64::from(root_node.files),
+            dirs: u64::from(root_node.dirs),
+            bytes: root_node.size,
+            alloc: root_node.alloc,
+            root_node,
+            inaccessible: 0,
+            inaccessible_paths: vec![],
+            elapsed_ms: 0,
+            windows_drive: false,
+            memory: tree.memory() as u64,
+            method: "walk",
+            fallback: None,
+        };
+        let result = serde_json::to_value(&done).unwrap();
+        let event = serde_json::to_value(ScanEvent::Done(Box::new(done))).unwrap();
+        assert_eq!(event, serde_json::json!({ "event": "done", "data": result }));
+        assert_eq!(event["data"]["rootNode"]["protected"], true, "the scanned folder itself");
         let map = serde_json::to_value(tree.treemap(0, 4, 1, SizeMode::Size, 100)).unwrap();
         assert!(map["ids"].is_array() && map["scanId"] == 7);
         assert_eq!(serde_json::from_str::<SizeMode>("\"alloc\"").unwrap(), SizeMode::Alloc);

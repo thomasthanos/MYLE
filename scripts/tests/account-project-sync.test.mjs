@@ -33,6 +33,7 @@ const hooks = registerHooks({
   },
 });
 const snapshot = await import("../../frontend/app/account/snapshot.ts");
+const storage = await import("../../frontend/lib/storage.ts");
 const accountModule = await import("../../frontend/app/account/account.svelte.ts");
 const { accountApi } = await import("../../frontend/app/account/api.ts");
 // Kept until the tests end: the GitHub Releases state is imported when projects are applied, not when the module loads.
@@ -58,6 +59,25 @@ test("owner snapshots export GitHub project paths and announce path changes as s
 test("non-owner snapshots do not request or carry owner-only project paths", async () => {
   const result = await snapshot.collect("2026-10-27T11:00:00.000Z", false);
   assert.ok(!("githubReleases" in result));
+});
+test("restoring cloud preferences refreshes active subscribers without loading other features", async () => {
+  let restored = 0;
+  let dirty = 0;
+  storage.onStorageChange(() => dirty++);
+  const unsubscribe = storage.onStorageRestored(() => restored++);
+  try {
+    const incoming = cloud({ storage: { "cleaner.selected": '["temp"]' } });
+    await snapshot.apply(incoming);
+    assert.equal(values.get("cleaner.selected"), '["temp"]');
+    assert.equal(restored, 1);
+    assert.equal(dirty, 0, "restoring server preferences must not schedule an upload");
+    assert.ok(!globalThis.__projectSyncCalls.some(([name]) => name === "reloadSelection"));
+    await snapshot.apply(incoming);
+    assert.equal(restored, 1, "unchanged values do not cause another refresh");
+  } finally {
+    unsubscribe();
+    storage.onStorageChange(() => {});
+  }
 });
 test("cloud project paths restore even when no Game Saves section exists", async () => {
   await snapshot.apply(cloud({ githubReleases: paths }), true);

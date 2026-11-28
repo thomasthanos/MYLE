@@ -2,11 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { nav } from "../../lib/nav.svelte";
 import { settings } from "../../lib/settings.svelte";
-import { gameSavesState } from "../pages/game-saves/state.svelte";
+import { notifyStorageRestored } from "../../lib/storage";
 import type { GameSavesSettings } from "../pages/game-saves/api";
-import { diskState } from "../pages/disk-analyzer/state.svelte";
-import { appsState } from "../pages/install-apps/state.svelte";
-import { cleanerState } from "../pages/system-cleaner/state.svelte";
 import type { PageState, SyncedProjects } from "../pages/github-releases/api";
 export const SYNCED_KEYS = [
   "myle.dark",
@@ -76,21 +73,23 @@ export async function applyGithubProjects(projects: SyncedProjects): Promise<voi
 }
 /* Writes a snapshot from another PC into this one and refreshes the pages. Returns a note when part of it could not be applied yet. */
 export async function apply(snapshot: Snapshot, includeGithubProjects = false): Promise<string | null> {
+  let preferencesChanged = false;
   for (const key of SYNCED_KEYS) {
     const value = snapshot.storage[key];
     if (typeof value !== "string") continue;
     try {
+      if (localStorage.getItem(key) === value) continue;
       localStorage.setItem(key, value);
+      preferencesChanged = true;
     } catch {
       // Not persisted here; the live state below still follows it.
     }
   }
-  settings.reload();
-  nav.reload();
-  appsState.reloadChoices();
-  cleanerState.reloadSelection();
-  diskState.reloadChoices();
-  gameSavesState.reloadChoices();
+  if (preferencesChanged) {
+    settings.reload();
+    nav.reload();
+    notifyStorageRestored();
+  }
   if (includeGithubProjects && snapshot.githubReleases != null) {
     // A failed/deferred import must keep the account's timestamp retryable.
     await applyGithubProjects(snapshot.githubReleases);
@@ -98,6 +97,7 @@ export async function apply(snapshot: Snapshot, includeGithubProjects = false): 
   if (!snapshot.gameSaves) return null;
   try {
     const updated = await invoke<GameSavesSettings>("game_saves_sync_import", { synced: snapshot.gameSaves });
+    const { gameSavesState } = await import("../pages/game-saves/state.svelte");
     await gameSavesState.applySyncedSettings(updated);
     return null;
   } catch (error) {

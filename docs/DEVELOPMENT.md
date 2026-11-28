@@ -223,9 +223,9 @@ Icons come from <a href="https://lucide.dev/icons"><img alt="Lucide" src="https:
 
 ### Start-up and the hand-over
 
-Only the splash is created at first (`src/lib.rs`). Once it is on screen it calls `splash_shown`, and the main window starts loading hidden behind it, so the two web views do not compete for the first paint. The main window opens when both the update check is done (`finish_startup`) and the page has drawn (`main_ready`) — there is no minimum splash time. Then `myle-shown` goes out.
+Only the splash is created at first (`src/lib.rs`). Once drawn, it calls `splash_shown` and the main window loads behind it. The shell resolves the requested destination before mounting a page. The main window opens when the splash and shell are ready, then emits `myle-shown`. The update lookup gets a 1.2-second budget on the splash. An update found within that budget follows the usual install flow. If the lookup is deferred, it retries after the window opens and offers any update in Settings.
 
-What the first look does not need waits for `whenShown()`: Install Apps' winget check, and the preload's second round (other pages' pictures, Game Saves covers, Spotify Hub's online update check). The first round — each page's data read from this PC, and the Install Apps icons — runs while the splash shows. If the hand-over never happens, the window opens after 12 seconds anyway.
+Pages load their code and data when opened. Hovering or focusing an allowed sidebar item can preload its code. Install Apps waits for `whenShown()` before checking winget, and the account waits for the handover before checking access and syncing. Once the window is visible and idle, MYLE reads the local Game Saves snapshot for the sidebar badge and checks for notices. If the normal handover fails, the watchdog starts trying after 12 seconds.
 
 The main window is sized for the screen the cursor is on, in physical pixels:
 
@@ -412,8 +412,8 @@ Windows diagnostics and repairs, one at a time (`backend/src/maintenance/`, page
 | **Network** | Flush DNS, renew the IP, restart the audio service, Network Reset |
 | **Health** | `sfc /scannow` (System Files), `DISM /RestoreHealth` (Disk image) |
 
-- Every action runs one at a time (the console shows its output live, `Console.svelte`), can be cancelled, and reports its exit code. `3010` means "done, restart Windows" — shown as success with the right wording, not as an error.
-- Network Reset and the DISM repair need administrator rights and go through `elevated_pipe`.
+- Actions run one at a time and stream output to the console. Long repairs that support cancellation show a Stop button. Exit code `3010` reports that the repair finished and Windows needs a restart.
+- Elevated actions use `apps::process::run_elevated`. The elevated worker creates the log exclusively and writes through the same open handle. Commands send raw output through a pipe.
 - The output is parsed into sections and bullet points (`output.ts`) rather than shown as raw log lines where a known tool produced it.
 
 ### Disk Analyzer
@@ -503,6 +503,7 @@ A page for everyone: what is free on Steam now, twelve weekly picks, every deal,
 - **Cache.** One file per section and filter combination. The page shows what was saved at once, for up to a week, and only asks Steam in the background once it is over an hour old. When Steam fails, the page keeps the saved list and says so. Refresh is held to once a minute.
 - **Adding games.** A game free to keep has Add to account for the owner, through `steam_automation_claim`, which checks the store again first. Free weekends and free-to-play games open Steam's own install window, by `steam://install/<appid>`, built in Rust from a number.
 - **Notice.** While MYLE runs, `watcher.rs` looks a minute after start and then every 3 hours, and raises the corner notice (`game_saves/notice.rs`) for an offer not seen before. The very first look only remembers. Until the page has been opened once it does nothing, so an install that never uses it never asks Steam.
+
 ### Steam Automation
 
 An owner-only section behind one sidebar button, in four parts across the top: Games, Card farming, Achievements and Inventory. Idling and favorites are filters in Games. Each feature has a Start button for now and a switch for starting when MYLE opens, and everything is off until the owner turns it on. `backend/src/steam_automation/`, page in `frontend/app/pages/steam-automation/`. Design in `docs/superpowers/specs/2026-11-08-steam-automation-design.md`.
@@ -554,7 +555,7 @@ Versions up to 7.0.x kept their data in `com.thomasthanos.makeyourlifeeasier` fo
 
 ## 8. Updates and releases
 
-The old Electron app (v4.x) lives on the `old` branch and no longer receives updates. The current line starts at **7.0.0** and is at **12.0.4**. The old `latest.yml` on R2 stays untouched, so old installs simply see "up to date".
+The old Electron app (v4.x) lives on the `old` branch and no longer receives updates. The current line starts at **7.0.0** and is at **12.1.0**. The old `latest.yml` on R2 stays untouched, so old installs simply see "up to date".
 
 ### Release
 
@@ -579,7 +580,7 @@ The splash:
 - if the live update fails (or the app is not running from the install folder), it falls back to the setup's progress window (`/P /UPDATE /R`), which waits for the app to close and opens the new version half a second before closing itself
 - the installer reopens the new version
 
-With no network the app opens normally after about 2 seconds (the bar counts down).
+The splash allows 1.2 seconds for the update lookup. If the lookup is deferred, it retries after the main window opens and offers any available update in Settings.
 
 > The SHA-256 check catches files that were corrupted or changed along the way. It does not protect against the GitHub or Cloudflare account itself being compromised.
 

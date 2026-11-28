@@ -1043,7 +1043,7 @@ struct Login {
     id: String,
     title: String,
     username: String,
-    /// Saved for this exact host (else for the same site, another subdomain).
+    /// Saved for this host (this exact origin on loopback), or for another host on the same site.
     exact: bool,
     /// The host it was saved for, shown when it is not the page's own.
     site: String,
@@ -1057,13 +1057,34 @@ struct Login {
     #[serde(rename = "hasPassword")]
     has_password: bool,
 }
-/// The page's host, if it is one we fill: https, or http on this PC.
-fn page_host(url: &str) -> Option<String> {
+struct PageAddress {
+    host: String,
+    loopback_origin: Option<String>,
+}
+impl PageAddress {
+    fn login_url(&self) -> String {
+        self.loopback_origin.clone().unwrap_or_else(|| format!("https://{}", self.host))
+    }
+}
+fn loopback_host(host: &str) -> bool {
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback())
+}
+/// The address of a page we can fill: HTTPS, or HTTP on the hosts in the extension manifests.
+fn page_address(url: &str) -> Option<PageAddress> {
     let parsed = reqwest::Url::parse(url).ok()?;
     let host = parsed.host_str()?.trim_end_matches('.').to_lowercase();
-    // The hosts the extension's content scripts run on over http (its manifests): nothing else can ask.
-    let local = matches!(host.as_str(), "localhost" | "127.0.0.1");
-    (parsed.scheme() == "https" || parsed.scheme() == "http" && local).then_some(host)
+    let local_http = matches!(host.as_str(), "localhost" | "127.0.0.1");
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && local_http) {
+        return None;
+    }
+    let loopback_origin = loopback_host(&host).then(|| parsed.origin().ascii_serialization());
+    Some(PageAddress { host, loopback_origin })
+}
+/// WebAuthn's relying party validation uses the host independently of the credential origin.
+fn page_host(url: &str) -> Option<String> {
+    page_address(url).map(|page| page.host)
 }
 /// The part of a host that one owner controls (`accounts.google.com` →
 /// `google.com`, `a.b.co.uk` → `b.co.uk`), from the Public Suffix List.
@@ -1077,11 +1098,19 @@ fn site(host: &str) -> String {
     }
     psl::domain_str(host).unwrap_or(host).to_string()
 }
-/// How well an entry's saved address fits the page: `Some(true)` the same
-/// host, `Some(false)` the same site, `None` another site.
-fn fits(saved: &str, page: &str) -> Option<bool> {
+/// Loopback services are identified by scheme, host and effective port.
+/// For other hosts this returns `Some(true)` for the same host or `Some(false)` for the same site.
+fn fits(saved: &str, page: &PageAddress) -> Option<bool> {
+    if let Some(origin) = &page.loopback_origin {
+        let address = if saved.contains("://") { saved.to_string() } else { format!("https://{saved}") };
+        let parsed = reqwest::Url::parse(&address).ok()?;
+        return (matches!(parsed.scheme(), "http" | "https") && parsed.origin().ascii_serialization() == *origin).then_some(true);
+    }
     let saved = saved_host(saved)?;
-    let page_bare = page.trim_start_matches("www.");
+    if loopback_host(&saved) {
+        return None;
+    }
+    let page_bare = page.host.trim_start_matches("www.");
     if saved == page_bare {
         Some(true)
     } else if site(&saved) == site(page_bare) {
@@ -1173,7 +1202,7 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
     }
     let result = state.with_quiet(|vault| match &request {
         Request::Logins { url } => {
-            let host = page_host(url).ok_or("insecure")?;
+            let page = page_address(url).ok_or("insecure")?;
             let mut logins: Vec<Login> = vault
                 .summaries()?
                 .into_iter()
@@ -1181,7 +1210,7 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
                     let (exact, saved) = entry
                         .urls
                         .iter()
-                        .filter_map(|u| fits(u, &host).map(|exact| (exact, u)))
+                        .filter_map(|u| fits(u, &page).map(|exact| (exact, u)))
                         .max_by_key(|(exact, _)| *exact)?;
                     Some(Login {
                         site: saved_host(saved).unwrap_or_default(),
@@ -1230,10 +1259,10 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             Ok(json!({ "ok": true, "sites": sites }))
         }
         Request::Fill { id, url } => {
-            let host = page_host(url).ok_or("insecure")?;
+            let page = page_address(url).ok_or("insecure")?;
             let entry = vault.summary(id)?.ok_or("notFound")?;
             // Only for the site it was saved for, whatever the page asks.
-            if !entry.urls.iter().any(|u| fits(u, &host).is_some()) {
+            if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
                 return Err("wrongSite".to_string());
             }
             let password = vault.password(id)?;
@@ -1241,14 +1270,14 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             Ok(json!({ "ok": true, "username": entry.username, "password": password.as_str() }))
         }
         Request::TotpKnown { url, secret } => {
-            let host = page_host(url).ok_or("insecure")?;
+            let page = page_address(url).ok_or("insecure")?;
             let Ok(key) = super::totp::Totp::parse(secret) else {
                 return Ok(json!({ "ok": true, "known": false }));
             };
             let mut known = false;
             for entry in vault.summaries()? {
                 if entry.has_totp
-                    && entry.urls.iter().any(|u| fits(u, &host).is_some())
+                    && entry.urls.iter().any(|u| fits(u, &page).is_some())
                     && vault.totp(&entry.id).is_ok_and(|saved| saved.same_key(&key))
                 {
                     known = true;
@@ -1258,13 +1287,13 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             Ok(json!({ "ok": true, "known": known }))
         }
         Request::SaveTotp { url, id, secret } => {
-            let host = page_host(url).ok_or("insecure")?;
+            let page = page_address(url).ok_or("insecure")?;
             let key = super::totp::Totp::parse(secret).map_err(|_| "badKey".to_string())?;
             let saved = match id {
                 Some(id) => {
                     let entry = vault.summary(id)?.ok_or("notFound")?;
                     // A login of this site; one that has a key already is changed only from its own host, as with a password.
-                    let fit = entry.urls.iter().filter_map(|u| fits(u, &host)).max().ok_or("wrongSite")?;
+                    let fit = entry.urls.iter().filter_map(|u| fits(u, &page)).max().ok_or("wrongSite")?;
                     if entry.has_totp && !fit {
                         return Err("wrongSite".to_string());
                     }
@@ -1272,8 +1301,8 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
                     json!({ "ok": true, "id": id, "replaced": entry.has_totp })
                 }
                 None => {
-                    let title = host.trim_start_matches("www.");
-                    let id = vault.add_totp_login(title, &format!("https://{host}"), &key)?;
+                    let title = page.host.trim_start_matches("www.");
+                    let id = vault.add_totp_login(title, &page.login_url(), &key)?;
                     json!({ "ok": true, "id": id, "replaced": false })
                 }
             };
@@ -1281,10 +1310,10 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             Ok(saved)
         }
         Request::Totp { id, url } => {
-            let host = page_host(url).ok_or("insecure")?;
+            let page = page_address(url).ok_or("insecure")?;
             let entry = vault.summary(id)?.ok_or("notFound")?;
             // The same rule as a password: only on the site it is saved for.
-            if !entry.urls.iter().any(|u| fits(u, &host).is_some()) {
+            if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
                 return Err("wrongSite".to_string());
             }
             let code = vault.totp(id).map_err(|_| "noTotp".to_string())?.now();
@@ -1292,8 +1321,8 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             Ok(json!({ "ok": true, "code": code.code, "remaining": code.remaining }))
         }
         Request::Known { url, username, password } => {
-            let host = page_host(url).ok_or("insecure")?;
-            let same = same_login(vault, &host, username)?;
+            let page = page_address(url).ok_or("insecure")?;
+            let same = same_login(vault, &page, username)?;
             let mut known = false;
             for id in &same.same_site {
                 if vault.password(id)?.as_str() == password {
@@ -1304,11 +1333,11 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             Ok(json!({ "ok": true, "known": known, "update": same.exact.is_some() && !known }))
         }
         Request::Save { url, username, password } => {
-            let host = page_host(url).ok_or("insecure")?;
+            let page = page_address(url).ok_or("insecure")?;
             if password.is_empty() {
                 return Err("empty".into());
             }
-            let existing = same_login(vault, &host, username)?.exact;
+            let existing = same_login(vault, &page, username)?.exact;
             let input = match &existing {
                 Some(id) => {
                     let e = vault.summary(id)?.ok_or("notFound")?;
@@ -1327,10 +1356,10 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
                 }
                 None => EntryInput {
                     id: None,
-                    title: host.trim_start_matches("www.").to_string(),
+                    title: page.host.trim_start_matches("www.").to_string(),
                     username: username.clone(),
                     password: Some(password.clone()),
-                    urls: vec![format!("https://{host}")],
+                    urls: vec![page.login_url()],
                     apps: Vec::new(),
                     notes: String::new(),
                     favorite: false,
@@ -1360,9 +1389,9 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
 /// What `Request::Copy` puts on the clipboard: only for a login saved for
 /// the page's site, by the same rule as filling it.
 fn copy_text(vault: &mut super::vault::Vault, id: &str, url: &str, field: &str) -> Result<Zeroizing<String>, String> {
-    let host = page_host(url).ok_or("insecure")?;
+    let page = page_address(url).ok_or("insecure")?;
     let entry = vault.summary(id)?.ok_or("notFound")?;
-    if !entry.urls.iter().any(|u| fits(u, &host).is_some()) {
+    if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
         return Err("wrongSite".to_string());
     }
     let text = match field {
@@ -1556,9 +1585,9 @@ async fn passkey_reply(app: &AppHandle, state: &PasswordsState, browser: &str, c
             exclude,
             user_verification,
         } => {
-            let host = page_host(&url).ok_or("insecure")?;
+            let page = page_address(&url).ok_or("insecure")?;
             let origin = passkeys::origin_of(&url).ok_or("insecure")?;
-            let rp_id = passkeys::rp_id_for(&host, rp_id.as_deref())?;
+            let rp_id = passkeys::rp_id_for(&page.host, rp_id.as_deref())?;
             if !algorithms.is_empty() && !algorithms.contains(&passkeys::ES256) {
                 return Err("notSupported".into());
             }
@@ -1577,9 +1606,10 @@ async fn passkey_reply(app: &AppHandle, state: &PasswordsState, browser: &str, c
             let title = if rp_name.trim().is_empty() { rp_id.clone() } else { rp_name.trim().to_string() };
             operation.commit(|| state.with_quiet(|vault| {
                 // The login of that account on this site, if there is one.
-                let same = same_login(vault, &host, &passkey.user_name)?;
+                let same = same_login(vault, &page, &passkey.user_name)?;
                 let target = same.exact.or_else(|| same.same_site.first().cloned());
-                vault.add_passkey(target.as_deref(), passkey, &title, &format!("https://{rp_id}"))?;
+                let address = page.loopback_origin.unwrap_or_else(|| format!("https://{rp_id}"));
+                vault.add_passkey(target.as_deref(), passkey, &title, &address)?;
                 vault.touch();
                 Ok(())
             }))?;
@@ -1654,23 +1684,23 @@ fn qr_in_screenshot(image: &str) -> Result<String, String> {
 /// The logins saved with one user name for a page.
 #[derive(Debug, Default, PartialEq)]
 struct SameLogin {
-    /// The one saved for this very host: the only one the page may change.
+    /// The one saved for this host, or for this origin on loopback. Only this login can be changed by the page.
     exact: Option<String>,
     /// Every one on the same site (subdomains too); a typed password that
     /// any of them holds is already known.
     same_site: Vec<String>,
 }
-fn same_login(vault: &mut super::vault::Vault, host: &str, username: &str) -> Result<SameLogin, String> {
+fn same_login(vault: &mut super::vault::Vault, page: &PageAddress, username: &str) -> Result<SameLogin, String> {
     let summaries = vault.summaries()?;
     Ok(same_login_in(
         summaries.iter().map(|e| (e.id.as_str(), e.username.as_str(), e.urls.as_slice())),
-        host,
+        page,
         username,
     ))
 }
 fn same_login_in<'a>(
     entries: impl IntoIterator<Item = (&'a str, &'a str, &'a [String])>,
-    host: &str,
+    page: &PageAddress,
     username: &str,
 ) -> SameLogin {
     let wanted = username.trim();
@@ -1681,7 +1711,7 @@ fn same_login_in<'a>(
         if !wanted.is_empty() && !name.eq_ignore_ascii_case(wanted) {
             continue;
         }
-        if let Some(exact) = urls.iter().filter_map(|u| fits(u, host)).max() {
+        if let Some(exact) = urls.iter().filter_map(|u| fits(u, page)).max() {
             if exact {
                 on_host.push(id.to_string());
             }
@@ -1833,23 +1863,44 @@ mod tests {
         assert_eq!(page_host("file:///C:/login.html"), None);
         assert_eq!(page_host("https://user@evil.com@bank.com/"), Some("bank.com".into()));
     }
+    fn fit(saved: &str, url: &str) -> Option<bool> {
+        fits(saved, &page_address(url).unwrap())
+    }
     #[test]
     fn a_login_fits_its_own_site_and_never_a_look_alike() {
-        assert_eq!(fits("https://github.com/login", "github.com"), Some(true));
-        assert_eq!(fits("github.com", "www.github.com"), Some(true));
-        assert_eq!(fits("https://accounts.google.com", "mail.google.com"), Some(false));
-        assert_eq!(fits("https://google.com", "google.com.evil.io"), None);
-        assert_eq!(fits("https://bank.co.uk", "evil.co.uk"), None);
-        assert_eq!(fits("https://mybank.co.uk", "login.mybank.co.uk"), Some(false));
+        assert_eq!(fit("https://github.com/login", "https://github.com"), Some(true));
+        assert_eq!(fit("github.com", "https://www.github.com"), Some(true));
+        assert_eq!(fit("https://accounts.google.com", "https://mail.google.com"), Some(false));
+        assert_eq!(fit("https://google.com", "https://google.com.evil.io"), None);
+        assert_eq!(fit("https://bank.co.uk", "https://evil.co.uk"), None);
+        assert_eq!(fit("https://mybank.co.uk", "https://login.mybank.co.uk"), Some(false));
     }
     #[test]
     fn an_ip_address_is_its_own_site() {
         assert_eq!(site("192.168.1.1"), "192.168.1.1");
         assert_ne!(site("192.168.1.1"), site("10.20.1.1"));
-        assert_eq!(fits("https://192.168.1.1", "203.0.1.1"), None);
-        assert_eq!(fits("https://192.168.1.1/admin", "192.168.1.1"), Some(true));
-        assert_eq!(fits("https://[2001:db8::1]", "[2001:db9::1]"), None);
-        assert_eq!(fits("http://localhost:8080", "localhost"), Some(true));
+        assert_eq!(fit("https://192.168.1.1", "https://203.0.1.1"), None);
+        assert_eq!(fit("https://192.168.1.1/admin", "https://192.168.1.1"), Some(true));
+        assert_eq!(fit("https://[2001:db8::1]", "https://[2001:db9::1]"), None);
+    }
+    #[test]
+    fn loopback_logins_belong_to_their_exact_origin() {
+        let page = page_address("http://LOCALHOST:8180/sign-in").unwrap();
+        assert_eq!(fits("http://localhost:8180/account", &page), Some(true));
+        assert_eq!(fits("http://localhost:8181/account", &page), None);
+        assert_eq!(fits("https://localhost:8180/account", &page), None);
+        assert_eq!(fits("http://127.0.0.1:8180/account", &page), None);
+        assert_eq!(fit("https://www.localhost:8180", "https://localhost:8180"), None);
+    }
+    #[test]
+    fn loopback_logins_use_effective_ports_and_keep_the_saved_scheme() {
+        assert_eq!(fit("http://localhost:80/", "http://localhost/"), Some(true));
+        assert_eq!(fit("localhost", "https://localhost:443/"), Some(true));
+        assert_eq!(fit("localhost:8180", "https://localhost:8180/"), Some(true));
+        assert_eq!(fit("localhost:8180", "http://localhost:8180/"), None);
+        let page = page_address("http://LOCALHOST:8180/sign-in?test=1").unwrap();
+        assert_eq!(page.login_url(), "http://localhost:8180");
+        assert_eq!(passkeys::rp_id_for(&page.host, None).unwrap(), "localhost");
     }
     #[test]
     fn native_messages_round_trip() {
@@ -2023,20 +2074,32 @@ mod tests {
         let urls = |u: &str| vec![u.to_string()];
         let (main, shop, other) = (urls("https://example.com"), urls("https://shop.example.com"), urls("https://other.org"));
         let entries = [("main", "Alice", main.as_slice()), ("shop", "alice", shop.as_slice()), ("other", "alice", other.as_slice())];
+        let find = |url, user| same_login_in(entries, &page_address(url).unwrap(), user);
         // On shop.example.com: its own login may change; example.com's only counts as known.
-        let found = same_login_in(entries, "shop.example.com", " alice ");
+        let found = find("https://shop.example.com", " alice ");
         assert_eq!(found.exact.as_deref(), Some("shop"));
         assert_eq!(found.same_site, ["main", "shop"]);
         // A subdomain with no login of its own changes nothing.
-        let found = same_login_in(entries, "evil.example.com", "alice");
+        let found = find("https://evil.example.com", "alice");
         assert_eq!(found.exact, None);
         assert_eq!(found.same_site, ["main", "shop"]);
-        assert_eq!(same_login_in(entries, "example.com", "bob"), SameLogin::default());
+        assert_eq!(find("https://example.com", "bob"), SameLogin::default());
         // A password-change form without a user name: the host's only login.
-        assert_eq!(same_login_in(entries, "shop.example.com", "").exact.as_deref(), Some("shop"));
+        assert_eq!(find("https://shop.example.com", "").exact.as_deref(), Some("shop"));
         let (a, b) = (urls("https://two.example.com"), urls("https://two.example.com/login"));
         let two = [("a", "x", a.as_slice()), ("b", "y", b.as_slice())];
-        assert_eq!(same_login_in(two, "two.example.com", "").exact, None, "which of the two is unclear");
+        let page = page_address("https://two.example.com").unwrap();
+        assert_eq!(same_login_in(two, &page, "").exact, None, "which of the two is unclear");
+    }
+    #[test]
+    fn loopback_login_updates_use_the_origin_of_the_submission() {
+        let other = ["http://localhost:8180".to_string()];
+        let current = ["http://localhost:8181".to_string()];
+        let entries = [("other", "user", other.as_slice()), ("current", "user", current.as_slice())];
+        let page = page_address("http://localhost:8181/sign-in").unwrap();
+        let found = same_login_in(entries, &page, "user");
+        assert_eq!(found.exact.as_deref(), Some("current"));
+        assert_eq!(found.same_site, ["current"]);
     }
     #[test]
     fn a_script_cannot_ask_for_more_than_a_minutes_share() {

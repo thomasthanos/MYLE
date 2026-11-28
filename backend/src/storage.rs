@@ -169,12 +169,13 @@ pub(crate) fn hide(folder: &Path) {
     let Ok(metadata) = std::fs::metadata(folder) else {
         return;
     };
-    if !metadata.is_dir() {
+    let attributes = metadata.file_attributes();
+    if !metadata.is_dir() || attributes & FILE_ATTRIBUTE_HIDDEN != 0 {
         return;
     }
     let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` is a NUL-terminated path that outlives the call.
-    unsafe { SetFileAttributesW(wide.as_ptr(), metadata.file_attributes() | FILE_ATTRIBUTE_HIDDEN) };
+    unsafe { SetFileAttributesW(wide.as_ptr(), attributes | FILE_ATTRIBUTE_HIDDEN) };
 }
 /// Before any web view starts: their caches are moved aside when due, and emptied in the background.
 fn clear_web_caches(root: &Path) {

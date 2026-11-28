@@ -94,6 +94,26 @@ test("a stale initial profile read cannot overwrite a completed sign-in", async 
   assert.equal(h.account.profile?.id, "fixture");
 });
 
+test("startup restores the local profile before doing the owner and cloud requests", async () => {
+  const shown = deferred();
+  const syncing = deferred();
+  const calls = [];
+  const h = harness({
+    profile: async () => { calls.push("profile"); return profile; },
+    access: async () => { calls.push("access"); return false; },
+    pull: async () => { calls.push("pull"); syncing.resolve(); return cloud; },
+  });
+  h.account.profile = null;
+  const starting = h.account.init(shown.promise);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.account.profile?.id, profile.id);
+  assert.deepEqual(calls, ["profile"]);
+  shown.resolve();
+  await starting;
+  await syncing.promise;
+  assert.deepEqual(calls, ["profile", "access", "pull"]);
+});
+
 test("a delayed project import cannot continue applying old cloud preferences after sign-out", async () => {
   const importing = deferred();
   let preferenceApplies = 0;

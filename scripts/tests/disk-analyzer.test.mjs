@@ -240,7 +240,11 @@ function backend() {
     return [];
   };
 }
-const done = { scanId: 3, rootId: 0, root: "D:\\", files: 3, dirs: 1, bytes: 1000, alloc: 2000, inaccessible: 0, inaccessiblePaths: [], elapsedMs: 1200, windowsDrive: false, memory: 1000, method: "mft", fallback: null };
+const done = {
+  scanId: 3, rootId: 0, root: "D:\\", files: 3, dirs: 1, bytes: 1000, alloc: 2000, inaccessible: 0,
+  inaccessiblePaths: [], elapsedMs: 1200, windowsDrive: false, memory: 1000, method: "mft", fallback: null,
+  rootNode: view(0, "D:\\", "dir", 1000, 2000, { files: 3, dirs: 1, protected: true, reason: "This is the folder you scanned." }),
+};
 const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 function deferred() {
   let resolve;
@@ -328,8 +332,10 @@ test("a scan shows its progress, then the results of the drive picked", async ()
   assert.equal(state.phase, "ready");
   assert.equal(state.progress, null);
   assert.equal(state.root.name, "D:\\");
+  assert.ok(state.root.protected);
   assert.deepEqual(state.trail.map((c) => c.id), [0]);
   assert.deepEqual(state.rows.map((r) => r.node?.name ?? r.type), ["D:\\", "Games", "big.iso", "a.txt"]);
+  assert.deepEqual(calls.filter((c) => c.name === "nodes" || c.name === "trail"), [], "the scan already returns the information for the root node and its breadcrumb");
   const map = calls.find((c) => c.name === "treemap");
   assert.deepEqual(map.args.slice(0, 3), [3, 0, 10]);
   assert.equal(map.args[3], Math.max(1, Math.floor((2000 * 9) / (800 * 500))), "small blocks merge below about 9 pixels");
@@ -697,20 +703,44 @@ test("an old scan finishing its result reads cannot clear the next scan's progre
   assert.equal(lateEvent, progress, "old channel events must not replace the active progress");
 });
 
-test("initial scan breadcrumbs cannot replace a newer zoom", async () => {
+test("a slow root child page cannot replace the breadcrumbs of a newer zoom", async () => {
   backend();
   state.target = "D:\\";
   diskApi.scan = async () => done;
   const pending = deferred();
-  const read = diskApi.trail;
-  diskApi.trail = (...args) => args[1] === 0 ? pending.promise : read(...args);
+  const read = diskApi.children;
+  diskApi.children = (...args) => args[1] === 0 ? pending.promise : read(...args);
   const scanning = state.scan();
   await settle();
   await state.zoomTo(1);
-  pending.resolve(await read(done.scanId, 0));
+  pending.resolve(await read(done.scanId, 0, 0, 500, "size", "alloc"));
   await scanning;
   assert.equal(state.current, 1);
   assert.deepEqual(state.trail.map((crumb) => crumb.id), [0, 1]);
+});
+test("mounting and resizing the treemap during scan completion share one native map", async () => {
+  backend();
+  state.target = "D:\\";
+  diskApi.scan = async () => done;
+  const childrenReady = deferred();
+  const mapReady = deferred();
+  const readChildren = diskApi.children;
+  const readMap = diskApi.treemap;
+  diskApi.children = async (...args) => { await childrenReady.promise; return readChildren(...args); };
+  let maps = 0;
+  diskApi.treemap = async (...args) => { maps++; await mapReady.promise; return readMap(...args); };
+  const scanning = state.scan();
+  await settle();
+  state.setArea(800, 500);
+  state.setArea(801, 501);
+  childrenReady.resolve();
+  await settle();
+  const requests = maps;
+  mapReady.resolve();
+  await scanning;
+  await settle();
+  assert.equal(requests, 1);
+  assert.deepEqual(state.treemap.ids, [0]);
 });
 
 test("a tree reveal from an old scan cannot expand or focus the new scan", async () => {

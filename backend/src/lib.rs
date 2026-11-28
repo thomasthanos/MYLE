@@ -110,14 +110,20 @@ fn create_main(app: &AppHandle) -> tauri::Result<()> {
     webview_policy::harden(&main)?;
     Ok(())
 }
-/// The start hands over from the splash to the main window once both are
-/// ready: the splash's update check is done, and the main page has drawn.
+/// The splash and shell each report when they are ready to hand over.
 static SPLASH_DONE: AtomicBool = AtomicBool::new(false);
 static MAIN_READY: AtomicBool = AtomicBool::new(false);
 static HANDED_OVER: AtomicBool = AtomicBool::new(false);
 fn hand_over(app: &AppHandle) -> tauri::Result<()> {
-    if SPLASH_DONE.load(Ordering::SeqCst) && MAIN_READY.load(Ordering::SeqCst) && !HANDED_OVER.swap(true, Ordering::SeqCst) {
-        show_main(app)?;
+    if SPLASH_DONE.load(Ordering::SeqCst) && MAIN_READY.load(Ordering::SeqCst) {
+        show_main_once(app)?;
+    }
+    Ok(())
+}
+fn show_main_once(app: &AppHandle) -> tauri::Result<()> {
+    if !HANDED_OVER.swap(true, Ordering::SeqCst) && let Err(error) = show_main(app) {
+        HANDED_OVER.store(false, Ordering::SeqCst);
+        return Err(error);
     }
     Ok(())
 }
@@ -127,7 +133,7 @@ fn hand_over(app: &AppHandle) -> tauri::Result<()> {
 async fn splash_shown(app: AppHandle) -> Result<(), String> {
     create_main(&app).map_err(|e| e.to_string())
 }
-/// Called by the splash once the update check is done.
+/// Called once the splash is ready to make way for the main window.
 #[tauri::command]
 async fn finish_startup(app: AppHandle) -> Result<(), String> {
     SPLASH_DONE.store(true, Ordering::SeqCst);
@@ -281,7 +287,7 @@ fn show_main(app: &AppHandle) -> tauri::Result<()> {
         // destroy() skips CloseRequested, which would otherwise quit the app.
         splash.destroy()?;
     }
-    // The page starts what waited for the window: winget, pictures, network.
+    // Notify the main webview that the splash has handed over.
     let _ = app.emit("myle-shown", ());
     Ok(())
 }
@@ -387,11 +393,14 @@ pub fn run() {
                     let handle = app.handle().clone();
                     std::thread::spawn(move || passwords::refresh_local_extension(&handle));
                 }
-                // Sweeps anything a previous run could not delete. Off the main thread: a locked file costs a retry delay.
-                apps::creative::clear_wand_enhancer();
-                if let Ok(file) = storage::roaming_item("pending-cleanup.json") {
-                    std::thread::spawn(move || cleanup.init(file));
-                }
+                // A locked file can take several tries to remove. Keep previous-run cleanup off the UI thread.
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    handle.state::<apps::creative::WandEnhancer>().clear_stale();
+                    if let Ok(file) = storage::roaming_item("pending-cleanup.json") {
+                        cleanup.init(file);
+                    }
+                });
                 // The installer of the last update, if any. This runs before the splash can start a new download into the same folder. An installer still exiting after relaunching us stays locked and goes on a later start.
                 let _ = std::fs::remove_dir_all(updater::update_dir());
                 updater::sweep_leftovers_later();
@@ -403,19 +412,16 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     loop {
                         tokio::time::sleep(std::time::Duration::from_secs(12)).await;
-                        // A slow update check (feed, then GitHub) or an update download legitimately keeps the splash up.
-                        if updater::is_checking() || updater::is_updating() {
+                        if HANDED_OVER.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        // A verified update installation still owns the splash.
+                        if updater::is_updating() {
                             continue;
                         }
-                        // The splash may not have got to splash_shown either.
-                        let _ = create_main(&handle);
-                        let hidden = handle
-                            .get_webview_window("main")
-                            .is_some_and(|w| !w.is_visible().unwrap_or(false));
-                        if hidden && !HANDED_OVER.swap(true, Ordering::SeqCst) {
-                            let _ = show_main(&handle);
+                        if create_main(&handle).is_ok() && show_main_once(&handle).is_ok() {
+                            return;
                         }
-                        return;
                     }
                 });
                 Ok(())

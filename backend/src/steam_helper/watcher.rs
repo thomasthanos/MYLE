@@ -1,6 +1,7 @@
 //! While MYLE runs, looks for what has newly become free, once the page has been opened: an
 //! install that never uses the Helper never asks Steam for anything.
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
@@ -10,11 +11,10 @@ use super::cache::{DiskCache, live_offers, through_cache};
 use super::commands::{SteamHelperState, folder, now};
 use super::model::FreeOffer;
 use super::sections::free_right_now;
-use super::store::StoreApi;
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const CHECK_EVERY: Duration = Duration::from_secs(3 * 3600);
 /// Offers already known, each with when it ends.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Seen {
     offers: HashMap<String, Option<u64>>,
 }
@@ -51,32 +51,37 @@ fn save_seen(file: &Path, seen: &Seen) {
     }
 }
 /// One look. `None` until the page has been opened, without touching the network or the disk.
-pub(crate) async fn tick<S: StoreApi>(
-    api: &S,
+async fn tick<Fut: Future<Output = Result<Vec<FreeOffer>, String>>>(
     cache: &DiskCache,
     seen_file: &Path,
     opened: bool,
     now: u64,
+    fetch: impl FnOnce() -> Fut,
 ) -> Option<FreeNews> {
     if !opened {
         return None;
     }
-    let section = through_cache(cache, "free", false, now, || free_right_now(api)).await;
+    let section = through_cache(cache, "free", false, now, fetch).await;
     if section.stale || section.error.is_some() {
         return None;
     }
-    let (seen, mut new) = diff(read_seen(seen_file), &live_offers(section.items, now), now);
-    save_seen(seen_file, &seen);
+    let previous = read_seen(seen_file);
+    let (seen, mut new) = diff(previous.clone(), &live_offers(section.items, now), now);
+    if previous.as_ref() != Some(&seen) {
+        save_seen(seen_file, &seen);
+    }
     new.sort_by_key(|offer| offer.ends_at.unwrap_or(u64::MAX));
     let soonest = new.first()?;
     Some(FreeNews { game: soonest.game.name.clone(), ends_at: soonest.ends_at, more: new.len() as u32 - 1 })
 }
 async fn look(app: &AppHandle) -> Option<FreeNews> {
-    let api = app.state::<SteamHelperState>().store().ok()?;
     let folder = folder().ok()?;
     let cache = DiskCache::new(folder.clone());
     let opened = cache.has("free");
-    tick(&*api, &cache, &folder.join("seen.json"), opened, now()).await
+    tick(&cache, &folder.join("seen.json"), opened, now(), || async {
+        let api = app.state::<SteamHelperState>().store()?;
+        free_right_now(&*api).await
+    }).await
 }
 /// Looks shortly after start-up and then every three hours, for as long as MYLE runs.
 pub(crate) fn start(app: AppHandle) {
@@ -172,6 +177,9 @@ mod tests {
     fn cache_for(seen_file: &std::path::Path) -> DiskCache {
         DiskCache::new(seen_file.parent().unwrap().to_path_buf())
     }
+    async fn tick(api: &FakeStore, cache: &DiskCache, file: &Path, opened: bool, now: u64) -> Option<FreeNews> {
+        super::tick(cache, file, opened, now, || free_right_now(api)).await
+    }
     /// Steam with these free weekends, as (appid, name, end).
     fn store_with(weekends: Vec<(u32, &'static str, u64)>) -> FakeStore {
         FakeStore::responding(move |url| {
@@ -213,6 +221,18 @@ mod tests {
         // Past the hour's cache, so Steam is asked again.
         let news = tick(&store_with(vec![(5, "Old", 90000), (6, "New", 80000)]), &cache, &file, true, 9000).await.unwrap();
         assert_eq!((news.game.as_str(), news.more), ("New", 0));
+    }
+    #[tokio::test]
+    async fn the_same_offers_do_not_rewrite_the_seen_file() {
+        let file = temp("seen.json");
+        let cache = cache_for(&file);
+        let api = store_with(vec![(5, "Old", 90000)]);
+        assert_eq!(tick(&api, &cache, &file, true, 1000).await, None);
+        let earlier = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_modified(earlier).unwrap();
+        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(tick(&api, &cache, &file, true, 9000).await, None);
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), before);
     }
     #[tokio::test]
     async fn a_failed_scan_forgets_nothing_and_notifies_nobody() {

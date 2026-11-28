@@ -15,8 +15,7 @@ import IconAutoClicker from "../../lib/icons/IconAutoClicker.svelte";
 import IconPasswords from "../../lib/icons/IconPasswords.svelte";
 import IconSettings from "../../lib/icons/IconSettings.svelte";
 import type { NavGroup } from "../../lib/sidebar";
-import InstallApps from "./install-apps/InstallApps.svelte";
-/** A page's component, loaded with the app or the first time it opens. */
+/** A page's component, loaded the first time it is needed. */
 export type PageModule = () => Promise<{ default: Component }>;
 export interface PageDef {
   id: string;
@@ -24,8 +23,7 @@ export interface PageDef {
   description: string;
   icon: Component;
   group: NavGroup;
-  component?: Component;
-  /** Loaded on demand, then cached. Allowed pages are warmed while idle after the window opens. */
+  /** Loaded on demand, then cached. The sidebar may prefetch a page when it is hovered or focused. */
   load?: PageModule;
   /** Fills the window's height and scrolls inside itself (a list beside its details), instead of the whole page scrolling. */
   fill?: boolean;
@@ -36,7 +34,8 @@ export interface PageDef {
 }
 // The sidebar shows them in this order, group by group: what you install, what you keep, the PC itself, then the owner's tools. Install Apps comes first: it is the page the app opens on.
 const defs = [
-  { id: "install-apps", label: "Install & Update Apps", group: "apps", icon: IconInstallApps, component: InstallApps,
+  { id: "install-apps", label: "Install & Update Apps", group: "apps", icon: IconInstallApps,
+    load: () => import("./install-apps/InstallApps.svelte"),
     description: "Install, update and keep track of your apps." },
   { id: "creative-hub", label: "Creative Suite", group: "apps", icon: IconCreativeHub,
     load: () => import("./creative-hub/CreativeHub.svelte"),

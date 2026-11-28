@@ -17,8 +17,6 @@
   let viewport = $state<HTMLDivElement>();
   let scrollTop = $state(0);
   let height = $state(400);
-  let text = $state(d.filter);
-  let timer: ReturnType<typeof setTimeout> | undefined;
 
   // Sorting & Filtering controls
   let sortAsc = $state(false); // false = Largest first, true = Smallest first
@@ -90,11 +88,6 @@
     return null;
   }
 
-  function onInput() {
-    clearTimeout(timer);
-    timer = setTimeout(() => d.setFilter(text), 250);
-  }
-
   function open(file: FileView) {
     d.setView("folders");
     void d.showInTree(file.id);
@@ -137,7 +130,7 @@
   <div class="controls-bar">
     <label class="search">
       <Search size={14} />
-      <input class="input" type="search" placeholder="Filter by name..." aria-label="Filter the files by name" bind:value={text} oninput={onInput} />
+      <input class="input" type="search" placeholder="Filter by name..." aria-label="Filter the files by name" value={d.filter} oninput={(event) => d.setFilter(event.currentTarget.value)} />
     </label>
 
     <div class="filter-actions">
