@@ -66,7 +66,7 @@
 
   dd { margin: 0; }
 
-  .code { color: #c9d0ff; font-family: var(--font-mono); font-size: calc(var(--entry-value, 13px) + 4px); font-variant-numeric: tabular-nums; letter-spacing: 0.08em; transition: color var(--dur-med); }
+  .code { color: rgb(var(--accent-soft-rgb)); font-family: var(--font-mono); font-size: calc(var(--entry-value, 13px) + 4px); font-variant-numeric: tabular-nums; letter-spacing: 0.08em; transition: color var(--dur-med); }
 
   .code.soon { color: #ffcf8f; }
 

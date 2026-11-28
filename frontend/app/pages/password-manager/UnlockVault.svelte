@@ -286,7 +286,7 @@
     margin-bottom: 2px;
     border: 1px solid rgb(var(--accent-rgb) / 0.35);
     border-radius: clamp(18px, 1.3vw, 22px);
-    color: #d6dcff;
+    color: rgb(var(--accent-soft-rgb));
     background:
       radial-gradient(circle at 35% 25%, rgb(255 255 255 / 0.18), transparent 55%),
       linear-gradient(150deg, rgb(var(--accent-rgb) / 0.28) 0%, rgb(18 22 36 / 0.9) 100%);
@@ -425,7 +425,7 @@
 
   legend { display: flex; align-items: center; gap: 9px; width: 100%; padding: 0; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
 
-  .step { display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid rgb(var(--accent-rgb) / 0.24); border-radius: 7px; background: rgb(var(--accent-rgb) / 0.1); color: #cfd6ff; font-size: 11px; }
+  .step { display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid rgb(var(--accent-rgb) / 0.24); border-radius: 7px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); font-size: 11px; }
 
   .recovery-form .input { width: 100%; height: 43px; text-align: left; font-size: 13px; }
 

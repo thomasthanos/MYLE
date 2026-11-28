@@ -614,8 +614,8 @@
     gap: 5px;
     padding: 6px 8px;
     border-radius: 8px;
-    background: rgba(18, 18, 18, 0.95);
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: var(--float-bg);
+    border: 1px solid var(--glass-border);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   }
   .inline-rename-input {

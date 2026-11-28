@@ -180,7 +180,7 @@
     position: absolute;
     inset: -12px;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(107, 133, 255, 0.28) 0%, rgba(30, 40, 70, 0.08) 60%, transparent 70%);
+    background: radial-gradient(circle, rgb(var(--accent-rgb) / 0.28) 0%, rgb(var(--accent-rgb) / 0.08) 60%, transparent 70%);
     filter: blur(12px);
     pointer-events: none;
   }

@@ -190,7 +190,7 @@
 
   .log.compact { flex: none; height: 240px; }
 
-  .link { padding: 0; color: #b7befa; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .link { padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
   .status-line :global(.ok) { color: #3ecf8e; }
 

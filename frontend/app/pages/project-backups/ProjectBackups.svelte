@@ -576,7 +576,7 @@
   .loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 180px; color: var(--text-3); font-size: 12.5px; }
   .empty { display: grid; justify-items: center; gap: 7px; padding: 42px 20px; text-align: center; }
   .empty.small { padding: 26px 20px; }
-  .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid rgb(var(--accent-rgb) / 0.12); border-radius: 15px; background: rgb(var(--accent-rgb) / 0.045); color: rgb(169 179 255 / 0.7); }
+  .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid rgb(var(--accent-rgb) / 0.12); border-radius: 15px; background: rgb(var(--accent-rgb) / 0.045); color: rgb(var(--accent-soft-rgb) / 0.7); }
   .empty strong { font-size: 13.5px; }
   .empty p { max-width: 440px; color: var(--text-3); font-size: 11.5px; }
   .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }

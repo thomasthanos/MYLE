@@ -81,7 +81,7 @@
 
   .track { overflow: hidden; height: 4px; border-radius: 999px; background: rgb(255 255 255 / 0.06); }
 
-  .track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8c78ff, #55cae6); transition: width var(--dur-med) var(--ease-out); }
+  .track span { display: block; height: 100%; border-radius: inherit; background: var(--accent-grad); transition: width var(--dur-med) var(--ease-out); }
 
   ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 14px; margin: 0; padding: 0; list-style: none; }
 
@@ -89,7 +89,7 @@
 
   .mark { display: grid; place-items: center; flex: none; margin-top: 1px; color: var(--text-3); }
 
-  li.running .mark { color: rgb(150 170 255); }
+  li.running .mark { color: rgb(var(--accent-soft-rgb)); }
 
   li.done .mark { color: var(--ok); }
 

@@ -188,7 +188,7 @@
 {/if}
 
 <style>
-  .tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 6px; margin: 0 0 20px; border-bottom: 1px solid var(--divider); padding-bottom: 8px; }
+  .tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 6px; margin: 0 0 20px; border-bottom: 1px solid var(--glass-border); padding-bottom: 8px; }
   .tabs button { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; transition: background var(--dur-fast), box-shadow var(--dur-fast); }
   .tabs button:hover { background: var(--control-face), var(--hover); color: var(--text-1); box-shadow: var(--btn-sheen); }
   .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -210,11 +210,11 @@
   .action-group { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
   .select-all:not(:hover) { background: transparent; box-shadow: none; }
   .recommended-label { padding: 2px 6px; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 999px; background: rgb(255 255 255 / 0.1); font-size: 10px; font-weight: 600; }
-  .hero-footer { display: flex; align-items: center; justify-content: space-between; flex: 1 0 100%; gap: 8px; min-width: 0; padding-top: 4px; border-top: 1px solid var(--divider); }
+  .hero-footer { display: flex; align-items: center; justify-content: space-between; flex: 1 0 100%; gap: 8px; min-width: 0; padding-top: 4px; border-top: 1px solid var(--glass-border); }
   .status { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--fluid-xs); }
   .status :global(svg) { flex: none; }
   .sound { flex: none; display: grid; place-items: center; width: 32px; height: 30px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text-2); cursor: pointer; }
-  .sound:hover { border-color: var(--divider); background-color: var(--hover); color: var(--text-1); }
+  .sound:hover { border-color: var(--glass-border); background-color: var(--hover); color: var(--text-1); }
   .banner { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 9px 12px; border-color: rgb(229 72 77 / 0.35); color: #ffb4b0; font-size: var(--fluid-md); }
   /* Columns follow the window: ~3 at 1080p, 4 at 1440p, 5 at 4K. */
   .grid { --cols: 3; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); align-items: stretch; gap: var(--fluid-gap-3); }

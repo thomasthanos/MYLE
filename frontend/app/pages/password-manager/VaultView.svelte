@@ -601,7 +601,7 @@
 
   .overview-main { display: flex; align-items: center; gap: clamp(24px, 4vw, 44px); }
 
-  .overview-symbol { position: relative; display: grid; place-items: center; width: clamp(92px, 10.5vw, 126px); aspect-ratio: 1; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.32); border-radius: 28px; background: radial-gradient(circle at 32% 26%, rgb(255 255 255 / 0.16), transparent 50%), linear-gradient(150deg, rgb(var(--accent-rgb) / 0.24) 0%, rgb(18 22 36 / 0.88) 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.4), 0 18px 38px -18px rgb(var(--accent-rgb) / 0.5), 0 4px 12px rgb(0 0 0 / 0.35); color: #d6dcff; }
+  .overview-symbol { position: relative; display: grid; place-items: center; width: clamp(92px, 10.5vw, 126px); aspect-ratio: 1; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.32); border-radius: 28px; background: radial-gradient(circle at 32% 26%, rgb(255 255 255 / 0.16), transparent 50%), linear-gradient(150deg, rgb(var(--accent-rgb) / 0.24) 0%, var(--input-fill) 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.4), 0 18px 38px -18px rgb(var(--accent-rgb) / 0.5), 0 4px 12px rgb(0 0 0 / 0.35); color: rgb(var(--accent-soft-rgb)); }
 
   .symbol-glow { position: absolute; inset: -2px; border-radius: inherit; background: radial-gradient(circle at 50% 50%, rgb(var(--accent-rgb) / 0.28), transparent 70%); filter: blur(14px); opacity: 0.7; pointer-events: none; z-index: -1; }
 
@@ -633,15 +633,15 @@
 
   .overview-health-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 
-  .health-card { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 64px; padding: 10px 14px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 13px; background: linear-gradient(180deg, rgb(255 255 255 / 0.04) 0%, rgb(255 255 255 / 0.018) 100%), rgb(16 19 28 / 0.6); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 4px 12px -4px rgb(0 0 0 / 0.4); text-align: left; transition: transform var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast); }
+  .health-card { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 64px; padding: 10px 14px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 13px; background: var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 4px 12px -4px rgb(0 0 0 / 0.4); text-align: left; transition: transform var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast); }
 
   .health-card:not(:disabled) { cursor: pointer; }
 
   .health-card:not(:disabled):hover { transform: translateY(-1px); }
 
-  .health-card.weak:not(:disabled):hover { border-color: rgb(255 125 125 / 0.35); background: radial-gradient(circle at 18% 50%, rgb(255 125 125 / 0.12), transparent 70%), linear-gradient(180deg, rgb(255 255 255 / 0.05) 0%, rgb(255 255 255 / 0.02) 100%), rgb(18 20 30 / 0.8); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(255 100 100 / 0.25); }
+  .health-card.weak:not(:disabled):hover { border-color: rgb(255 125 125 / 0.35); background: radial-gradient(circle at 18% 50%, rgb(255 125 125 / 0.12), transparent 70%), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(255 100 100 / 0.25); }
 
-  .health-card.reused:not(:disabled):hover { border-color: rgb(255 190 90 / 0.35); background: radial-gradient(circle at 18% 50%, rgb(255 190 90 / 0.12), transparent 70%), linear-gradient(180deg, rgb(255 255 255 / 0.05) 0%, rgb(255 255 255 / 0.02) 100%), rgb(18 20 30 / 0.8); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(255 180 60 / 0.25); }
+  .health-card.reused:not(:disabled):hover { border-color: rgb(255 190 90 / 0.35); background: radial-gradient(circle at 18% 50%, rgb(255 190 90 / 0.12), transparent 70%), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(255 180 60 / 0.25); }
 
   .health-card:not(:disabled):hover :global(.health-arrow) { transform: translateX(2px); color: var(--text-1); }
 

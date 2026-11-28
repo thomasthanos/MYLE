@@ -330,13 +330,13 @@
   details[open] summary :global(svg) { transform: rotate(90deg); }
   .breakdown { margin: 4px 0 0; padding: 0 6px; list-style: none; }
   .breakdown li { padding: 6px 3px; }
-  .breakdown li + li { border-top: 1px solid var(--divider); }
+  .breakdown li + li { border-top: 1px solid var(--glass-border); }
   .category-result span { min-width: 0; overflow-wrap: anywhere; }
   .category-notes { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; font-size: var(--dialog-small); color: var(--text-2); }
   .in-use { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
   .in-use :global(svg) { flex: none; }
 
-  .actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 7px; padding: 8px var(--dialog-gutter) calc(var(--dialog-gutter) * 0.625); border-top: 1px solid var(--divider); }
+  .actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 7px; padding: 8px var(--dialog-gutter) calc(var(--dialog-gutter) * 0.625); border-top: 1px solid var(--glass-border); }
   .actions .btn { height: clamp(32px, 20px + 0.9375vw, 44px); font-size: var(--dialog-text); }
   .actions .primary { min-width: 62px; }
 

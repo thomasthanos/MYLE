@@ -117,7 +117,7 @@
 
   header { display: flex; align-items: center; gap: 10px; }
 
-  .icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: rgb(var(--accent-rgb) / 0.16); color: #c5cafd; }
+  .icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: rgb(var(--accent-rgb) / 0.16); color: rgb(var(--accent-soft-rgb)); }
 
   h2 { margin: 0; font-size: 17px; }
 

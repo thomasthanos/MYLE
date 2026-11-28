@@ -106,7 +106,7 @@
   <div class="filters" role="group" aria-label="Filter games">
     <span class="group-label"><SlidersHorizontal size={12} /> Mode:</span>
     <button
-      class="chip filter-btn coop"
+      class="chip filter-btn"
       class:active={helper.filters.onlineCoop}
       type="button"
       aria-pressed={helper.filters.onlineCoop}
@@ -119,7 +119,7 @@
     </button>
 
     <button
-      class="chip filter-btn solo"
+      class="chip filter-btn"
       class:active={helper.filters.singlePlayer}
       type="button"
       aria-pressed={helper.filters.singlePlayer}
@@ -135,7 +135,7 @@
 
     <span class="group-label">Focus:</span>
     <button
-      class="chip filter-btn story"
+      class="chip filter-btn"
       class:active={helper.filters.storyOnly}
       type="button"
       aria-pressed={helper.filters.storyOnly}
@@ -211,9 +211,9 @@
     gap: 8px;
     height: 32px;
     padding: 0 8px 0 11px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid var(--glass-border);
     border-radius: 8px;
-    background: linear-gradient(180deg, #242838 0%, #161824 100%);
+    background: var(--surface-fill);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 5px rgba(0, 0, 0, 0.45);
     color: var(--text-2);
     font-size: 12px;
@@ -265,73 +265,22 @@
     transition: all 0.15s var(--ease-out);
   }
 
-  /* CO-OP: Electric Cyan/Blue Theme */
-  .filter-btn.coop:hover {
-    border-color: rgba(56, 189, 248, 0.45);
-  }
-  .filter-btn.coop:hover .icon-wrap {
-    color: #38bdf8;
-  }
-  .filter-btn.coop.active {
-    background: linear-gradient(135deg, rgba(2, 132, 199, 0.35) 0%, rgba(3, 105, 161, 0.25) 100%);
-    border-color: #38bdf8;
-    color: #ffffff;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 14px rgba(56, 189, 248, 0.32);
-  }
-  .filter-btn.coop.active .icon-wrap {
-    color: #38bdf8;
-  }
-  .filter-btn.coop.active .state-pill {
-    background: #0284c7;
-    color: #ffffff;
-    border-color: #38bdf8;
-    box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+  .filter-btn:hover .icon-wrap,
+  .filter-btn.active .icon-wrap {
+    color: rgb(var(--accent-soft-rgb));
   }
 
-  /* SOLO: Purple/Violet Theme */
-  .filter-btn.solo:hover {
-    border-color: rgba(168, 85, 247, 0.45);
-  }
-  .filter-btn.solo:hover .icon-wrap {
-    color: #c084fc;
-  }
-  .filter-btn.solo.active {
-    background: linear-gradient(135deg, rgba(124, 58, 237, 0.35) 0%, rgba(109, 40, 217, 0.25) 100%);
-    border-color: #a855f7;
-    color: #ffffff;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 14px rgba(168, 85, 247, 0.32);
-  }
-  .filter-btn.solo.active .icon-wrap {
-    color: #c084fc;
-  }
-  .filter-btn.solo.active .state-pill {
-    background: #7c3aed;
-    color: #ffffff;
-    border-color: #c084fc;
-    box-shadow: 0 0 8px rgba(168, 85, 247, 0.55);
+  .filter-btn.active {
+    background: linear-gradient(135deg, rgb(var(--accent-rgb) / 0.22), rgb(var(--accent-rgb) / 0.08));
+    border-color: rgb(var(--accent-rgb) / 0.55);
+    color: var(--text-1);
+    box-shadow: var(--btn-sheen), 0 0 14px var(--accent-glow);
   }
 
-  /* STORY: Golden Amber Theme */
-  .filter-btn.story:hover {
-    border-color: rgba(245, 158, 11, 0.45);
-  }
-  .filter-btn.story:hover .icon-wrap {
-    color: #fbbf24;
-  }
-  .filter-btn.story.active {
-    background: linear-gradient(135deg, rgba(217, 119, 6, 0.35) 0%, rgba(180, 83, 9, 0.25) 100%);
-    border-color: #f59e0b;
-    color: #ffffff;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 14px rgba(245, 158, 11, 0.32);
-  }
-  .filter-btn.story.active .icon-wrap {
-    color: #fbbf24;
-  }
-  .filter-btn.story.active .state-pill {
-    background: #d97706;
-    color: #ffffff;
-    border-color: #fbbf24;
-    box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
+  .filter-btn.active .state-pill {
+    background: var(--btn-primary);
+    color: var(--btn-primary-text);
+    border-color: var(--btn-border);
   }
 
   .divider { width: 1px; height: 20px; margin: 0 4px; background: rgba(255, 255, 255, 0.12); }

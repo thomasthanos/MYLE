@@ -105,7 +105,7 @@
 </article>
 
 <style>
-  .card { --tone: 62 207 142; --tone-soft: rgb(var(--tone) / 0.1); position: relative; display: flex; flex-direction: column; min-width: 0; padding: 17px; overflow: hidden; border: 1px solid rgb(var(--tone) / 0.18); border-radius: var(--radius-lg); background: var(--grain), radial-gradient(circle at 12% 0%, rgb(var(--tone) / 0.1), transparent 42%), linear-gradient(180deg, rgb(200 210 255 / 0.08), rgb(200 210 255 / 0.022) 62%, rgb(0 0 0 / 0.08)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.11), inset 0 -1px 0 rgb(0 0 0 / 0.28), var(--elev-2); transition: transform var(--dur-med) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-med) var(--ease-out); }
+  .card { --tone: 62 207 142; --tone-soft: rgb(var(--tone) / 0.1); position: relative; display: flex; flex-direction: column; min-width: 0; padding: 17px; overflow: hidden; border: 1px solid rgb(var(--tone) / 0.18); border-radius: var(--radius-lg); background: var(--grain), radial-gradient(circle at 12% 0%, rgb(var(--tone) / 0.1), transparent 42%), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.11), inset 0 -1px 0 rgb(0 0 0 / 0.28), var(--elev-2); transition: transform var(--dur-med) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-med) var(--ease-out); }
 
   .card.amber { --tone: 245 180 84; }
   .card.red { --tone: 229 72 77; }

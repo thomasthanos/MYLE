@@ -125,7 +125,7 @@
 
   .intro { display: grid; justify-items: center; gap: 10px; text-align: center; }
 
-  .badge { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; color: #cfd6ff; background: rgb(var(--accent-rgb) / 0.16); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.25), 0 8px 24px -10px var(--accent-glow); }
+  .badge { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; color: rgb(var(--accent-soft-rgb)); background: rgb(var(--accent-rgb) / 0.16); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.25), 0 8px 24px -10px var(--accent-glow); }
 
   .badge.rescue { color: #ffd79a; background: rgb(255 180 84 / 0.14); box-shadow: inset 0 0 0 1px rgb(255 180 84 / 0.25); }
 

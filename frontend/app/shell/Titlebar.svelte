@@ -65,7 +65,7 @@
 </header>
 
 <style>
-  .titlebar { position: relative; grid-area: title; display: flex; align-items: stretch; justify-content: space-between; height: var(--titlebar-h); margin-inline: calc(var(--frame-gap) * -1); padding-left: 17px; background: radial-gradient(70% 180% at 0% 0%, rgb(98 111 231 / 0.11), transparent 58%), radial-gradient(58% 170% at 100% 0%, rgb(43 172 205 / 0.085), transparent 62%), var(--titlebar-fill); }
+  .titlebar { position: relative; grid-area: title; display: flex; align-items: stretch; justify-content: space-between; height: var(--titlebar-h); margin-inline: calc(var(--frame-gap) * -1); padding-left: 17px; background: radial-gradient(70% 180% at 0% 0%, rgb(var(--accent-rgb) / 0.11), transparent 58%), radial-gradient(58% 170% at 100% 0%, rgb(var(--accent-rgb) / 0.07), transparent 62%), var(--titlebar-fill); }
 
   .titlebar::after { content: ""; position: absolute; right: 16px; bottom: 0; left: 16px; height: 1px; background: linear-gradient(90deg, transparent, var(--titlebar-divider) 18%, var(--titlebar-divider) 82%, transparent); pointer-events: none; }
 
@@ -75,9 +75,9 @@
 
   .breadcrumb { display: flex; align-items: center; gap: 9px; min-width: 0; }
 
-  .sep { flex: none; color: rgb(205 215 242 / 0.28); }
+  .sep { flex: none; color: var(--text-3); }
 
-  .page { overflow: hidden; color: rgb(214 222 245 / 0.75); font-weight: 400; letter-spacing: 0.01em; text-overflow: ellipsis; }
+  .page { overflow: hidden; color: var(--text-2); font-weight: 400; letter-spacing: 0.01em; text-overflow: ellipsis; }
 
   .controls { display: flex; flex: none; align-items: center; gap: 2px; height: 100%; padding-right: 12px; }
 </style>

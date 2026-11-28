@@ -108,7 +108,7 @@
     height: 64px;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-md);
-    background: linear-gradient(180deg, rgba(34, 37, 48, 0.85) 0%, rgba(18, 20, 26, 0.95) 100%);
+    background: var(--surface-fill);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 3px 10px rgba(0, 0, 0, 0.35);
     overflow: hidden;
     transition: transform 0.2s var(--ease-out),
@@ -146,7 +146,7 @@
     height: 100%;
     flex-shrink: 0;
     overflow: hidden;
-    background: #14161e;
+    background: var(--input-fill);
   }
 
   .thumb img {
@@ -167,7 +167,7 @@
     justify-content: center;
     width: 100%;
     height: 100%;
-    background: linear-gradient(135deg, #1e2230 0%, #11131a 100%);
+    background: var(--bg-solid-panel);
     color: var(--text-3);
     opacity: 0.5;
   }

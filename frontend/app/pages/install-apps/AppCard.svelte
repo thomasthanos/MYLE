@@ -82,7 +82,7 @@
   .status.with-ptb { display: inline-flex; align-items: center; gap: 4px; vertical-align: top; }
   .with-ptb .install-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .status.installed { border-color: rgb(62 207 142 / 0.1); background: rgb(62 207 142 / 0.035); color: rgb(80 220 158 / 0.78); }
-  .status.update { border-color: rgb(77 163 255 / 0.12); background: linear-gradient(180deg, rgb(77 163 255 / 0.07), rgb(77 163 255 / 0.03)); color: rgb(103 180 255 / 0.82); }
-  .status.missing, .status.unknown { color: rgb(205 214 240 / 0.48); }
+  .status.update { border-color: rgb(var(--accent-rgb) / 0.12); background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.07), rgb(var(--accent-rgb) / 0.03)); color: rgb(var(--accent-soft-rgb) / 0.9); }
+  .status.missing, .status.unknown { color: var(--text-3); }
   .actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 </style>

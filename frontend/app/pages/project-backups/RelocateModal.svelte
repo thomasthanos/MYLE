@@ -435,17 +435,17 @@
     max-height: calc(100vh - 40px);
     border-radius: var(--radius-xl);
     overflow: hidden;
-    background: var(--bg-surface);
+    background: var(--bg-solid-panel);
     box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--glass-border);
   }
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 16px 20px;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-surface-elevated, var(--bg-surface));
+    border-bottom: 1px solid var(--glass-border);
+    background: var(--bar-fill);
   }
   .title-area {
     display: flex;
@@ -458,8 +458,8 @@
     width: 36px;
     height: 36px;
     border-radius: 9px;
-    background: rgb(56 189 248 / 0.12);
-    color: rgb(56 189 248);
+    background: rgb(var(--accent-rgb) / 0.12);
+    color: rgb(var(--accent-soft-rgb));
   }
   h2 {
     font-size: 16px;
@@ -486,7 +486,7 @@
     padding: 12px 14px;
     border-radius: var(--radius-md, 10px);
     background: rgb(255 255 255 / 0.02);
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--glass-border);
   }
   .section-title {
     display: flex;
@@ -523,8 +523,8 @@
     font-size: 10px;
   }
   .drive-chip.active {
-    background: var(--accent-subtle, rgb(56 189 248 / 0.16));
-    border-color: var(--accent, rgb(56 189 248));
+    background: var(--selected);
+    border-color: var(--accent);
     color: var(--text-1);
   }
   .refresh-btn {
@@ -598,7 +598,7 @@
   .projects-table-scroll {
     max-height: 280px;
     overflow-y: auto;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--glass-border);
     border-radius: 8px;
   }
   .projects-table {
@@ -609,13 +609,13 @@
   .projects-table th {
     position: sticky;
     top: 0;
-    background: var(--bg-surface-elevated, var(--bg-surface));
+    background: var(--bar-fill);
     text-align: left;
     padding: 7px 10px;
     font-size: 11px;
     font-weight: 600;
     color: var(--text-3);
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--glass-border);
     z-index: 1;
   }
   .projects-table td {
@@ -624,7 +624,7 @@
     vertical-align: middle;
   }
   .projects-table tr.selected {
-    background: rgb(56 189 248 / 0.04);
+    background: rgb(var(--accent-rgb) / 0.06);
   }
   .check-cell {
     text-align: center;
@@ -701,8 +701,8 @@
     align-items: center;
     justify-content: space-between;
     padding: 14px 20px;
-    border-top: 1px solid var(--border-subtle);
-    background: var(--bg-surface-elevated, var(--bg-surface));
+    border-top: 1px solid var(--glass-border);
+    background: var(--bar-fill);
   }
   .ready-badge {
     display: inline-flex;

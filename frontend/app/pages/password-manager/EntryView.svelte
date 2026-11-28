@@ -202,7 +202,7 @@
 
   .subtitle > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .site { color: #b9c2ff; }
+  .site { color: rgb(var(--accent-soft-rgb)); }
 
   .site:hover { text-decoration: underline; }
 
@@ -246,7 +246,7 @@
 
   .secret { font-family: var(--font-mono); letter-spacing: 0.02em; }
 
-  .link { color: #b9c2ff; }
+  .link { color: rgb(var(--accent-soft-rgb)); }
 
   .notes { padding: 8px 0; white-space: pre-wrap; }
 

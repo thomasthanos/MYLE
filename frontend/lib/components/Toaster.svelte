@@ -75,14 +75,12 @@
     gap: 12px;
     padding: 10px 12px;
     border-radius: 14px;
-    background: linear-gradient(135deg, rgba(28, 30, 36, 0.95), rgba(18, 20, 26, 0.98));
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--toast-bg);
+    border: 1px solid var(--glass-border);
     box-shadow:
       0 16px 36px -6px rgba(0, 0, 0, 0.65),
       0 4px 12px -2px rgba(0, 0, 0, 0.4),
       inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    backdrop-filter: blur(20px) saturate(190%);
-    -webkit-backdrop-filter: blur(20px) saturate(190%);
     pointer-events: auto;
     position: relative;
     overflow: hidden;
@@ -90,10 +88,10 @@
 
   /* Status accents */
   .toast.info {
-    border-color: rgba(107, 133, 255, 0.28);
+    border-color: rgb(var(--accent-rgb) / 0.28);
     box-shadow:
       0 16px 36px -6px rgba(0, 0, 0, 0.65),
-      0 0 22px -4px rgba(107, 133, 255, 0.18),
+      0 0 22px -4px rgb(var(--accent-rgb) / 0.18),
       inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 
@@ -124,10 +122,10 @@
   }
 
   .info .icon-badge {
-    background: radial-gradient(circle at 35% 35%, rgba(107, 133, 255, 0.25), rgba(107, 133, 255, 0.08));
-    border: 1px solid rgba(107, 133, 255, 0.35);
-    color: #8ba2ff;
-    box-shadow: 0 2px 8px rgba(107, 133, 255, 0.2);
+    background: radial-gradient(circle at 35% 35%, rgb(var(--accent-rgb) / 0.25), rgb(var(--accent-rgb) / 0.08));
+    border: 1px solid rgb(var(--accent-rgb) / 0.35);
+    color: rgb(var(--accent-soft-rgb));
+    box-shadow: 0 2px 8px rgb(var(--accent-rgb) / 0.2);
   }
 
   .success .icon-badge {
@@ -183,12 +181,12 @@
     padding: 0 12px;
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 8px;
-    background: linear-gradient(135deg, #5369e4, #4459cb);
-    color: #ffffff;
+    background: var(--control-face), var(--btn-primary);
+    color: var(--btn-primary-text);
     font-size: 12px;
     font-weight: 600;
     box-shadow:
-      0 2px 6px rgba(68, 89, 203, 0.35),
+      0 2px 6px rgb(var(--accent-rgb) / 0.35),
       inset 0 1px 0 rgba(255, 255, 255, 0.25);
     cursor: pointer;
     transition: filter 140ms, transform 100ms;

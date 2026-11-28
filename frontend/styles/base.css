@@ -24,7 +24,7 @@ h2,
 h3,
 p { margin: 0; }
 
-h1 { font-family: var(--font-handwritten); font-weight: 700; letter-spacing: 0; background: linear-gradient(180deg, #ffffff 15%, #c5cde0 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; display: inline-block; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); }
+h1 { font-family: var(--font-handwritten); font-weight: 700; letter-spacing: 0; background: linear-gradient(180deg, var(--text-1) 15%, var(--text-2) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; display: inline-block; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); }
 
 h2,
 h3 { font-family: var(--font-brand); font-weight: 700; letter-spacing: 0; }

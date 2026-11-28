@@ -780,10 +780,10 @@
   .version { width: 78px; height: 28px; font-family: var(--font-mono); font-size: 12.5px; }
   .tag-preview { flex: none; color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
   code { font-family: var(--font-mono); font-size: 11.3px; }
-  .tag-preview code { color: #c3c9f7; }
+  .tag-preview code { color: rgb(var(--accent-soft-rgb)); }
   .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; color: var(--text-3); font-size: 11.8px; }
   .sub.warn { color: #ffd08a; }
-  .link { display: inline-flex; align-items: center; gap: 4px; padding: 0; color: #b7befa; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .link { display: inline-flex; align-items: center; gap: 4px; padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .commits { display: grid; gap: 2px; max-height: 180px; margin: 0; padding: 8px 10px; overflow: auto; border-radius: 8px; background: rgb(0 0 0 / 0.2); color: var(--text-2); font-size: 11.8px; list-style: none; }
   .commits code { color: var(--text-3); }
   .files { display: grid; gap: 2px; }

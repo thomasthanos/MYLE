@@ -579,12 +579,12 @@
   .work-label { display: inline-flex; align-items: center; gap: 8px; color: var(--text-1); }
   .outcome { color: var(--ok); padding: 0 4px; font-size: var(--fluid-sm); flex: none; margin-bottom: 14px; }
   .history { padding: 18px; flex: none; margin-bottom: 14px; }
-  .history-row { justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--divider); }
+  .history-row { justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--glass-border); }
   .history-row div { min-width: 0; flex: 1; }
   .history-row strong, .history-row small { display: block; overflow-wrap: anywhere; }
   .history-row small { color: var(--text-3); margin-top: 4px; }
   .workspace { display: grid; grid-template-columns: 230px minmax(0, 1fr); flex: 1 1 auto; min-height: 0; overflow: hidden; border-radius: 14px; }
-  .categories { padding: 14px 10px; background: rgb(0 0 0 / .08); border-right: 1px solid var(--divider); overflow-y: auto; }
+  .categories { padding: 14px 10px; background: rgb(0 0 0 / .08); border-right: 1px solid var(--glass-border); overflow-y: auto; }
   .group, .category { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
   .group { color: var(--text-1); font-size: var(--fluid-sm); margin: 4px 0; }
   .group:nth-of-type(6) { margin-top: 24px; }
@@ -681,7 +681,7 @@
 
   /* Path Box */
   .path-box { display: flex; align-items: center; gap: 8px; background: rgb(0 0 0 / .3); border: 1px solid rgb(255 255 255 / .08); border-radius: 8px; padding: 6px 10px; font-family: var(--font-mono); }
-  .path-folder-icon { color: #7dd3fc; flex: none; }
+  .path-folder-icon { color: rgb(var(--accent-soft-rgb)); flex: none; }
   .path-code { flex: 1; min-width: 0; font-size: 12px; color: var(--text-1); overflow-wrap: anywhere; }
   .path-actions { display: flex; align-items: center; gap: 6px; flex: none; }
   .mini-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgb(255 255 255 / .1); background: rgb(255 255 255 / .06); color: var(--text-2); font: inherit; font-size: 11px; border-radius: 6px; padding: 3px 8px; cursor: pointer; transition: all var(--dur-fast); }
@@ -691,7 +691,7 @@
 
   /* Review Reason */
   .review-box { display: flex; align-items: flex-start; gap: 8px; background: rgb(255 255 255 / .03); border: 1px solid rgb(255 255 255 / .06); border-radius: 8px; padding: 7px 11px; color: var(--text-2); font-size: 12px; line-height: 1.4; }
-  .info-icon { color: #7dd3fc; flex: none; margin-top: 2px; }
+  .info-icon { color: rgb(var(--accent-soft-rgb)); flex: none; margin-top: 2px; }
   .review-box p { margin: 0; }
 
   /* Flags */
@@ -735,7 +735,7 @@
     border: 1px solid rgba(255, 255, 255, 0.1);
   }
   .selection-count-badge strong {
-    color: #38bdf8;
+    color: var(--accent);
     font-weight: 700;
   }
   .selection-size-badge {
@@ -833,7 +833,7 @@
   .admin-callout-info p {
     margin: 2px 0 0;
     font-size: 0.8rem;
-    color: #cbd5e1;
+    color: var(--text-2);
   }
   .admin-retry-btn {
     background: #eab308;
@@ -843,7 +843,7 @@
   .link-btn {
     background: none;
     border: none;
-    color: #38bdf8;
+    color: var(--accent);
     text-decoration: underline;
     cursor: pointer;
     font: inherit;
@@ -851,6 +851,6 @@
     margin: 0;
   }
   .link-btn:hover {
-    color: #7dd3fc;
+    color: rgb(var(--accent-soft-rgb));
   }
 </style>

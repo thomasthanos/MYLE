@@ -183,7 +183,7 @@
 
   .hero-text span { color: var(--text-3); font-size: 12px; }
 
-  .link { padding: 0; color: #b7befa; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .link { padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
   .actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
 
@@ -191,7 +191,7 @@
 
   .action:hover:not(:disabled) { border-color: rgb(255 255 255 / 0.13); background: var(--hover); color: var(--text-1); }
 
-  .action.accent { border-color: rgb(var(--accent-rgb) / 0.35); background: rgb(var(--accent-rgb) / 0.1); color: #c9cffb; }
+  .action.accent { border-color: rgb(var(--accent-rgb) / 0.35); background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); }
 
   .action > span { display: grid; gap: 1px; min-width: 0; }
 
@@ -215,7 +215,7 @@
 
   .dot { display: inline-flex; flex: none; color: var(--text-3); }
 
-  li.unreleased .dot { color: #a9b3ff; }
+  li.unreleased .dot { color: var(--accent); }
 
   .subject { flex: 1; min-width: 0; overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
 

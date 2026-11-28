@@ -195,7 +195,7 @@
   .empty span { flex: 1; }
 
   .more,
-  .text-btn { display: inline-flex; align-items: center; gap: 5px; justify-self: start; margin-left: 27px; color: #b9c2ff; font-size: 11.5px; }
+  .text-btn { display: inline-flex; align-items: center; gap: 5px; justify-self: start; margin-left: 27px; color: rgb(var(--accent-soft-rgb)); font-size: 11.5px; }
 
   .text-btn { margin: 0; }
 

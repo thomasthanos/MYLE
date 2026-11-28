@@ -259,7 +259,7 @@
     .settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .folders-card { grid-column: auto; }
   }
-  .setting-card { --settings-muted: rgb(200 210 240 / 0.68); display: flex; flex-direction: column; gap: var(--settings-space); min-width: 0; padding: var(--settings-space); border-radius: 14px; container-type: inline-size; }
+  .setting-card { --settings-muted: var(--text-3); display: flex; flex-direction: column; gap: var(--settings-space); min-width: 0; padding: var(--settings-space); border-radius: 14px; container-type: inline-size; }
   .card-head { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
   .card-title { flex: 1; min-width: 0; }
   .card-icon { display: grid; place-items: center; width: clamp(32px, 4.5vh, 38px); aspect-ratio: 1; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 11px; background: rgb(var(--accent-rgb) / 0.09); color: rgb(var(--accent-soft-rgb)); }

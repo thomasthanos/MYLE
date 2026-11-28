@@ -620,7 +620,7 @@
   /* --- Top Header with Integrated Search --- */
   .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
   .header-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .page-title { font-family: var(--font-handwritten); font-size: 21px; font-weight: 700; font-synthesis: none; line-height: 1.25; letter-spacing: 0; background: linear-gradient(180deg, #ffffff 15%, #c5cde0 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); margin: 0; }
+  .page-title { font-family: var(--font-handwritten); font-size: 21px; font-weight: 700; font-synthesis: none; line-height: 1.25; letter-spacing: 0; background: linear-gradient(180deg, var(--text-1) 15%, var(--text-2) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); margin: 0; }
   .page-subtitle { margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.3; }
 
   /* Compact search bar */

@@ -500,12 +500,12 @@
   dd { margin: 0; color: var(--text-1); }
   .scopes { display: flex; flex-wrap: wrap; gap: 4px; }
   .scopes code { padding: 0 6px; border-radius: 5px; background: rgb(255 255 255 / 0.06); color: var(--text-2); line-height: 18px; }
-  .scopes code.need { background: rgb(var(--accent-rgb) / 0.16); color: #c9cffb; }
+  .scopes code.need { background: rgb(var(--accent-rgb) / 0.16); color: rgb(var(--accent-soft-rgb)); }
   .steps { display: grid; margin: 0; padding: 0; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 12px; background: rgb(0 0 0 / 0.12); list-style: none; }
   .steps li { display: flex; align-items: center; gap: 12px; padding: 11px 13px; }
   .steps li + li { border-top: 1px solid rgb(255 255 255 / 0.05); }
   .steps li.off { opacity: 0.55; }
-  .num { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border: 1px solid rgb(var(--accent-rgb) / 0.35); border-radius: 50%; color: #c9cffb; font-size: 12px; font-weight: 600; }
+  .num { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border: 1px solid rgb(var(--accent-rgb) / 0.35); border-radius: 50%; color: rgb(var(--accent-soft-rgb)); font-size: 12px; font-weight: 600; }
   .done .num { border-color: rgb(62 207 142 / 0.4); color: #6fdba5; }
   .steps li > div { display: grid; flex: 1; gap: 1px; min-width: 0; }
   .steps strong { font-size: 12.8px; }
@@ -530,7 +530,7 @@
   .p-main { display: grid; flex: 1; gap: 2px; min-width: 0; padding: 4px 2px; text-align: left; }
   .p-name { display: flex; align-items: center; gap: 7px; }
   .p-name strong { font-size: 13px; }
-  .used { padding: 0 6px; border-radius: 5px; background: rgb(var(--accent-rgb) / 0.2); color: #c9cffb; font-size: 10px; font-style: normal; line-height: 16px; }
+  .used { padding: 0 6px; border-radius: 5px; background: rgb(var(--accent-rgb) / 0.2); color: rgb(var(--accent-soft-rgb)); font-size: 10px; font-style: normal; line-height: 16px; }
   .p-main small { overflow: hidden; color: var(--text-3); font-size: 11.3px; text-overflow: ellipsis; white-space: nowrap; }
   .pill { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 0 9px; border-radius: 999px; font-size: 11px; line-height: 22px; white-space: nowrap; }
   .pill.ok { background: rgb(62 207 142 / 0.12); color: #6fdba5; }
@@ -547,7 +547,7 @@
   .mono { font-family: var(--font-mono); font-size: 11.8px; }
   .model span { color: var(--text-3); font-size: 11.8px; }
   .privacy { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-3); font-size: 11px; }
-  .link { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 0; color: #b7befa; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+  .link { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
   .link.danger { color: #ff9d9d; }
   .switch-row { color: var(--text-2); font-size: 12.3px; }
   .models { display: flex; flex-wrap: wrap; gap: 5px; }

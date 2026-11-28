@@ -166,9 +166,9 @@
   .status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.9; }
   .status.success { border-color: rgb(62 207 142 / 0.14); background: rgb(62 207 142 / 0.05); color: rgb(92 218 166 / 0.85); }
   .status.warning { border-color: rgb(245 176 65 / 0.16); background: rgb(245 176 65 / 0.05); color: rgb(245 188 95 / 0.86); }
-  .status.changed { border-color: rgb(77 163 255 / 0.16); background: rgb(77 163 255 / 0.05); color: rgb(112 183 255 / 0.86); }
+  .status.changed { border-color: rgb(var(--accent-rgb) / 0.16); background: rgb(var(--accent-rgb) / 0.05); color: rgb(var(--accent-soft-rgb) / 0.86); }
   .status.danger { border-color: rgb(229 72 77 / 0.2); background: rgb(229 72 77 / 0.05); color: rgb(255 145 145 / 0.86); }
-  .path { min-width: 0; overflow: hidden; color: rgb(200 210 240 / 0.4); font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
+  .path { min-width: 0; overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
   .more-paths { flex: none; padding: 1px 7px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 999px; color: var(--text-3); font-size: 10px; white-space: nowrap; }
   .error { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; color: rgb(255 145 145 / 0.8); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
   .stats { grid-area: stats; display: grid; grid-template-columns: 112px 128px 150px; gap: 12px; margin: 0; }

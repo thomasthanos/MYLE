@@ -100,5 +100,5 @@
 
   small { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 10.8px; text-overflow: ellipsis; white-space: nowrap; }
 
-  .apps { color: #b7befa; font-family: inherit; }
+  .apps { color: rgb(var(--accent-soft-rgb)); font-family: inherit; }
 </style>

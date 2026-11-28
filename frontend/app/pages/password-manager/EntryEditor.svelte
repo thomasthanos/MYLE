@@ -481,7 +481,7 @@
 
   .totp-set .muted { color: var(--text-3); }
 
-  .link-btn { color: #b9c2ff; font-size: 12px; }
+  .link-btn { color: rgb(var(--accent-soft-rgb)); font-size: 12px; }
 
   .link-btn:hover { text-decoration: underline; }
 

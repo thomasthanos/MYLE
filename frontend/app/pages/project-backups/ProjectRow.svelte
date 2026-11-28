@@ -183,7 +183,7 @@
   .project.missing { border-color: rgb(245 176 65 / 0.16); }
   .project.failed { border-color: rgb(229 72 77 / 0.18); }
   .project-main { display: flex; align-items: center; gap: 11px; min-width: 0; }
-  .project-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; border: 1px solid rgb(var(--accent-rgb) / 0.12); background: rgb(var(--accent-rgb) / 0.05); color: rgb(169 179 255 / 0.8); }
+  .project-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; border: 1px solid rgb(var(--accent-rgb) / 0.12); background: rgb(var(--accent-rgb) / 0.05); color: rgb(var(--accent-soft-rgb) / 0.8); }
   /* The badge's colour on the icon too, as in the GitHub Releases list. */
   .project-icon.ok { border-color: rgb(62 207 142 / 0.28); background: rgb(62 207 142 / 0.08); color: #6fdba5; }
   .project-icon.warn { border-color: rgb(255 198 107 / 0.3); background: rgb(255 198 107 / 0.08); color: #ffc66b; }

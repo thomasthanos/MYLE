@@ -255,7 +255,7 @@
   .title-text { display: grid; gap: 2px; min-width: 0; }
   .title-text p { color: var(--text-2); font-size: 12px; }
   .title-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid rgb(var(--accent-rgb) / 0.22); border-radius: 11px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08); }
-  h1 { font-family: var(--font-handwritten); font-size: 22px; font-weight: 700; font-synthesis: none; line-height: 1.25; letter-spacing: 0; background: linear-gradient(180deg, #ffffff 15%, #c5cde0 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); margin: 0; }
+  h1 { font-family: var(--font-handwritten); font-size: 22px; font-weight: 700; font-synthesis: none; line-height: 1.25; letter-spacing: 0; background: linear-gradient(180deg, var(--text-1) 15%, var(--text-2) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); margin: 0; }
   .warning, .error-banner, .lock-banner { display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 10px 12px; color: rgb(229 218 176 / 0.78); font-size: 11.5px; }
   .warning :global(svg) { color: rgb(241 187 84 / 0.9); flex: none; }
   .error-banner { color: rgb(255 170 170 / 0.9); }
@@ -266,7 +266,7 @@
   }
   .tool-card { position: relative; display: flex; flex-direction: column; overflow: hidden; min-width: 0; padding: 14px; box-shadow: var(--elev-1); transition: transform var(--dur-med) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-med); }
   .tool-card:hover:not(.active) { transform: translateY(-2px); border-color: rgb(255 255 255 / 0.095); box-shadow: var(--elev-2); }
-  .tool-card.active { border-color: rgb(125 151 255 / 0.22); }
+  .tool-card.active { border-color: rgb(var(--accent-rgb) / 0.22); }
   .rim { position: absolute; inset: 0 14% auto; height: 1px; pointer-events: none; }
   .autologon .rim { background: linear-gradient(90deg, transparent, rgb(71 217 166 / 0.62), transparent); box-shadow: 0 0 15px rgb(48 199 148 / 0.22); }
   .card-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 11px; position: relative; padding-right: 82px; }
@@ -277,7 +277,7 @@
   .identity > p { margin-top: 3px; color: var(--text-2); font-size: 11.5px; line-height: 1.45; }
   .name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 999px; color: var(--text-3); background: rgb(255 255 255 / 0.035); font-size: 9px; font-weight: 600; letter-spacing: 0.02em; }
-  .badge.admin { border-color: rgb(94 176 255 / 0.14); color: rgb(142 199 255 / 0.72); }
+  .badge.admin { border-color: rgb(var(--accent-rgb) / 0.14); color: rgb(var(--accent-soft-rgb) / 0.8); }
   .badge.portable { border-color: rgb(149 119 255 / 0.18); color: rgb(190 171 255 / 0.76); }
   .badge.beta { border-color: rgb(240 177 73 / 0.16); color: rgb(239 191 111 / 0.72); }
   .status { position: absolute; top: 1px; right: 0; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 10px; }
@@ -288,7 +288,7 @@
   .status.error i { background: var(--danger); }
   /* Info strip */
   .info-box { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; }
-  .info-box strong { display: block; font-size: 10.8px; font-weight: 600; color: rgb(232 238 250 / 0.88); }
+  .info-box strong { display: block; font-size: 10.8px; font-weight: 600; color: var(--text-1); }
   .info-box p { margin-top: 2px; font-size: 9.6px; line-height: 1.4; color: var(--text-3); }
   /* Auto-Logon Specifics */
   .account { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px; }
@@ -303,7 +303,7 @@
   .auto-details > div { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid rgb(255 255 255 / 0.045); border-radius: 9px; background: linear-gradient(145deg, rgb(63 203 151 / 0.035), rgb(255 255 255 / 0.012)); color: rgb(93 211 167 / 0.72); }
   .auto-details :global(svg) { flex: none; }
   .auto-details > div > div { display: grid; min-width: 0; }
-  .auto-details strong { color: rgb(228 235 244 / 0.86); font-size: 10.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .auto-details strong { color: var(--text-1); font-size: 10.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .auto-details span { color: var(--text-3); font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .auto-message { border: 1px solid rgb(255 255 255 / 0.05); background: rgb(255 255 255 / 0.018); }
   .auto-message :global(svg) { flex: none; }
@@ -315,15 +315,15 @@
   .actions { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 12px; }
   .launch { flex: 1; min-width: 126px; justify-content: center; }
   .github { color: var(--text-2); }
-  .disable { color: rgb(225 230 240 / 0.72); }
+  .disable { color: var(--text-2); }
   /* Restart to BIOS / UEFI Card */
   .firmware-action { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 14px; overflow: hidden; box-shadow: var(--elev-1); transition: border-color var(--dur-fast), box-shadow var(--dur-med); }
-  .firmware-action.active { border-color: rgb(112 157 242 / 0.22); }
-  .firmware-rim { position: absolute; inset: 0 22% auto; height: 1px; background: linear-gradient(90deg, transparent, rgb(102 163 255 / 0.58), transparent); box-shadow: 0 0 14px rgb(86 143 242 / 0.2); pointer-events: none; }
+  .firmware-action.active { border-color: rgb(var(--accent-rgb) / 0.22); }
+  .firmware-rim { position: absolute; inset: 0 22% auto; height: 1px; background: linear-gradient(90deg, transparent, rgb(var(--accent-rgb) / 0.58), transparent); box-shadow: 0 0 14px rgb(var(--accent-rgb) / 0.2); pointer-events: none; }
   .firmware-copy { min-width: 0; }
   .firmware-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .firmware-title h2 { font-size: 14.5px; }
-  .badge.firmware-badge { border-color: rgb(106 165 255 / 0.15); color: rgb(147 188 255 / 0.72); }
+  .badge.firmware-badge { border-color: rgb(var(--accent-rgb) / 0.15); color: rgb(var(--accent-soft-rgb) / 0.8); }
   .firmware-copy p { margin-top: 3px; color: var(--text-3); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
   .firmware-status.status { position: static; white-space: nowrap; }
   .firmware-button { grid-column: 1 / -1; justify-self: end; min-width: 146px; white-space: nowrap; }

@@ -343,7 +343,7 @@
   .game-row { container: game-save-row / inline-size; content-visibility: auto; contain-intrinsic-size: auto 92px; }
   .game-row:focus-within { content-visibility: visible; }
   .empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 7px; padding: 42px 20px; text-align: center; }
-  .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid rgb(var(--accent-rgb) / 0.12); border-radius: 15px; background: rgb(var(--accent-rgb) / 0.045); color: rgb(169 179 255 / 0.7); }
+  .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid rgb(var(--accent-rgb) / 0.12); border-radius: 15px; background: rgb(var(--accent-rgb) / 0.045); color: rgb(var(--accent-soft-rgb) / 0.7); }
   .empty strong { font-size: 13.5px; }
   .empty p { max-width: 440px; color: var(--text-3); font-size: 11.5px; }
   @container (max-width: 760px) {
