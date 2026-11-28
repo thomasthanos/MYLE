@@ -158,6 +158,7 @@
   .title-wrap { display: grid; gap: 3px; min-width: 0; }
   .title-line,
   .meta-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .title-line { flex-wrap: wrap; row-gap: 3px; }
   .title { cursor: pointer; min-width: 0; overflow: hidden; font-size: 13.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
   .status,
   .platform { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 18px; padding: 1px 7px; border: 1px solid rgb(255 255 255 / 0.055); border-radius: 999px; background: rgb(255 255 255 / 0.02); color: var(--text-3); font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap; }
@@ -186,7 +187,7 @@
   .snapshot { display: grid; gap: 3px; color: var(--text-3); font-size: 10.5px; }
   button:disabled { opacity: 0.35; pointer-events: none; }
   /* Narrower: the values go under the name, on one short line. */
-  @container (max-width: 860px) {
+  @container game-save-row (max-width: 980px) {
     .card {
       grid-template-columns: auto minmax(0, 1fr) auto;
       grid-template-areas:
@@ -201,7 +202,7 @@
     }
   }
   /* Very narrow: the switch and the folder go under the values. */
-  @container (max-width: 480px) {
+  @container game-save-row (max-width: 480px) {
     .card {
       grid-template-columns: auto minmax(0, 1fr);
       grid-template-areas:

@@ -336,6 +336,9 @@
   .custom-game strong { overflow-wrap: anywhere; color: var(--text-1); font-size: 12px; font-weight: 500; }
   .custom-game small { overflow-wrap: anywhere; color: var(--settings-muted); font-family: var(--font-mono); font-size: 10px; }
   button:disabled { opacity: 0.45; pointer-events: none; }
+  @container (min-width: 570px) {
+    .cloud-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
   @container (max-width: 270px) {
     .cloud-list { grid-template-columns: minmax(0, 1fr); }
     .cloud-tile { min-height: 32px; }

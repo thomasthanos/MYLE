@@ -198,43 +198,43 @@
         </button>
       </div>
     </article>
-  </div>
-  <section
-    class="firmware-action surface"
-    class:active={tools.firmwareRestartBusy}
-    aria-labelledby="firmware-action-title"
-  >
-    <span class="firmware-rim" aria-hidden="true"></span>
-    <span class="tool-icon firmware-icon"><img src="/icons/Restart-to-BIOS.svg" alt="" width="42" height="42" /></span>
-    <div class="firmware-copy">
-      <div class="firmware-title">
-        <h2 id="firmware-action-title">Restart to BIOS / UEFI</h2>
-        <span class="badge firmware-badge">BIOS / UEFI</span>
-        <span class="badge admin"><ShieldCheck size={11} /> Admin required</span>
-      </div>
-      <p>
-        {#if firmwareRestart?.available}
-          Restart directly into this PC's UEFI firmware settings—no startup key required.
-        {:else if firmwareRestart?.blockedReason}
-          {firmwareRestart.blockedReason}
-        {:else}
-          Checking whether this Windows installation supports direct UEFI startup…
-        {/if}
-      </p>
-    </div>
-    <span class="firmware-status status {statusTone(firmwareStatus)}"><i></i>{firmwareStatus}</span>
-    <button
-      class="btn firmware-button"
-      disabled={tools.locked || !firmwareRestart?.available}
-      onclick={() => tools.openBiosDialog()}
+    <section
+      class="firmware-action surface"
+      class:active={tools.firmwareRestartBusy}
+      aria-labelledby="firmware-action-title"
     >
-      {#if tools.firmwareRestartBusy}
-        <LoaderCircle size={14} class="spin" /> Processing…
-      {:else}
-        <RotateCw size={14} /> Restart to BIOS
-      {/if}
-    </button>
-  </section>
+      <span class="firmware-rim" aria-hidden="true"></span>
+      <span class="tool-icon firmware-icon"><img src="/icons/Restart-to-BIOS.svg" alt="" width="42" height="42" /></span>
+      <div class="firmware-copy">
+        <div class="firmware-title">
+          <h2 id="firmware-action-title">Restart to BIOS / UEFI</h2>
+          <span class="badge firmware-badge">BIOS / UEFI</span>
+          <span class="badge admin"><ShieldCheck size={11} /> Admin required</span>
+        </div>
+        <p>
+          {#if firmwareRestart?.available}
+            Restart directly into this PC's UEFI firmware settings—no startup key required.
+          {:else if firmwareRestart?.blockedReason}
+            {firmwareRestart.blockedReason}
+          {:else}
+            Checking whether this Windows installation supports direct UEFI startup…
+          {/if}
+        </p>
+      </div>
+      <span class="firmware-status status {statusTone(firmwareStatus)}"><i></i>{firmwareStatus}</span>
+      <button
+        class="btn firmware-button"
+        disabled={tools.locked || !firmwareRestart?.available}
+        onclick={() => tools.openBiosDialog()}
+      >
+        {#if tools.firmwareRestartBusy}
+          <LoaderCircle size={14} class="spin" /> Processing…
+        {:else}
+          <RotateCw size={14} /> Restart to BIOS
+        {/if}
+      </button>
+    </section>
+  </div>
   {/if}
   </div>
   {#if choosing}<ReviewBar />{/if}
@@ -260,8 +260,10 @@
   .warning :global(svg) { color: rgb(241 187 84 / 0.9); flex: none; }
   .error-banner { color: rgb(255 170 170 / 0.9); }
   .lock-banner { color: var(--text-2); }
-  /* 3-Column Equal Height Grid */
-  .cards { display: grid; grid-template-columns: minmax(0, 560px); align-items: stretch; gap: 14px; }
+  .cards { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; max-inline-size: 1320px; }
+  @container optimization-page (min-width: 1080px) {
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .tool-card { position: relative; display: flex; flex-direction: column; overflow: hidden; min-width: 0; padding: 14px; box-shadow: var(--elev-1); transition: transform var(--dur-med) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-med); }
   .tool-card:hover:not(.active) { transform: translateY(-2px); border-color: rgb(255 255 255 / 0.095); box-shadow: var(--elev-2); }
   .tool-card.active { border-color: rgb(125 151 255 / 0.22); }
@@ -315,29 +317,25 @@
   .github { color: var(--text-2); }
   .disable { color: rgb(225 230 240 / 0.72); }
   /* Restart to BIOS / UEFI Card */
-  .firmware-action { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 14px; overflow: hidden; box-shadow: var(--elev-1); transition: border-color var(--dur-fast), box-shadow var(--dur-med); }
+  .firmware-action { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 14px; overflow: hidden; box-shadow: var(--elev-1); transition: border-color var(--dur-fast), box-shadow var(--dur-med); }
   .firmware-action.active { border-color: rgb(112 157 242 / 0.22); }
   .firmware-rim { position: absolute; inset: 0 22% auto; height: 1px; background: linear-gradient(90deg, transparent, rgb(102 163 255 / 0.58), transparent); box-shadow: 0 0 14px rgb(86 143 242 / 0.2); pointer-events: none; }
   .firmware-copy { min-width: 0; }
   .firmware-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .firmware-title h2 { font-size: 14.5px; }
   .badge.firmware-badge { border-color: rgb(106 165 255 / 0.15); color: rgb(147 188 255 / 0.72); }
-  .firmware-copy p { overflow: hidden; margin-top: 3px; color: var(--text-3); font-size: 11px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+  .firmware-copy p { margin-top: 3px; color: var(--text-3); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
   .firmware-status.status { position: static; white-space: nowrap; }
-  .firmware-button { min-width: 146px; white-space: nowrap; }
+  .firmware-button { grid-column: 1 / -1; justify-self: end; min-width: 146px; white-space: nowrap; }
   :global(:root.solid) .tool-card, :global(:root.solid) .tool-card:hover:not(.active) { transform: none; box-shadow: none; }
   :global(:root.solid) .rim { box-shadow: none; }
   :global(:root.solid) .firmware-action { box-shadow: none; }
   :global(:root.solid) .firmware-rim { box-shadow: none; }
-  @media (max-width: 860px) { .cards { grid-template-columns: 1fr; } }
-  @media (max-width: 720px) {
+  @container optimization-page (max-width: 720px) {
     .card-head { padding-right: 0; }
-    .status { position: static; grid-column: 2; justify-self: start; }
-    .firmware-action { grid-template-columns: auto minmax(0, 1fr) auto; }
-    .firmware-status.status { grid-column: 2; justify-self: start; }
-    .firmware-button { grid-column: 3; grid-row: 1 / span 2; }
+    .card-head .status { position: static; grid-column: 2; justify-self: start; }
   }
-  @media (max-width: 520px) {
+  @container optimization-page (max-width: 520px) {
     .auto-details { grid-template-columns: 1fr; }
     .account { grid-template-columns: auto minmax(0, 1fr); }
     .account .account-type { grid-column: 2; justify-self: start; }
@@ -346,8 +344,7 @@
     .actions .btn { width: 100%; }
     .firmware-action { grid-template-columns: auto minmax(0, 1fr); }
     .firmware-status.status { grid-column: 2; }
-    .firmware-button { grid-column: 1 / -1; grid-row: auto; width: 100%; }
-    .firmware-copy p { white-space: normal; }
+    .firmware-button { width: 100%; }
   }
   @media (prefers-reduced-motion: reduce) {
     .tool-card { transition: none; }

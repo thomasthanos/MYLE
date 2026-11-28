@@ -255,7 +255,7 @@
         aria-busy={state.listLocked}
       >
         {#each state.visibleGames as game (game.id)}
-          <GameSaveRow {game} tab={state.tab} />
+          <div class="game-row"><GameSaveRow {game} tab={state.tab} /></div>
         {:else}
           <div class="empty surface">
             <span class="empty-icon">{#if state.tab === "pc"}<Gamepad2 size={25} />{:else}<Archive size={25} />{/if}</span>
@@ -336,13 +336,13 @@
   .undo-text strong { font-size: 11.5px; }
   .undo-text small { overflow: hidden; color: var(--text-3); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
   [role="tabpanel"]:focus { outline: none; }
-  .game-list { display: grid; gap: 5px; transition: opacity var(--dur-med) var(--ease-out); }
+  .game-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 700px), 1fr)); gap: 6px 10px; transition: opacity var(--dur-med) var(--ease-out); }
   .game-list.locked { opacity: 0.55; cursor: progress; }
   /* The app's own check every ten minutes: a couple of seconds, barely seen. */
   .game-list.locked.quietly { opacity: 0.85; }
-  .game-list > :global(article) { content-visibility: auto; contain-intrinsic-size: auto 92px; }
-  .game-list > :global(article:focus-within) { content-visibility: visible; }
-  .empty { display: grid; justify-items: center; gap: 7px; padding: 42px 20px; text-align: center; }
+  .game-row { container: game-save-row / inline-size; content-visibility: auto; contain-intrinsic-size: auto 92px; }
+  .game-row:focus-within { content-visibility: visible; }
+  .empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 7px; padding: 42px 20px; text-align: center; }
   .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid rgb(var(--accent-rgb) / 0.12); border-radius: 15px; background: rgb(var(--accent-rgb) / 0.045); color: rgb(169 179 255 / 0.7); }
   .empty strong { font-size: 13.5px; }
   .empty p { max-width: 440px; color: var(--text-3); font-size: 11.5px; }

@@ -231,13 +231,19 @@ The main window is sized for the screen the cursor is on, in physical pixels:
 
 | Screen | Window |
 |---|---|
-| 4K (2160p) | 2560×1440 |
+| 3840×2160 (4K) | 2560×1440 |
 | 2560×1440 (QHD) | 1920×1080 |
-| 3440×1440 (ultrawide) | 2580×1080 |
-| 1080p | 1280×720 |
+| 1920×1080 (Full HD) | 1280×720 |
+| 2560×1080 (WFHD) | 1706×720 |
+| 3440×1440 (UWQHD) | 2580×1080 |
+| 3840×1600 (UWQHD+) | 2592×1080 |
+| 5120×2160 (WUHD) | 3413×1440 |
+| 3840×1080 (Dual Full HD) | 2560×720 |
+| 5120×1440 (Dual QHD) | 3840×1080 |
+| 7680×2160 (Dual 4K) | 5120×1440 |
 | smaller | 90% of the usable area |
 
-Ultrawide displays at 1080p or above use their aspect ratio to set the window width. The target size is capped at 95% of the work area outside the taskbar before applying the DPI-aware window minimum (`src/window_sizing.rs`). While it is minimised or hidden in the tray, the web view is asked to keep little in memory (`src/webview_memory.rs`).
+Ultrawide displays at 1080p or above use their aspect ratio to set the window width. The target size is capped at 95% of the work area outside the taskbar before applying the DPI-aware window minimum (`src/window_sizing.rs`). Resizing, snapping and maximizing change the space available to the page. Responsive grids use that space to add columns, with spacing and text that account for the available height. While it is minimised or hidden in the tray, the web view is asked to keep little in memory (`src/webview_memory.rs`).
 
 ### Shared backend modules
 

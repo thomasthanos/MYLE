@@ -481,7 +481,7 @@
   .dialog {
     display: flex;
     flex-direction: column;
-    width: min(940px, 92vw);
+    width: min(100%, clamp(940px, 55vw, 1160px));
     max-height: calc(100dvh - clamp(24px, 6vh, 48px));
     border-radius: var(--radius-xl, 18px);
     border: 1px solid var(--glass-border);
@@ -497,10 +497,7 @@
     overflow-x: hidden;
   }
 
-  @media (min-width: 1550px) and (min-height: 850px), (min-width: 2200px) {
-    .dialog {
-      width: min(1160px, 88vw);
-    }
+  @media (min-width: 1550px) and (min-height: 850px) {
     .dialog-body {
       gap: 18px;
       padding: 28px 34px;
@@ -508,9 +505,6 @@
   }
 
   @media (max-height: 750px), (max-width: 1050px) {
-    .dialog {
-      width: min(760px, 94vw);
-    }
     .dialog-body {
       gap: 10px;
       padding: 16px 20px;

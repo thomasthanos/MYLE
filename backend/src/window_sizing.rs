@@ -128,7 +128,18 @@ mod tests {
     }
     #[test]
     fn ultrawide_uses_its_height_class_and_aspect_ratio() {
-        assert_eq!(target_size((3440, 1440), (3440, 1392)), (2580, 1080));
+        for (monitor, expected) in [
+            ((2560, 1080), (1706, 720)),
+            ((3440, 1440), (2580, 1080)),
+            ((3840, 1600), (2592, 1080)),
+            ((5120, 2160), (3413, 1440)),
+            ((3840, 1080), (2560, 720)),
+            ((5120, 1440), (3840, 1080)),
+            ((7680, 2160), (5120, 1440)),
+        ] {
+            let work_area = (monitor.0, monitor.1 - 48);
+            assert_eq!(target_size(monitor, work_area), expected, "{monitor:?}");
+        }
     }
     #[test]
     fn ultrawide_accounts_for_a_reduced_work_area() {
