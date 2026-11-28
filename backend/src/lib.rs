@@ -5,6 +5,7 @@ pub mod cleaner;
 mod cloud;
 mod console;
 mod debloat;
+mod discord_quests;
 mod disk_analyzer;
 mod download;
 mod elevated_pipe;
@@ -52,6 +53,10 @@ pub fn run_debloat_helper() -> Option<i32> {
 /// Handles one running Steam game (Steam Automation) before Tauri starts.
 pub fn run_steam_helper() -> Option<i32> {
     steam_automation::helper::run_helper_from_args()
+}
+/// Handles a run of MYLE started as a fake game for a Discord quest.
+pub fn run_discord_quest_dummy() -> Option<i32> {
+    discord_quests::run_discord_quest_dummy()
 }
 /// Handles the Disk Analyzer's fast-scan helper before Tauri starts.
 pub fn run_disk_analyzer_helper() -> Option<i32> {
@@ -161,6 +166,8 @@ fn page_asked(args: &[String]) -> Option<&'static str> {
         Some("steam-helper")
     } else if args.iter().any(|a| a == "--open-system-cleaner") {
         Some("system-cleaner")
+    } else if args.iter().any(|a| a == game_saves::notice::OPEN_DISCORD_QUESTS_FLAG) {
+        Some("discord-quests")
     } else {
         None
     }
@@ -359,6 +366,10 @@ pub fn run() {
             if args.iter().any(|a| a == "--open-system-cleaner") {
                 let _ = app.emit("myle-navigate", "system-cleaner");
             }
+            // A finished Discord quest's notice was clicked.
+            if args.iter().any(|a| a == game_saves::notice::OPEN_DISCORD_QUESTS_FLAG) {
+                let _ = app.emit("myle-navigate", "discord-quests");
+            }
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -379,6 +390,7 @@ pub fn run() {
         .manage(cloud::online_only::OnlineOnlyState::default())
         .manage(steam_helper::commands::SteamHelperState::default())
         .manage(steam_automation::commands::SteamAutomationState::default())
+        .manage(discord_quests::DiscordQuestsState::default())
         .setup({
             let cleanup = cleanup.clone();
             move |app| {
@@ -407,6 +419,8 @@ pub fn run() {
                 // While MYLE runs, whoever has opened Steam Game Helper hears about games that have just become free.
                 steam_helper::watcher::start(app.handle().clone());
                 steam_automation::engine::start(app.handle().clone());
+                // Auto-Pilot, if the owner asked for it to start by itself.
+                discord_quests::start_pilot_if_wanted(app.handle().clone());
                 // If the splash never gets to call finish_startup (a failed update check, a broken page), show the window anyway.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -605,6 +619,25 @@ pub fn run() {
             maintenance::maintenance_cancel,
             maintenance::maintenance_running,
             spotify_hub::spotify_hub_get_state,
+            discord_quests::discord_quests_status,
+            discord_quests::discord_quests_session,
+            discord_quests::discord_quests_presence,
+            discord_quests::discord_quests_account,
+            discord_quests::discord_quests_set_token,
+            discord_quests::discord_quests_clear_token,
+            discord_quests::discord_quests_quests,
+            discord_quests::discord_quests_enroll,
+            discord_quests::discord_quests_start,
+            discord_quests::discord_quests_auto_pilot,
+            discord_quests::discord_quests_open_discord,
+            discord_quests::discord_quests_pause,
+            discord_quests::discord_quests_stop,
+            discord_quests::discord_quests_claim,
+            discord_quests::discord_quests_settings,
+            discord_quests::discord_quests_set_settings,
+            discord_quests::discord_quests_logs,
+            discord_quests::discord_quests_clear_logs,
+            discord_quests::discord_quests_clear_cache,
             spotify_hub::spotify_hub_check_updates,
             spotify_hub::spotify_hub_preview_purge,
             spotify_hub::spotify_hub_run,
@@ -751,6 +784,7 @@ pub fn run() {
             disk_analyzer_state.cancel();
             autoclicker_state.shutdown();
             jobs.cancel_all();
+            app.state::<discord_quests::DiscordQuestsState>().shutdown();
             app.state::<apps::creative::WandEnhancer>().shutdown();
             cleanup.run_once();
             // A password copied in the last half-minute is not left behind.

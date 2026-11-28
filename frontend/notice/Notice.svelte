@@ -5,22 +5,24 @@
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import CheckCheck from "@lucide/svelte/icons/check-check";
   import Gift from "@lucide/svelte/icons/gift";
+  import Sparkles from "@lucide/svelte/icons/sparkles";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import X from "@lucide/svelte/icons/x";
   import { timeLeft } from "../app/pages/steam-helper/model";
 
   interface NoticeData {
-    kind: "backedUp" | "nothingNew" | "failed" | "freeOnSteam";
+    kind: "backedUp" | "nothingNew" | "failed" | "freeOnSteam" | "questDone";
     games: number;
     failed: string[];
     error: string | null;
     at: number;
     offer: { game: string; endsAt: number | null; more: number } | null;
+    title?: string | null;
   }
 
   /** How long it stays; longer when something went wrong. */
-  const STAY_MS = { backedUp: 7000, nothingNew: 6000, failed: 12000, freeOnSteam: 10000 };
+  const STAY_MS = { backedUp: 7000, nothingNew: 6000, failed: 12000, freeOnSteam: 10000, questDone: 9000 };
 
   let notice = $state<NoticeData | null>(null);
   let leaving = $state(false);
@@ -31,6 +33,14 @@
 
   const view = $derived.by(() => {
     if (!notice) return null;
+    if (notice.kind === "questDone") {
+      return {
+        tone: "ok",
+        icon: Sparkles,
+        title: "Discord quest finished",
+        text: `${notice.title ?? "A quest"} is done. Claim its reward from the Discord Quests page, or in Discord.`,
+      };
+    }
     if (notice.kind === "freeOnSteam") {
       const left = timeLeft(notice.offer?.endsAt ?? null, Date.now() / 1000);
       const more = notice.offer?.more ?? 0;
@@ -64,7 +74,13 @@
     };
   });
 
-  const isSteam = $derived(notice?.kind === "freeOnSteam");
+  const appLabel = $derived(
+    notice?.kind === "freeOnSteam"
+      ? "MYLE · Steam Game Helper"
+      : notice?.kind === "questDone"
+        ? "MYLE · Discord Quests"
+        : "MYLE · Game Saves",
+  );
 
   const time = $derived(
     notice ? new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(notice.at * 1000)) : "",
@@ -153,7 +169,7 @@
     <span class="icon"><view.icon size={20} strokeWidth={1.9} /></span>
     <div class="body">
       <div class="head">
-        <span class="app">{isSteam ? "MYLE · Steam Game Helper" : "MYLE · Game Saves"}</span>
+        <span class="app">{appLabel}</span>
         <span class="time">{time}</span>
         <!-- The card fills its small window, so what a click does shows in it, not in a tooltip over it. -->
         <span class="open" aria-hidden="true">Open <ChevronRight size={11} strokeWidth={2.4} /></span>

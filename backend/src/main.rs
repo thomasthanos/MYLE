@@ -22,6 +22,10 @@ fn main() {
     if let Some(exit_code) = myle_lib::run_steam_helper() {
         std::process::exit(exit_code);
     }
+    // Started as a fake game for a Discord quest: a hidden window, and nothing else.
+    if let Some(exit_code) = myle_lib::run_discord_quest_dummy() {
+        std::process::exit(exit_code);
+    }
     if std::env::args().any(|argument| argument == "--game-saves-auto-backup") {
         std::process::exit(myle_lib::game_saves::run_headless_auto_backup());
     }

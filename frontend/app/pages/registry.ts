@@ -1,6 +1,6 @@
 // Every page of the app. Add an entry here and it shows up in the sidebar.
 import type { Component } from "svelte";
-import Gift from "@lucide/svelte/icons/gift";
+import IconDiscordQuests from "../../lib/icons/IconDiscordQuests.svelte";
 import IconInstallApps from "../../lib/icons/IconInstallApps.svelte";
 import IconSpotifyHub from "../../lib/icons/IconSpotifyHub.svelte";
 import IconGameSaves from "../../lib/icons/IconGameSaves.svelte";
@@ -50,9 +50,9 @@ const defs = [
   { id: "steam-helper", label: "Steam Game Helper", group: "apps", icon: IconSteamHelper,
     load: () => import("./steam-helper/SteamHelper.svelte"),
     description: "Free games, this week's picks and the best deals on Steam." },
-  { id: "discord-quests", label: "Discord Quests", group: "apps", icon: Gift, numbered: false,
+  { id: "discord-quests", label: "Discord Quests", group: "apps", icon: IconDiscordQuests, numbered: false,
     load: () => import("./discord-quests/DiscordQuests.svelte"),
-    description: "Open Quest Home in Discord." },
+    description: "Finish Discord's sponsored quests, including the mobile-only video ones." },
   { id: "password-manager", label: "Password Manager", group: "data", icon: IconPasswords, fill: true,
     load: () => import("./password-manager/PasswordManager.svelte"),
     description: "Your logins, encrypted on this PC before they are saved or synced." },

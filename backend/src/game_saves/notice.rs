@@ -11,6 +11,8 @@ const FLAG: &str = "--game-saves-notice=";
 pub const OPEN_FLAG: &str = "--open-game-saves";
 /// The same, for Steam Game Helper.
 pub const OPEN_STEAM_HELPER_FLAG: &str = "--open-steam-helper";
+/// The same, for the Discord Quests page.
+pub const OPEN_DISCORD_QUESTS_FLAG: &str = "--open-discord-quests";
 pub const LABEL: &str = "game-saves-notice";
 const WIDTH: f64 = 380.0;
 const HEIGHT: f64 = 112.0;
@@ -24,6 +26,7 @@ pub enum NoticeKind {
     NothingNew,
     Failed,
     FreeOnSteam,
+    QuestDone,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +43,9 @@ pub struct Notice {
     /// What became free, for a Steam Game Helper notice.
     #[serde(default)]
     pub offer: Option<FreeNews>,
+    /// What a Discord quest notice is about: the game whose quest finished.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 impl Notice {
     /// From a scheduled run's outcome: games backed up and games that failed,
@@ -59,6 +65,7 @@ impl Notice {
                 error: None,
                 at,
                 offer: None,
+                title: None,
             },
             Err(error) => Notice {
                 kind: NoticeKind::Failed,
@@ -67,12 +74,17 @@ impl Notice {
                 error: Some(error.clone()),
                 at,
                 offer: None,
+                title: None,
             },
         }
     }
     /// A game has just become free on Steam.
     pub fn free_on_steam(news: FreeNews, at: u64) -> Self {
-        Notice { kind: NoticeKind::FreeOnSteam, games: 0, failed: Vec::new(), error: None, at, offer: Some(news) }
+        Notice { kind: NoticeKind::FreeOnSteam, games: 0, failed: Vec::new(), error: None, at, offer: Some(news), title: None }
+    }
+    /// A Discord quest has just finished, and its reward waits for a claim.
+    pub fn quest_done(game: String, at: u64) -> Self {
+        Notice { kind: NoticeKind::QuestDone, games: 0, failed: Vec::new(), error: None, at, offer: None, title: Some(game) }
     }
     fn encode(&self) -> Option<String> {
         serde_json::to_vec(self).ok().map(|json| URL_SAFE_NO_PAD.encode(json))
@@ -135,6 +147,7 @@ pub fn create_window(app: &App) -> tauri::Result<()> {
 pub fn open_flag_for(kind: NoticeKind) -> &'static str {
     match kind {
         NoticeKind::FreeOnSteam => OPEN_STEAM_HELPER_FLAG,
+        NoticeKind::QuestDone => OPEN_DISCORD_QUESTS_FLAG,
         NoticeKind::BackedUp | NoticeKind::NothingNew | NoticeKind::Failed => OPEN_FLAG,
     }
 }
@@ -178,8 +191,20 @@ mod tests {
     #[test]
     fn the_click_goes_to_the_right_page() {
         assert_eq!(open_flag_for(NoticeKind::FreeOnSteam), "--open-steam-helper");
+        assert_eq!(open_flag_for(NoticeKind::QuestDone), "--open-discord-quests");
         assert_eq!(open_flag_for(NoticeKind::BackedUp), "--open-game-saves");
         assert_eq!(open_flag_for(NoticeKind::Failed), "--open-game-saves");
+    }
+    #[test]
+    fn a_finished_discord_quest_notice_names_the_game_and_survives_the_command_line() {
+        let notice = Notice::quest_done("Hades \"II\"".into(), 1_790_000_000);
+        assert_eq!(notice.kind, NoticeKind::QuestDone);
+        assert_eq!(notice.title.as_deref(), Some("Hades \"II\""));
+        let data = notice.encode().unwrap();
+        assert_eq!(Notice::decode(&data), Some(notice));
+        // Notices written before the field existed still read.
+        let older = r#"{"kind":"freeOnSteam","games":0,"failed":[],"error":null,"at":5,"offer":null}"#;
+        assert_eq!(serde_json::from_str::<Notice>(older).unwrap().title, None);
     }
     #[test]
     fn what_a_scheduled_run_says() {

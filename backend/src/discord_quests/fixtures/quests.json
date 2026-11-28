@@ -1,0 +1,147 @@
+{
+  "quests": [
+    {
+      "id": "1200000000000000001",
+      "preview": false,
+      "config": {
+        "config_version": 2,
+        "quest_name": "Watch the Hades II trailer",
+        "application": { "id": "1200000000000000101", "name": "Hades II" },
+        "messages": { "game_title": "Hades II", "quest_name": "Watch the Hades II trailer" },
+        "task_config_v2": {
+          "type": "WATCH_VIDEO",
+          "tasks": { "WATCH_VIDEO": { "target": 300 } }
+        },
+        "rewards_config": {
+          "rewards": [
+            {
+              "type": "reward_code",
+              "messages": { "name": "In-game keepsake" }
+            }
+          ]
+        },
+        "assets": { "hero": "https://cdn.discordapp.com/quests/1200000000000000001/hero.png" },
+        "expires_at": "2026-12-05T20:00:00+00:00"
+      },
+      "user_status": {
+        "enrolled_at": "2026-11-20T10:00:00+00:00",
+        "completed_at": null,
+        "claimed_at": null,
+        "progress": {
+          "WATCH_VIDEO": { "value": 120, "updated_at": "2026-11-20T10:02:00+00:00" }
+        }
+      }
+    },
+    {
+      "id": "1200000000000000002",
+      "preview": false,
+      "config": {
+        "config_version": 2,
+        "quest_name": "Watch on mobile for 10 minutes",
+        "application": { "id": "1200000000000000102", "name": "Wuthering Waves" },
+        "messages": { "game_title": "Wuthering Waves", "quest_name": "Watch on mobile for 10 minutes" },
+        "task_config_v2": {
+          "type": "WATCH_VIDEO_ON_MOBILE",
+          "tasks": { "WATCH_VIDEO_ON_MOBILE": { "target": 600 } }
+        },
+        "rewards_config": {
+          "rewards": [{ "type": "collectible_sku", "messages": { "name": "Astrite ×160" } }]
+        },
+        "assets": { "hero": "https://cdn.discordapp.com/quests/1200000000000000002/hero.png" },
+        "expires_at": "2026-12-01T09:30:00+00:00"
+      },
+      "user_status": {
+        "enrolled_at": "2026-11-22T18:00:00+00:00",
+        "completed_at": null,
+        "claimed_at": null,
+        "progress": {}
+      }
+    },
+    {
+      "id": "1200000000000000003",
+      "preview": false,
+      "config": {
+        "config_version": 1,
+        "quest_name": "Play Fortnite for 15 minutes",
+        "application": { "id": "1200000000000000103", "name": "Fortnite" },
+        "messages": { "game_title": "Fortnite", "quest_name": "Play Fortnite for 15 minutes" },
+        "task_config": {
+          "type": "PLAY_ON_DESKTOP",
+          "tasks": { "PLAY_ON_DESKTOP": { "target": 900 } }
+        },
+        "rewards_config": {
+          "rewards": [{ "type": "reward_code", "messages": { "name": "Wraps" } }]
+        },
+        "expires_at": "2026-12-20T00:00:00+00:00"
+      }
+    },
+    {
+      "id": "1200000000000000004",
+      "preview": false,
+      "config": {
+        "config_version": 2,
+        "quest_name": "Stream Baldur's Gate 3",
+        "application": { "id": "1200000000000000104", "name": "Baldur's Gate 3" },
+        "messages": { "game_title": "Baldur's Gate 3", "quest_name": "Stream Baldur's Gate 3" },
+        "task_config_v2": {
+          "type": "STREAM_ON_DESKTOP",
+          "tasks": { "STREAM_ON_DESKTOP": { "target": 1800 } }
+        },
+        "rewards_config": {
+          "rewards": [{ "type": "reward_code", "messages": { "name": "Digital dice skin" } }]
+        },
+        "expires_at": "2026-12-10T12:00:00+00:00"
+      },
+      "user_status": {
+        "enrolled_at": "2026-11-18T09:00:00+00:00",
+        "completed_at": "2026-11-18T09:31:00+00:00",
+        "claimed_at": null,
+        "progress": {
+          "STREAM_ON_DESKTOP": { "value": 1800, "updated_at": "2026-11-18T09:31:00+00:00" }
+        }
+      }
+    },
+    {
+      "id": "1200000000000000005",
+      "preview": false,
+      "config": {
+        "config_version": 2,
+        "quest_name": "Play an activity for 5 minutes",
+        "application": { "id": "1200000000000000105", "name": "Discord Activity" },
+        "messages": { "game_title": "Discord Activity", "quest_name": "Play an activity for 5 minutes" },
+        "task_config_v2": {
+          "type": "PLAY_ACTIVITY",
+          "tasks": { "PLAY_ACTIVITY": { "target": 300 } }
+        },
+        "expires_at": "2026-12-02T00:00:00+00:00"
+      },
+      "user_status": {
+        "enrolled_at": "2026-11-15T12:00:00+00:00",
+        "completed_at": "2026-11-15T12:06:00+00:00",
+        "claimed_at": "2026-11-15T12:07:00+00:00",
+        "progress": { "PLAY_ACTIVITY": { "value": 300 } }
+      }
+    },
+    {
+      "id": "1200000000000000006",
+      "preview": false,
+      "config": {
+        "config_version": 2,
+        "quest_name": "Play on Xbox for 30 minutes",
+        "application": { "id": "1200000000000000106", "name": "Sea of Thieves" },
+        "messages": { "game_title": "Sea of Thieves", "quest_name": "Play on Xbox for 30 minutes" },
+        "task_config_v2": {
+          "type": "PLAY_ON_XBOX",
+          "tasks": { "PLAY_ON_XBOX": { "target": 1800 } }
+        },
+        "expires_at": "2026-12-30T00:00:00+00:00"
+      },
+      "user_status": {
+        "enrolled_at": "2026-11-19T12:00:00+00:00",
+        "completed_at": null,
+        "claimed_at": null,
+        "progress": {}
+      }
+    }
+  ]
+}
