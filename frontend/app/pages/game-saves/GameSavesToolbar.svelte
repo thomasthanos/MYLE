@@ -11,6 +11,7 @@
   import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
   import Popover from "../../../lib/components/Popover.svelte";
+  import Select from "../../../lib/components/Select.svelte";
   import type { OperationStage } from "./api";
   import { formatBytes, gameSavesState as gameSaves, type GameSavesFilter } from "./state.svelte";
 
@@ -22,7 +23,12 @@
     { value: "problems", label: "Needs attention" },
   ];
   const shownFilters = $derived(
-    filterOptions.filter((option) => option.value === "all" || option.value === gameSaves.filter || gameSaves.statusCounts[option.value] > 0),
+    filterOptions
+      .filter((option) => option.value === "all" || option.value === gameSaves.filter || gameSaves.statusCounts[option.value] > 0)
+      .map((option) => ({
+        ...option,
+        label: `${option.label} (${gameSaves.statusCounts[option.value]})`,
+      })),
   );
   const onPc = $derived(gameSaves.tab === "pc");
   const scheduledCount = $derived(gameSaves.scheduledPendingGames.length);
@@ -87,12 +93,15 @@
       {/if}
     </label>
 
-    <select class="input filter" aria-label="Filter games by backup status" value={gameSaves.filter}
-      onchange={(event) => gameSaves.setFilter(event.currentTarget.value as GameSavesFilter)}>
-      {#each shownFilters as option (option.value)}
-        <option value={option.value}>{option.label} ({gameSaves.statusCounts[option.value]})</option>
-      {/each}
-    </select>
+    <div class="filter">
+      <Select
+        value={gameSaves.filter}
+        options={shownFilters}
+        ariaLabel="Filter games by backup status"
+        fullWidth
+        onchange={(value) => gameSaves.setFilter(value)}
+      />
+    </div>
     <Popover align="end">
       {#snippet trigger({ toggle, open })}
         <button class="btn ghost" aria-label="More Game Saves actions" aria-expanded={open} disabled={gameSaves.locked && !gameSaves.discovering} onclick={toggle}><Ellipsis size={16} /> More</button>
