@@ -455,10 +455,7 @@
     width: min(620px, 100%);
     max-height: calc(100dvh - clamp(24px, 6vh, 48px));
     border-radius: var(--radius-xl, 18px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: linear-gradient(165deg, rgba(26, 32, 48, 0.88) 0%, rgba(14, 18, 28, 0.96) 100%);
-    box-shadow: 0 24px 60px -10px rgba(0, 0, 0, 0.8),
-                0 0 35px rgba(56, 189, 248, 0.12);
+    border: 1px solid var(--glass-border);
     overflow: hidden;
   }
 
@@ -475,7 +472,7 @@
     width: 5px;
   }
   .dialog-body::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.15);
+    background: var(--scroll-thumb);
     border-radius: 9999px;
   }
 
@@ -497,12 +494,12 @@
     margin: 0;
     font-size: 1.15rem;
     font-weight: 700;
-    color: #f8fafc;
+    color: var(--text-1);
   }
 
   .header-subtitle {
     font-size: 0.8rem;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
   }
 
   .close-btn {
@@ -514,7 +511,7 @@
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.08);
     background: rgba(255, 255, 255, 0.04);
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
     cursor: pointer;
     transition: all 160ms ease;
   }
@@ -532,7 +529,7 @@
     padding: 14px 18px;
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--surface-fill);
     transition: all 200ms ease;
   }
 
@@ -562,7 +559,7 @@
     height: 36px;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.06);
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
   }
 
   .status-card.good .status-icon {
@@ -593,7 +590,7 @@
   .status-title-row strong {
     font-size: 0.95rem;
     font-weight: 650;
-    color: #f1f5f9;
+    color: var(--text-1);
   }
 
   .local-badge {
@@ -601,15 +598,15 @@
     border-radius: 9999px;
     font-size: 0.72rem;
     font-weight: 600;
-    background: rgba(56, 189, 248, 0.14);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: #38bdf8;
+    background: rgb(var(--accent-rgb) / 0.14);
+    border: 1px solid rgb(var(--accent-rgb) / 0.3);
+    color: rgb(var(--accent-soft-rgb));
   }
 
   .status-desc {
     margin: 0;
     font-size: 0.8rem;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
     line-height: 1.4;
   }
 
@@ -628,11 +625,11 @@
     align-items: center;
     gap: 8px;
     font-size: 0.82rem;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
   }
 
   .checks li.done {
-    color: #cbd5e1;
+    color: var(--text-2);
   }
   .checks li.done :global(svg) {
     color: #4ade80;
@@ -662,8 +659,8 @@
     gap: 8px;
     padding: 12px 16px;
     border-radius: 12px;
-    border: 1px solid rgba(56, 189, 248, 0.2);
-    background: rgba(56, 189, 248, 0.04);
+    border: 1px solid rgb(var(--accent-rgb) / 0.2);
+    background: rgb(var(--accent-rgb) / 0.04);
   }
 
   .store-buttons {
@@ -685,7 +682,7 @@
   .store-row .or {
     margin: 0;
     font-size: 0.8rem;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
     line-height: 1.4;
   }
 
@@ -703,7 +700,7 @@
     padding: 10px 14px;
     border-radius: 11px;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--surface-fill);
     color: inherit;
     cursor: pointer;
     transition: background 160ms ease, border-color 160ms ease;
@@ -718,7 +715,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    color: #e2e8f0;
+    color: var(--text-1);
   }
 
   .toggle-title h3 {
@@ -732,7 +729,7 @@
   .chevron {
     display: grid;
     place-items: center;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
     transition: transform 180ms ease;
   }
   .chevron.open {
@@ -747,7 +744,7 @@
     padding: 12px 16px;
     border-radius: 12px;
     border: 1px solid rgba(255, 255, 255, 0.09);
-    background: rgba(0, 0, 0, 0.25);
+    background: var(--bg-1);
   }
 
   .folder-header {
@@ -761,7 +758,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
   }
 
   .folder-badge {
@@ -785,9 +782,9 @@
     min-width: 0;
     padding: 7px 10px;
     border-radius: 8px;
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--input-fill);
     border: 1px solid rgba(255, 255, 255, 0.06);
-    color: #cbd5e1;
+    color: var(--text-2);
     font-family: var(--font-mono, monospace);
     font-size: 0.8rem;
     white-space: nowrap;
@@ -809,7 +806,7 @@
     padding: 14px 16px;
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.025);
+    background: var(--surface-fill);
   }
 
   .browser-head {
@@ -825,7 +822,7 @@
   .browser-name {
     font-size: 0.88rem;
     font-weight: 650;
-    color: #f1f5f9;
+    color: var(--text-1);
   }
 
   .steps-list {
@@ -847,9 +844,9 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    background: rgba(56, 189, 248, 0.15);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: #38bdf8;
+    background: rgb(var(--accent-rgb) / 0.15);
+    border: 1px solid rgb(var(--accent-rgb) / 0.3);
+    color: rgb(var(--accent-soft-rgb));
     font-size: 0.72rem;
     font-weight: 700;
   }
@@ -859,13 +856,13 @@
     flex-direction: column;
     gap: 4px;
     font-size: 0.82rem;
-    color: #cbd5e1;
+    color: var(--text-2);
     line-height: 1.4;
   }
 
   .step-sub {
     font-size: 0.75rem;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
   }
 
   .url-chips {
@@ -882,24 +879,24 @@
     gap: 5px;
     padding: 3px 8px;
     border-radius: 6px;
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    background: rgba(56, 189, 248, 0.08);
-    color: #38bdf8;
+    border: 1px solid rgb(var(--accent-rgb) / 0.25);
+    background: rgb(var(--accent-rgb) / 0.08);
+    color: rgb(var(--accent-soft-rgb));
     font-family: var(--font-mono, monospace);
     font-size: 0.75rem;
     cursor: pointer;
     transition: all 140ms ease;
   }
   .chip:hover {
-    background: rgba(56, 189, 248, 0.18);
-    border-color: rgba(56, 189, 248, 0.45);
+    background: rgb(var(--accent-rgb) / 0.18);
+    border-color: rgb(var(--accent-rgb) / 0.45);
     color: #fff;
   }
 
   .firefox-note {
     margin: 4px 0 0;
     font-size: 0.75rem;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
     line-height: 1.35;
   }
 
@@ -912,7 +909,7 @@
   .hint {
     margin: 0;
     font-size: 0.75rem;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-3);
     line-height: 1.45;
   }
 </style>
