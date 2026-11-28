@@ -62,7 +62,7 @@
   }
 
   function size(bytes: number | null) {
-    if (!bytes) return null;
+    if (bytes === null) return null;
     const gb = bytes / 1024 ** 3;
     return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
   }
@@ -176,7 +176,7 @@
       <span class="meta">
         {#if !app.configured}
           No link yet
-        {:else if size(app.sizeHint)}
+        {:else if app.sizeHint && size(app.sizeHint)}
           {size(app.sizeHint)}
         {/if}
       </span>

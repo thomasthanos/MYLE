@@ -1,6 +1,5 @@
 <script lang="ts">
   import Archive from "@lucide/svelte/icons/archive";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import DatabaseZap from "@lucide/svelte/icons/database-zap";
   import ListChecks from "@lucide/svelte/icons/list-checks";
@@ -15,17 +14,20 @@
   import type { OperationStage } from "./api";
   import { formatBytes, gameSavesState as gameSaves, type GameSavesFilter } from "./state.svelte";
 
-  /** One click each, with how many games it shows; an empty one hides. */
-  const filterOptions: { value: GameSavesFilter; label: string; hint: string }[] = [
-    { value: "all", label: "All", hint: "Every game" },
-    { value: "notBackedUp", label: "First backup needed", hint: "Saves that have no backup yet" },
-    { value: "changed", label: "New progress", hint: "Saves that changed since their last backup" },
-    { value: "backedUp", label: "Backed up", hint: "Saves whose backup is up to date" },
-    { value: "problems", label: "Needs attention", hint: "Saves that could not be read, or need a restore location" },
+  const filterOptions: { value: GameSavesFilter; label: string }[] = [
+    { value: "all", label: "All games" },
+    { value: "notBackedUp", label: "First backup needed" },
+    { value: "changed", label: "New progress" },
+    { value: "backedUp", label: "Backed up" },
+    { value: "problems", label: "Needs attention" },
   ];
   const shownFilters = $derived(
     filterOptions.filter((option) => option.value === "all" || option.value === gameSaves.filter || gameSaves.statusCounts[option.value] > 0),
   );
+  const onPc = $derived(gameSaves.tab === "pc");
+  const scheduledCount = $derived(gameSaves.scheduledPendingGames.length);
+  const selectableCount = $derived(gameSaves.selectableGames.length);
+  const selectedCount = $derived(gameSaves.selectedGames.length);
   /** A restore or undo is writing saves: Cancel stops only between games. */
   const writingSaves = $derived(
     gameSaves.operation?.kind === "restore" &&
@@ -85,36 +87,40 @@
       {/if}
     </label>
 
-    <div class="filters" role="group" aria-label="Show">
+    <select class="input filter" aria-label="Filter games by backup status" value={gameSaves.filter}
+      onchange={(event) => gameSaves.setFilter(event.currentTarget.value as GameSavesFilter)}>
       {#each shownFilters as option (option.value)}
-        <button
-          type="button"
-          class="chip"
-          class:active={gameSaves.filter === option.value}
-          aria-pressed={gameSaves.filter === option.value}
-          title={option.hint}
-          onclick={() => gameSaves.setFilter(option.value)}
-        >
-          {option.label} <span class="count">{gameSaves.statusCounts[option.value]}</span>
-        </button>
+        <option value={option.value}>{option.label} ({gameSaves.statusCounts[option.value]})</option>
       {/each}
-    </div>
-
-    <span class="spacer"></span>
-
-    <button class="btn" disabled={gameSaves.locked || gameSaves.discovering} onclick={() => gameSaves.scanResult ? gameSaves.refresh() : gameSaves.scan()}>
-      <RefreshCw size={15} /> Refresh saves
-    </button>
+    </select>
     <Popover align="end">
       {#snippet trigger({ toggle, open })}
-        <button class="btn" aria-label="More Game Saves actions" aria-expanded={open} disabled={gameSaves.locked} onclick={toggle}><Ellipsis size={16} /> More</button>
+        <button class="btn ghost" aria-label="More Game Saves actions" aria-expanded={open} disabled={gameSaves.locked && !gameSaves.discovering} onclick={toggle}><Ellipsis size={16} /> More</button>
       {/snippet}
       {#snippet children({ close })}
         <div class="more-menu surface">
+          {#if gameSaves.discovering}
+            <button class="btn ghost" onclick={() => { close(); void gameSaves.stopDiscovery(); }}><X size={15} /> Stop looking for new games</button>
+          {:else}
+            <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void (gameSaves.scanResult ? gameSaves.refresh() : gameSaves.scan()); }}><RefreshCw size={15} /> Refresh saves</button>
+          {/if}
           <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.scan(); }}><ScanSearch size={15} /> Find new games</button>
-          <p>Check every game in the database.</p>
           <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.updateDatabase(); }}><DatabaseZap size={15} /> Update game database</button>
-          <p>Download the latest save locations.</p>
+          {#if onPc && scheduledCount}
+            <div class="menu-section" role="group" aria-label="Backup options">
+              {#if gameSaves.newGames.length && gameSaves.changedGames.length}
+                <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.backupPending("new"); }}>
+                  <Archive size={15} /> Only first backups ({gameSaves.newGames.length})
+                </button>
+                <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.backupPending("changed"); }}>
+                  <Archive size={15} /> Only new progress ({gameSaves.changedGames.length})
+                </button>
+              {/if}
+              <button class="btn ghost" disabled={gameSaves.selectionLocked} onclick={() => { close(); gameSaves.selectPending(); }}>
+                <ListChecks size={15} /> Select games due for scheduled backup
+              </button>
+            </div>
+          {/if}
           <label class="menu-toggle">
             <input type="checkbox" class="switch" role="switch" checked={gameSaves.steamCovers} onchange={(event) => gameSaves.setSteamCovers(event.currentTarget.checked)} />
             Covers from Steam
@@ -125,92 +131,66 @@
     </Popover>
   </div>
 
-  <div class="action-row">
-    <label class="select-all" title={gameSaves.allVisibleSelected ? "Untick every game in the list" : "Tick every game in the list, to back up or restore them together"}>
-      <input
-        type="checkbox"
-        class="check"
-        checked={gameSaves.allVisibleSelected}
-        {@attach (box) => { box.indeterminate = gameSaves.someVisibleSelected; }}
-        disabled={!gameSaves.selectableGames.length || gameSaves.selectionLocked}
-        onchange={(event) => {
-          event.currentTarget.checked = gameSaves.allVisibleSelected;
-          gameSaves.toggleAllVisible();
-        }}
-      />
-      <span>
-        {#if gameSaves.selectedGames.length}
-          <strong>{gameSaves.selectedGames.length} selected</strong> of {gameSaves.visibleGames.length}
-        {:else}
-          Select all {gameSaves.visibleGames.length} {gameSaves.visibleGames.length === 1 ? "game" : "games"}
-        {/if}
-      </span>
-    </label>
-    {#if gameSaves.selectedGames.length}
-      <span class="selection">{formatBytes(gameSaves.selectedBytes)}</span>
-      <button class="link-btn" disabled={gameSaves.selectionLocked} onclick={() => gameSaves.clearSelection()}>Clear</button>
-    {/if}
-    {#if gameSaves.discovering}
-      <span class="discovering" title="Looking for newly installed games. Your current list stays usable.">
-        <LoaderCircle size={12} class="spin" /> Looking for new games…
-        <button class="link" onclick={() => gameSaves.stopDiscovery()}>Stop</button>
-      </span>
-    {:else if gameSaves.operation?.background}
-      <span class="discovering"><LoaderCircle size={12} class="spin" /> Checking for changed saves…</span>
-    {/if}
-    <span class="spacer"></span>
-    {#if gameSaves.tab === "pc"}
-      {#if gameSaves.scheduledPendingGames.length}
-        <!-- One click for what needs it; the arrow narrows it down. -->
-        <div class="split" class:secondary={gameSaves.selectedGames.length > 0}>
-          <button
-            class="btn split-main"
-            class:primary={!gameSaves.selectedGames.length}
-            disabled={gameSaves.locked}
-            title="Back up new or changed saves for games marked Scheduled"
-            onclick={() => gameSaves.backupPending("both")}
-          >
-            <Archive size={15} /> Back up what's new ({gameSaves.scheduledPendingGames.length})
-          </button>
-          <Popover align="end">
-            {#snippet trigger({ toggle, open })}
-              <button class="btn split-arrow" class:primary={!gameSaves.selectedGames.length} aria-label="More ways to back up" aria-expanded={open} disabled={gameSaves.locked} onclick={toggle}>
-                <ChevronDown size={15} />
-              </button>
-            {/snippet}
-            {#snippet children({ close })}
-              <div class="more-menu surface">
-                <button class="btn ghost" disabled={!gameSaves.newGames.length} onclick={() => { close(); void gameSaves.backupPending("new"); }}>
-                  <Archive size={15} /> Only first backups ({gameSaves.newGames.length})
-                </button>
-                <button class="btn ghost" disabled={!gameSaves.changedGames.length} onclick={() => { close(); void gameSaves.backupPending("changed"); }}>
-                  <Archive size={15} /> Only new progress ({gameSaves.changedGames.length})
-                </button>
-                <button class="btn ghost" disabled={gameSaves.selectionLocked} onclick={() => { close(); gameSaves.selectPending(); }}>
-                  <ListChecks size={15} /> Select them, to choose one by one
-                </button>
-              </div>
-            {/snippet}
-          </Popover>
-        </div>
-      {:else if gameSaves.scanResult && !gameSaves.selectedGames.length}
-        {#if gameSaves.pendingGames.length}
-          <span class="all-done">Select games to back them up manually</span>
-        {:else}
-          <span class="all-done"><CircleCheck size={14} /> Every save is backed up</span>
-        {/if}
+  {#if selectableCount || selectedCount || (onPc && scheduledCount) || gameSaves.discovering || gameSaves.operation?.background}
+    <div class="action-row">
+      {#if selectableCount}
+        <label class="select-all" title={gameSaves.allVisibleSelected ? "Untick every game in the list" : "Tick every game in the list, to back up or restore them together"}>
+          <input
+            type="checkbox"
+            class="check"
+            checked={gameSaves.allVisibleSelected}
+            {@attach (box) => { box.indeterminate = gameSaves.someVisibleSelected; }}
+            disabled={gameSaves.selectionLocked}
+            onchange={(event) => {
+              event.currentTarget.checked = gameSaves.allVisibleSelected;
+              gameSaves.toggleAllVisible();
+            }}
+          />
+          <span>
+            {#if selectedCount}
+              <strong>{selectedCount} selected</strong>
+            {:else}
+              Select all {selectableCount} {selectableCount === 1 ? "game" : "games"}
+            {/if}
+          </span>
+        </label>
+      {:else if selectedCount}
+        <span class="selection">{selectedCount} selected</span>
       {/if}
-      {#if gameSaves.selectedGames.length}
+      {#if selectedCount}
+        <span class="selection">{formatBytes(gameSaves.selectedBytes)}</span>
+        <button class="link-btn" aria-label="Clear selection" disabled={gameSaves.selectionLocked} onclick={() => gameSaves.clearSelection()}>Clear</button>
+      {/if}
+      {#if gameSaves.discovering}
+        <span class="discovering" title="Looking for newly installed games. Your current list stays usable.">
+          <LoaderCircle size={12} class="spin" /> Looking for new games…
+        </span>
+      {:else if gameSaves.operation?.background}
+        <span class="discovering"><LoaderCircle size={12} class="spin" /> Checking for changed saves…</span>
+      {/if}
+      {#if onPc && selectedCount}
         <button class="btn primary action" disabled={gameSaves.locked} onclick={() => gameSaves.backupSelected()}>
-          <Archive size={15} /> Back up selected ({gameSaves.selectedGames.length})
+          <Archive size={15} /> Back up selected ({selectedCount})
         </button>
+      {:else if onPc && scheduledCount}
+        <button class="btn primary action" disabled={gameSaves.locked} title="Back up new or changed saves for games marked Scheduled" onclick={() => gameSaves.backupPending("both")}>
+          <Archive size={15} /> Back up what's new ({scheduledCount})
+        </button>
+      {:else if selectedCount}
+        <button class="btn primary action" disabled={gameSaves.locked} onclick={() => gameSaves.openRestorePicker()}>
+          <RotateCcw size={15} /> Review restore ({selectedCount})
+        </button>
+      {:else if selectableCount}
+        {#if !onPc}
+          <span class="action-hint">Select games to restore</span>
+        {:else if gameSaves.pendingGames.length}
+          <span class="action-hint">Select games to back them up manually</span>
+        {:else}
+          <span class="action-hint all-done"><CircleCheck size={14} /> No new saves to back up</span>
+        {/if}
       {/if}
-    {:else}
-      <button class="btn primary action" disabled={!gameSaves.selectedGames.length || gameSaves.locked} onclick={() => gameSaves.openRestorePicker()}>
-        <RotateCcw size={15} /> Review restore ({gameSaves.selectedGames.length})
-      </button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 
   {#if gameSaves.operation && !gameSaves.operation.background}
     <div class="operation" aria-live="polite">
@@ -259,8 +239,10 @@
   .action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 
   .action-row { padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .055); }
-  .more-menu { display: grid; min-width: 255px; padding: 7px; background: var(--bg-2, #1b2030); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
-  .more-menu .btn { justify-content: flex-start; }
+  .more-menu { display: grid; width: 270px; max-height: min(50vh, 360px); overflow-y: auto; padding: 7px; background: var(--float-bg); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
+  .more-menu .btn { justify-content: flex-start; min-height: 32px; height: auto; padding-block: 6px; text-align: left; white-space: normal; }
+  .more-menu .btn > :global(svg) { flex: none; }
+  .menu-section { display: grid; border-top: 1px solid rgb(255 255 255 / 0.06); padding-block: 4px; }
   .more-menu p { margin: 0 10px 10px; color: var(--text-3); font-size: 11px; }
   .menu-toggle { display: flex; align-items: center; gap: 10px; padding: 8px 10px 4px; border-top: 1px solid rgb(255 255 255 / 0.06); color: var(--text-1); font-size: 12.5px; cursor: pointer; }
 
@@ -274,10 +256,7 @@
 
   .clear { position: absolute; right: 3px; width: 28px; height: 28px; }
 
-  .spacer { flex: 1; }
-
-  .filters { display: flex; flex-wrap: wrap; gap: 5px; }
-  .filters .chip { height: 30px; padding: 0 11px; font-size: 12px; }
+  .filter { flex: 0 1 182px; min-width: 155px; }
 
   .select-all { display: inline-flex; align-items: center; gap: 9px; padding: 4px 8px 4px 4px; border-radius: 8px; color: var(--text-2); font-size: 12px; cursor: pointer; }
   .select-all:hover { background: rgb(255 255 255 / 0.03); }
@@ -292,24 +271,11 @@
   .link-btn { padding: 3px 7px; border-radius: 6px; color: rgb(var(--accent-soft-rgb)); font-size: 11.5px; font-weight: 550; }
   .link-btn:hover { background: var(--hover); color: var(--text-1); }
 
-  .split { display: inline-flex; align-items: stretch; }
-  .split-main, .split-arrow { background: rgb(255 255 255 / 0.05); filter: none; scale: 1; translate: none; }
-  .split-main.primary, .split-arrow.primary { background: var(--control-face), var(--btn-primary); color: var(--btn-primary-text); box-shadow: var(--btn-sheen); }
-  .split:has(> .split-main:not(:disabled)):hover .split-main,
-  .split:has(> .split-main:not(:disabled)):hover .split-arrow { background: rgb(255 255 255 / 0.09); }
-  .split:has(> .split-main:not(:disabled)):hover .split-main.primary,
-  .split:has(> .split-main:not(:disabled)):hover .split-arrow.primary { background: var(--control-face), var(--btn-primary-hover); box-shadow: var(--btn-sheen-hover); }
-  .split-main.primary:active:not(:disabled), .split-arrow.primary:active:not(:disabled) { background: var(--control-face-press), var(--btn-primary-press); box-shadow: var(--btn-sheen-press); }
-  .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0; }
-  .split-arrow { width: 34px; padding: 0; justify-content: center; border-left: 1px solid rgb(255 255 255 / 0.18); border-top-left-radius: 0; border-bottom-left-radius: 0; }
-  .split :global(.popover) { display: flex; }
-  .all-done { display: inline-flex; align-items: center; gap: 6px; color: #8fd9b6; font-size: 12px; }
+  .action, .action-hint { margin-left: auto; }
+  .action-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; }
+  .all-done { color: #8fd9b6; }
 
   .discovering { display: inline-flex; align-items: center; gap: 5px; color: rgb(var(--accent-soft-rgb) / 0.75); font-size: 11px; }
-
-  .discovering .link { margin-left: 3px; padding: 0; color: rgb(var(--accent-soft-rgb) / 0.95); font-size: 11px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
-
-  .action { min-width: 126px; }
 
   .operation { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 8px 9px; border-radius: 9px; background: rgb(var(--accent-rgb) / 0.045); color: var(--accent); }
 
@@ -349,15 +315,14 @@
       top: auto;
     }
 
-    .main-row .spacer {
-      display: none;
-    }
-
     .operation { flex-wrap: wrap; }
     .operation-text { flex-direction: column; align-items: flex-start; gap: 3px; }
     .operation-text small { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-    .action-row .spacer { display: none; }
-    .action { margin-left: auto; }
-    .selection { border: 0; padding-left: 0; }
+  }
+
+  @container (max-width: 420px) {
+    .search { flex-basis: 100%; }
+    .filter { flex-grow: 1; }
+    .action { width: 100%; }
   }
 </style>
