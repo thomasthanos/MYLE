@@ -1,6 +1,5 @@
 <script lang="ts">
   import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
-  import Undo2 from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
   import AppIcon from "./AppIcon.svelte";
   import JobProgress from "./JobProgress.svelte";
@@ -15,13 +14,28 @@
   const selected = $derived(appsState.isSelected(app));
   const showActivate = $derived(!!app.activateLabel && status !== "missing" && status !== "unknown" && !info?.activated && !job);
   const supportsPtb = $derived(app.id === "Custom.BetterDiscord" || app.id === "Custom.Vencord");
-  const ptbStatus = $derived(supportsPtb && status === "installed"
-    ? !info || info.ptbAvailable === undefined ? "PTB status unknown" : !info.ptbAvailable ? "PTB not installed" : info.ptbPatched ? "PTB patched" : "PTB unpatched"
-    : undefined);
-  const patchTip = $derived(ptbStatus
-    ? [info?.version && `${app.name} ${info.version}`, info?.activated !== undefined && `Stable ${info.activated ? "patched" : "unpatched"}`, ptbStatus].filter(Boolean).join("\n")
-    : undefined);
-  const showPatchPtb = $derived(supportsPtb && status === "installed" && info?.ptbAvailable === true && info.ptbPatched === false && !job);
+  /**
+   * A Discord mod is judged by the channel that matters — the main Discord — and
+   * only that is written out. PTB is a small chip that patches on click, shown
+   * only when PTB is actually installed, instead of a second status line and two
+   * more buttons on every card.
+   */
+  const modState = $derived.by(() => {
+    if (!supportsPtb) return null;
+    if (!info || info.activated === undefined) return { label: "Checking…", tone: "unknown" as const };
+    if (info.activated) return { label: "Patched", tone: "ok" as const };
+    if (info.installed !== false) return { label: "Needs a patch", tone: "warn" as const };
+    return { label: "Not installed", tone: "idle" as const };
+  });
+  const ptb = $derived(
+    // PTB only means something once the mod is actually here: on a card that
+    // says "Not installed", a PTB segment offers something that cannot work.
+    supportsPtb && status !== "missing" && status !== "unknown" && info?.ptbAvailable === true
+      ? info.ptbPatched
+        ? "patched"
+        : "plain"
+      : null,
+  );
   const statusText = $derived.by(() => {
     switch (status) {
       case "update": return `Update ${info?.version ?? ""} → ${info?.available ?? ""}`.replace("  ", " ");
@@ -44,19 +58,32 @@
   <div class="foot">
     {#if job}
       <JobProgress {job} />
-    {:else}
-      {#if ptbStatus}
-        <span class="status {status} with-ptb" data-tip={patchTip}>
-          <span class="install-status">{statusText}</span><span aria-hidden="true">·</span><span>{ptbStatus}</span>
-        </span>
+    {:else if modState}
+      {#if ptb}
+        <!-- One badge, two facts: the main Discord's state, and PTB after the
+             dot. Clicking the badge itself patches (or unpatches) PTB, which is
+             the only thing PTB ever needed on this card. -->
+        <button
+          type="button"
+          class="status {status} mod-state clickable"
+          class:ok={modState.tone === "ok"}
+          class:warn={modState.tone === "warn"}
+          title={ptb === "patched"
+            ? "The main Discord is patched, and so is PTB — click to undo PTB"
+            : "The main Discord is patched — click to patch Discord PTB as well"}
+          disabled={appsState.externallyLocked}
+          onclick={() => (ptb === "patched" ? appsState.unpatchDiscordPtb(app) : appsState.patchDiscordPtb(app))}
+        >
+          {modState.label}<span class="ptb-part">PTB{ptb === "patched" ? " ✓" : ""}</span>
+        </button>
       {:else}
-        <span class="status {status}">{statusText}</span>
+        <span class="status {status} mod-state" class:ok={modState.tone === "ok"} class:warn={modState.tone === "warn"}>{modState.label}</span>
       {/if}
+    {:else}
+      <span class="status {status}">{statusText}</span>
     {/if}
   </div>
   <div class="actions">
-    {#if showPatchPtb}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.patchDiscordPtb(app)}>Patch PTB</button>{/if}
-    {#if info?.ptbPatched && !job}<button class="icon-btn" data-tip="Unpatch Discord PTB" aria-label="Unpatch Discord PTB" disabled={appsState.externallyLocked} onclick={() => appsState.unpatchDiscordPtb(app)}><Undo2 size={16} /></button>{/if}
     {#if showActivate}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.activate(app)}>{app.activateLabel}</button>{/if}
     {#if job}
       <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => appsState.cancel(app)}><X size={16} /></button>
@@ -77,12 +104,46 @@
   .name, .id { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .name { font-weight: 600; }
   .id { color: var(--text-3); font-family: var(--font-mono); font-size: 11px; }
-  .foot { grid-area: foot; align-self: center; min-width: 0; }
-  .status { display: inline-block; max-width: 100%; height: 20px; padding: 0 7px; overflow: hidden; border: 1px solid rgb(255 255 255 / 0.035); border-radius: 999px; background: rgb(255 255 255 / 0.015); color: var(--text-3); font-size: 11.25px; font-weight: 500; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-  .status.with-ptb { display: inline-flex; align-items: center; gap: 4px; vertical-align: top; }
-  .with-ptb .install-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .foot { grid-area: foot; align-self: stretch; display: flex; align-items: center; min-width: 0; }
+  .status { display: inline-flex; align-items: center; max-width: 100%; height: 20px; padding: 0 7px; overflow: hidden; border: 1px solid rgb(255 255 255 / 0.035); border-radius: 999px; background: rgb(255 255 255 / 0.015); color: var(--text-3); font-size: 11.25px; font-weight: 500; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .mod-state.ok { color: rgb(62 207 142 / 0.92); }
+
+  .mod-state.warn { color: #ffd9a8; }
+
+  /* The badge is also the PTB control when PTB is present: same pill, clickable. */
+  .mod-state.clickable {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font: inherit;
+    cursor: pointer;
+    transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+  }
+
+  .mod-state.clickable:hover:not(:disabled) {
+    border-color: rgb(var(--accent-rgb) / 0.45);
+    color: var(--ok);
+  }
+
+  .mod-state.clickable:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .mod-state .ptb-part {
+    padding-left: 7px;
+    border-left: 1px solid rgb(255 255 255 / 0.16);
+    color: var(--danger);
+    opacity: 0.85;
+  }
+
+  .mod-state.clickable:hover:not(:disabled) .ptb-part {
+    opacity: 1;
+  }
+
   .status.installed { border-color: rgb(62 207 142 / 0.1); background: rgb(62 207 142 / 0.035); color: rgb(80 220 158 / 0.78); }
   .status.update { border-color: rgb(var(--accent-rgb) / 0.12); background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.07), rgb(var(--accent-rgb) / 0.03)); color: rgb(var(--accent-soft-rgb) / 0.9); }
   .status.missing, .status.unknown { color: var(--text-3); }
+  .status.mod-state.clickable { color: var(--ok); }
   .actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 </style>

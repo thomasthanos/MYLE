@@ -1,7 +1,7 @@
 [
     {
         "id": "creative.aftereffects.2026",
-        "name": "After Effects 2026",
+        "name": "After Effects 2027",
         "description": "Motion graphics & visual effects.",
         "category": "Creative",
         "icon": "/icons/Adobe-After-Effects.svg",
@@ -10,7 +10,7 @@
         "source": {
             "type": "gdrive",
             "fileId": "https://drive.google.com/file/d/1M2P9pf0TYHtR6yKYjDVQLlXIgz25fxBs/view?usp=sharing",
-            "fileName": "Adobe.After.Effects.2026.zip"
+            "fileName": "Adobe.After.Effects.2027.zip"
         },
         "setup": {
             "type": "zip",
@@ -22,7 +22,7 @@
     },
     {
         "id": "creative.characteranimator.2026",
-        "name": "Character Animator 2026",
+        "name": "Character Animator 2027",
         "description": "Real-time 2D character animation.",
         "category": "Creative",
         "icon": "/icons/Adobe-Character-Animator.svg",
@@ -31,7 +31,7 @@
         "source": {
             "type": "gdrive",
             "fileId": "https://drive.google.com/open?id=159P4AJwEtAzR04-tXJYRsgRuJpxDHZr4&usp=drive_fs",
-            "fileName": "Adobe.Character.Animator.2026.zip"
+            "fileName": "Adobe.Character.Animator.2027.zip"
         },
         "setup": {
             "type": "zip",
@@ -43,7 +43,7 @@
     },
     {
         "id": "creative.illustrator.2026",
-        "name": "Illustrator 2026",
+        "name": "Illustrator 2027",
         "description": "Vector graphics & illustration.",
         "category": "Creative",
         "icon": "/icons/Adobe-Illustrator.svg",
@@ -52,7 +52,7 @@
         "source": {
             "type": "gdrive",
             "fileId": "https://drive.google.com/open?id=1xPnTb7NN1reZCiokcAXXE1ngD9HbtK69&usp=drive_fs",
-            "fileName": "Adobe.Illustrator.2026.zip"
+            "fileName": "Adobe.Illustrator.2027.zip"
         },
         "setup": {
             "type": "zip",
@@ -64,7 +64,7 @@
     },
     {
         "id": "creative.indesign.2026",
-        "name": "InDesign 2026",
+        "name": "InDesign 2027",
         "description": "Page layout & digital publishing.",
         "category": "Creative",
         "icon": "/icons/Adobe-InDesign.svg",
@@ -73,7 +73,7 @@
         "source": {
             "type": "gdrive",
             "fileId": "https://drive.google.com/open?id=1ICUszi22ZaKU8dpRxsWP4r44l2hmZzdT&usp=drive_fs",
-            "fileName": "Adobe.InDesign.2026.zip"
+            "fileName": "Adobe.InDesign.2027.zip"
         },
         "setup": {
             "type": "zip",
@@ -85,7 +85,7 @@
     },
     {
         "id": "creative.lightroomclassic.2026",
-        "name": "Lightroom Classic 2026",
+        "name": "Lightroom Classic 2027",
         "description": "RAW photo editing & organization.",
         "category": "Creative",
         "icon": "/icons/Adobe-Lightroom-Classic.svg",
@@ -94,7 +94,7 @@
         "source": {
             "type": "gdrive",
             "fileId": "https://drive.google.com/open?id=1ZzMmbjZb9rvKUQaQ489BQOJZaLhGDYrp&usp=drive_fs",
-            "fileName": "Adobe.Lightroom.Classic.2026.zip"
+            "fileName": "Adobe.Lightroom.Classic.2027.zip"
         },
         "setup": {
             "type": "zip",
@@ -106,7 +106,7 @@
     },
     {
         "id": "creative.photoshop.2026",
-        "name": "Photoshop 2026",
+        "name": "Photoshop 2027",
         "description": "Image editing & digital design.",
         "category": "Creative",
         "icon": "/icons/Adobe-Photoshop.svg",
@@ -115,7 +115,7 @@
         "source": {
             "type": "gdrive",
             "fileId": "https://drive.google.com/open?id=1O8Szbp-fN4FrozAg4G6Z3dyp20DJHHTR&usp=drive_fs",
-            "fileName": "Adobe.Photoshop.2026.zip"
+            "fileName": "Adobe.Photoshop.2027.zip"
         },
         "setup": {
             "type": "zip",
@@ -127,7 +127,7 @@
     },
     {
         "id": "creative.premierepro.2026",
-        "name": "Premiere Pro 2026",
+        "name": "Premiere Pro 2027",
         "description": "Professional video editing.",
         "category": "Creative",
         "icon": "/icons/Adobe-Premiere-Pro.svg",
@@ -136,7 +136,7 @@
         "source": {
             "type": "gdrive",
             "fileId": "https://drive.google.com/open?id=1HGq3deW3N3AAr0shj3rg_1nfs3kODN-v&usp=drive_fs",
-            "fileName": "Adobe.Premiere.Pro.2026.zip"
+            "fileName": "Adobe.Premiere.Pro.2027.zip"
         },
         "setup": {
             "type": "zip",

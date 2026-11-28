@@ -167,6 +167,22 @@
           {/if}
         </button>
         <button
+          class="chip settled"
+          class:active={discordQuests.showUnsupported}
+          aria-pressed={discordQuests.showUnsupported}
+          title={discordQuests.showUnsupported
+            ? "Hide the quests only Discord can finish"
+            : "Show the quests only Discord can finish: activities and consoles"}
+          onclick={() => (discordQuests.showUnsupported = !discordQuests.showUnsupported)}
+        >
+          {#if discordQuests.showUnsupported}
+            Hide activities
+          {:else}
+            Show activities
+            {#if discordQuests.unsupported > 0}<span class="count">{discordQuests.unsupported}</span>{/if}
+          {/if}
+        </button>
+        <button
           class="chip activity"
           class:active={discordQuests.activityOpen}
           aria-expanded={discordQuests.activityOpen}
@@ -233,15 +249,31 @@
       <div class="state surface">
         <CheckCheck size={20} />
         <div>
-          <strong>Every quest left is claimed or expired</strong>
+          <strong>
+            {#if discordQuests.unsupported > 0}
+              Nothing here can be finished from this PC
+            {:else}
+              Every quest left is claimed or expired
+            {/if}
+          </strong>
           <p>
-            {discordQuests.hidden === 1 ? "One quest is" : `${discordQuests.hidden} quests are`} hidden because their
-            reward is claimed or their time is up. Nothing is waiting for you.
+            {#if discordQuests.unsupported > 0}
+              {discordQuests.unsupported === 1 ? "One quest needs" : `${discordQuests.unsupported} quests need`} Discord
+              itself — an activity or a console — so they are hidden. Everything this page can finish is done.
+            {:else}
+              {discordQuests.hidden === 1 ? "One quest is" : `${discordQuests.hidden} quests are`} hidden because their
+              reward is claimed or their time is up. Nothing is waiting for you.
+            {/if}
           </p>
         </div>
-        <button class="btn small" onclick={() => (discordQuests.showSettled = true)}>
-          Show claimed &amp; expired
-        </button>
+        <div class="state-actions">
+          {#if discordQuests.unsupported > 0}
+            <button class="btn small" onclick={() => (discordQuests.showUnsupported = true)}>Show activities</button>
+          {/if}
+          {#if discordQuests.hidden > 0}
+            <button class="btn small" onclick={() => (discordQuests.showSettled = true)}>Show claimed &amp; expired</button>
+          {/if}
+        </div>
       </div>
     {:else if visible.length === 0}
       <div class="state surface">
@@ -305,10 +337,10 @@
     place-items: center;
     width: 46px;
     height: 46px;
-    border: 1px solid rgb(145 158 230 / 0.24);
+    border: 1px solid rgb(var(--accent-rgb) / 0.24);
     border-radius: 14px;
-    background: linear-gradient(160deg, rgb(145 158 230 / 0.2), rgb(145 158 230 / 0.05));
-    color: rgb(178 190 250);
+    background: linear-gradient(160deg, rgb(var(--accent-rgb) / 0.2), rgb(var(--accent-rgb) / 0.05));
+    color: rgb(var(--accent-soft-rgb));
   }
 
   .copy h2 {

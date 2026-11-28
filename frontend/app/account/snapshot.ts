@@ -13,6 +13,9 @@ export const SYNCED_KEYS = [
   "myle.apps.selected",
   "myle.apps.pinned",
   "myle.gameSaves.tab",
+  // The Discord Quests page gate: an update that resets this webview must not
+  // hide the page, so it travels with the account.
+  "myle.discordQuests.show",
   "myle.gameSaves.filter",
   "cleaner.selected",
   // View choices only: scan results and paths never leave this PC.

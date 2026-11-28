@@ -272,7 +272,7 @@
 <style>
   /* Under the confirm dialog (90) and the toasts (120), over the page. */
   .backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; background: var(--scrim); }
-  .dialog { display: grid; grid-template-columns: 252px minmax(0, 1fr); width: min(1060px, 100%); height: min(740px, calc(100vh - 48px)); overflow: hidden; border-radius: var(--radius-xl); outline: none; }
+  .dialog { display: grid; grid-template-columns: 252px minmax(0, 1fr); width: min(1060px, 100%); height: min(740px, calc(var(--modal-viewport-height) - 48px)); overflow: hidden; border-radius: var(--radius-xl); outline: none; }
 
   .side { display: flex; flex-direction: column; align-items: center; gap: 12px; min-height: 0; padding: 24px 18px 18px; overflow-y: auto; border-right: 1px solid var(--panel-rim); background: rgb(0 0 0 / 0.12); text-align: center; }
   .cover { width: 132px; aspect-ratio: 2 / 3; flex: none; overflow: hidden; border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--input-fill); box-shadow: var(--elev-2); }

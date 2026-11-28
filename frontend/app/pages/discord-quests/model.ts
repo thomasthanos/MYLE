@@ -16,6 +16,25 @@ export const STATUS_TABS: readonly { id: StatusTab; label: string }[] = [
   { id: "readyToClaim", label: "Ready to claim" },
 ];
 
+/** Whether this page can finish a quest by itself: videos and game processes. */
+export function isAutomatable(quest: Quest): boolean {
+  return (
+    quest.task === "watchVideo" ||
+    quest.task === "watchVideoOnMobile" ||
+    quest.task === "playOnDesktop" ||
+    quest.task === "streamOnDesktop"
+  );
+}
+
+/** The quests the page cannot finish, which it hides unless asked. */
+export function withoutUnsupported(quests: readonly Quest[]): Quest[] {
+  return quests.filter(isAutomatable);
+}
+
+/** How many cannot be finished from a PC: an activity, a console, an unknown task. */
+export function unsupportedCount(quests: readonly Quest[]): number {
+  return quests.length - withoutUnsupported(quests).length;
+}
 /** What a card's own artwork and reward chip need, without the settled ones. */
 export function withoutSettled(quests: readonly Quest[]): Quest[] {
   return quests.filter((quest) => quest.status !== "completed" && quest.status !== "expired");
@@ -321,6 +340,37 @@ export function actionNote(action: QuestAction): string | null {
     default:
       return null;
   }
+}
+
+/** A Discord token is three dot-separated parts, the middle one short. */
+const TOKEN_SHAPE = /^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$/;
+
+/** Whether what is in the field is shaped like a Discord token. */
+export function looksLikeToken(value: string): boolean {
+  return TOKEN_SHAPE.test(value.trim());
+}
+
+/**
+ * A token pasted from a browser is usually wrapped: a whole `Copy as cURL`, an
+ * `authorization:` line, quotes, or `Bearer `. All of that is unwrapped here, so
+ * the field only ever holds the token itself.
+ */
+export function parseTokenInput(raw: string): string {
+  let value = raw.replace(/\r/g, "");
+  const header = value.match(/authorization["']?\s*:\s*["']?(?:Bearer\s+)?([^\s"',;]+)/i);
+  if (header) {
+    value = header[1];
+  } else {
+    const curl = value.match(/-H\s+["']authorization:\s*([^"']+)["']/i);
+    if (curl) value = curl[1];
+  }
+  // Strip quotes and stray whitespace first, so a quoted token is still found.
+  value = value.replace(/^["'\s]+/, "").replace(/["'`,;\s]+$/, "");
+  value = value.split(/\s+/).find((part) => TOKEN_SHAPE.test(part)) ?? value;
+  return value
+    .replace(/^Bearer\s+/i, "")
+    .replace(/["'`,;]+$/g, "")
+    .trim();
 }
 
 /** A quest's picture, or nothing: the card draws its own then. */

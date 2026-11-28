@@ -419,6 +419,8 @@ pub fn run() {
                 // While MYLE runs, whoever has opened Steam Game Helper hears about games that have just become free.
                 steam_helper::watcher::start(app.handle().clone());
                 steam_automation::engine::start(app.handle().clone());
+                // The copies an interrupted Discord quest session left behind.
+                discord_quests::prepare();
                 // Auto-Pilot, if the owner asked for it to start by itself.
                 discord_quests::start_pilot_if_wanted(app.handle().clone());
                 // If the splash never gets to call finish_startup (a failed update check, a broken page), show the window anyway.
@@ -568,6 +570,7 @@ pub fn run() {
             apps::creative::creative_catalog,
             apps::creative::creative_install,
             apps::creative::creative_clip_studio_restore_available,
+            apps::creative::creative_clip_studio_status,
             apps::creative::creative_clip_studio_swap_exe,
             apps::creative::creative_wand_enhancer_status,
             apps::creative::creative_wand_enhancer_available,

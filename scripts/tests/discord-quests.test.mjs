@@ -9,7 +9,12 @@ import {
   formatClock,
   formatDuration,
   formatEta,
+  isAutomatable,
   liveProgress,
+  unsupportedCount,
+  withoutUnsupported,
+  looksLikeToken,
+  parseTokenInput,
   matchesFilters,
   primaryAction,
   progressLabel,
@@ -138,6 +143,23 @@ test("claimable quests come first and expired ones last", () => {
   assert.deepEqual(visibleQuests(quests, "all", "play", "").map((item) => item.id), ["open"]);
 });
 
+test("quests only Discord can finish are hidden from the list", () => {
+  const video = quest({ id: "v", task: "watchVideo" });
+  const play = quest({ id: "p", task: "playOnDesktop" });
+  const stream = quest({ id: "s", task: "streamOnDesktop" });
+  const mobile = quest({ id: "m", task: "watchVideoOnMobile" });
+  const activity = quest({ id: "a", task: "playActivity" });
+  const achievement = quest({ id: "aa", task: "achievementInActivity" });
+  const consoleQuest = quest({ id: "c", task: "playOnXbox" });
+  const all = [video, play, stream, mobile, activity, achievement, consoleQuest];
+  assert.deepEqual(withoutUnsupported(all).map((item) => item.id), ["v", "p", "s", "m"]);
+  assert.equal(unsupportedCount(all), 3);
+  assert.equal(isAutomatable(video), true);
+  assert.equal(isAutomatable(activity), false, "an activity is Discord's to run");
+  assert.equal(isAutomatable(achievement), false);
+  assert.equal(isAutomatable(consoleQuest), false);
+});
+
 test("claimed and expired quests are hidden unless asked for", () => {
   const quests = [
     quest({ id: "1", status: "available" }),
@@ -211,6 +233,24 @@ test("a video quest counts on between Discord's reports, a game quest does not",
   assert.equal(full.fraction, 1);
   assert.equal(full.etaSeconds, 0);
   assert.deepEqual(liveProgress(null, null, 0, NOW), { seconds: 0, fraction: 0, etaSeconds: null, extrapolated: false });
+});
+
+test("a pasted token is unwrapped from whatever the browser copied", () => {
+  const token = `${"x".repeat(24)}.${"y".repeat(6)}.${"z".repeat(30)}`;
+  // The plain value, and the same with a Bearer prefix and quotes.
+  assert.equal(parseTokenInput(token), token);
+  assert.equal(parseTokenInput(`  "${token}"  `), token);
+  assert.equal(parseTokenInput(`Bearer ${token}`), token);
+  // An authorization header line, which is what the panel offers to copy.
+  assert.equal(parseTokenInput(`authorization: ${token}`), token);
+  assert.equal(parseTokenInput(`authorization: Bearer ${token}\nhost: discord.com`), token);
+  // A whole "Copy as cURL", which is the shortcut the dialog suggests.
+  const curl = `curl 'https://discord.com/api/v9/quests/@me' -H 'authorization: ${token}' -H 'accept: */*'`;
+  assert.equal(parseTokenInput(curl), token);
+  assert.equal(parseTokenInput("nothing useful here"), "nothing useful here");
+  assert.equal(looksLikeToken(token), true);
+  assert.equal(looksLikeToken("MTIzNDU2Nzg5"), false);
+  assert.equal(looksLikeToken(""), false);
 });
 
 test("an empty list says why, and only a real limit is called a restriction", () => {

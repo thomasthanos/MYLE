@@ -51,6 +51,14 @@ test.beforeEach(() => {
     throw new Error(`Unexpected command ${command}`);
   };
 });
+test("the Discord Quests page gate travels with the account, so an update cannot hide it", async () => {
+  assert.ok(snapshot.SYNCED_KEYS.includes("myle.discordQuests.show"), "the gate is a synced preference");
+  values.set("myle.discordQuests.show", "1");
+  const result = await snapshot.collect("2026-10-27T11:00:00.000Z", false);
+  assert.equal(result.storage["myle.discordQuests.show"], "1", "it is carried in the snapshot");
+  values.delete("myle.discordQuests.show");
+});
+
 test("owner snapshots export GitHub project paths and announce path changes as synced", async () => {
   const result = await snapshot.collect("2026-10-27T11:00:00.000Z", true);
   assert.deepEqual(result.githubReleases, paths);

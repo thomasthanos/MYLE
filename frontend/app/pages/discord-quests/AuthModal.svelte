@@ -1,22 +1,38 @@
 <script lang="ts">
-  // Setting up the Discord token: what it is, where to find it, what it costs,
-  // and one field. Nothing is stored until Discord accepts it.
+  // Setting up the Discord token: what it is, exactly which clicks find it in a
+  // browser, what it costs, and one field. Nothing is stored until Discord
+  // accepts it.
   import { onMount } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { fade, scale } from "svelte/transition";
+  import Check from "@lucide/svelte/icons/check";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import Copy from "@lucide/svelte/icons/copy";
+  import Eye from "@lucide/svelte/icons/eye";
+  import EyeOff from "@lucide/svelte/icons/eye-off";
+  import ExternalLink from "@lucide/svelte/icons/external-link";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import X from "@lucide/svelte/icons/x";
   import { portal } from "../../../lib/portal";
+  import { toast } from "../../../lib/toast.svelte";
   import { discordQuests } from "./state.svelte";
+  import { looksLikeToken, parseTokenInput } from "./model";
 
   let token = $state("");
   let understood = $state(false);
+  let showToken = $state(false);
+  let copiedFilter = $state(false);
   let input = $state<HTMLInputElement>();
 
-  const ready = $derived(understood && token.trim().length >= 40 && !discordQuests.authBusy);
+  const DISCORD = "https://discord.com/channels/@me";
+  /** The filter that leaves only Discord's own API calls in the network list. */
+  const FILTER = "api/v9";
+
+  const clean = $derived(token.trim());
+  const looksToken = $derived(looksLikeToken(clean));
+  const ready = $derived(understood && clean.length >= 40 && !discordQuests.authBusy);
 
   onMount(() => {
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -26,6 +42,29 @@
       if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
   });
+
+  function onPaste(event: ClipboardEvent) {
+    const raw = event.clipboardData?.getData("text") ?? "";
+    if (!raw) return;
+    // Handle it here so a whole cURL or headers block still becomes one token.
+    event.preventDefault();
+    token = parseTokenInput(raw);
+    if (!looksLikeToken(token)) toast.info("That does not look like a Discord token — the steps above show where it is.");
+  }
+
+  async function copyFilter() {
+    try {
+      await navigator.clipboard.writeText(FILTER);
+      copiedFilter = true;
+      window.setTimeout(() => (copiedFilter = false), 1600);
+    } catch {
+      toast.info(`Copy the filter by hand: ${FILTER}`);
+    }
+  }
+
+  async function openDiscord() {
+    await discordQuests.openUrl(DISCORD);
+  }
 
   function onKeydown(event: KeyboardEvent) {
     if (event.key === "Escape" && !discordQuests.authBusy) {
@@ -55,7 +94,7 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="quest-token-title"
-    aria-describedby="quest-token-why quest-token-risk"
+    aria-describedby="quest-token-why"
     tabindex="-1"
     transition:scale={{ start: 0.97, duration: 170, easing: cubicOut }}
   >
@@ -64,52 +103,112 @@
         <span class="icon"><ShieldCheck size={19} /></span>
         <span class="heading">
           <h2 id="quest-token-title">Connect your Discord account</h2>
-          <p>Quests belong to your own Discord login, so this page needs your account's token.</p>
+          <p>Four clicks in your browser, and this page can finish your quests.</p>
         </span>
         <button class="icon-btn" aria-label="Close" onclick={close}><X size={16} /></button>
       </header>
 
       <p id="quest-token-why" class="why">
-        The token stays on this PC, sealed with Windows' own encryption (DPAPI), so only your Windows account here can
-        read it back. It is never shown again, never logged, and never put in a settings file.
+        No password, ever: this is the same session token your browser already sends to Discord. It stays on this PC,
+        sealed with Windows' own encryption (DPAPI), and is never shown again or written to a settings file.
       </p>
 
-      <div id="quest-token-risk" class="risk">
-        <p><TriangleAlert size={14} /><strong>Read this first.</strong></p>
-        <ul>
-          <li>Discord's Terms of Service forbid automating quests. Discord has been acting against quest automation since April 2026.</li>
-          <li>A user token is not an app login. Pasting one into any program can be treated as a compromised account, and the account can be restricted.</li>
-          <li>This is your account and your choice. MYLE never asks for a password, and never claims rewards through a captcha.</li>
-        </ul>
-      </div>
+      <section class="guide" aria-labelledby="guide-title">
+        <div class="guide-head">
+          <h3 id="guide-title">Where the token is</h3>
+          <button class="btn small" type="button" onclick={() => void openDiscord()}>
+            <ExternalLink size={12} />Open Discord
+          </button>
+        </div>
 
-      <div class="how">
-        <h3>Where to find it</h3>
-        <ol>
-          <li>Open Discord in a browser and sign in, then press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>I</kbd>.</li>
-          <li>Go to <strong>Network</strong>, and click anything Discord loads (the messages list, for example).</li>
-          <li>Open that request's <strong>Headers</strong> and copy the value of <strong>authorization</strong> — the long line of letters, digits and dots.</li>
-          <li>Paste it below. Signing out of that browser session does not revoke it; changing your Discord password does.</li>
+        <ol class="steps">
+          <li>
+            <span class="step-no">1</span>
+            <span class="step-copy">
+              <strong>Sign in at discord.com</strong>
+              <span>In a browser, not the app — the app hides its network panel.</span>
+            </span>
+          </li>
+          <li>
+            <span class="step-no">2</span>
+            <span class="step-copy">
+              <strong>Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd></strong>
+              <span>Open the <b>Network</b> tab, choose <b>Fetch/XHR</b>, and type this in the filter:</span>
+              <button class="mono-chip" type="button" onclick={() => void copyFilter()} title="Copy the filter">
+                {FILTER}
+                {#if copiedFilter}<Check size={11} />{:else}<Copy size={11} />{/if}
+              </button>
+            </span>
+          </li>
+          <li>
+            <span class="step-no">3</span>
+            <span class="step-copy">
+              <strong>Reload the page</strong>
+              <span>Press <kbd>F5</kbd>, then click any row that starts with <code>api/v9</code>.</span>
+            </span>
+          </li>
+          <li>
+            <span class="step-no">4</span>
+            <span class="step-copy">
+              <strong>Copy <code>authorization</code></strong>
+              <span>On the right: <b>Headers</b> → <b>Request Headers</b> → right-click <code>authorization</code> → Copy value.</span>
+            </span>
+          </li>
         </ol>
-      </div>
+
+        <p class="tip">
+          <strong>Shortcut:</strong> right-click the request → <b>Copy → Copy as cURL</b>, and paste the whole thing below.
+          MYLE finds the token inside it.
+        </p>
+      </section>
 
       <label class="field">
         <span>Discord token</span>
-        <input
-          bind:this={input}
-          bind:value={token}
-          class="input"
-          type="password"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="MTIz… .xxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxx"
-          onkeydown={(event) => event.key === "Enter" && void save()}
-        />
+        <span class="input-row">
+          <input
+            bind:this={input}
+            bind:value={token}
+            class="input"
+            class:good={looksToken}
+            type={showToken ? "text" : "password"}
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Paste it here — or the whole cURL"
+            onpaste={onPaste}
+            onkeydown={(event) => event.key === "Enter" && void save()}
+          />
+          <button
+            class="icon-btn"
+            type="button"
+            aria-label={showToken ? "Hide the token" : "Show the token"}
+            onclick={() => (showToken = !showToken)}
+          >
+            {#if showToken}<EyeOff size={15} />{:else}<Eye size={15} />{/if}
+          </button>
+        </span>
+        {#if clean.length > 0}
+          <span class="hint" class:ok={looksToken}>
+            {#if looksToken}
+              <Check size={11} />Looks like a token.
+            {:else}
+              <CircleAlert size={11} />That does not look like a token yet — it has three parts, two dots.
+            {/if}
+          </span>
+        {/if}
       </label>
+
+      <details class="risk">
+        <summary><TriangleAlert size={13} />Before you paste: what this can cost you</summary>
+        <ul>
+          <li>Discord's Terms of Service forbid automating quests, and Discord has been acting against quest automation since April 2026.</li>
+          <li>A user token is not an app login: pasting one into a program can be treated as a compromised account, and the account can be restricted.</li>
+          <li>This is your account and your choice. MYLE never asks for a password, and never claims a reward through a captcha.</li>
+        </ul>
+      </details>
 
       <label class="agree">
         <input type="checkbox" class="check" bind:checked={understood} />
-        <span>I understand this breaks Discord's rules and the risk to my account is mine.</span>
+        <span>I understand this breaks Discord's rules, and the risk to my account is mine.</span>
       </label>
 
       {#if discordQuests.authError}
@@ -134,21 +233,21 @@
     display: grid;
     place-items: center;
     padding: 22px;
-    background: rgb(4 6 12 / 0.64);
+    background: var(--scrim);
   }
 
   /* No overflow on the glass element: the rim sits 1px outside it. */
   .dialog {
     display: flex;
     flex-direction: column;
-    width: min(580px, 100%);
-    max-height: calc(100vh - 44px);
+    width: min(600px, 100%);
+    max-height: calc(var(--modal-viewport-height) - 44px);
     border-radius: var(--radius-xl);
   }
 
   .dialog-body {
     display: grid;
-    gap: 13px;
+    gap: 12px;
     min-height: 0;
     padding: 20px;
     overflow: auto;
@@ -167,10 +266,10 @@
     width: 35px;
     height: 35px;
     flex: none;
-    border: 1px solid rgb(145 158 230 / 0.25);
+    border: 1px solid rgb(var(--accent-rgb) / 0.25);
     border-radius: 10px;
-    background: rgb(145 158 230 / 0.1);
-    color: rgb(178 190 250);
+    background: rgb(var(--accent-rgb) / 0.1);
+    color: rgb(var(--accent-soft-rgb));
   }
 
   .heading {
@@ -178,6 +277,7 @@
   }
 
   h2 {
+    color: var(--text-1);
     font-size: 17px;
   }
 
@@ -193,56 +293,118 @@
     line-height: 1.55;
   }
 
-  .risk {
+  /* The steps are the point of this dialog: numbered, one action each. */
+  .guide {
     display: grid;
-    gap: 5px;
-    padding: 10px 12px;
-    border: 1px solid rgb(229 72 77 / 0.24);
-    border-radius: 10px;
-    background: rgb(229 72 77 / 0.07);
+    gap: 9px;
+    padding: 12px;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-lg);
+    background: rgb(0 0 0 / 0.16);
   }
 
-  .risk p {
+  .guide-head {
     display: flex;
     align-items: center;
-    gap: 7px;
-    color: #ff9a9c;
-    font-size: 11.5px;
+    justify-content: space-between;
+    gap: 8px;
   }
 
-  .risk ul {
-    display: grid;
-    gap: 4px;
-    margin: 0;
-    padding-left: 17px;
-    color: rgb(255 200 200 / 0.84);
-    font-size: 11px;
-    line-height: 1.45;
-  }
-
-  .risk li::marker {
-    color: rgb(229 72 77 / 0.9);
-  }
-
-  .how h3 {
-    margin-bottom: 5px;
+  .guide-head h3 {
     color: var(--text-2);
     font-size: 10.5px;
     letter-spacing: 0.05em;
     text-transform: uppercase;
   }
 
-  .how ol {
+  .steps {
     display: grid;
-    gap: 4px;
+    gap: 8px;
     margin: 0;
-    padding-left: 18px;
-    color: var(--text-2);
-    font-size: 11.5px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .steps li {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+  }
+
+  .step-no {
+    display: grid;
+    place-items: center;
+    width: 19px;
+    height: 19px;
+    flex: none;
+    margin-top: 1px;
+    border: 1px solid rgb(var(--accent-rgb) / 0.4);
+    border-radius: 50%;
+    background: rgb(var(--accent-rgb) / 0.14);
+    color: rgb(var(--accent-soft-rgb));
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  .step-copy {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    color: var(--text-3);
+    font-size: 11px;
     line-height: 1.45;
   }
 
-  .how li::marker {
+  .step-copy strong {
+    color: var(--text-1);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .step-copy b {
+    color: var(--text-2);
+    font-weight: 600;
+  }
+
+  code,
+  .mono-chip {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+  }
+
+  code {
+    color: rgb(var(--accent-soft-rgb));
+  }
+
+  .mono-chip {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+    padding: 2px 8px;
+    border: 1px dashed rgb(255 255 255 / 0.2);
+    border-radius: 6px;
+    background: rgb(0 0 0 / 0.28);
+    color: var(--text-2);
+    cursor: pointer;
+    transition: border-color var(--dur-fast), color var(--dur-fast);
+  }
+
+  .mono-chip:hover {
+    border-color: rgb(var(--accent-rgb) / 0.5);
+    color: var(--text-1);
+  }
+
+  .tip {
+    padding-top: 7px;
+    border-top: 1px solid rgb(255 255 255 / 0.06);
+    color: var(--text-3);
+    font-size: 10.75px;
+    line-height: 1.45;
+  }
+
+  .tip strong {
     color: rgb(var(--accent-soft-rgb));
   }
 
@@ -262,11 +424,68 @@
     font-size: 11.5px;
   }
 
+  .input-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
   .field .input {
     width: 100%;
     font-family: var(--font-mono);
     font-size: 12px;
     letter-spacing: 0.02em;
+  }
+
+  .input.good {
+    border-color: rgb(62 207 142 / 0.4);
+  }
+
+  .hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #ffd9a8;
+    font-size: 10.5px;
+  }
+
+  .hint.ok {
+    color: #9fe5bd;
+  }
+
+  .risk {
+    padding: 8px 10px;
+    border: 1px solid rgb(229 72 77 / 0.2);
+    border-radius: 9px;
+    background: rgb(229 72 77 / 0.05);
+  }
+
+  .risk summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #ff9a9c;
+    font-size: 11px;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .risk summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .risk ul {
+    display: grid;
+    gap: 4px;
+    margin: 7px 0 0;
+    padding-left: 17px;
+    color: rgb(255 200 200 / 0.84);
+    font-size: 10.75px;
+    line-height: 1.45;
+  }
+
+  .risk li::marker {
+    color: rgb(229 72 77 / 0.9);
   }
 
   .agree {

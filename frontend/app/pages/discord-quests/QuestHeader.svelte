@@ -121,10 +121,11 @@
     place-items: center;
     width: 28px;
     height: 28px;
-    border: 1px solid rgb(145 158 230 / 0.2);
+    flex: none;
+    border: 1px solid rgb(var(--accent-rgb) / 0.2);
     border-radius: 9px;
-    background: rgb(145 158 230 / 0.08);
-    color: rgb(170 182 245 / 0.9);
+    background: rgb(var(--accent-rgb) / 0.08);
+    color: rgb(var(--accent-soft-rgb) / 0.9);
   }
 
   h1 {
@@ -134,7 +135,7 @@
     font-weight: 700;
     font-synthesis: none;
     line-height: 1.25;
-    background: linear-gradient(180deg, #ffffff 15%, #c5cde0 100%);
+    background: linear-gradient(180deg, var(--text-1) 15%, var(--text-2) 100%);
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;

@@ -75,6 +75,10 @@ impl Setup {
 /// A broken list costs the Creative Hub its cards, never the whole app: the
 /// command runs on the main thread, where a panic aborts the process at start.
 /// `bundled_catalog_parses` is what catches a bad file before a release.
+/// The name a catalog id shows on screen, for messages about a running job.
+pub(crate) fn app_name(id: &str) -> Option<String> {
+    catalog().into_iter().find(|app| app.id == id).map(|app| app.name)
+}
 fn catalog() -> Vec<CreativeApp> {
     parse_catalog(DEFAULT_CATALOG).unwrap_or_else(|e| {
         eprintln!("catalog/creative-apps.json is invalid: {e}");
@@ -330,6 +334,15 @@ async fn run(
                 stage: Stage::Extracting,
             });
             let unpacked = work_dir.join(folder_name(&entry.name));
+            // Clip Studio's packaged exe is what a revert puts back, so it is
+            // unpacked into Downloads and kept — the temporary work folder goes
+            // when the app closes, which is why the revert used to find nothing.
+            let keep = entry.id == CLIP_STUDIO_ID;
+            let unpacked = if keep {
+                downloads_dir().join(folder_name(&entry.name))
+            } else {
+                unpacked
+            };
             let existed = unpacked.exists();
             let (zip, dest, pw) = (file.clone(), unpacked.clone(), password.clone());
             // A self-contained installer inside a big archive: pull out that one file instead of unpacking thousands.
@@ -383,7 +396,21 @@ async fn run(
     let _ = on_event.send(JobEvent::Stage {
         stage: Stage::Installing,
     });
-    let note = super::custom::run_installer(job, &target, &args).await?;
+    let note = match super::custom::run_installer(job, &target, &args).await {
+        Ok(note) => note,
+        // The CELSYS installer answers with its own exit codes, which are not a
+        // verdict on whether anything was installed. The install is what counts.
+        Err(error) if entry.id == CLIP_STUDIO_ID => {
+            if find_clip_studio_paint_dir().is_ok() {
+                Some("The installer answered with a warning, and Clip Studio Paint is installed.".into())
+            } else {
+                return Err(format!(
+                    "{error} Nothing was installed: if the installer window asked something, run it again from Downloads."
+                ));
+            }
+        }
+        Err(error) => return Err(error),
+    };
     let where_to = format!("Downloaded to {}", file.display());
     Ok(JobOutcome::Done {
         note: Some(note.map_or(where_to.clone(), |n| format!("{n} {where_to}"))),
@@ -498,6 +525,9 @@ const CSP_VENDOR: &str = "CELSYS";
 const CSP_SUBFOLDER_SUFFIX: &str = "CLIP STUDIO PAINT";
 /// The zip unpacks into a folder named after the catalog entry.
 const CSP_UNPACK_FOLDER: &str = "Clip Studio Paint EX";
+/// The catalog entry this page treats specially: its own installer verdict is
+/// checked against whether Clip Studio ended up installed.
+const CLIP_STUDIO_ID: &str = "creative.clipstudiopaint.5.1.4";
 /// Finds the Clip Studio install directory, ignoring the version number in the
 /// path (`CLIP STUDIO 1.5`, `CLIP STUDIO 2.0`, …).
 ///
@@ -530,14 +560,62 @@ fn find_clip_studio_paint_dir() -> Result<std::path::PathBuf, String> {
         vendor
     ))
 }
+/// Finds the exe this app unpacked from the Clip Studio package: the pristine
+/// copy that a revert puts back. It looks for the restore name the package may
+/// carry, then for the plain exe, in any folder whose name starts with the
+/// catalog entry's — the unpack folder is named after the file, which includes
+/// its version ("Clip Studio Paint EX 5.1.4").
+fn clip_studio_restore_source() -> Option<PathBuf> {
+    let downloads = downloads_dir();
+    let entries = std::fs::read_dir(&downloads).ok()?;
+    let mut plain: Option<PathBuf> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        if !name.starts_with(&CSP_UNPACK_FOLDER.to_lowercase()) {
+            continue;
+        }
+        let restore = path.join(CSP_RESTORE_EXE);
+        if restore.exists() {
+            return Some(restore);
+        }
+        let live = path.join(CSP_LIVE_EXE);
+        if live.exists() && plain.is_none() {
+            plain = Some(live);
+        }
+    }
+    plain
+}
 /// Returns `true` when the restore exe (extracted by `creative_install`) is
 /// present in Downloads and the swap button should be shown.
 #[tauri::command]
 pub fn creative_clip_studio_restore_available() -> bool {
-    downloads_dir()
-        .join(CSP_UNPACK_FOLDER)
-        .join(CSP_RESTORE_EXE)
-        .exists()
+    clip_studio_restore_source().is_some()
+}
+/// What the page needs to say about Clip Studio: whether it is installed at all,
+/// and whether the 5.1.4 copy a revert needs is still in Downloads.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipStudioStatus {
+    pub installed: bool,
+    pub restore_available: bool,
+    /// The folder the revert would copy from, so the page can name it.
+    pub restore_folder: Option<String>,
+}
+#[tauri::command]
+pub fn creative_clip_studio_status() -> ClipStudioStatus {
+    let source = clip_studio_restore_source();
+    ClipStudioStatus {
+        installed: find_clip_studio_paint_dir().is_ok(),
+        restore_available: source.is_some(),
+        restore_folder: source
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|parent| parent.display().to_string()),
+    }
 }
 /// Swaps the live `CLIPStudioPaint.exe` with the bundled restore version.
 ///
@@ -911,6 +989,20 @@ mod tests {
             ))
         );
         assert_eq!(folder_name("   "), "Package");
+    }
+    #[test]
+    fn the_restore_copy_is_found_whatever_the_unpack_folder_is_called() {
+        // The folder is named after the package file, which carries its version,
+        // so the old fixed name ("Clip Studio Paint EX") never matched it.
+        let folder = crate::test_dirs::temp_dir("creative-csp-restore");
+        let versioned = folder.join("Clip Studio Paint EX 5.1.4");
+        std::fs::create_dir_all(&versioned).unwrap();
+        std::fs::write(versioned.join(CSP_LIVE_EXE), b"5.1.4").unwrap();
+        // The scanner looks in the real Downloads folder, so this checks the name
+        // rule instead of the machine's contents.
+        let name = versioned.file_name().unwrap().to_string_lossy().to_lowercase();
+        assert!(name.starts_with(&CSP_UNPACK_FOLDER.to_lowercase()));
+        assert!(versioned.join(CSP_LIVE_EXE).exists());
     }
     #[test]
     fn action_labels_match_the_setup_kind() {

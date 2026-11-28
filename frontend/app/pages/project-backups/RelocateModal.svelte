@@ -432,7 +432,7 @@
     display: flex;
     flex-direction: column;
     width: min(840px, 98vw);
-    max-height: calc(100vh - 40px);
+    max-height: calc(var(--modal-viewport-height) - 40px);
     border-radius: var(--radius-xl);
     overflow: hidden;
     background: var(--bg-solid-panel);

@@ -98,6 +98,39 @@ fn materialize(target: &Path) -> Result<VerifiedExecutable, String> {
     materialize_from(&source, target)
 }
 pub(crate) fn materialize_from(source: &Path, target: &Path) -> Result<VerifiedExecutable, String> {
+    // Anything inside this app's own games folder is a copy this app put there,
+    // so a copy left by an older build may be replaced. Anywhere else it must
+    // carry the mark of a run of ours, and otherwise is left alone.
+    let in_cache = games_folder().is_ok_and(|root| target.starts_with(&root));
+    materialize_once(source, target, in_cache || ours_to_replace(target))
+}
+/// A copy this app wrote is remembered beside it, by the hash of what was written.
+/// Without that, an update of MYLE would leave every cached copy mismatched, and
+/// the quest could never start again — the error a user saw.
+fn cache_mark(target: &Path) -> PathBuf {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".myle");
+    target.with_file_name(name)
+}
+fn hex(hash: &[u8; 32]) -> String {
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+fn remember(target: &Path, hash: &[u8; 32]) {
+    // Best effort: a missing mark only means a later update cannot reuse it.
+    let _ = std::fs::write(cache_mark(target), hex(hash));
+}
+/// Whether the cached file is exactly the copy this app wrote, which makes it
+/// safe to replace after an update. Anything else is left alone.
+fn ours_to_replace(target: &Path) -> bool {
+    let Ok(marked) = std::fs::read_to_string(cache_mark(target)) else {
+        return false;
+    };
+    let Ok(mut file) = open_regular_file(target, false) else {
+        return false;
+    };
+    digest(&mut file).is_ok_and(|hash| marked.trim().eq_ignore_ascii_case(&hex(&hash)))
+}
+fn materialize_once(source: &Path, target: &Path, may_replace: bool) -> Result<VerifiedExecutable, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::CreateHardLinkW;
     let parent = target.parent().ok_or("The executable has no cache folder.")?;
@@ -137,11 +170,29 @@ pub(crate) fn materialize_from(source: &Path, target: &Path) -> Result<VerifiedE
     };
     let info = file_info(&candidate).map_err(|error| error.to_string())?;
     let trusted_info = file_info(&trusted).map_err(|error| error.to_string())?;
-    if identity(&info) != identity(&trusted_info)
+    let same_identity = identity(&info) == identity(&trusted_info);
+    let same_bytes = !same_identity
         && digest(&mut candidate).map_err(|error| error.to_string())?
-            != digest(&mut trusted).map_err(|error| error.to_string())?
+            == digest(&mut trusted).map_err(|error| error.to_string())?;
+    if !same_identity && !same_bytes {
+        // A cached copy this app wrote before it was updated is replaced, so a
+        // new build never leaves a quest unable to start. A file this app did
+        // not write is still refused, and left untouched.
+        if !may_replace {
+            return Err("The cached executable does not match MYLE. It was not opened.".into());
+        }
+        drop(candidate);
+        drop(trusted);
+        drop(directories);
+        std::fs::remove_file(cache_mark(target)).ok();
+        std::fs::remove_file(target).map_err(|error| error.to_string())?;
+        return materialize_once(source, target, false);
+    }
+    // Remember what was written, so a later update of MYLE can replace it.
+    if let Ok(mut file) = open_regular_file(target, false)
+        && let Ok(hash) = digest(&mut file)
     {
-        return Err("The cached executable does not match MYLE. It was not opened.".into());
+        remember(target, &hash);
     }
     Ok(VerifiedExecutable {
         path: target.to_owned(),
@@ -277,6 +328,41 @@ pub struct DummyProcess {
     job: Arc<JobObject>,
     target: FakeGame,
     executable: Option<VerifiedExecutable>,
+}
+/// Removes copied executables an earlier run left behind. Each one is this
+/// app's own copy, none is in use (a running file cannot be deleted), and a new
+/// build would have to replace each one anyway — so a cache left by an older
+/// MYLE never piles up, and never causes a mismatched copy.
+pub fn sweep_stale_cache() {
+    let Ok(root) = games_folder() else {
+        return;
+    };
+    let Ok(apps) = std::fs::read_dir(&root) else {
+        return;
+    };
+    for app in apps.flatten() {
+        let Ok(entries) = std::fs::read_dir(app.path()) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|extension| !extension.eq_ignore_ascii_case("exe")) {
+                continue;
+            }
+            // A copy younger than an hour may belong to a session that is starting.
+            let older_than_an_hour = entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+            if !older_than_an_hour {
+                continue;
+            }
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(cache_mark(&path));
+        }
+    }
 }
 impl DummyProcess {
     /// Puts the executable in place and starts it. The caller must drop or stop
@@ -651,6 +737,47 @@ mod tests {
         drop(guarded);
         assert!(!target.exists(), "the file created by this run is removed");
         assert_eq!(std::fs::read(&source).unwrap(), b"known data", "the source is preserved");
+    }
+    #[test]
+    fn an_unknown_cached_file_is_refused_but_a_stale_copy_of_ours_is_replaced() {
+        let folder = crate::test_dirs::temp_dir("discord-quests-cache-refresh");
+        let source = folder.join("source.exe");
+        let target = folder.join("target.exe");
+        std::fs::write(&source, b"new build").unwrap();
+        std::fs::write(&target, b"old build").unwrap();
+        // Nothing says this app wrote it, so it is someone else's file.
+        assert!(materialize_from(&source, &target).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old build");
+        // With the mark a previous run left, it is this app's own stale copy.
+        let mut file = open_regular_file(&target, false).unwrap();
+        let old = digest(&mut file).unwrap();
+        drop(file);
+        remember(&target, &old);
+        let refreshed = materialize_from(&source, &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new build", "the stale copy is replaced");
+        assert!(refreshed.file.is_some());
+        drop(refreshed);
+        assert_eq!(std::fs::read(&source).unwrap(), b"new build", "the source is preserved");
+    }
+    /// The real folder the quests engine writes into: a copy left there by an
+    /// older build has to be replaced, not refused.
+    /// `cargo test live_a_stale_cache_copy_is_replaced -- --ignored --nocapture`
+    #[test]
+    #[ignore = "writes into this PC's real quests cache folder"]
+    fn live_a_stale_cache_copy_is_replaced() {
+        let root = games_folder().expect("a games folder");
+        let folder = root.join("manual-test");
+        std::fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("stale.exe");
+        std::fs::write(&target, b"an older build of MYLE").unwrap();
+        let source = std::env::current_exe().unwrap();
+        let started = materialize_from(&source, &target).expect("a stale copy is replaced");
+        let written = std::fs::metadata(&target).unwrap().len();
+        let mine = std::fs::metadata(&source).unwrap().len();
+        println!("cache copy {} bytes, MYLE {} bytes", written, mine);
+        assert_eq!(written, mine, "the copy is this build");
+        drop(started);
+        let _ = std::fs::remove_dir_all(&folder);
     }
     #[test]
     fn directory_locks_refuse_reparse_points() {

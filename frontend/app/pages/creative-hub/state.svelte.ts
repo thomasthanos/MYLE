@@ -38,6 +38,13 @@ export interface WandEnhancerStatus {
   updateAvailable: boolean;
 }
 
+/** Whether Clip Studio is installed, and whether a revert is possible. */
+export interface ClipStudioStatus {
+  installed: boolean;
+  restoreAvailable: boolean;
+  restoreFolder: string | null;
+}
+
 /** Speed samples at most this often, averaged so the number does not jump. */
 const SPEED_SAMPLE_MS = 500;
 class CreativeState {
@@ -45,7 +52,8 @@ class CreativeState {
   loading = $state(false);
   error = $state<string | null>(null);
   jobs = $state<Record<string, Job>>({});
-  /** True when the Clip Studio restore exe is present in Downloads. */
+  /** What the Clip Studio card can say: installed, revertible, from where. */
+  clipStudioStatus = $state<ClipStudioStatus>({ installed: false, restoreAvailable: false, restoreFolder: null });
   clipStudioRestoreReady = $state(false);
   /** True when Wand Enhancer can be run again in this MYLE session. */
   wandEnhancerReady = $state(false);
@@ -57,6 +65,11 @@ class CreativeState {
     updateAvailable: false,
   });
   #loaded = false;
+  /** Reads whether Clip Studio is installed and whether a revert is possible. */
+  async refreshClipStudio() {
+    this.clipStudioStatus = await invoke<ClipStudioStatus>("creative_clip_studio_status");
+    this.clipStudioRestoreReady = this.clipStudioStatus.restoreAvailable;
+  }
   async load() {
     if (!isTauri() || this.loading || this.#loaded) return;
     this.loading = true;
@@ -65,9 +78,7 @@ class CreativeState {
       this.error = null;
       this.#loaded = true;
       // Quick synchronous fs checks — no perceptible delay.
-      this.clipStudioRestoreReady = await invoke<boolean>(
-        "creative_clip_studio_restore_available",
-      );
+      await this.refreshClipStudio();
       this.wandEnhancerStatus = await invoke<WandEnhancerStatus>(
         "creative_wand_enhancer_status",
       ).catch(() => ({
@@ -118,9 +129,11 @@ class CreativeState {
         job.note = e.data.text;
       }
     };
+    let finished = false;
     try {
       const outcome = await invoke<JobOutcome>("creative_install", { id: app.id, onEvent });
       if (outcome.result === "done") {
+        finished = true;
         toast.success(`${app.name} is set up.${outcome.note ? ` ${outcome.note}` : ""}`);
       } else if (outcome.result === "cancelled") {
         toast.info(`${app.name}: cancelled.`);
@@ -132,9 +145,14 @@ class CreativeState {
       // Re-check immediately after any install — no polling, no delay.
       // A failed check reads as "not ready": thrown here, in `finally`, it would end up unhandled.
       if (app.id === CLIP_STUDIO_ID) {
-        this.clipStudioRestoreReady = await invoke<boolean>(
-          "creative_clip_studio_restore_available",
-        ).catch(() => false);
+        await this.refreshClipStudio().catch(() => {});
+        // A setup that finished but left nothing behind used to say nothing at
+        // all; now it says so, and points at the one place it could be.
+        if (finished && !this.clipStudioStatus.installed) {
+          toast.info(
+            "The setup finished, but Clip Studio Paint was not found under CELSYS. If its window asked for something, run the installer again from Downloads.",
+          );
+        }
       }
       if (app.id === WAND_ENHANCER_ID) {
         this.wandEnhancerStatus = await invoke<WandEnhancerStatus>(

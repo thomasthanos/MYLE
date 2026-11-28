@@ -121,9 +121,11 @@
       </span>
     </div>
 
-    {#if quest.reward.name}
+    {#if quest.reward.name || quest.expiresAt !== null}
       <div class="meta">
-        <span class="reward" title={quest.reward.name}><Gift size={11} strokeWidth={2} />{quest.reward.name}</span>
+        {#if quest.reward.name}
+          <span class="reward" title={quest.reward.name}><Gift size={11} strokeWidth={2} />{quest.reward.name}</span>
+        {/if}
         <span class="expiry" class:soon={urgent}><Clock size={11} strokeWidth={2} />{expiryLabel(quest.expiresAt, now)}</span>
       </div>
     {/if}

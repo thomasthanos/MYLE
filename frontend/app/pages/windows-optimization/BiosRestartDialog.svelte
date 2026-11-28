@@ -160,7 +160,7 @@
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 91; display: grid; place-items: center; padding: 22px; background: rgb(4 6 12 / 0.64); }
 
-  .dialog { position: relative; display: flex; flex-direction: column; width: min(590px, 100%); max-height: calc(100vh - 44px); border-color: rgb(var(--accent-rgb) / 0.2); border-radius: var(--radius-xl); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 24px 60px -24px rgb(0 0 0 / 0.88); }
+  .dialog { position: relative; display: flex; flex-direction: column; width: min(590px, 100%); max-height: calc(var(--modal-viewport-height) - 44px); border-color: rgb(var(--accent-rgb) / 0.2); border-radius: var(--radius-xl); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 24px 60px -24px rgb(0 0 0 / 0.88); }
 
   .dialog-body { display: grid; gap: 14px; min-height: 0; padding: 20px; overflow: auto; border-radius: inherit; }
 
@@ -195,7 +195,7 @@
 
   @media (max-width: 520px) {
     .backdrop { padding: 12px; }
-    .dialog { max-height: calc(100vh - 24px); }
+    .dialog { max-height: calc(var(--modal-viewport-height) - 24px); }
     .dialog-body { padding: 16px; }
     footer { align-items: stretch; flex-direction: column-reverse; }
     footer .btn { width: 100%; }

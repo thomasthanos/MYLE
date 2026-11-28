@@ -18,6 +18,8 @@ class Settings {
   /** Re-reads the saved value (after account sync replaced it). */
   reload() {
     this.dark = readFlag(DARK_KEY, this.dark);
+    // Account sync may have brought the page gate back after an update.
+    this.showDiscordQuests = readFlag(DISCORD_QUESTS_KEY, this.showDiscordQuests);
     this.apply();
   }
   setDark(value: boolean) {

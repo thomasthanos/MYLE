@@ -69,14 +69,16 @@ impl QuestTask {
     pub fn is_video(self) -> bool {
         matches!(self, QuestTask::WatchVideo | QuestTask::WatchVideoOnMobile)
     }
-    /// Whether this page can finish the quest at all.
+    /// Whether this page can finish the quest by itself. A Discord activity has
+    /// to be launched by Discord, so Auto-Pilot leaves those, the console quests
+    /// and any task it has never seen alone rather than trying and failing.
     pub fn is_supported(self) -> bool {
-        !matches!(
+        matches!(
             self,
-            QuestTask::PlayOnXbox
-                | QuestTask::PlayOnPlaystation
-                | QuestTask::AchievementInActivity
-                | QuestTask::Unknown
+            QuestTask::WatchVideo
+                | QuestTask::WatchVideoOnMobile
+                | QuestTask::PlayOnDesktop
+                | QuestTask::StreamOnDesktop
         )
     }
     /// How a quest of this task is finished, which is what the page's badge says.
@@ -429,7 +431,7 @@ mod tests {
         assert!(QuestTask::WatchVideo.method() == QuestMethod::PcVideo);
         assert!(QuestTask::WatchVideoOnMobile.method() == QuestMethod::MobileVideo);
         assert!(QuestTask::StreamOnDesktop.method() == QuestMethod::GameProcess);
-        assert!(QuestTask::PlayActivity.is_supported());
+        assert!(!QuestTask::PlayActivity.is_supported(), "only Discord can launch an activity");
         assert!(!QuestTask::PlayOnXbox.is_supported());
         assert!(!QuestTask::AchievementInActivity.is_supported(), "an activity achievement has to be earned in the activity");
         assert_eq!(QuestTask::from_raw("achievement_in_activity"), QuestTask::AchievementInActivity);

@@ -67,10 +67,8 @@
     return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
   }
 
-  /* True only for Clip Studio once the restore exe is present in Downloads. Checked instantly on page load and right after install — no polling delay. */
-  const showRevert = $derived(
-    app.id === CLIP_STUDIO_ID && creativeState.clipStudioRestoreReady,
-  );
+  /* Clip Studio always offers its revert button: whether it can run yet is the
+     button's own disabled state, and the line under it says what is missing. */
 
   /* True once Wand Enhancer is ready to run again in this session. */
   const showWandLaunch = $derived(
@@ -161,9 +159,11 @@
           <RefreshCcw size={14} />
         </button>
       {/if}
-    {:else if showRevert}
-      <!-- After install: replace the primary button with the revert action -->
-      <button class="btn revert" onclick={() => creativeState.swapExe()}>
+    {:else if app.id === CLIP_STUDIO_ID && creativeState.clipStudioRestoreReady}
+      <!-- After the setup has run and its exe has closed, the only action left is
+           the revert: the packaged copy is in Downloads, so the download button
+           has nothing to add and steps aside. -->
+      <button class="btn revert" disabled={!!job} onclick={() => creativeState.swapExe()}>
         <RefreshCcw size={14} />
         Revert exe (v5.1.4)
       </button>

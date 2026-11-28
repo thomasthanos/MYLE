@@ -241,7 +241,7 @@
   .sidebar:not(.collapsed) .section .group { gap: clamp(0px, calc(0.8cqh - 4px), 4px); }
   .collapsed .section .group { gap: clamp(0px, calc(1cqh - 5px), 2px); }
   .item { position: relative; display: flex; align-items: center; width: 100%; height: clamp(26px, 5cqh, 40px); border-radius: var(--radius-md); color: var(--text-2); overflow: hidden; transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast), scale 140ms var(--ease-out); }
-  .sidebar:not(.collapsed) .item { height: clamp(26px, 4.8cqh, 38px); }
+  .sidebar:not(.collapsed) .item { height: clamp(32px, calc(4.8cqh + 4px), 38px); }
   .item:hover { background: var(--control-face), var(--hover); color: var(--text-1); box-shadow: var(--btn-sheen); }
   .item:active { scale: 0.96; background: var(--control-face-press), var(--press); box-shadow: var(--btn-sheen-press); transition-duration: var(--dur-fast), var(--dur-fast), 50ms, 50ms; }
   /* Inside the rounded item, so the ring is never cut by the panel's edge. */

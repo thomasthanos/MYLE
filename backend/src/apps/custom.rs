@@ -61,6 +61,10 @@ struct Detect {
     display_name: Option<String>,
     /// File whose existence means "installed" (`%VAR%` expanded).
     path: Option<String>,
+    /// More files that also mean "installed": a mod leaves its own data folder
+    /// behind even when its installer has been removed.
+    #[serde(default)]
+    extra_paths: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -211,6 +215,15 @@ fn detect(entry: &CustomApp, registered: &[Registered]) -> (bool, Option<String>
                 .and_then(|m| std::fs::read_to_string(m).ok())
                 .map(|v| v.trim().to_string());
             return (true, version);
+        }
+        // Its installer is gone, but its own folder says it is in use here.
+        if entry
+            .detect
+            .extra_paths
+            .iter()
+            .any(|extra| Path::new(&expand_env(extra)).exists())
+        {
+            return (true, None);
         }
     }
     // Activated by other means (e.g. a Discord mod installed by hand).
@@ -982,7 +995,7 @@ async fn run_discord_ptb_action(
     }
     let cli = installed_exe(entry).ok_or_else(|| {
         format!(
-            "{} installer CLI was not found in the MYLE install location.",
+            "{}'s installer is not in the MYLE install location any more — press Install once to fetch it again, then patch.",
             entry.name
         )
     })?;
@@ -1216,6 +1229,32 @@ mod tests {
         );
         drop(guard);
         let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_mod_is_recognised_by_its_own_data_folder_when_its_installer_is_gone() {
+        let folder = crate::test_dirs::temp_dir("custom-extra-paths");
+        let data = folder.join("VencordData");
+        std::fs::create_dir_all(&data).unwrap();
+        let entry: CustomApp = serde_json::from_value(serde_json::json!({
+            "id": "Custom.Vencord",
+            "name": "Vencord",
+            "site": "vencord.dev",
+            "category": "Communication",
+            "resolver": { "type": "github", "repo": "Vencord/Installer", "asset": "x" },
+            "install": { "type": "portable", "dir": "Vencord", "exe": "VencordInstallerCli.exe" },
+            "detect": { "path": "C:\\definitely-not-here\\VencordInstallerCli.exe", "extraPaths": [] },
+            "icon": "/icons/x.svg"
+        }))
+        .unwrap();
+        // Only the installer path: not installed.
+        let (installed, _) = detect(&entry, &[]);
+        assert!(!installed);
+        // With its data folder, it is here even without the installer.
+        let mut entry = entry;
+        entry.detect.extra_paths = vec![data.display().to_string()];
+        let (installed, version) = detect(&entry, &[]);
+        assert!(installed, "the data folder says the mod is in use");
+        assert_eq!(version, None);
     }
     #[test]
     fn version_comparison() {

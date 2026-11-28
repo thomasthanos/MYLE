@@ -27,6 +27,8 @@ import {
   primaryAction,
   settledCount,
   visibleQuests,
+  isAutomatable,
+  unsupportedCount,
   withoutSettled,
   type QuestAction,
   type StatusTab,
@@ -55,6 +57,8 @@ class DiscordQuests {
   search = $state("");
   /** Claimed and expired quests are hidden unless this is on. */
   showSettled = $state(false);
+  /** Quests only Discord can finish are hidden unless this is on. */
+  showUnsupported = $state(false);
   authOpen = $state(false);
   authBusy = $state(false);
   authError = $state<string | null>(null);
@@ -78,11 +82,17 @@ class DiscordQuests {
   #credentialVersion = 0;
 
   /** Every quest worth a card: the claimed and the expired only if asked for. */
-  readonly base = $derived(this.showSettled ? this.quests : withoutSettled(this.quests));
+  readonly base = $derived(
+    (this.showSettled ? this.quests : withoutSettled(this.quests)).filter(
+      (quest) => this.showUnsupported || isAutomatable(quest),
+    ),
+  );
   readonly counts = $derived(countByStatus(this.base));
   readonly visible = $derived(visibleQuests(this.base, this.tab, this.type, this.search));
   /** How many the page is holding back, so it can say so. */
   readonly hidden = $derived(settledCount(this.quests));
+  /** How many only Discord can finish, so the page can offer to show them. */
+  readonly unsupported = $derived(unsupportedCount(this.quests));
   readonly hasToken = $derived(this.status?.hasToken ?? false);
   readonly account = $derived<AccountInfo | null>(this.status?.account ?? null);
   readonly presence = $derived<Presence | null>(this.status?.presence ?? null);

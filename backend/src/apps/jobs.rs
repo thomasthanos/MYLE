@@ -20,11 +20,14 @@ impl Jobs {
     /// Registers a job; it is removed again when the handle is dropped.
     pub fn start(&self, id: &str) -> Result<JobHandle, String> {
         let mut registry = self.lock();
-        if registry.exclusive_owner.is_some() {
-            return Err("Another maintenance action is currently running.".into());
+        if let Some((owner, _)) = registry.exclusive_owner.as_deref().map(|owner| (owner, ())) {
+            return Err(format!(
+                "{} is using MYLE right now. Wait for it to finish, then try again.",
+                describe(owner)
+            ));
         }
         if registry.jobs.contains_key(id) {
-            return Err("This app already has a running job.".into());
+            return Err(format!("{} is already running — wait for it to finish.", describe(id)));
         }
         registry.jobs.insert(id.to_string(), JobState::default());
         Ok(JobHandle {
@@ -38,8 +41,19 @@ impl Jobs {
     /// destructive maintenance operation.
     pub fn start_exclusive(&self, id: &str) -> Result<JobHandle, String> {
         let mut registry = self.lock();
-        if !registry.jobs.is_empty() || registry.exclusive_owner.is_some() {
-            return Err("Wait for the current app task to finish first.".into());
+        // Say what is in the way, in words a person recognises, instead of
+        // "wait for the current app task": nobody can act on that.
+        if let Some(running) = registry.jobs.keys().next() {
+            return Err(format!(
+                "{} is still running. Wait for it to finish, then try again.",
+                describe(running)
+            ));
+        }
+        if let Some(owner) = registry.exclusive_owner.as_deref() {
+            return Err(format!(
+                "{} is still running. Wait for it to finish, then try again.",
+                describe(owner)
+            ));
         }
         registry.jobs.insert(id.to_string(), JobState::default());
         registry.exclusive_owner = Some(id.to_string());
@@ -108,6 +122,29 @@ impl Drop for JobHandle {
         }
     }
 }
+/// One running job, said the way a person would: "Photoshop 2027", "Spotify
+/// Hub", "MYLE's own update". A job id is meaningless on screen.
+fn describe(id: &str) -> String {
+    if let Some(name) = super::creative::app_name(id) {
+        return name;
+    }
+    if id.starts_with("spotify-hub") {
+        return "Spotify Hub".into();
+    }
+    if id.starts_with("system-cleaner") {
+        return "System Cleaner".into();
+    }
+    if id.starts_with("debloat") {
+        return "Windows debloat".into();
+    }
+    if id == "application-update" {
+        return "MYLE's own update".into();
+    }
+    if let Some(rest) = id.strip_prefix("Custom.") {
+        return rest.to_string();
+    }
+    "Another MYLE task".into()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +159,25 @@ mod tests {
         drop(a);
         assert!(!jobs.lock().jobs.contains_key("A"));
         jobs.cancel("unknown"); // no-op
+    }
+    #[test]
+    fn a_busy_registry_says_what_is_busy_in_words_a_person_uses() {
+        let jobs = Jobs::default();
+        let creative = jobs.start("creative.photoshop.2026").unwrap();
+        let error = jobs.start_exclusive("purge").err().expect("a busy registry refuses");
+        assert!(error.contains("Photoshop 2027"), "names the app, got: {error}");
+        assert!(error.contains("Wait for it to finish"), "says what to do, got: {error}");
+        drop(creative);
+
+        let spotify = jobs.start_exclusive("spotify-hub-1a2b").unwrap();
+        let blocked = jobs.start("installer").err().expect("an exclusive job refuses others");
+        assert!(blocked.contains("Spotify Hub"), "got: {blocked}");
+        drop(spotify);
+
+        let update = jobs.start_exclusive("application-update").unwrap();
+        assert!(jobs.start("installer").err().is_some_and(|error| error.contains("MYLE's own update")));
+        drop(update);
+        assert!(jobs.start("installer").is_ok());
     }
     #[test]
     fn exclusive_job_blocks_both_directions_atomically() {

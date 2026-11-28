@@ -365,6 +365,7 @@ mod tests {
         assert_eq!(
             unsupported(),
             vec![
+                "PLAY_ACTIVITY".to_string(),
                 "ACHIEVEMENT_IN_ACTIVITY".to_string(),
                 "PLAY_ON_XBOX".to_string(),
                 "PLAY_ON_PLAYSTATION".to_string()

@@ -212,6 +212,10 @@ pub(crate) fn clear_engine_log() {
 }
 /// Handles a run of MYLE that was started as a fake game's dummy process.
 /// `None` means this is an ordinary start of the app.
+/// Tidies what an earlier run left in the games folder. Called once, on start.
+pub fn prepare() {
+    let _ = std::thread::spawn(spoof::sweep_stale_cache);
+}
 /// Auto-Pilot from the app's own start, when the user asked for it: one switch,
 /// and every launch after it runs by itself.
 pub fn start_pilot_if_wanted(app: AppHandle) {
