@@ -691,6 +691,12 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    min-width: 0;
+    padding: clamp(8px, 1vw, 14px);
+    border: 1px solid rgb(var(--accent-rgb) / 0.42);
+    border-radius: var(--radius-lg);
+    background: var(--bg-1);
+    box-shadow: var(--panel-depth);
   }
 
   .steps-toggle {
@@ -795,7 +801,7 @@
   /* Browser Grid */
   .browser-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
     gap: 12px;
   }
 
