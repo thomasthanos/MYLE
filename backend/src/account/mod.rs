@@ -250,16 +250,30 @@ pub async fn account_sign_in(
     app: AppHandle,
     state: State<'_, AccountState>,
     provider: Provider,
+    refresh_picture: Option<bool>,
 ) -> Result<Profile, String> {
     let cancel = Arc::new(Notify::new());
-    {
+    let refresh_account = {
+        let _session_gate = state.1.lock().await;
+        let account = if refresh_picture.unwrap_or(false) {
+            let profile = state.session(&app).map(|session| session.profile);
+            let discord = profile
+                .filter(|profile| {
+                    provider.id() == "discord" && profile.provider.as_deref() == Some("discord")
+                })
+                .ok_or("Sign in with Discord to refresh its picture.")?;
+            Some(discord.id)
+        } else {
+            None
+        };
         let mut inner = state.lock();
         if inner.signing_in.is_some() {
             return Err("A sign-in is already waiting for the browser.".into());
         }
         inner.signing_in = Some(cancel.clone());
-    }
-    let result = sign_in(&app, &state, provider, &cancel).await;
+        account
+    };
+    let result = sign_in(&app, &state, provider, &cancel, refresh_account.as_deref()).await;
     {
         let mut inner = state.lock();
         if inner.signing_in.as_ref().is_some_and(|active| Arc::ptr_eq(active, &cancel)) {
@@ -273,13 +287,21 @@ pub async fn account_sign_in(
 }
 /// Stops waiting for the browser (the user closed the tab, changed their mind).
 #[tauri::command]
-pub fn account_cancel_sign_in(state: State<'_, AccountState>) {
+pub async fn account_cancel_sign_in(state: State<'_, AccountState>) -> Result<(), String> {
+    let _session_gate = state.1.lock().await;
+    cancel_browser_sign_in(&state);
+    Ok(())
+}
+
+fn cancel_browser_sign_in(state: &AccountState) {
     if let Some(cancel) = state.lock().signing_in.take() {
         cancel.notify_one();
     }
 }
 #[tauri::command]
 pub async fn account_sign_out(app: AppHandle, state: State<'_, AccountState>) -> Result<(), String> {
+    let _session_gate = state.1.lock().await;
+    cancel_browser_sign_in(&state);
     if let Some(session) = state.session(&app) {
         // Revokes this PC's session only (`global` signed the phone out too);
         // the local sign-out happens regardless.
@@ -474,11 +496,27 @@ pub(crate) async fn pull_ai_keys_from_cloud(app: &AppHandle) {
     }
 }
 // --------------------------------------------------------------------------- Sign-in
+fn verify_picture_account(
+    expected: &str,
+    current: Option<&Profile>,
+    renewed: &Profile,
+) -> Result<(), &'static str> {
+    if current.is_some_and(|profile| {
+        profile.id == expected && profile.provider.as_deref() == Some("discord")
+    }) && renewed.id == expected && renewed.provider.as_deref() == Some("discord")
+    {
+        Ok(())
+    } else {
+        Err("Choose the Discord account already connected to MYLE.")
+    }
+}
+
 async fn sign_in(
     app: &AppHandle,
     state: &AccountState,
     provider: Provider,
-    cancel: &Notify,
+    cancel: &Arc<Notify>,
+    refresh_account: Option<&str>,
 ) -> Result<Profile, String> {
     // Listen before the browser opens, so the redirect cannot arrive first.
     let loopback = oauth::Loopback::bind(REDIRECT_PORT).await?;
@@ -500,6 +538,29 @@ async fn sign_in(
             _ = cancel.notified() => return Err("Sign-in was cancelled.".into()),
             result = myle_vault::account::exchange_code(&client, code, &verifier) => result?,
         };
+        let session_gate = state.1.lock().await;
+        let waiting = state
+            .lock()
+            .signing_in
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, cancel));
+        let verified = if !waiting {
+            Err("Sign-in was cancelled.")
+        } else if let Some(expected) = refresh_account {
+            let current = state.session(app);
+            verify_picture_account(
+                expected,
+                current.as_ref().map(|session| &session.profile),
+                &session.profile,
+            )
+        } else {
+            Ok(())
+        };
+        if let Err(error) = verified {
+            drop(session_gate);
+            myle_vault::account::logout_local(&client, &session).await;
+            return Err(error.into());
+        }
         let profile = session.profile.clone();
         state.store(app, Some(session))?;
         Ok(profile)
@@ -578,6 +639,28 @@ fn iso8601(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picture_refresh_only_updates_the_active_discord_account() {
+        let original = Profile {
+            id: "first".into(),
+            name: None,
+            email: None,
+            avatar_url: None,
+            provider: Some("discord".into()),
+        };
+        let mut renewed = original.clone();
+        renewed.avatar_url = Some("https://example.test/new.png".into());
+        assert!(verify_picture_account("first", Some(&original), &renewed).is_ok());
+
+        let mut other = renewed.clone();
+        other.id = "second".into();
+        assert!(verify_picture_account("first", Some(&original), &other).is_err());
+        assert!(verify_picture_account("first", Some(&other), &renewed).is_err());
+        assert!(verify_picture_account("first", None, &renewed).is_err());
+        renewed.provider = Some("google".into());
+        assert!(verify_picture_account("first", Some(&original), &renewed).is_err());
+    }
+
     #[test]
     fn timestamps_are_iso_8601_utc() {
         assert_eq!(iso8601(0), "1970-01-01T00:00:00Z");

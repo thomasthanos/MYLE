@@ -96,15 +96,18 @@ export class AccountState {
       if (current()) this.accessKnown = true;
     }
   }
-  async signIn(provider: Provider) {
-    if (this.signingIn || this.profile || this.#signingOut) return;
-    const epoch = ++this.#authEpoch;
+  async signIn(provider: Provider, refreshPicture = false) {
+    if (this.signingIn || this.#signingOut) return;
+    const active = this.profile;
+    if (refreshPicture ? provider !== "discord" || active?.provider !== "discord" : !!active) return;
+    const epoch = refreshPicture ? this.#authEpoch : ++this.#authEpoch;
     this.signingIn = provider;
-    this.error = null;
+    if (!refreshPicture) this.error = null;
     try {
-      const profile = await accountApi.signIn(provider);
+      const profile = await accountApi.signIn(provider, refreshPicture);
       if (epoch !== this.#authEpoch) return;
       this.profile = profile;
+      if (refreshPicture) return profile;
       await this.refreshAccess();
       if (!this.#isCurrent(epoch, profile.id)) return;
       toast.success(`Signed in with ${PROVIDER_NAMES[provider]} as ${this.profile.name ?? this.profile.email ?? "you"}.`);
@@ -113,8 +116,9 @@ export class AccountState {
       if (epoch !== this.#authEpoch) return;
       const text = message(error);
       if (!/cancelled/i.test(text)) {
-        this.error = text;
-        toast.error(`${PROVIDER_NAMES[provider]} sign-in failed: ${text}`);
+        if (!refreshPicture) this.error = text;
+        const heading = refreshPicture ? "Could not refresh the Discord picture." : `${PROVIDER_NAMES[provider]} sign-in failed.`;
+        toast.error(`${heading} ${text}`);
       }
     } finally {
       if (epoch === this.#authEpoch) this.signingIn = null;

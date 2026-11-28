@@ -46,6 +46,35 @@ function harness(overrides = {}) {
   return { account, api, context, values, notices, listeners };
 }
 
+test("refreshing a Discord picture updates the profile in its existing session", async () => {
+  const old = { ...profile, provider: "discord", avatarUrl: "https://example.test/old.png" };
+  const renewed = { ...old, avatarUrl: "https://example.test/new.png" };
+  const calls = [];
+  const h = harness({ signIn: async (...args) => { calls.push(args); return renewed; } });
+  h.account.profile = old;
+  h.account.owner = true;
+  h.account.lastSyncedAt = 100;
+  await h.account.signIn("discord", true);
+  assert.deepEqual(calls, [["discord", true]]);
+  assert.equal(h.account.profile?.avatarUrl, renewed.avatarUrl);
+  assert.equal(h.account.owner, true);
+  assert.equal(h.account.lastSyncedAt, 100);
+  assert.equal(h.account.signingIn, null);
+});
+
+test("a refused picture refresh preserves the signed-in profile and sync status", async () => {
+  const old = { ...profile, provider: "discord", avatarUrl: "https://example.test/old.png" };
+  const h = harness({ signIn: async () => { throw new Error("Choose the connected Discord account."); } });
+  h.account.profile = old;
+  h.account.owner = true;
+  await h.account.signIn("discord", true);
+  assert.equal(h.account.profile?.avatarUrl, old.avatarUrl);
+  assert.equal(h.account.owner, true);
+  assert.equal(h.account.error, null);
+  assert.equal(h.account.signingIn, null);
+  assert.match(h.notices[0]?.[1], /Choose the connected Discord account/);
+});
+
 test("an access reply from before sign-out cannot reopen owner pages", async () => {
   const answer = deferred();
   const h = harness({ access: () => answer.promise });

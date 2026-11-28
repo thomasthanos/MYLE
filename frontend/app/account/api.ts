@@ -16,7 +16,7 @@ export const accountApi = {
   /* Whether the owner-only pages are open, by the backend's check with the account server (re-checked when `recheck` or a few minutes old). */
   access: (recheck = false) => invoke<boolean>("account_access", { recheck }),
   /** Resolves once the browser returns; rejects on cancel, timeout or refusal. */
-  signIn: (provider: Provider) => invoke<Profile>("account_sign_in", { provider }),
+  signIn: (provider: Provider, refreshPicture = false) => invoke<Profile>("account_sign_in", { provider, refreshPicture }),
   cancelSignIn: () => invoke<void>("account_cancel_sign_in"),
   signOut: () => invoke<void>("account_sign_out"),
   pull: () => invoke<unknown>("account_pull"),

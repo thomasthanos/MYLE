@@ -22,6 +22,11 @@
 
   const profile = $derived(account.profile);
   const provider = $derived(profile?.provider === "discord" || profile?.provider === "google" ? profile.provider : null);
+  const avatar = $derived(profile?.avatarUrl === failedAvatar ? null : profile?.avatarUrl);
+
+  async function refreshPicture() {
+    if (await account.signIn("discord", true)) failedAvatar = null;
+  }
   const displayName = $derived(profile?.name ?? profile?.email?.split("@")[0] ?? "Signed in");
   const initials = $derived(displayName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase());
 
@@ -37,14 +42,25 @@
   });
 </script>
 
+{#snippet browserWait(signingIn: "discord" | "google")}
+  <div class="waiting" role="status">
+    <LoaderCircle size={18} class="spin" />
+    <span>
+      <strong>Continue in your browser</strong>
+      <small>Finish signing in with {providerNames[signingIn]} in the tab that just opened.</small>
+    </span>
+    <button class="btn small" type="button" onclick={() => account.cancelSignIn()}>Cancel</button>
+  </div>
+{/snippet}
+
 <section class="card" class:signed-in={!!profile} aria-labelledby="account-title">
   <span class="rim" aria-hidden="true"></span>
 
   {#if profile}
     <div class="profile">
       <span class="avatar">
-        {#if profile.avatarUrl && profile.avatarUrl !== failedAvatar}
-          <img src={profile.avatarUrl} alt="" referrerpolicy="no-referrer" onerror={() => (failedAvatar = profile.avatarUrl ?? null)} />
+        {#if avatar}
+          <img src={avatar} alt="" referrerpolicy="no-referrer" onerror={(event) => (failedAvatar = event.currentTarget.getAttribute("src"))} />
         {:else}
           <span class="initials">{initials}</span>
         {/if}
@@ -58,6 +74,16 @@
         {#if profile.email}<p class="selectable">{profile.email}</p>{/if}
       </div>
     </div>
+
+    {#if provider === "discord" && !avatar}
+      {#if account.signingIn}
+        {@render browserWait(account.signingIn)}
+      {:else}
+        <button class="btn small picture-refresh" type="button" onclick={refreshPicture}>
+          <RefreshCw size={13} /> Refresh picture
+        </button>
+      {/if}
+    {/if}
 
     <div class="sync-row">
       <span class="sync-state" class:error={!!account.error && !account.syncing} title={syncText}>
@@ -81,14 +107,7 @@
     </div>
 
     {#if account.signingIn}
-      <div class="waiting" role="status">
-        <LoaderCircle size={18} class="spin" />
-        <span>
-          <strong>Continue in your browser</strong>
-          <small>Finish signing in with {providerNames[account.signingIn]} in the tab that just opened.</small>
-        </span>
-        <button class="btn small" onclick={() => account.cancelSignIn()}>Cancel</button>
-      </div>
+      {@render browserWait(account.signingIn)}
     {:else}
       <div class="providers">
         <button class="provider discord" onclick={() => account.signIn("discord")}><BrandIcon brand="discord" size={19} /> Continue with Discord</button>
@@ -122,6 +141,7 @@
   .provider.google { border: 1px solid var(--btn-border); background: var(--btn-fill); color: var(--text-1); }
   .provider.google:hover { background: var(--btn-fill-hover); }
   .provider.google:active { background: var(--btn-fill-press); }
+  .picture-refresh { justify-self: start; }
   .waiting { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid rgb(var(--accent-rgb) / 0.22); border-radius: 9px; background: rgb(var(--accent-rgb) / 0.08); color: rgb(var(--accent-soft-rgb)); }
   .waiting span { display: grid; flex: 1; min-width: 0; }
   .waiting strong { color: var(--text-1); font-size: 12px; }
