@@ -48,10 +48,15 @@ function Invoke-Silently([string]$Program, [string[]]$Arguments) {
   return $process.ExitCode
 }
 
-function Wait-UninstallControl($Parent, [string]$Name, $Scope, [switch]$Enabled) {
-  $condition = [System.Windows.Automation.PropertyCondition]::new(
+function Wait-UninstallControl($Parent, [string]$Name, $Scope, $ControlType, [switch]$Enabled) {
+  $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, $Name
   )
+  $typeCondition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType
+  )
+  # WebView exposes button labels as separate text elements with the same name.
+  $condition = [System.Windows.Automation.AndCondition]::new($nameCondition, $typeCondition)
   $deadline = (Get-Date).AddSeconds(30)
   do {
     $control = $Parent.FindFirst($Scope, $condition)
@@ -205,28 +210,31 @@ $children = [System.Windows.Automation.TreeScope]::Children
 $descendants = [System.Windows.Automation.TreeScope]::Descendants
 $invoke = [System.Windows.Automation.InvokePattern]::Pattern
 $select = [System.Windows.Automation.SelectionItemPattern]::Pattern
+$windowType = [System.Windows.Automation.ControlType]::Window
+$buttonType = [System.Windows.Automation.ControlType]::Button
+$radioButtonType = [System.Windows.Automation.ControlType]::RadioButton
 $uninstaller = Join-Path $dir "uninstall.exe"
 
 $cancelled = Start-Process -FilePath $uninstaller -ArgumentList @("/S", "/P", "/PURGE") -PassThru
 $uninstallProcesses += $cancelled
-$window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children
+$window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children $windowType
 $copy = [Diagnostics.Process]::GetProcessById($window.Current.ProcessId)
 $uninstallProcesses += $copy
-$confirm = Wait-UninstallControl $window "Uninstall" $descendants
+$confirm = Wait-UninstallControl $window "Uninstall" $descendants $buttonType
 Assert (-not $confirm.Current.IsEnabled) "legacy flags still require a data choice"
-(Wait-UninstallControl $window "Cancel" $descendants).GetCurrentPattern($invoke).Invoke()
+(Wait-UninstallControl $window "Cancel" $descendants $buttonType).GetCurrentPattern($invoke).Invoke()
 Wait-UninstallExit $cancelled $copy 2
 Assert (Test-Path -LiteralPath $expectedExe) "cancelling leaves the application installed"
 Assert (Test-Path -LiteralPath $uninstallKey) "cancelling leaves the Installed apps entry"
 
 $confirmed = Start-Process -FilePath $uninstaller -PassThru
 $uninstallProcesses += $confirmed
-$window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children
+$window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children $windowType
 $copy = [Diagnostics.Process]::GetProcessById($window.Current.ProcessId)
 $uninstallProcesses += $copy
-(Wait-UninstallControl $window "Keep my settings and data" $descendants).GetCurrentPattern($select).Select()
-(Wait-UninstallControl $window "Uninstall" $descendants -Enabled).GetCurrentPattern($invoke).Invoke()
-(Wait-UninstallControl $window "Finish" $descendants).GetCurrentPattern($invoke).Invoke()
+(Wait-UninstallControl $window "Keep my settings and data" $descendants $radioButtonType).GetCurrentPattern($select).Select()
+(Wait-UninstallControl $window "Uninstall" $descendants $buttonType -Enabled).GetCurrentPattern($invoke).Invoke()
+(Wait-UninstallControl $window "Finish" $descendants $buttonType).GetCurrentPattern($invoke).Invoke()
 Wait-UninstallExit $confirmed $copy 0
 Assert (-not (Test-Path $uninstallKey)) "Installed apps entry removed"
 foreach ($name in $shortcutPaths.Keys) {
