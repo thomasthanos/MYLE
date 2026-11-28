@@ -109,7 +109,7 @@
     position: absolute;
     inset: 0;
     overflow: auto;
-    padding: 28px 32px;
+    padding: clamp(14px, 3vh, 28px) clamp(16px, 2vw, 32px);
     border-radius: inherit;
     contain: strict;
   }

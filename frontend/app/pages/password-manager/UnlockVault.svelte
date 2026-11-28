@@ -241,7 +241,7 @@
 
   .ambient-glow {
     position: absolute;
-    width: min(580px, 88vw);
+    width: min(580px, 100%);
     height: min(440px, 65vh);
     border-radius: 50%;
     background: radial-gradient(
@@ -497,7 +497,7 @@
     }
 
     .ambient-glow {
-      width: 640px;
+      width: min(640px, 100%);
       height: 500px;
     }
   }

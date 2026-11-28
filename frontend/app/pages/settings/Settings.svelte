@@ -536,17 +536,19 @@
               <strong>{extensionState.title}</strong>
               {#if extensionState.detail}<small>{extensionState.detail}</small>{/if}
             </span>
-            <button class="btn small" onclick={() => (showBrowserSetup = true)}>Browser Setup</button>
-            {#if showChromeInstall}
-              <button class="btn small primary" onclick={() => open(EXTENSION_URL)}>
-                <Download size={12} /> Install from Chrome Web Store
-              </button>
-            {/if}
-            {#if showFirefoxInstall}
-              <button class="btn small primary" onclick={() => open(FIREFOX_EXTENSION_URL)}>
-                <Download size={12} /> Install from Firefox Add-ons
-              </button>
-            {/if}
+            <div class="extension-actions">
+              <button class="btn small" onclick={() => (showBrowserSetup = true)}>Browser Setup</button>
+              {#if showChromeInstall}
+                <button class="btn small primary" onclick={() => open(EXTENSION_URL)}>
+                  <Download size={12} /> Install from Chrome Web Store
+                </button>
+              {/if}
+              {#if showFirefoxInstall}
+                <button class="btn small primary" onclick={() => open(FIREFOX_EXTENSION_URL)}>
+                  <Download size={12} /> Install from Firefox Add-ons
+                </button>
+              {/if}
+            </div>
           </div>
         </div>
       </section>
@@ -610,7 +612,7 @@
 
 <style>
   /* --- Layout Frame & Scroller Tuning --- */
-  .frame { width: 100%; margin: 0 auto; padding-bottom: 4px; }
+  .frame { container: settings-page / inline-size; width: 100%; margin: 0 auto; padding-bottom: 4px; }
 
   /* Scroller padding restriction: ensure settings page fits without scroll */
   :global(.scroller:has(.frame)) { padding: 16px 26px !important; }
@@ -633,7 +635,7 @@
   /* --- Grid Content Columns --- */
   .content { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
   .content.hidden { display: none; }
-  .col { display: grid; align-content: start; gap: 10px; min-width: 0; }
+  .col { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 10px; }
 
   /* --- Section Groups (Crisp, zero-bloat headings) --- */
   .group { display: grid; gap: 4px; scroll-margin-top: 10px; }
@@ -743,9 +745,10 @@
   .tick { display: none; color: rgb(var(--accent-soft-rgb)); }
   .theme.chosen .tick { display: block; }
 
-  /* --- Extension Single-Row Panel --- */
-  .extension-row { display: flex; align-items: center; gap: 9px; }
-  .extension-row .btn { height: 25px; padding: 0 9px; font-size: 11px; flex: none; }
+  .extension-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+  .extension-row .text { flex-basis: 120px; }
+  .extension-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .extension-actions .btn { height: 25px; padding: 0 9px; font-size: 11px; }
 
   /* --- Updates Compact Panel --- */
   .update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 1px solid rgb(255 255 255 / 0.05); }
@@ -785,7 +788,7 @@
 
 
   /* TIER 1: Ultra-Wide / 1440p / 4K Displays (large canvas, generous scale) */
-  @media (min-width: 1550px) and (min-height: 850px), (min-width: 2200px) {
+  @media (min-width: 1550px) and (min-height: 850px) {
     .frame { max-width: 1680px; }
     :global(.scroller:has(.frame)) { padding: 26px 36px !important; }
     .settings-header { margin-bottom: 22px; }
@@ -828,7 +831,7 @@
     .about-row { gap: 14px; }
     .brand { font-size: 15px; }
     .links .btn,
-    .extension-row .btn { height: 29px; padding: 0 11px; font-size: 12px; }
+    .extension-actions .btn { height: 29px; padding: 0 11px; font-size: 12px; }
   }
 
   /* TIER 2: Standard Desktop 1080p (901px to 1549px, standard vertical room) */
@@ -862,18 +865,18 @@
     :global(.switch:checked::before) { transform: translateX(15px) !important; }
     .mockup { height: 42px; }
     .links .btn,
-    .extension-row .btn { height: 24px; font-size: 10.5px; }
+    .extension-actions .btn { height: 24px; font-size: 10.5px; }
   }
 
   /* Single Column Layout for narrow/split screens */
-  @media (max-width: 760px) {
+  @container settings-page (max-width: 620px) {
     .settings-header { flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 12px; }
     .search-bar { width: 100%; height: 32px; }
     .content { grid-template-columns: minmax(0, 1fr); gap: 12px; }
     .col { gap: 10px; }
   }
 
-  @media (max-width: 560px) {
+  @container settings-page (max-width: 350px) {
     .themes { grid-template-columns: 1fr; }
   }
 </style>
