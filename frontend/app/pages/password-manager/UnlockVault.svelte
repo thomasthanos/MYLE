@@ -545,4 +545,13 @@
       font-size: 19px;
     }
   }
+
+  /* Both desktop views share the width of the available Password Manager pane. */
+  :global(.main-window) .unlock {
+    width: min(760px, 100%);
+  }
+
+  :global(.main-window) .unlock > p {
+    max-width: min(56ch, 100%);
+  }
 </style>

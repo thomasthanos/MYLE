@@ -10,8 +10,16 @@
   import Toolbar from "./Toolbar.svelte";
   import { appsState, type AppEntry } from "./state.svelte";
 
+  const desktop = isTauri();
+  let preparing = $state(desktop && !appsState.checkedOnce && !appsState.wingetError);
   onMount(() => {
-    const cancel = isTauri() ? schedulePreload((signal) => appsState.init(signal)) : undefined;
+    const cancel = desktop ? schedulePreload(async (signal) => {
+      try {
+        await appsState.init(signal);
+      } finally {
+        preparing = false;
+      }
+    }) : undefined;
     return () => {
       cancel?.();
       appsState.forgetRecent();
@@ -19,6 +27,8 @@
   });
 
   const nothingShown = $derived(appsState.shownCount === 0 && !appsState.showCatalog);
+  const waitingForApps = $derived(nothingShown && (appsState.checking || preparing));
+  const updatesFilter = $derived(appsState.filter === "updates");
 </script>
 
 {#snippet apps(list: AppEntry[])}
@@ -31,9 +41,9 @@
 
 <PageHeader title="Install & Update Apps" subtitle="Install, update and keep track of your apps in one place." />
 
-<Toolbar />
+<Toolbar {waitingForApps} />
 
-{#if appsState.wingetError}
+{#if appsState.wingetError && !waitingForApps}
   <div class="banner surface" role="alert">
     <CircleAlert size={18} />
     <span>{appsState.wingetError}</span>
@@ -69,9 +79,26 @@
   </section>
 {/if}
 
-{#if nothingShown}
+{#if waitingForApps}
+  <div class="scan-state">
+    <div class="scan-message surface" role="status">
+      <span class="scan-icon" aria-hidden="true"><LoaderCircle size={21} class="spin" /></span>
+      <strong>{updatesFilter ? "Checking for updates…" : "Checking installed apps…"}</strong>
+    </div>
+    <div class="scan-preview" aria-hidden="true">
+      {#each [1, 2, 3] as card (card)}
+        <div class="scan-card surface">
+          <span class="scan-placeholder-icon"></span>
+          <span class="scan-placeholder-lines"></span>
+        </div>
+      {/each}
+    </div>
+  </div>
+{:else if nothingShown && !appsState.wingetError}
   <p class="empty">
-    {appsState.filter === "updates" && appsState.checkedOnce ? "Everything is up to date." : "No apps match these filters."}
+    {updatesFilter && appsState.checkedOnce && !appsState.query.trim() && !appsState.activePack
+      ? "Everything is up to date."
+      : "No apps match these filters."}
   </p>
 {/if}
 
@@ -107,7 +134,7 @@
 
   .apps {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
     gap: 10px;
   }
 
@@ -121,6 +148,71 @@
     color: #ffb4b0;
     font-size: 13px;
   }
+
+  .scan-state {
+    display: grid;
+    gap: 10px;
+    inline-size: min(100%, 680px);
+    margin: 24px auto;
+  }
+
+  .scan-message {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    font-size: 15px;
+    color: var(--text-1);
+  }
+
+  .scan-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 38px;
+    height: 38px;
+    border: 1px solid rgb(var(--accent-rgb) / 0.25);
+    border-radius: 10px;
+    background: rgb(var(--accent-rgb) / 0.12);
+    color: rgb(var(--accent-soft-rgb));
+  }
+
+  .scan-preview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+    gap: 10px;
+    opacity: 0.7;
+  }
+
+  .scan-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .scan-placeholder-icon {
+    flex: 0 0 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: var(--press);
+  }
+
+  .scan-placeholder-lines {
+    flex: 1;
+    display: grid;
+    gap: 6px;
+  }
+
+  .scan-placeholder-lines::before,
+  .scan-placeholder-lines::after {
+    content: "";
+    height: 5px;
+    border-radius: 999px;
+    background: var(--press);
+  }
+
+  .scan-placeholder-lines::before { width: 76%; }
+  .scan-placeholder-lines::after { width: 48%; }
 
   .hint,
   .empty {

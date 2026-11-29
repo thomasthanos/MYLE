@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>AltServer</title>
+  <defs>
+    <linearGradient id="tile" x1="20" y1="0" x2="220" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#236a6b"/>
+      <stop offset=".58" stop-color="#123537"/>
+      <stop offset="1" stop-color="#090c14"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx=".3" cy=".08" r=".85">
+      <stop stop-color="#8afbe5" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#8afbe5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".24"/>
+      <stop offset="1" stop-color="white" stop-opacity=".07"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="175%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#050910" flood-opacity=".68"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect width="256" height="256" rx="58" fill="url(#sheen)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="url(#rim)" stroke-width="4"/>
+  <g filter="url(#shadow)">
+    <g transform="rotate(45 128 128)">
+      <rect x="68" y="68" width="120" height="120" rx="25" fill="#0e8e88"/>
+      <rect x="82" y="82" width="92" height="92" rx="22" fill="#44c4b6"/>
+      <rect x="96" y="96" width="64" height="64" rx="16" fill="#92eee2"/>
+      <rect x="106" y="106" width="44" height="44" rx="11" fill="#f3fffc"/>
+    </g>
+  </g>
+</svg>

@@ -45,6 +45,7 @@ function report(updateCount = 20, custom = []) {
 function harness(initial = report(), shown = Promise.resolve()) {
   const current = { report: initial, checks: 0 };
   const installs = [];
+  const successes = [];
   const ptbActions = [];
   const context = vm.createContext({
     message: (error) => (error instanceof Error ? error.message : String(error)),
@@ -58,7 +59,7 @@ function harness(initial = report(), shown = Promise.resolve()) {
     readJson: (_key, fallback) => fallback,
     onStorageRestored: () => () => {},
     writeJson: () => {},
-    toast: { info() {}, error() {}, success() {} },
+    toast: { info() {}, error() {}, success(content) { successes.push(content); } },
     confirm: async () => true,
     nav: { current: "install-apps" },
     operationGate: { lockedFor: () => false, begin: () => true, end: () => {} },
@@ -99,7 +100,7 @@ function harness(initial = report(), shown = Promise.resolve()) {
     },
   });
   vm.runInContext(code, context);
-  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, ptbActions, report: () => current.report, dropUpdate(id) {
+  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, successes, ptbActions, report: () => current.report, dropUpdate(id) {
     current.report.updates = current.report.updates.filter((u) => u.id !== id);
     current.report.winget = current.report.winget.filter((p) => p.id !== id);
   } };
@@ -226,6 +227,17 @@ test("ticking one update card updates exactly that package id", async () => {
   state.filter = "updates";
   assert.ok(!state.visible.some((app) => app.id === "Vendor.App3"), "the updated card leaves the list");
   assert.equal(state.selected.size, 0);
+});
+test("a batch of updates produces one success notification", async () => {
+  const { state, installs, successes } = harness(report(3));
+  await state.checkInstalled();
+  state.filter = "updates";
+  state.checkAll();
+  await state.installSelected();
+  await settle();
+  assert.equal(installs.length, 3);
+  assert.equal(successes.length, 1);
+  assert.equal(successes[0].title, "3 apps updated");
 });
 test("a recheck unticks updates that are no longer offered, so they cannot install", async () => {
   const { state, installs, dropUpdate } = harness();

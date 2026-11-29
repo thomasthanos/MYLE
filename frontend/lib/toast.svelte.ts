@@ -5,10 +5,11 @@ export interface ToastAction {
   label: string;
   run: () => void;
 }
-export interface Toast {
+type ToastContent = { title: string; detail?: string };
+
+export interface Toast extends ToastContent {
   id: number;
   kind: ToastKind;
-  message: string;
   count: number;
   action?: ToastAction;
 }
@@ -21,17 +22,18 @@ class Toasts {
   private queue: Toast[] = [];
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
   private nextId = 1;
-  success = (message: string, action?: ToastAction) => this.push("success", message, action);
-  info = (message: string, action?: ToastAction) => this.push("info", message, action);
-  error = (message: string, action?: ToastAction) => this.push("error", message, action);
+  success = (content: string | ToastContent, action?: ToastAction) => this.push("success", content, action);
+  info = (content: string | ToastContent, action?: ToastAction) => this.push("info", content, action);
+  error = (content: string | ToastContent, action?: ToastAction) => this.push("error", content, action);
   dismiss = (id: number) => {
     clearTimeout(this.timers.get(id));
     this.timers.delete(id);
     this.visible = this.visible.filter((t) => t.id !== id);
     this.fill();
   };
-  private push(kind: ToastKind, message: string, action?: ToastAction) {
-    const same = (t: Toast) => t.kind === kind && t.message === message;
+  private push(kind: ToastKind, content: string | ToastContent, action?: ToastAction) {
+    const { title, detail } = typeof content === "string" ? { title: content } : content;
+    const same = (t: Toast) => t.kind === kind && t.title === title && t.detail === detail;
     const shown = this.visible.find(same);
     if (shown) {
       shown.count++;
@@ -44,7 +46,7 @@ class Toasts {
       queued.count++;
       return;
     }
-    this.queue.push({ id: this.nextId++, kind, message, count: 1, action });
+    this.queue.push({ id: this.nextId++, kind, title, detail, count: 1, action });
     this.fill();
   }
   /** Errors that fill every slot would hold the queue forever. */

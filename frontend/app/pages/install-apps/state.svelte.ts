@@ -46,8 +46,13 @@ export interface AppStatus {
 }
 export interface Job {
   mode: Mode;
-  phase: "queued" | Stage;
+  phase: "queued" | "starting" | Stage;
   progress: number | null;
+  installStartedAt?: number;
+  downloaded?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  progressUpdatedAt?: number;
   note?: string;
 }
 export interface Pack {
@@ -134,8 +139,8 @@ class InstallAppsState {
   #lateCheck: ReturnType<typeof setTimeout> | undefined;
   // Jobs
   jobs = $state<Record<string, Job>>({});
-  #queue: { entry: AppEntry; mode: Mode }[] = [];
-  #current: string | null = null;
+  #queue = $state<{ entry: AppEntry; mode: Mode }[]>([]);
+  #current = $state.raw<AppEntry | null>(null);
   #running = false;
   /** Work that holds the shared installer slot besides the queue itself. */
   #activations = 0;
@@ -210,6 +215,16 @@ class InstallAppsState {
     this.visible.length + this.visiblePinned.length + (this.showCatalog ? this.catalogResults.length : 0),
   );
   readonly busy = $derived(Object.keys(this.jobs).length > 0);
+  readonly readyToQueue = $derived.by(() => {
+    void this.#selectionVersion;
+    return [...this.selected].filter((id) => !this.jobs[key(id)]);
+  });
+  readonly activeInstall = $derived.by(() => {
+    const entry = this.#current;
+    const job = entry && this.jobs[key(entry.id)];
+    return entry && job ? { entry, job } : null;
+  });
+  readonly waitingInstalls = $derived(this.#queue.map(({ entry }) => entry));
   /** Update cards in the current view that can be selected for batch upgrading. */
   readonly selectableVisible = $derived.by(() => {
     if (this.filter !== "updates") return [];
@@ -344,7 +359,7 @@ class InstallAppsState {
       this.wingetError = report.wingetError;
       if (announce) toast.info("Installed apps refreshed.");
     } catch (err) {
-      toast.error(`Could not check installed apps: ${message(err)}`);
+      this.wingetError = `Could not check installed apps: ${message(err)}`;
     } finally {
       this.checking = false;
     }
@@ -624,7 +639,8 @@ class InstallAppsState {
   }
   /** Installs the checked apps; ones with an update are updated instead. */
   async installSelected() {
-    if (this.#selecting) return;
+    const selection = this.readyToQueue;
+    if (this.#selecting || !selection.length) return;
     if (!operationGate.begin("install-apps")) {
       toast.info("Finish the Spotify Hub action before installing apps.");
       return;
@@ -632,13 +648,13 @@ class InstallAppsState {
     // Conflict questions are awaited in the loop: a batch that finishes in the meantime must not free the slot before this one is queued.
     this.#selecting = true;
     try {
-      await this.#queueSelected();
+      await this.#queueSelected(selection);
     } finally {
       this.#selecting = false;
       this.#releaseGate();
     }
   }
-  async #queueSelected() {
+  async #queueSelected(selection: readonly string[]) {
     // Every update card, not just the ones the search box currently shows: a
     // tick must keep working after the search is changed.
     const byId = new Map([...this.all, ...this.pinned].map((a) => [a.id, a]));
@@ -649,7 +665,7 @@ class InstallAppsState {
     }
     let skipped = 0;
     let stale = 0;
-    for (const id of [...this.selected]) {
+    for (const id of selection) {
       const app = byId.get(id);
       // An update card that winget stopped offering is gone from `autoUpdates`: never install it.
       if (!app) {
@@ -692,12 +708,12 @@ class InstallAppsState {
   cancelAll() {
     for (const { entry } of this.#queue) delete this.jobs[key(entry.id)];
     this.#queue = [];
-    if (this.#current) void api.cancel(this.#current);
+    if (this.#current) void api.cancel(this.#current.id);
   }
   cancel(app: AppEntry) {
     const k = key(app.id);
-    if (this.#current === app.id) {
-      void api.cancel(app.id);
+    if (this.#current && key(this.#current.id) === k) {
+      void api.cancel(this.#current.id);
     } else {
       this.#queue = this.#queue.filter((q) => key(q.entry.id) !== k);
       delete this.jobs[k];
@@ -713,20 +729,38 @@ class InstallAppsState {
   private async pump() {
     if (this.#running) return;
     this.#running = true;
-    let changed = false;
+    const completed: { name: string; mode: Mode; note: string | null }[] = [];
     try {
       while (this.#queue.length) {
         const { entry, mode } = this.#queue.shift()!;
-        this.#current = entry.id;
-        changed = (await this.run(entry, mode)) || changed;
-        this.#current = null;
+        this.#current = entry;
+        const id = key(entry.id);
+        this.jobs[id].phase = "starting";
+        try {
+          const result = await this.run(entry, mode);
+          if (result) completed.push({ name: entry.name, mode, note: result.note });
+        } finally {
+          delete this.jobs[id];
+        }
       }
     } finally {
+      this.#current = null;
       this.#running = false;
       this.#releaseGate();
     }
-    // Pick up exact versions after a batch, and again a little later for installers that were still finishing when winget returned.
-    if (changed) {
+    if (completed.length) {
+      const first = completed[0];
+      const updated = completed.filter(({ mode }) => mode === "upgrade").length;
+      const installed = completed.length - updated;
+      const title = completed.length === 1
+        ? `${first.name} ${first.mode === "upgrade" ? "updated" : "installed"}`
+        : [
+            updated && `${updated} ${updated === 1 ? "app" : "apps"} updated`,
+            installed && `${installed} ${installed === 1 ? "app" : "apps"} installed`,
+          ].filter(Boolean).join(", ");
+      const detail = [...new Set(completed.map(({ note }) => note).filter(Boolean))].join("\n") || undefined;
+      toast.success({ title, detail });
+      // Pick up exact versions now and again for installers that finish after winget returns.
       void this.checkInstalled();
       clearTimeout(this.#lateCheck);
       this.#lateCheck = setTimeout(() => {
@@ -739,8 +773,8 @@ class InstallAppsState {
     if (!this.updates.some((u) => key(u.id) === k)) return;
     this.updates = this.updates.filter((u) => key(u.id) !== k);
   }
-  /** Runs one job; returns true if something was installed or updated. */
-  private async run(entry: AppEntry, mode: Mode): Promise<boolean> {
+  /** Runs one job and returns a result for the batch summary on success. */
+  private async run(entry: AppEntry, mode: Mode): Promise<Extract<JobOutcome, { result: "done" }> | null> {
     const k = key(entry.id);
     const onEvent = (e: JobEvent) => {
       const job = this.jobs[k];
@@ -748,8 +782,28 @@ class InstallAppsState {
       if (e.event === "stage") {
         job.phase = e.data.stage;
         job.progress = null;
+        job.installStartedAt = e.data.stage === "installing" ? Date.now() : undefined;
+        job.downloaded = undefined;
+        job.total = undefined;
+        job.bytesPerSecond = undefined;
+        job.progressUpdatedAt = undefined;
+        job.note = undefined;
       } else if (e.event === "progress") {
         job.progress = e.data.fraction;
+        if (e.data.downloaded !== null && e.data.total !== null) {
+          const now = Date.now();
+          const elapsed = job.progressUpdatedAt === undefined ? 0 : (now - job.progressUpdatedAt) / 1000;
+          const difference = job.downloaded === undefined ? 0 : e.data.downloaded - job.downloaded;
+          job.bytesPerSecond = elapsed > 0 && difference > 0 ? difference / elapsed : undefined;
+          job.downloaded = e.data.downloaded;
+          job.total = e.data.total;
+          job.progressUpdatedAt = now;
+        } else {
+          job.downloaded = undefined;
+          job.total = undefined;
+          job.bytesPerSecond = undefined;
+          job.progressUpdatedAt = undefined;
+        }
       } else if (e.event === "note") {
         job.note = e.data.text;
       }
@@ -770,7 +824,7 @@ class InstallAppsState {
         });
         if (!ok) {
           toast.info(`${entry.name} was not ${verb}.`);
-          return false;
+          return null;
         }
         outcome = await api.installIgnoringHash(entry.id, mode, onEvent);
       }
@@ -790,8 +844,7 @@ class InstallAppsState {
           this.#dropUpdate(k);
           this.recent.add(k);
           this.persistSelection();
-          toast.success(`${entry.name} ${verb}.${outcome.note ? ` ${outcome.note}` : ""}`);
-          return true;
+          return outcome;
         }
         case "upToDate": {
           const s = this.statuses[k];
@@ -802,19 +855,17 @@ class InstallAppsState {
           this.recent.add(k);
           this.persistSelection();
           toast.info(`${entry.name} is already up to date.`);
-          return false;
+          return null;
         }
         case "cancelled":
           toast.info(`${entry.name}: cancelled.`);
-          return false;
+          return null;
         default:
-          return false;
+          return null;
       }
     } catch (err) {
-      toast.error(`${entry.name}: ${message(err)}`);
-      return false;
-    } finally {
-      delete this.jobs[k];
+      toast.error({ title: `Could not ${mode === "upgrade" ? "update" : "install"} ${entry.name}`, detail: message(err) });
+      return null;
     }
   }
   // ---------------------------------------------------------------- import/export

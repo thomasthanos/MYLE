@@ -7,7 +7,7 @@ use tauri::State;
 use tauri::ipc::Channel;
 use tokio::io::AsyncReadExt;
 use unicode_width::UnicodeWidthChar;
-use super::jobs::{JobHandle, Jobs};
+use super::jobs::{JobHandle, Jobs, WinGetStart};
 use super::process::{ERROR_CANCELLED, hidden, run_elevated};
 use super::{JobEvent, JobOutcome, Stage};
 use crate::console::{Line, LineSplitter};
@@ -23,10 +23,12 @@ const REBOOT_REQUIRED: i32 = 0x8A15_0109_u32 as i32;
 // Installer results that another attempt with other options cannot change.
 const PACKAGE_IN_USE: i32 = 0x8A15_0101_u32 as i32;
 const INSTALL_IN_PROGRESS: i32 = 0x8A15_0102_u32 as i32;
+const MISSING_DEPENDENCY: i32 = 0x8A15_0104_u32 as i32;
 const DISK_FULL: i32 = 0x8A15_0105_u32 as i32;
 const NO_NETWORK: i32 = 0x8A15_0107_u32 as i32;
 const CANCELLED_BY_USER: i32 = 0x8A15_010C_u32 as i32;
 const BLOCKED_BY_POLICY: i32 = 0x8A15_010F_u32 as i32;
+const DEPENDENCY_INSTALL_FAILED: i32 = 0x8A15_0110_u32 as i32;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledPackage {
@@ -108,8 +110,21 @@ pub async fn apps_install_winget(
     on_event: Channel<JobEvent>,
 ) -> Result<JobOutcome, String> {
     validate_id(&id)?;
-    let job = jobs.start(&id)?;
-    install_with_retries(&job, &id, mode, &on_event).await
+    match jobs.start_winget(&id, mode)? {
+        WinGetStart::New(job, finish) => {
+            let result = install_with_retries(&job, &id, mode, &on_event).await;
+            drop(job);
+            finish.send_replace(Some(result.clone()));
+            result
+        }
+        WinGetStart::Running(mut result) => result
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| "The WinGet job ended before reporting a result.".to_string())?
+            .as_ref()
+            .expect("wait_for returned a finished job")
+            .clone(),
+    }
 }
 /// Only called after the user confirmed it. Runs one elevated script (a single
 /// UAC prompt) that temporarily enables winget's `InstallerHashOverride`
@@ -497,24 +512,16 @@ fn github_repo(url: &str) -> Option<String> {
 }
 // --------------------------------------------------------------------------- Installing
 struct Attempt {
-    silent: bool,
     user_scope: bool,
     note: Option<&'static str>,
 }
 /// Tried in order until one succeeds.
-const ATTEMPTS: [Attempt; 3] = [
+const ATTEMPTS: [Attempt; 2] = [
     Attempt {
-        silent: true,
         user_scope: false,
         note: None,
     },
     Attempt {
-        silent: false,
-        user_scope: false,
-        note: Some("Retrying with the installer's own window…"),
-    },
-    Attempt {
-        silent: true,
         user_scope: true,
         note: Some("Retrying for the current user only…"),
     },
@@ -527,14 +534,13 @@ fn install_args(id: &str, mode: Mode, attempt: &Attempt) -> Vec<String> {
         "--exact",
         "--source",
         "winget",
+        "--silent",
         "--accept-package-agreements",
     ]
     .into_iter()
+    .chain(COMMON_ARGS)
     .map(String::from)
     .collect();
-    if attempt.silent {
-        args.push("--silent".into());
-    }
     if attempt.user_scope {
         args.extend(["--scope".into(), "user".into()]);
     }
@@ -552,8 +558,7 @@ async fn install_with_retries(
 ) -> Result<JobOutcome, String> {
     let mut last_error = String::new();
     for attempt in &ATTEMPTS {
-        // A Cancel between two attempts found no winget to stop: the next
-        // attempt (possibly with the installer's window) must not start.
+        // Between attempts there is no winget process to stop.
         if job.is_cancelled() {
             return Ok(JobOutcome::Cancelled);
         }
@@ -575,6 +580,10 @@ async fn install_with_retries(
             Classified::UpToDate => return Ok(JobOutcome::UpToDate),
             Classified::HashMismatch => return Ok(JobOutcome::HashMismatch),
             Classified::Cancelled => return Ok(JobOutcome::Cancelled),
+            // The user-scope filter can hide a machine-wide package that the first attempt found.
+            Classified::Fatal(_) if attempt.user_scope && code == NO_PACKAGES_FOUND => {
+                return Err(last_error);
+            }
             Classified::Fatal(msg) => return Err(msg),
             Classified::Retry(msg) => last_error = msg,
         }
@@ -602,8 +611,14 @@ fn classify(code: i32, mode: Mode) -> Classified {
         ALREADY_INSTALLED | NO_APPLICABLE_UPDATE => Classified::UpToDate,
         HASH_MISMATCH => Classified::HashMismatch,
         CANCELLED_BY_USER => Classified::Cancelled,
-        NO_PACKAGES_FOUND | PACKAGE_IN_USE | INSTALL_IN_PROGRESS | DISK_FULL | NO_NETWORK
-        | BLOCKED_BY_POLICY => Classified::Fatal(describe(code)),
+        NO_PACKAGES_FOUND
+        | PACKAGE_IN_USE
+        | INSTALL_IN_PROGRESS
+        | MISSING_DEPENDENCY
+        | DISK_FULL
+        | NO_NETWORK
+        | BLOCKED_BY_POLICY
+        | DEPENDENCY_INSTALL_FAILED => Classified::Fatal(describe(code)),
         _ => Classified::Retry(describe(code)),
     }
 }
@@ -615,6 +630,13 @@ fn describe(code: i32) -> String {
         PACKAGE_IN_USE => "The app is running. Close it and try again.".into(),
         INSTALL_IN_PROGRESS => {
             "Another installation is running. Wait for it to finish and try again.".into()
+        }
+        MISSING_DEPENDENCY => {
+            "A required dependency is missing. Check the WinGet logs for details.".into()
+        }
+        DEPENDENCY_INSTALL_FAILED => {
+            "WinGet could not install a required dependency. Check the WinGet logs for the cause."
+                .into()
         }
         DISK_FULL => "There is not enough free disk space.".into(),
         NO_NETWORK => "The installer could not reach the internet.".into(),
@@ -630,7 +652,6 @@ async fn run_streaming(
 ) -> Result<i32, String> {
     let mut child = hidden(super::process::winget())
         .args(args)
-        .args(COMMON_ARGS)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -685,6 +706,7 @@ async fn run_streaming(
 pub struct ProgressParser {
     stage: Option<Stage>,
     last_fraction: Option<f64>,
+    last_downloaded: Option<u64>,
 }
 impl ProgressParser {
     pub fn feed(&mut self, line: &str) -> Vec<JobEvent> {
@@ -702,26 +724,30 @@ impl ProgressParser {
         if let Some(stage) = stage.filter(|s| self.stage != Some(*s)) {
             self.stage = Some(stage);
             self.last_fraction = None;
+            self.last_downloaded = None;
             events.push(JobEvent::Stage { stage });
         }
-        if let Some(fraction) = parse_fraction(line) {
+        if let Some((fraction, downloaded, total)) = parse_progress(line) {
             let changed = self.last_fraction.is_none_or(|last| {
                 (fraction - last).abs() >= 0.01 || fraction >= 1.0 && last < 1.0
-            });
+            }) || downloaded
+                .zip(self.last_downloaded)
+                .is_some_and(|(current, last)| current.saturating_sub(last) >= 1024 * 1024);
             if changed {
                 self.last_fraction = Some(fraction);
+                self.last_downloaded = downloaded;
                 events.push(JobEvent::Progress {
                     fraction,
-                    downloaded: None,
-                    total: None,
+                    downloaded,
+                    total,
                 });
             }
         }
         events
     }
 }
-/// "12.5 MB / 50.0 MB" or "42%" -> 0.0..=1.0
-pub fn parse_fraction(line: &str) -> Option<f64> {
+/// Parse a percentage or a byte count and total from a WinGet progress line.
+fn parse_progress(line: &str) -> Option<(f64, Option<u64>, Option<u64>)> {
     static SIZES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)\s*/\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)").unwrap()
     });
@@ -733,15 +759,23 @@ pub fn parse_fraction(line: &str) -> Option<f64> {
             "MB" => 1024.0 * 1024.0,
             _ => 1024.0 * 1024.0 * 1024.0,
         };
-        Some(value.parse::<f64>().ok()? * scale)
+        let value = value.parse::<f64>().ok()? * scale;
+        value.is_finite().then_some(value)
     }
     if let Some(c) = SIZES.captures(line) {
         let done = bytes(&c[1], &c[2])?;
         let total = bytes(&c[3], &c[4])?;
-        return (total > 0.0).then(|| (done / total).clamp(0.0, 1.0));
+        if total <= 0.0 {
+            return None;
+        }
+        return Some((
+            (done / total).clamp(0.0, 1.0),
+            Some(done.round() as u64),
+            Some(total.round() as u64),
+        ));
     }
     let pct: f64 = PERCENT.captures(line)?[1].parse().ok()?;
-    (pct <= 100.0).then_some(pct / 100.0)
+    (pct <= 100.0).then_some((pct / 100.0, None, None))
 }
 #[cfg(test)]
 mod tests {
@@ -952,11 +986,17 @@ Installer:\n  Installer Url: https://download.blender.org/release/Blender5.2/ble
         assert!(validate_id("").is_err());
     }
     #[test]
-    fn progress_fractions() {
-        assert_eq!(parse_fraction("  ██████▒▒▒▒  25.0 MB / 100 MB"), Some(0.25));
-        assert_eq!(parse_fraction("  512 KB / 1.00 MB"), Some(0.5));
-        assert_eq!(parse_fraction("  ███▒▒▒  42%"), Some(0.42));
-        assert_eq!(parse_fraction("Starting package install..."), None);
+    fn parses_progress_sizes_and_percentages() {
+        assert_eq!(
+            parse_progress("  ██████▒▒▒▒  25.0 MB / 100 MB"),
+            Some((0.25, Some(26_214_400), Some(104_857_600)))
+        );
+        assert_eq!(
+            parse_progress("  512 KB / 1.00 MB"),
+            Some((0.5, Some(524_288), Some(1_048_576)))
+        );
+        assert_eq!(parse_progress("  ███▒▒▒  42%"), Some((0.42, None, None)));
+        assert_eq!(parse_progress("Starting package install..."), None);
     }
     #[test]
     fn progress_parser_emits_stages_once_and_throttles() {
@@ -971,17 +1011,26 @@ Installer:\n  Installer Url: https://download.blender.org/release/Blender5.2/ble
             p.feed("  1.00 MB / 100 MB"),
             vec![JobEvent::Progress {
                 fraction: 0.01,
-                downloaded: None,
-                total: None
+                downloaded: Some(1_048_576),
+                total: Some(104_857_600)
             }]
         );
         assert!(p.feed("  1.00 MB / 100 MB").is_empty());
+        assert!(p.feed("  1.50 MB / 100 MB").is_empty());
+        assert_eq!(
+            p.feed("  2.00 MB / 100 MB"),
+            vec![JobEvent::Progress {
+                fraction: 0.02,
+                downloaded: Some(2_097_152),
+                total: Some(104_857_600)
+            }]
+        );
         assert_eq!(
             p.feed("  100 MB / 100 MB"),
             vec![JobEvent::Progress {
                 fraction: 1.0,
-                downloaded: None,
-                total: None
+                downloaded: Some(104_857_600),
+                total: Some(104_857_600)
             }]
         );
         assert_eq!(
@@ -1037,9 +1086,11 @@ Installer:\n  Installer Url: https://download.blender.org/release/Blender5.2/ble
         for code in [
             PACKAGE_IN_USE,
             INSTALL_IN_PROGRESS,
+            MISSING_DEPENDENCY,
             DISK_FULL,
             NO_NETWORK,
             BLOCKED_BY_POLICY,
+            DEPENDENCY_INSTALL_FAILED,
         ] {
             assert!(matches!(
                 classify(code, Mode::Upgrade),
@@ -1053,14 +1104,20 @@ Installer:\n  Installer Url: https://download.blender.org/release/Blender5.2/ble
         assert_eq!(describe(-1), "winget failed with code 0xFFFFFFFF.");
     }
     #[test]
-    fn install_args_follow_the_attempt() {
-        let args = install_args("Git.Git", Mode::Upgrade, &ATTEMPTS[2]);
-        assert_eq!(args[0], "upgrade");
-        assert!(args.contains(&"--silent".to_string()));
-        assert!(args.windows(2).any(|w| w == ["--scope", "user"]));
-        assert!(
-            !install_args("Git.Git", Mode::Install, &ATTEMPTS[1]).contains(&"--silent".to_string())
-        );
+    fn installs_and_upgrades_stay_silent_on_every_attempt() {
+        for mode in [Mode::Install, Mode::Upgrade] {
+            for attempt in &ATTEMPTS {
+                let args = install_args("Git.Git", mode, attempt);
+                assert_eq!(args[0], mode.verb());
+                assert!(args.iter().any(|arg| arg == "--silent"));
+                assert!(args.iter().any(|arg| arg == "--disable-interactivity"));
+                assert!(!args.iter().any(|arg| arg == "--interactive"));
+                assert_eq!(
+                    args.windows(2).any(|w| w == ["--scope", "user"]),
+                    attempt.user_scope
+                );
+            }
+        }
     }
     #[test]
     fn upgrades_of_unknown_versions_pass_include_unknown() {

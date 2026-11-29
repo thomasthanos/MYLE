@@ -126,7 +126,7 @@ pub enum JobEvent {
     Stage {
         stage: Stage,
     },
-    /// Bytes are filled in for our own downloads; winget only reports a share.
+    /// Byte counts are included when the command reports a total.
     Progress {
         fraction: f64,
         downloaded: Option<u64>,
@@ -151,7 +151,7 @@ pub enum Stage {
     Installing,
 }
 /// How a finished job ended. Failures are returned as `Err(message)`.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "result", rename_all = "camelCase")]
 pub enum JobOutcome {
     Done {

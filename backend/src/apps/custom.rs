@@ -1,5 +1,6 @@
 // ! Apps that are not in winget. They download straight from the vendor, and a ! resolver finds the newest download URL (cached for 6 hours). ! ! The catalog is compiled into the binary (`catalog/custom-apps.json`) and the ! page only ever sends an app id, so the webview cannot make the app download ! or run anything that is not listed there.
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Stdio;
 use std::sync::LazyLock;
 use regex_lite::Regex;
@@ -233,6 +234,10 @@ fn activation_in_effect(entry: &CustomApp) -> bool {
     let Some(activate) = &entry.activate else {
         return false;
     };
+    if entry.id == "Custom.Vencord" {
+        return resolve_path(r"%LOCALAPPDATA%\Discord\app-*\resources")
+            .is_some_and(|resources| vencord_patch_present(&resources));
+    }
     if activate.done.is_empty() {
         return false;
     }
@@ -269,12 +274,72 @@ fn discord_mod_ptb_patched(id: &str, local_app_data: &str) -> bool {
             resources.join("app").join("index.js").is_file()
                 && resources.join("betterdiscord.app.asar").is_file()
         }
-        "Custom.Vencord" => {
-            let archive = resources.join("_app.asar");
-            archive.is_file() && patch_is_current(&archive)
-        }
+        "Custom.Vencord" => vencord_patch_present(&resources),
         _ => false,
     }
+}
+
+fn vencord_patch_present(resources: &Path) -> bool {
+    // The installer renames the original Discord archive, preserving its timestamp.
+    if !resources.join("_app.asar").is_file() {
+        return false;
+    }
+    let loader = resources.join("app.asar");
+    let (path, packaged) = if loader.is_dir() {
+        (loader.join("index.js"), false)
+    } else {
+        (loader, true)
+    };
+    let Some(patcher) = read_vencord_loader(&path, packaged) else {
+        return false;
+    };
+    let patcher = Path::new(&patcher);
+    // Only check a local file. The loader text is never executed.
+    patcher.is_absolute()
+        && matches!(patcher.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        && patcher.ends_with(r"dist\patcher.js")
+        && patcher.is_file()
+}
+
+fn read_vencord_loader(path: &Path, packaged: bool) -> Option<String> {
+    // The official bootstrap is small, even when stored as an ASAR archive.
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(16 * 1024)
+        .read_to_end(&mut data)
+        .ok()?;
+    let script = if packaged {
+        asar_index_script(&data)?
+    } else {
+        &data
+    };
+    let argument = std::str::from_utf8(script)
+        .ok()?
+        .trim()
+        .trim_end_matches(';')
+        .strip_prefix("require(")?
+        .strip_suffix(')')?;
+    serde_json::from_str(argument).ok()
+}
+
+fn asar_index_script(data: &[u8]) -> Option<&[u8]> {
+    let read_size =
+        |offset| Some(u32::from_le_bytes(data.get(offset..offset + 4)?.try_into().ok()?) as usize);
+    if read_size(0)? != 4 {
+        return None;
+    }
+    let data_start = 8usize.checked_add(read_size(4)?)?;
+    let header_end = 16usize.checked_add(read_size(12)?)?;
+    if header_end > data_start {
+        return None;
+    }
+    let header: serde_json::Value = serde_json::from_slice(data.get(16..header_end)?).ok()?;
+    let index = header.pointer("/files/index.js")?;
+    let offset = index.get("offset")?.as_str()?.parse::<usize>().ok()?;
+    let size = usize::try_from(index.get("size")?.as_u64()?).ok()?;
+    data.get(data_start..)?.get(offset..offset.checked_add(size)?)
 }
 
 /// A patch file (e.g. Discord's app/index.js or _app.asar) is current only if
@@ -1103,6 +1168,9 @@ mod tests {
         let local = crate::test_dirs::temp_dir("vencord-ptb");
         let old = local.join(r"DiscordPTB\app-1.0.9\resources");
         let latest = local.join(r"DiscordPTB\app-1.0.10\resources");
+        let patcher = local.join(r"Vencord\dist\patcher.js");
+        std::fs::create_dir_all(patcher.parent().unwrap()).unwrap();
+        std::fs::write(&patcher, "").unwrap();
         for resources in [&old, &latest] {
             std::fs::create_dir_all(resources).unwrap();
             std::fs::write(resources.join("app.asar"), "discord archive").unwrap();
@@ -1112,11 +1180,53 @@ mod tests {
         assert!(discord_ptb_available("Custom.Vencord", root));
         assert!(!discord_mod_ptb_patched("Custom.Vencord", root));
         std::fs::write(old.join("_app.asar"), "old patch").unwrap();
+        std::fs::write(old.join("app.asar"), vencord_archive(&patcher)).unwrap();
         assert!(!discord_mod_ptb_patched("Custom.Vencord", root));
         std::fs::write(latest.join("_app.asar"), "current patch").unwrap();
+        assert!(!discord_mod_ptb_patched("Custom.Vencord", root));
+        std::fs::write(latest.join("app.asar"), vencord_archive(&patcher)).unwrap();
         assert!(discord_mod_ptb_patched("Custom.Vencord", root));
         std::fs::remove_file(latest.join("_app.asar")).unwrap();
         assert!(!discord_mod_ptb_patched("Custom.Vencord", root));
+    }
+
+    #[test]
+    fn vencord_recognises_the_legacy_loader_and_requires_its_runtime() {
+        let local = crate::test_dirs::temp_dir("vencord-legacy");
+        let resources = local.join(r"Discord\app-1.0.10\resources");
+        let loader = resources.join("app.asar");
+        let patcher = local.join(r"Custom Vencord build\dist\patcher.js");
+        std::fs::create_dir_all(&loader).unwrap();
+        std::fs::create_dir_all(patcher.parent().unwrap()).unwrap();
+        std::fs::write(resources.join("_app.asar"), "original").unwrap();
+        std::fs::write(loader.join("index.js"), vencord_loader(&patcher)).unwrap();
+        assert!(!vencord_patch_present(&resources));
+        std::fs::write(&patcher, "").unwrap();
+        assert!(vencord_patch_present(&resources));
+    }
+
+    fn vencord_loader(patcher: &Path) -> String {
+        format!(
+            "require({})",
+            serde_json::to_string(patcher.to_str().unwrap()).unwrap()
+        )
+    }
+
+    fn vencord_archive(patcher: &Path) -> Vec<u8> {
+        let script = vencord_loader(patcher);
+        let header = serde_json::json!({
+            "files": { "index.js": { "size": script.len(), "offset": "0" } }
+        }).to_string();
+        let len = header.len() as u32;
+        let aligned = len.next_multiple_of(4);
+        let mut archive = Vec::new();
+        for field in [4, aligned + 8, aligned + 4, len] {
+            archive.extend(field.to_le_bytes());
+        }
+        archive.extend(header.bytes());
+        archive.resize(16 + aligned as usize, b'0');
+        archive.extend(script.bytes());
+        archive
     }
 
     #[test]

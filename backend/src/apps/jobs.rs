@@ -1,11 +1,22 @@
 //! Registry of running install jobs, so the page can cancel them.
+use super::process;
+use super::{JobOutcome, winget::Mode};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use super::process;
+use tokio::sync::watch;
+
+type WinGetResult = Result<JobOutcome, String>;
+
+pub(super) enum WinGetStart {
+    New(JobHandle, watch::Sender<Option<WinGetResult>>),
+    Running(watch::Receiver<Option<WinGetResult>>),
+}
+
 #[derive(Default)]
 struct JobState {
     pid: Option<u32>,
     cancelled: bool,
+    winget: Option<(Mode, watch::Receiver<Option<WinGetResult>>)>,
 }
 #[derive(Default)]
 struct Registry {
@@ -20,16 +31,50 @@ impl Jobs {
     /// Registers a job; it is removed again when the handle is dropped.
     pub fn start(&self, id: &str) -> Result<JobHandle, String> {
         let mut registry = self.lock();
-        if let Some((owner, _)) = registry.exclusive_owner.as_deref().map(|owner| (owner, ())) {
+        self.start_job(&mut registry, id, JobState::default())
+    }
+
+    /// A second request for the same WinGet operation waits for the first result.
+    pub(super) fn start_winget(&self, id: &str, mode: Mode) -> Result<WinGetStart, String> {
+        let mut registry = self.lock();
+        let running = registry
+            .jobs
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(id));
+        if let Some((running_mode, result)) = running.and_then(|(_, job)| job.winget.as_ref())
+            && *running_mode == mode
+        {
+            return Ok(WinGetStart::Running(result.clone()));
+        }
+
+        let (finish, result) = watch::channel(None);
+        let state = JobState {
+            winget: Some((mode, result)),
+            ..JobState::default()
+        };
+        let handle = self.start_job(&mut registry, id, state)?;
+        Ok(WinGetStart::New(handle, finish))
+    }
+
+    fn start_job(
+        &self,
+        registry: &mut Registry,
+        id: &str,
+        state: JobState,
+    ) -> Result<JobHandle, String> {
+        if let Some(owner) = registry.exclusive_owner.as_deref() {
             return Err(format!(
                 "{} is using MYLE right now. Wait for it to finish, then try again.",
                 describe(owner)
             ));
         }
-        if registry.jobs.contains_key(id) {
-            return Err(format!("{} is already running — wait for it to finish.", describe(id)));
+        if registry.jobs.keys().any(|key| key.eq_ignore_ascii_case(id)) {
+            return Err(format!(
+                "{} is already running — wait for it to finish.",
+                describe(id)
+            ));
         }
-        registry.jobs.insert(id.to_string(), JobState::default());
+        registry.jobs.insert(id.to_string(), state);
         Ok(JobHandle {
             jobs: self.clone(),
             id: id.to_string(),
@@ -66,7 +111,11 @@ impl Jobs {
     pub fn cancel(&self, id: &str) {
         let pid = {
             let mut jobs = self.lock();
-            let Some(job) = jobs.jobs.get_mut(id) else {
+            let Some((_, job)) = jobs
+                .jobs
+                .iter_mut()
+                .find(|(key, _)| key.eq_ignore_ascii_case(id))
+            else {
                 return;
             };
             job.cancelled = true;
@@ -159,6 +208,37 @@ mod tests {
         drop(a);
         assert!(!jobs.lock().jobs.contains_key("A"));
         jobs.cancel("unknown"); // no-op
+    }
+    #[tokio::test]
+    async fn duplicate_winget_requests_share_the_running_job_outcome() {
+        let jobs = Jobs::default();
+        for outcome in [
+            Ok(JobOutcome::Done { note: None }),
+            Err("Installer failed.".into()),
+        ] {
+            let WinGetStart::New(job, finish) =
+                jobs.start_winget("Gyan.FFmpeg", Mode::Upgrade).unwrap()
+            else {
+                panic!("the first request starts the job");
+            };
+            let WinGetStart::Running(mut receiver) =
+                jobs.start_winget("gyan.ffmpeg", Mode::Upgrade).unwrap()
+            else {
+                panic!("the duplicate request joins the job");
+            };
+            assert!(receiver.borrow().is_none());
+            assert!(jobs.start_winget("Gyan.FFmpeg", Mode::Install).is_err());
+            assert!(jobs.start("Gyan.FFmpeg").is_err());
+            assert!(jobs.start_exclusive("system-cleaner").is_err());
+
+            drop(job);
+            finish.send_replace(Some(outcome.clone()));
+            assert_eq!(
+                *receiver.wait_for(Option::is_some).await.unwrap(),
+                Some(outcome)
+            );
+            assert!(jobs.is_idle());
+        }
     }
     #[test]
     fn a_busy_registry_says_what_is_busy_in_words_a_person_uses() {

@@ -36,14 +36,7 @@
     { value: "double", label: "Double click" },
   ] as const;
 
-  const PRESETS = [
-    { ms: 10, label: "10 ms" },
-    { ms: 25, label: "25 ms" },
-    { ms: 50, label: "50 ms" },
-    { ms: 100, label: "100 ms" },
-    { ms: 500, label: "500 ms" },
-    { ms: 1000, label: "1 s" },
-  ] as const;
+  const PRESETS_MS = [10, 25, 50, 100, 500, 1000] as const;
 
   onMount(() => { void s.load(); });
   let unit = $state<"ms" | "seconds">("ms");
@@ -63,12 +56,6 @@
         })
       : null
   );
-
-  function setPreset(ms: number) {
-    if (s.busy) return;
-    if (unit === "seconds" && ms < 1000) unit = "ms";
-    s.edit({ intervalMs: ms });
-  }
 
   async function removeProfile() {
     if (!profile || s.busy) return;
@@ -139,7 +126,7 @@
         {#if renaming}
           <form class="inline-rename-form" onsubmit={e => { e.preventDefault(); s.renameProfile(name); renaming = false; }}>
             <input class="inline-rename-input" aria-label="Profile name" bind:value={name} maxlength="80" required disabled={s.busy} placeholder="Profile name..." />
-            <button class="btn primary tactile-icon-btn save-name-btn" disabled={s.busy || !name.trim()} title="Save name"><Check size={13} /></button>
+            <button type="submit" class="btn primary tactile-icon-btn save-name-btn" disabled={s.busy || !name.trim()} aria-label="Save name" title="Save name"><Check size={14} /></button>
             <button type="button" class="btn ghost tactile-icon-btn" onclick={() => renaming = false} title="Cancel">✕</button>
           </form>
         {/if}
@@ -214,11 +201,10 @@
             <div class="presets-block">
               <span class="group-label">Quick Presets</span>
               <div class="presets-grid">
-                {#each PRESETS as preset}
-                  {@const isCurrent = Math.abs(config.intervalMs - preset.ms) < 1}
-                  <button type="button" class="preset-chip" class:active={isCurrent} disabled={s.busy} onclick={() => setPreset(preset.ms)}>
-                    <span class="preset-label">{preset.label}</span>
-                    <span class="preset-cps">{preset.ms < 1000 ? `${Math.round(1000 / preset.ms)} cps` : "1 cps"}</span>
+                {#each PRESETS_MS as ms (ms)}
+                  <button type="button" class="preset-chip" class:active={config.intervalMs === ms} disabled={s.busy} onclick={() => s.edit({ intervalMs: ms })}>
+                    <span class="preset-label">{unit === "seconds" ? `${ms / 1000} s` : `${ms} ms`}</span>
+                    <span class="preset-cps">{Math.round(1000 / ms)} cps</span>
                   </button>
                 {/each}
               </div>
@@ -590,8 +576,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex: none;
     width: 30px;
     height: 30px;
+    padding: 0;
     border-radius: 7px;
     border: 1px solid rgba(255, 255, 255, 0.08);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.01) 100%);

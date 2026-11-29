@@ -2,12 +2,17 @@
   import ArrowDownUp from "@lucide/svelte/icons/arrow-down-up";
   import Boxes from "@lucide/svelte/icons/boxes";
   import Check from "@lucide/svelte/icons/check";
-  import CheckCheck from "@lucide/svelte/icons/check-check";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import FileDown from "@lucide/svelte/icons/file-down";
+  import FileUp from "@lucide/svelte/icons/file-up";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
   import Popover from "../../../lib/components/Popover.svelte";
   import { appsState, type Filter, type Sort } from "./state.svelte";
+
+  let { waitingForApps }: { waitingForApps: boolean } = $props();
 
   const filters: { id: Filter; label: string; dot?: string }[] = [
     { id: "all", label: "All" },
@@ -121,6 +126,23 @@
       {/snippet}
     </Popover>
 
+    <Popover align="end">
+      {#snippet trigger({ toggle, open })}
+        <button class="btn" class:open disabled={appsState.externallyLocked} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
+          More
+          <ChevronDown size={14} />
+        </button>
+      {/snippet}
+      {#snippet children({ close })}
+        <div class="menu" role="menu">
+          <button class="menu-item" role="menuitem" disabled={appsState.externallyLocked} onclick={() => (close(), appsState.importList())}><FileUp size={15} /> Import list…</button>
+          <button class="menu-item" role="menuitem" disabled={appsState.externallyLocked} onclick={() => (close(), appsState.exportList())}><FileDown size={15} /> Export list…</button>
+          <button class="menu-item" role="menuitem" disabled={appsState.checking || appsState.externallyLocked} onclick={() => (close(), appsState.checkInstalled(true))}>
+            <RefreshCw size={15} /> Check installed
+          </button>
+        </div>
+      {/snippet}
+    </Popover>
   </div>
 
   <div class="row">
@@ -129,7 +151,7 @@
         <button class="chip" class:active={appsState.filter === f.id} aria-pressed={appsState.filter === f.id} onclick={() => appsState.setFilter(f.id)}>
           {#if f.dot}<span class="dot {f.dot}"></span>{/if}
           {f.label}
-          <span class="count">{count(f.id)}</span>
+          <span class="count">{waitingForApps && f.id === appsState.filter && count(f.id) === 0 ? "…" : count(f.id)}</span>
         </button>
       {/each}
       {#if activePack}
@@ -140,23 +162,14 @@
       {/if}
     </div>
 
-    <div class="meta">
-      {#if appsState.checking}
-        <span class="checking"><LoaderCircle size={14} class="spin" /> Checking installed apps…</span>
-      {/if}
-      {#if appsState.filter === "updates" && appsState.selectableVisible.length > 0}
-        <button
-          class="btn ghost small check-all-btn"
-          disabled={appsState.allVisibleChecked || appsState.externallyLocked}
-          onclick={() => appsState.checkAll()}
-          title={appsState.allVisibleChecked ? "All available updates are checked" : "Check all available updates"}
-        >
-          <CheckCheck size={13} />
-          {appsState.allVisibleChecked ? "All checked" : "Check all"}
-        </button>
-      {/if}
-      <span class="badge">{total} {total === 1 ? "app" : "apps"}</span>
-    </div>
+    {#if !waitingForApps}
+      <div class="meta">
+        {#if appsState.checking}
+          <span class="checking"><LoaderCircle size={14} class="spin" /> Checking installed apps…</span>
+        {/if}
+        <span class="badge">{total} {total === 1 ? "app" : "apps"}</span>
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -180,8 +193,6 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
   .meta { display: flex; align-items: center; gap: 12px; margin-left: auto; }
-
-  .check-all-btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; font-size: 12px; font-weight: 500; }
 
   .checking { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 12px; }
 

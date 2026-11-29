@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Steam Game Idler</title>
+  <defs>
+    <linearGradient id="tile" x1="20" y1="0" x2="220" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#414d65"/>
+      <stop offset=".58" stop-color="#202735"/>
+      <stop offset="1" stop-color="#090c14"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx=".3" cy=".08" r=".85">
+      <stop stop-color="#a7bed9" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#a7bed9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".24"/>
+      <stop offset="1" stop-color="white" stop-opacity=".07"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="175%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#050910" flood-opacity=".68"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect width="256" height="256" rx="58" fill="url(#sheen)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="url(#rim)" stroke-width="4"/>
+  <g filter="url(#shadow)">
+    <!-- App mark from https://github.com/zevnda/steam-game-idler/blob/main/docs/app/icon.svg -->
+    <path transform="translate(43 43) scale(.665)" fill="#f8fbff" d="M206.3 57.21Q228.46 70.21 228.46 96V160Q228.46 186 205.94 199L150.52 231Q128 244 105.48 231L83.69 218.42L165.26 171.33Q175.65 165.33 175.65 153.33V138.07Q175.65 132.07 173.05 130.57Q170.45 129.07 165.26 132.07L145 143.77V92.6L206.3 57.21ZM150.52 25 172.31 37.58 90.74 84.67Q80.35 90.67 80.35 102.67V117.93Q80.35 123.93 82.95 125.43Q85.55 126.93 90.74 123.93L111 112.23V163.4L49.7 198.79Q27.54 185.79 27.54 160V96Q27.54 70 50.06 57L105.48 25Q128 12 150.52 25Z"/>
+  </g>
+</svg>

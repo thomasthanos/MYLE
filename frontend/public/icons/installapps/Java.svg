@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Java</title>
+  <defs>
+    <linearGradient id="tile" x1="20" y1="0" x2="220" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#35566e"/>
+      <stop offset=".58" stop-color="#1c2b42"/>
+      <stop offset="1" stop-color="#090c14"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx=".3" cy=".08" r=".85">
+      <stop stop-color="#91c8e8" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#91c8e8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".24"/>
+      <stop offset="1" stop-color="white" stop-opacity=".07"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="175%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#050910" flood-opacity=".68"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect width="256" height="256" rx="58" fill="url(#sheen)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="url(#rim)" stroke-width="4"/>
+  <g filter="url(#shadow)">
+    <path d="M135 94c-17-11-19-24-5-36 10-9 13-15 10-22m12 65c-8-8-7-16 1-24l14-12" stroke="#ff785d" stroke-width="9" stroke-linecap="round"/>
+    <path d="M76 121h95l-7 36c-2 16-17 27-33 27h-16c-16 0-30-11-33-27l-6-36Z" fill="#62bcec" stroke="#c3edff" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M171 131h17a13 13 0 0 1 0 26h-22" stroke="#9cdeff" stroke-width="8" stroke-linecap="round"/>
+    <path d="M62 193c27 18 98 21 127-1" stroke="#9cdeff" stroke-width="8" stroke-linecap="round"/>
+    <path d="M98 137l4 19" stroke="#e4f7ff" stroke-width="5" stroke-linecap="round"/>
+  </g>
+</svg>

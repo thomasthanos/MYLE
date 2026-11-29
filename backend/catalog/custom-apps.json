@@ -81,10 +81,7 @@
           "-branch",
           "stable"
         ]
-      },
-      "done": [
-        "%LOCALAPPDATA%\\Discord\\app-*\\resources\\_app.asar"
-      ]
+      }
     },
     "icon": "/icons/installapps/Vencord.svg"
   },

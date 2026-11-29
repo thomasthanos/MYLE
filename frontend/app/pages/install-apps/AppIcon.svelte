@@ -107,4 +107,9 @@
   .dot.missing {
     background: var(--solid-fill-top);
   }
+
+  .dot.update {
+    background: color-mix(in srgb, var(--accent) 28%, var(--text-2));
+    box-shadow: none;
+  }
 </style>

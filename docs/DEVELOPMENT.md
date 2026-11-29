@@ -275,7 +275,7 @@ An app store on top of **winget**: `frontend/app/pages/install-apps/` and `backe
 
 - **Status** (green installed, blue update, grey not installed) comes from `winget list`. Special apps are detected from the registry or a file. Anything `selfUpdating` never counts toward updates.
 - **Search** looks in the list first; if nothing turns up, it searches winget live ("More from catalog"), and whatever you tick there stays **Pinned**.
-- **Install via winget**, with three attempts: `--silent`, then without `--silent`, then `--scope user`.
+- **Install and update via winget** use `--silent` and `--disable-interactivity` on every attempt, including the `--scope user` retry.
 - **A hash mismatch** asks first; agreeing briefly opens a UAC prompt to set `InstallerHashOverride`, installs, and closes it again.
 - **Special apps:** the resolver finds the latest link (6-hour cache). A malformed SHA-256 is always rejected. An executable installer needs either a valid SHA-256 or a valid Authenticode signature from a publisher pinned in the catalog (e.g. NVIDIA Corporation).
 - **Safety:** the UI sends ids only. URLs and command lines exist only in the JSON baked into the binary.

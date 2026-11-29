@@ -25,14 +25,18 @@
       </div>
 
       <div class="toast-body">
-        <p class="message selectable">{t.message}</p>
-        {#if t.count > 1}<span class="count">×{t.count}</span>{/if}
+        <div class="toast-heading">
+          <p class="message selectable">{t.title}</p>
+          {#if t.count > 1}<span class="count">×{t.count}</span>{/if}
+        </div>
+        {#if t.detail}<p class="detail selectable">{t.detail}</p>{/if}
       </div>
 
       {#if t.action}
         {@const action = t.action}
         <button
-          class="action"
+          type="button"
+          class="btn small primary action"
           onclick={() => {
             toast.dismiss(t.id);
             action.run();
@@ -43,7 +47,8 @@
       {/if}
 
       <button
-        class="close"
+        type="button"
+        class="icon-btn close"
         aria-label="Dismiss notification"
         title="Dismiss"
         onclick={() => toast.dismiss(t.id)}
@@ -55,172 +60,124 @@
 </div>
 
 <style>
-  /* The content panel's bottom-right corner, measured from the window: above dialogs (90-92), below context menus and tooltips. */
   .toaster {
     --toast-edge: calc(var(--modal-inset, 0px) + var(--gap, 10px));
     position: fixed;
-    bottom: calc(var(--toast-edge) + 20px);
-    right: calc(var(--toast-edge) + 22px);
+    bottom: calc(var(--toast-edge) + 12px);
+    inset-inline-end: calc(var(--toast-edge) + 14px);
     z-index: 120;
     display: flex;
     flex-direction: column-reverse;
-    gap: 10px;
-    width: min(390px, calc(100vw - var(--toast-edge) * 2 - 44px));
+    align-items: flex-end;
+    gap: 7px;
+    width: min(420px, calc(100vw - var(--toast-edge) * 2 - 28px));
     pointer-events: none;
   }
 
   .toast {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-    border-radius: 14px;
-    background: var(--toast-bg);
-    border: 1px solid var(--glass-border);
-    box-shadow:
-      0 16px 36px -6px rgba(0, 0, 0, 0.65),
-      0 4px 12px -2px rgba(0, 0, 0, 0.4),
-      inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    pointer-events: auto;
-    position: relative;
-    overflow: hidden;
-  }
-
-  /* Status accents */
-  .toast.info {
-    border-color: rgb(var(--accent-rgb) / 0.28);
-    box-shadow:
-      0 16px 36px -6px rgba(0, 0, 0, 0.65),
-      0 0 22px -4px rgb(var(--accent-rgb) / 0.18),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  }
-
-  .toast.success {
-    border-color: rgba(16, 185, 129, 0.28);
-    box-shadow:
-      0 16px 36px -6px rgba(0, 0, 0, 0.65),
-      0 0 22px -4px rgba(16, 185, 129, 0.18),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  }
-
-  .toast.error {
-    border-color: rgba(229, 72, 77, 0.35);
-    box-shadow:
-      0 16px 36px -6px rgba(0, 0, 0, 0.65),
-      0 0 22px -4px rgba(229, 72, 77, 0.22),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  }
-
-  /* Icon badges */
-  .icon-badge {
-    flex: none;
-    width: 32px;
-    height: 32px;
-    border-radius: 9px;
-    display: grid;
-    place-items: center;
-  }
-
-  .info .icon-badge {
-    background: radial-gradient(circle at 35% 35%, rgb(var(--accent-rgb) / 0.25), rgb(var(--accent-rgb) / 0.08));
-    border: 1px solid rgb(var(--accent-rgb) / 0.35);
-    color: rgb(var(--accent-soft-rgb));
-    box-shadow: 0 2px 8px rgb(var(--accent-rgb) / 0.2);
-  }
-
-  .success .icon-badge {
-    background: radial-gradient(circle at 35% 35%, rgba(16, 185, 129, 0.25), rgba(16, 185, 129, 0.08));
-    border: 1px solid rgba(16, 185, 129, 0.35);
-    color: #34d399;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.2);
-  }
-
-  .error .icon-badge {
-    background: radial-gradient(circle at 35% 35%, rgba(229, 72, 77, 0.28), rgba(229, 72, 77, 0.1));
-    border: 1px solid rgba(229, 72, 77, 0.4);
-    color: #ff6b70;
-    box-shadow: 0 2px 8px rgba(229, 72, 77, 0.2);
-  }
-
-  /* Body */
-  .toast-body {
-    flex: 1;
-    min-width: 0;
+    --tone: var(--accent);
     display: flex;
     align-items: center;
     gap: 8px;
-    padding-right: 2px;
+    width: fit-content;
+    max-width: 100%;
+    padding: 6px 7px;
+    border: 1px solid color-mix(in srgb, var(--text-1) 16%, var(--toast-bg));
+    border-block-end-color: color-mix(in srgb, var(--toast-bg) 35%, black);
+    border-radius: 10px;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--toast-bg) 90%, var(--text-1)),
+      var(--toast-bg) 46%,
+      color-mix(in srgb, var(--toast-bg) 86%, black)
+    );
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.18),
+      inset 0 -2px 0 rgb(0 0 0 / 0.30),
+      0 2px 4px rgb(0 0 0 / 0.54),
+      0 10px 20px -8px rgb(0 0 0 / 0.68);
+    pointer-events: auto;
+  }
+
+  .toast.success { --tone: var(--ok); }
+  .toast.error { --tone: var(--danger); }
+
+  .icon-badge {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--tone) 28%, var(--toast-bg)),
+      color-mix(in srgb, var(--tone) 10%, var(--toast-bg))
+    );
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 -1px 0 rgb(0 0 0 / 0.35), 0 1px 3px rgb(0 0 0 / 0.4);
+    color: color-mix(in srgb, var(--tone) 65%, var(--text-1));
+  }
+
+  .toast-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-block-size: min(9rem, 24vh);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-block: 1px;
+  }
+
+  .toast-heading {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .message, .detail {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
   }
 
   .message {
     flex: 1;
-    min-width: 0;
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 1.45;
     color: var(--text-1);
-    word-break: break-word;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .detail {
+    margin-top: 2px;
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 1.4;
   }
 
   .count {
     flex: none;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 1px 5px;
+    border: 1px solid var(--glass-border);
+    border-radius: 5px;
     color: var(--text-2);
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
 
-  /* Action button */
   .action {
     flex: none;
-    height: 28px;
-    padding: 0 12px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 8px;
-    background: var(--control-face), var(--btn-primary);
-    color: var(--btn-primary-text);
-    font-size: 12px;
-    font-weight: 600;
-    box-shadow:
-      0 2px 6px rgb(var(--accent-rgb) / 0.35),
-      inset 0 1px 0 rgba(255, 255, 255, 0.25);
-    cursor: pointer;
-    transition: filter 140ms, transform 100ms;
-    white-space: nowrap;
+    max-width: 38%;
+    height: auto;
+    min-height: 24px;
+    padding: 2px 7px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
-  .action:hover {
-    filter: brightness(1.12);
-    transform: translateY(-0.5px);
-  }
-
-  .action:active {
-    transform: translateY(0.5px);
-    filter: brightness(0.95);
-  }
-
-  /* Close */
   .close {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    color: var(--text-3);
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    transition: background 140ms, color 140ms;
-    margin-right: -2px;
-  }
-
-  .close:hover {
-    background: rgba(255, 255, 255, 0.09);
-    color: var(--text-1);
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
   }
 </style>
