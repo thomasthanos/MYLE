@@ -272,7 +272,7 @@ test("more changed projects while another page is open are told once", () => {
   nav.current = "install-apps";
   state.applyChanges([answer("A", "changed", 20, { modified: 1 })]);
   assert.equal(toast.visible.length, 1);
-  assert.match(toast.visible[0].message, /1 project has changes not backed up yet/);
+  assert.match(toast.visible[0].title, /1 project has changes not backed up yet/);
   // The same count again says nothing new.
   state.applyChanges([answer("A", "changed", 30, { modified: 2 })]);
   assert.equal(toast.visible[0].count, 1);
@@ -300,7 +300,7 @@ test("the three-day check reads every current project and reminds about unchange
     await state.checkScheduledChanges(now);
     assert.deepEqual(calls, [[["A", "B"], true]]);
     assert.equal(state.lastChangeCheck, now);
-    assert.match(toast.visible[0].message, /3-day check: 1 project needs a backup/);
+    assert.match(toast.visible[0].title, /3-day check: 1 project needs a backup/);
     while (toast.visible.length) toast.dismiss(toast.visible[0].id);
     await state.checkScheduledChanges(now + 3 * DAY - 1);
     assert.equal(calls.length, 1, "not due until the full three days have passed");
@@ -393,8 +393,8 @@ test("the three-day reminder excludes unknown states, includes missing backups, 
     ]);
     await checking;
     assert.equal(state.changes.A.state, "upToDate");
-    assert.match(toast.visible[0].message, /3-day check: 1 project needs a backup/);
-    assert.match(toast.visible[1].message, /1 project could not be fully checked/);
+    assert.match(toast.visible[0].title, /3-day check: 1 project needs a backup/);
+    assert.match(toast.visible[1].title, /1 project could not be fully checked/);
     assert.deepEqual([...state.checking], ["A"], "another overlapping check keeps its own progress entry");
   } finally {
     Object.assign(api, original);
@@ -449,7 +449,7 @@ test("a restore names what it was put together from", async () => {
   api.restore = async (projectId, folder) => ({ folder, files: 12, bytes: 4096, from: ["A_D5_V12", "increment-V12-1", "increment-V12-2"] });
   try {
     await state.restore(project("A"));
-    assert.match(toast.visible[0].message, /A: 12 files restored and checked from A_D5_V12 and 2 increments\./);
+    assert.match(toast.visible[0].title, /A: 12 files restored and checked from A_D5_V12 and 2 increments\./);
   } finally {
     Object.assign(api, original);
     while (toast.visible.length) toast.dismiss(toast.visible[0].id);

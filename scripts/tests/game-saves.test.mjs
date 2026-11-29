@@ -472,5 +472,5 @@ test("a game put back after a restore that did not finish is said plainly", asyn
   await settle();
   confirmState.answer(true);
   await restoring;
-  assert.ok(toast.visible.some((item) => /a was put back as before/.test(item.message)));
+  assert.ok(toast.visible.some((item) => /a was put back as before/.test(item.title)));
 });

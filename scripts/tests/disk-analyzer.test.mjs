@@ -373,7 +373,7 @@ test("cancelling a scan stops it and leaves nothing half-shown", async () => {
   await running;
   assert.equal(state.phase, "idle");
   assert.equal(state.done, null);
-  assert.equal(toast.visible[0].message, "Scan cancelled.");
+  assert.equal(toast.visible[0].title, "Scan cancelled.");
 });
 test("the size toggle reloads the list and the treemap in the other size, and is kept", async () => {
   await scanned();
@@ -438,7 +438,7 @@ test("a failed first folder read can still be retried by reopening it", async ()
   await state.loadChildren(1);
   assert.equal(state.expanded.has(1), false);
   assert.equal(state.pages.has(1), false);
-  assert.ok(toast.visible.some((item) => item.message.includes("temporarily unavailable")));
+  assert.ok(toast.visible.some((item) => item.title.includes("temporarily unavailable")));
   diskApi.children = read;
   state.toggle(1, true);
   await settle();
@@ -559,7 +559,7 @@ test("moving to the Recycle Bin asks first, in danger style, then shows the new 
   assert.equal(state.root.alloc, 400, "the totals come from the backend, no rescan");
   assert.deepEqual(state.rows.map((r) => r.node?.name ?? r.type), ["D:\\", "big.iso", "a.txt"]);
   assert.equal(state.skipped.length, 1);
-  assert.match(toast.visible[0].message, /^Moved 1 item to the Recycle Bin · 1\.6 KB freed\.$/);
+  assert.match(toast.visible[0].title, /^Moved 1 item to the Recycle Bin · 1\.6 KB freed\.$/);
 });
 test("declining keeps everything, and protected items are never offered", async () => {
   await scanned();
@@ -577,7 +577,7 @@ test("declining keeps everything, and protected items are never offered", async 
   await state.recycle([0]);
   assert.equal(confirmState.current, null);
   assert.equal(moved, false);
-  assert.match(toast.visible.at(-1).message, /stays where it is/);
+  assert.match(toast.visible.at(-1).title, /stays where it is/);
 });
 test("the question says plainly when a lot would move", () => {
   const big = view(9, "Videos", "dir", 12 * 1024 ** 3, 12 * 1024 ** 3, { files: 4321, caution: "Save games of Skyrim. Back them up in Game Saves first." });
@@ -634,7 +634,7 @@ test("a failed recycle never falls back automatically; permanent deletion needs 
   assert.equal(state.phase, "ready");
   assert.deepEqual(state.skipped.map((item) => item.id), [3], "other failed items remain visible");
   assert.ok(!state.rows.some((row) => row.node?.id === 2));
-  assert.ok(toast.visible.some((item) => /permanently deleted/i.test(item.message)));
+  assert.ok(toast.visible.some((item) => /permanently deleted/i.test(item.title)));
 });
 test("permanent deletion refuses protected items and a confirmation for an older scan", async () => {
   await scanned();

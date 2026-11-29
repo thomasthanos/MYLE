@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { compileModule } from "svelte/compiler";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
-const settingsSource = readFileSync(new URL("../../frontend/app/pages/settings/Settings.svelte", import.meta.url), "utf8");
+const updateActionSource = readFileSync(new URL("../../frontend/app/pages/settings/UpdateAction.svelte", import.meta.url), "utf8");
 const splashSource = readFileSync(new URL("../../frontend/splash/Splash.svelte", import.meta.url), "utf8");
 const stateUrl = new URL("../../frontend/lib/updater-state.svelte.ts", import.meta.url);
 const asset = { name: "MYLE.exe", version: "2.0.0", url: "https://downloads.thomast.uk/MYLE.exe", size: 100, digest: "sha256:" + "0".repeat(64) };
@@ -52,9 +52,11 @@ async function settingsHarness() {
   } finally {
     hooks.deregister();
   }
-  const script = transpile(settingsSource.match(/<script lang="ts">([\s\S]*?)<\/script>/)[1]).replace(/^import[\s\S]*?;\s*$/gm, "");
+  const script = transpile(updateActionSource.match(/<script lang="ts">([\s\S]*?)<\/script>/)[1])
+    .replace(/^import[\s\S]*?;\s*$/gm, "")
+    .replace(/let \{ version \}.*?=\s*\$props\(\);/, 'const version = "2.0.0";');
   // Compile the page's actual reactive script, with only native calls and mounting replaced. A second execution models leaving and returning.
-  const compiled = compileModule(`${script}\nglobalThis.page={get view(){return update},check,install};`, { filename: "settings-test.svelte.js", generate: "client" }).js.code;
+  const compiled = compileModule(`${script}\nglobalThis.page={get view(){return settingsUpdater.view},check:(options)=>settingsUpdater.check(options),install:(latest,asset)=>settingsUpdater.install(latest,asset)};`, { filename: "settings-test.svelte.js", generate: "client" }).js.code;
   const executable = transpileModule(compiled, { compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.CommonJS } }).outputText;
   const mount = () => {
     const context = { onMount: () => {}, settingsUpdater, require, exports: {}, message: (error) => (error instanceof Error ? error.message : String(error)) };
