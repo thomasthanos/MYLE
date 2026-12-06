@@ -2984,21 +2984,36 @@ mod tests {
     #[test]
     fn the_backups_folder_is_the_administrators_alone() {
         let data = program_data().unwrap();
+        let sid = account();
         // Windows' own folders on the way pass, and are held.
-        let held = hold_backups_folder(&data, &data.join(format!("MYLE-test-{}", uuid::Uuid::new_v4().simple())), Some(&account()), false).unwrap();
+        let held = hold_backups_folder(&data, &data.join(format!("MYLE-test-{}", uuid::Uuid::new_v4().simple())), Some(&sid), false).unwrap();
         assert_eq!(held.len(), data.ancestors().filter(|p| p.has_root()).count());
         drop(held);
         // A folder of "ours" a user made (anyone may add folders to ProgramData) is never trusted.
         let planted = data.join(format!("MYLE-test-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir(&planted).unwrap();
-        let refused = hold_backups_folder(&planted.join("uninstall-backups"), &planted, Some(&account()), false);
+        // An elevated runner may default to Administrators as the owner. Model a folder owned by the user explicitly.
+        let owner = std::process::Command::new(crate::apps::process::system32("icacls.exe"))
+            .arg(&planted)
+            .args(["/setowner", &format!("*{sid}")])
+            .output()
+            .unwrap();
+        assert!(owner.status.success(), "{}", String::from_utf8_lossy(&owner.stderr));
+        let backups = planted.join("uninstall-backups");
+        let refused = hold_backups_folder(&backups, &planted, Some(&sid), false);
         assert_eq!(refused.unwrap_err(), NOT_PROTECTED);
         // G6: making the backups folder, such a folder is moved aside through its
-        // own handle, its contents untouched (a new one needs administrator
-        // rights, so this run stops there).
+        // own handle, its contents untouched. Only an elevated process can make its replacement.
         std::fs::write(planted.join("theirs.txt"), b"kept").unwrap();
-        let made = hold_backups_folder(&planted.join("uninstall-backups"), &planted, Some(&account()), true);
-        assert!(made.is_err());
+        let made = hold_backups_folder(&backups, &planted, Some(&sid), true);
+        if elevated_pipe::is_elevated(std::process::id()) {
+            drop(made.unwrap());
+            assert!(backups.is_dir());
+            assert!(!planted.join("theirs.txt").exists());
+        } else {
+            assert!(made.is_err());
+            assert!(!planted.exists());
+        }
         let moved: Vec<PathBuf> = std::fs::read_dir(&data)
             .unwrap()
             .flatten()

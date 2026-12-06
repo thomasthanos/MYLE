@@ -2396,14 +2396,16 @@ mod tests {
         let removal = remove_as_user_among(&target, "unused", this_pc(), &[]);
         drop(held);
         purge_from_bin(&log);
-        let message = failure(&removal);
-        assert_eq!(message, format!("In use by {}", this_program()));
+        assert_names_this_program(failure(&removal));
         assert!(log.exists());
     }
 
-    /// How the Restart Manager names this test program: its file name.
-    fn this_program() -> String {
-        std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    /// Restart Manager may report the executable's name with or without its extension.
+    fn assert_names_this_program(message: &str) {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy();
+        let stem = exe.file_stem().unwrap().to_string_lossy();
+        assert!(message == format!("In use by {name}") || message == format!("In use by {stem}"), "{message}");
     }
 
     #[test]
@@ -2418,8 +2420,7 @@ mod tests {
         let removal = remove_as_user_among(&target, "unused", this_pc(), &[]);
         drop(held);
         purge_from_bin(&wand);
-        let message = failure(&removal);
-        assert_eq!(message, format!("In use by {}", this_program()));
+        assert_names_this_program(failure(&removal));
         assert!(wand.join("Wand.log").exists());
     }
 

@@ -243,7 +243,8 @@ mod tests {
 
     #[test]
     fn a_shell_link_matches_its_exact_target_even_after_that_target_disappears() {
-        let dir = std::env::temp_dir().join(format!("myle-shortcut-{}", uuid::Uuid::new_v4()));
+        // ShellLink can spell a short TEMP path with its long names.
+        let dir = super::super::leftovers::long_temp_dir().join(format!("myle-shortcut-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         let exe = dir.join("App.exe");
         fs::write(&exe, b"fixture").unwrap();
@@ -259,10 +260,11 @@ mod tests {
                 .unwrap();
         }
         fs::remove_file(&exe).unwrap();
+        let stored_target = target(&path);
         let matched = matching_hash(&path, Reference::Executable(&exe));
         let neighbor = matching_hash(&path, Reference::Executable(&dir.join("AppHelper.exe")));
         fs::remove_dir_all(dir).unwrap();
-        assert!(matched.is_some());
+        assert!(matched.is_some(), "expected {exe:?}, shortcut stored {stored_target:?}");
         assert_eq!(neighbor, None);
     }
 
