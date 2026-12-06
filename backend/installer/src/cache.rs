@@ -198,7 +198,7 @@ fn delete_user_assist(dir: &Path) {
         return;
     };
     for id in assist.enum_keys().flatten().filter(|id| id.starts_with('{')) {
-        let Ok(count) = assist.open_subkey_with_flags(&format!("{id}\\Count"), KEY_READ | KEY_WRITE) else {
+        let Ok(count) = assist.open_subkey_with_flags(format!("{id}\\Count"), KEY_READ | KEY_WRITE) else {
             continue;
         };
         let names: Vec<String> = count

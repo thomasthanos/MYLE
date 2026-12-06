@@ -430,7 +430,7 @@ pub fn run(mode: Mode, cli: Cli) -> (i32, AfterExit) {
         uuid::Uuid::new_v4().simple()
     ));
     let mut after_exit = AfterExit::default();
-    after_exit.remove.push(webview_dir.clone());
+    after_exit.temporary.push(webview_dir.clone());
     let after_exit = Arc::new(Mutex::new(after_exit));
     let uninstalling = matches!(mode, Mode::Uninstall { .. });
     let is_notice = matches!(mode, Mode::Notice { .. });

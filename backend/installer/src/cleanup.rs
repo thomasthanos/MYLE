@@ -27,6 +27,8 @@ pub struct AfterExit {
     pub remove: Vec<PathBuf>,
     /// Deleted only if empty by then, in this order.
     pub remove_if_empty: Vec<PathBuf>,
+    /// Setup's own temporary browser profile. Windows can still be closing it.
+    pub temporary: Vec<PathBuf>,
 }
 
 /// What `AfterExit::finish` could not delete. Empty `paths` means everything
@@ -49,6 +51,7 @@ impl AfterExit {
     pub fn append(&mut self, other: AfterExit) {
         self.remove.extend(other.remove);
         self.remove_if_empty.extend(other.remove_if_empty);
+        self.temporary.extend(other.temporary);
     }
 
     /// Deletes everything listed, trying again while a file is still busy.
@@ -58,6 +61,10 @@ impl AfterExit {
     /// delete at the next start and returned, so the caller can say so rather
     /// than leave the user with a folder nobody explains.
     pub fn finish(self) -> LeftBehind {
+        self.finish_with_patience(PATIENCE)
+    }
+
+    fn finish_with_patience(self, patience: Duration) -> LeftBehind {
         let own = std::env::current_exe().ok();
         let mut remove: Vec<PathBuf> = self
             .remove
@@ -67,14 +74,16 @@ impl AfterExit {
                     .is_some_and(|own| shell::same_file(own, path))
             })
             .collect();
-        let deadline = Instant::now() + PATIENCE;
+        let mut temporary = self.temporary;
+        let deadline = Instant::now() + patience;
         loop {
             remove.retain(|path| !delete(path));
+            temporary.retain(|path| !delete(path));
             for dir in &self.remove_if_empty {
                 // Fails, as it should, while anything is left inside.
                 let _ = std::fs::remove_dir(dir);
             }
-            if remove.is_empty() || Instant::now() >= deadline {
+            if (remove.is_empty() && temporary.is_empty()) || Instant::now() >= deadline {
                 break;
             }
             std::thread::sleep(RETRY);
@@ -142,7 +151,7 @@ fn clear_read_only(path: &Path) {
 fn schedule_delete_on_reboot(path: &Path) -> bool {
     let mut folders: Vec<PathBuf> = Vec::new();
     match std::fs::symlink_metadata(path) {
-        Err(_) => return true,
+        Err(_) => true,
         Ok(meta) if meta.is_dir() => {
             let mut accepted = true;
             collect_for_reboot(path, &mut folders, &mut accepted);
@@ -215,6 +224,7 @@ mod tests {
                 root.join("already-gone"),
             ],
             remove_if_empty: vec![app.clone(), kept.clone()],
+            ..AfterExit::default()
         }
         .finish();
 
@@ -247,7 +257,7 @@ mod tests {
 
         let left = AfterExit {
             remove: vec![root.clone()],
-            remove_if_empty: Vec::new(),
+            ..AfterExit::default()
         }
         .finish();
 
@@ -260,9 +270,27 @@ mod tests {
         let own = std::env::current_exe().unwrap();
         let left = AfterExit {
             remove: vec![own.clone()],
-            remove_if_empty: Vec::new(),
+            ..AfterExit::default()
         }
         .finish();
         assert!(left.is_empty(), "a running program cannot delete itself");
+    }
+
+    #[test]
+    fn an_open_setup_profile_does_not_count_as_an_uninstall_leftover() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let profile = std::env::temp_dir().join(format!("myle-test-profile-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir(&profile).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).share_mode(0)
+            .open(profile.join("held.bin")).unwrap();
+        let left = AfterExit {
+            temporary: vec![profile.clone()],
+            ..AfterExit::default()
+        }.finish_with_patience(Duration::ZERO);
+        assert!(profile.exists());
+        assert!(left.is_empty());
+        assert!(!left.queued);
+        drop(file);
+        std::fs::remove_dir_all(&profile).unwrap();
     }
 }

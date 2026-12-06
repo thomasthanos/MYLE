@@ -189,6 +189,11 @@ jobs:
           }
           "SETUP_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Smoke-test the packaged installer
+        if: env.SKIP_CHECKS != 'true'
+        shell: pwsh
+        run: ./scripts/smoke-test-setup.ps1 -Setup (Get-Item "out/$env:SETUP_NAME").FullName
+
       - name: Keep the installer (dry run)
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

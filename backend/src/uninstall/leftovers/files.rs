@@ -504,14 +504,13 @@ impl Scanner<'_> {
                 continue;
             }
             let matched = name_match(&self.e.name, &self.e.publisher, &name);
-            let publisher_named = !self.publisher_keys.is_empty() && self.publisher_keys.contains(&normalize(&name, ""));
             let holds_root = self.root_dir.as_ref().is_some_and(|root| inventory::within(root, &path));
             let app_data = data && self.owns_data_folder(&name, parent);
             if app_data && !holds_root && !self.used_by_other(&path) {
                 self.cache_folders(&path, 0);
             }
-            if !caches_only && (matched.is_some() || publisher_named || (app_data && profile_parent)) && !holds_root {
-                self.rate_folder(&path, &name, depth, parent, matched, publisher_named, app_data && profile_parent);
+            if !caches_only && !holds_root {
+                self.rate_folder(&path, &name, depth, parent, matched, app_data && profile_parent);
             }
             if !app_data && (matched.is_none() || (data && self.data_publisher(&name))) && depth < MAX_DEPTH {
                 self.visit(&path, depth + 1, Some(&name), data, caches_only);
@@ -575,7 +574,11 @@ impl Scanner<'_> {
             .any(|form| !form.is_empty() && self.other_names.iter().any(|other| other.contains(form.as_str())))
     }
 
-    fn rate_folder(&mut self, path: &Path, name: &str, depth: u8, parent: Option<&str>, matched: Option<NameMatch>, publisher_named: bool, profile: bool) {
+    fn rate_folder(&mut self, path: &Path, name: &str, depth: u8, parent: Option<&str>, matched: Option<NameMatch>, profile: bool) {
+        let publisher_named = !self.publisher_keys.is_empty() && self.publisher_keys.contains(&normalize(name, ""));
+        if matched.is_none() && !publisher_named && !profile {
+            return;
+        }
         let mut profile_stats = None;
         if profile && !self.needs_admin(path) && !self.used_by_other(path) {
             let stats = self.walk(path, true);
