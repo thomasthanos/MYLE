@@ -1,6 +1,6 @@
 // ! System Cleaner's Software Health: eight scans of what installed ! software leaves, starts, may use and shows, and the reversible changes ! offered for each finding. ! ! The page sends finding ids only. What a finding points at (a folder, a ! registry key, a service) stays here, from the scan that found it, so a ! change can only ever touch what a scan listed. Every change is ! non-destructive: files go to the Recycle Bin, a registry key is exported ! to a .reg file before it is deleted, and every switch is written to the ! restore list with the value it had.
 mod scans;
-mod sys;
+pub(crate) mod sys;
 pub(crate) use scans::install_locations;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -171,6 +171,9 @@ pub struct ApplyResult {
 }
 static FOUND: LazyLock<Mutex<HashMap<String, (Finding, Target)>>> = LazyLock::new(Default::default);
 static OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) fn operation() -> Result<tokio::sync::MutexGuard<'static, ()>, String> {
+    OPERATION.try_lock().map_err(|_| "Software Health or Uninstall Apps is busy.".into())
+}
 /// Target identity is independent of the scan, display name and switch state.
 fn target_identity(target: &Target) -> String {
     let lower = |s: &str| s.replace('/', "\\").to_lowercase();

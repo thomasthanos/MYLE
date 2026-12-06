@@ -147,7 +147,7 @@
           <span class="numbers">{progressLabel(shown)}</span>
           {#if action === "running" || action === "paused"}
             <span class="live-clock">
-              {formatClock(elapsed)} {action === "paused" ? "paused" : "running"}
+              {formatClock(elapsed)} {action === "paused" ? "paused" : "elapsed"}
             </span>
           {/if}
         </div>

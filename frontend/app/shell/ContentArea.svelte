@@ -48,7 +48,7 @@
 <main class="content glass">
   <div class="scroller" class:fill={def.fill} bind:this={scroller} onscroll={onScroll}>
     {#key def.id}
-      <div class="page" class:fill={def.fill} class:ready={!!Page}>
+      <div class="page" class:fill={def.fill} class:ready={!!Page} class:uninstaller={def.id === "uninstall-apps"}>
         {#if Page}
           <PageBoundary><Page /></PageBoundary>
         {:else if loadError}
@@ -121,6 +121,8 @@
     height: 100%;
     min-height: 480px;
   }
+
+  .page.fill.uninstaller { min-height: 0; }
 
   @media (max-height: 860px) {
     .scroller.fill {

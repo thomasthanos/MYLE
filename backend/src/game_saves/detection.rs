@@ -278,7 +278,7 @@ fn detect_steam_libraries(steam: &Path, out: &mut Vec<GameRoot>) {
 }
 /// The library folders a Steam `libraryfolders.vdf` lists (`"path"` keys,
 /// with Valve's escaped backslashes undone).
-fn parse_library_paths(text: &str) -> Vec<String> {
+pub(crate) fn parse_library_paths(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| {
             let line = line.trim();

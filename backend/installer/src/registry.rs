@@ -179,7 +179,17 @@ const NATIVE_HOSTS: [&str; 5] = [
     r"Software\Mozilla\NativeMessagingHosts\com.thomasthanos.myle",
 ];
 
-pub fn unregister(forget_folder: bool) {
+/// The `HKCU\Software\<publisher>` key, when nothing of ours is left in it.
+fn forget_publisher_key() {
+    let empty = hkcu()
+        .open_subkey_with_flags(product::publisher_key(), KEY_READ)
+        .is_ok_and(|key| key.enum_keys().next().is_none() && key.enum_values().next().is_none());
+    if empty {
+        let _ = hkcu().delete_subkey(product::publisher_key());
+    }
+}
+
+pub fn unregister(dir: &Path, forget_folder: bool) {
     let _ = hkcu().delete_subkey_all(product::uninstall_key());
     remove_legacy_autostart();
     for key in NATIVE_HOSTS {
@@ -189,16 +199,15 @@ pub fn unregister(forget_folder: bool) {
     let _ = hkcu().delete_subkey_all(r"Software\Classes\myle");
     if forget_folder {
         let _ = hkcu().delete_subkey_all(product::product_key());
-        // The publisher key only if nothing else of ours lives under it.
-        let empty = hkcu()
-            .open_subkey_with_flags(product::publisher_key(), KEY_READ)
-            .is_ok_and(|key| {
-                key.enum_keys().next().is_none() && key.enum_values().next().is_none()
-            });
-        if empty {
-            let _ = hkcu().delete_subkey(product::publisher_key());
-        }
     }
+    // What Windows itself remembers about the program (`installer::cache`):
+    // its friendly name, that it ran, its launch counts, its `App Paths`
+    // entry and any `Run` value still pointing into the folder being deleted.
+    // This is the part that used to survive and made MYLE look installed.
+    crate::cache::forget(dir);
+    // The publisher key goes once it holds nothing else, whether or not the
+    // settings were kept: an empty parent is a leftover like any other.
+    forget_publisher_key();
 }
 
 /// `YYYYMMDD`, as "Installed apps" expects `InstallDate`.

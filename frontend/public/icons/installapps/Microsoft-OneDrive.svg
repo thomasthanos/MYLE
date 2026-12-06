@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Microsoft OneDrive</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#174C83"/><stop offset="1" stop-color="#102444"/>
+    </linearGradient>
+    <linearGradient id="cloud" x2="0" y2="1">
+      <stop stop-color="#8EE5FF"/><stop offset="1" stop-color="#2599EF"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#BBE8FF" stroke-opacity=".34" stroke-width="4"/>
+  <path d="M77 179a34 34 0 1 1 7-67 49 49 0 0 1 95 9 30 30 0 1 1 4 58Z" transform="translate(0 6)" fill="#081A35" opacity=".58"/>
+  <path d="M77 179a34 34 0 1 1 7-67 49 49 0 0 1 95 9 30 30 0 1 1 4 58Z" fill="url(#cloud)"/>
+  <path d="M49 162a34 34 0 0 0 28 17h106a30 30 0 0 0 29-20c-26-22-47-26-72-16-32 13-54 21-91 19Z" fill="#2286E9"/>
+</svg>

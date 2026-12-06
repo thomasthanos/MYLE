@@ -111,8 +111,6 @@
     background: linear-gradient(var(--selection-tint), var(--selection-tint)), var(--surface-fill);
   }
   .check { grid-area: check; justify-self: end; }
-  .check:checked { border-color: rgb(var(--accent-rgb) / 0.55); background: var(--control-face), color-mix(in srgb, rgb(var(--accent-rgb)) 42%, color-mix(in srgb, var(--text-1) 12%, var(--bg-1))); }
-  .check:checked:hover:not(:disabled) { background: var(--control-face), color-mix(in srgb, rgb(var(--accent-rgb)) 48%, color-mix(in srgb, var(--text-1) 12%, var(--bg-1))); }
   .main { grid-area: main; align-self: start; display: flex; align-items: center; gap: 11px; min-width: 0; }
   .names { display: grid; min-width: 0; }
   .name, .status-text {

@@ -1,11 +1,11 @@
 // Sizes and times as the pages show them.
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, base: 1000 | 1024 = 1024): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
+  while (value >= base && unit < units.length - 1) {
+    value /= base;
     unit++;
   }
   const decimals = unit === 0 ? 0 : value >= 100 ? 0 : 1;

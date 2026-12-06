@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Blancco File Eraser</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#1A6664"/><stop offset="1" stop-color="#122640"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#F1FFFC"/><stop offset="1" stop-color="#9BE3DB"/>
+    </linearGradient>
+    <linearGradient id="eraser" x2="0" y2="1">
+      <stop stop-color="#D7FCAA"/><stop offset="1" stop-color="#80CF9A"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#C1FFF1" stroke-opacity=".32" stroke-width="4"/>
+  <path d="M69 51h60l36 36v103a13 13 0 0 1-13 13H69a13 13 0 0 1-13-13V64a13 13 0 0 1 13-13Z" fill="#0B2639" transform="translate(0 6)" opacity=".55"/>
+  <path d="M69 51h60l36 36v103a13 13 0 0 1-13 13H69a13 13 0 0 1-13-13V64a13 13 0 0 1 13-13Z" fill="url(#paper)"/>
+  <path d="M129 51v36h36" fill="#62BEB7"/>
+  <path d="M80 112h57m-57 24h39m-39 24h28" stroke="#438B90" stroke-width="7" stroke-linecap="round"/>
+  <g transform="rotate(-36 165 154.5)">
+    <rect x="127" y="128" width="76" height="53" rx="11" fill="url(#eraser)" stroke="#153A47" stroke-width="7"/>
+    <path d="M173 132v45" stroke="#459E80" stroke-width="5"/>
+  </g>
+  <path d="M160 199h38" stroke="#B4F7E5" stroke-width="6" stroke-linecap="round"/>
+</svg>

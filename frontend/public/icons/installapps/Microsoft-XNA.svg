@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Microsoft XNA Framework</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#4E3466"/><stop offset="1" stop-color="#231B39"/>
+    </linearGradient>
+    <linearGradient id="glyph" x2="0" y2="1">
+      <stop stop-color="#FFF1BC"/><stop offset="1" stop-color="#FFAA65"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#F9DCFF" stroke-opacity=".32" stroke-width="4"/>
+  <path d="m128 49 75 43v86l-75 43-75-43V92Z" fill="#1F1834" stroke="#9D7BB7" stroke-width="5"/>
+  <path d="m53 92 75 43 75-43m-75 43v86" stroke="#9D7BB7" stroke-opacity=".55" stroke-width="4"/>
+  <path d="m96 93 64 72m0-72-64 72" stroke="#201832" stroke-width="31" stroke-linecap="round"/>
+  <path d="m96 93 64 72m0-72-64 72" stroke="url(#glyph)" stroke-width="20" stroke-linecap="round"/>
+</svg>

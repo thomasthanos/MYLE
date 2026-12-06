@@ -730,7 +730,7 @@ fn lock_installer(path: &Path) -> Result<InstallerGuard, String> {
         _directories: directories,
     })
 }
-fn lock_directory(path: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn lock_directory(path: &Path) -> Result<std::fs::File, String> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;

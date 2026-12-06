@@ -317,7 +317,9 @@
     height: 28px;
     border: 1px solid var(--signal);
     border-radius: 50%;
+    background: rgb(0 0 0 / 0.2);
     color: var(--signal);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
   }
 
   footer {

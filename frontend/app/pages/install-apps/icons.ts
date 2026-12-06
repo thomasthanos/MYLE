@@ -1,6 +1,8 @@
 // Where an app's icon comes from, best first. Shared by the card and by the app's preload, so the preload warms exactly the addresses the card asks for.
 import type { AppEntry } from "./state.svelte";
 
+export const DOTNET_ICON = "/icons/installapps/Microsoft-DotNet.svg";
+
 export const CUSTOM_ICONS: Record<string, string> = {
   "Custom.NvidiaApp": "/icons/installapps/NVIDIA-App.svg",
   "Custom.Optimizer": "/icons/installapps/Optimizer.svg",
@@ -44,7 +46,7 @@ export function resolveCustomIcon(id: string): string | undefined {
   }
   // Package families & prefixes
   if (lower.startsWith("microsoft.visualstudio.")) return "/icons/installapps/Visual-Studio.svg";
-  if (lower.startsWith("microsoft.dotnet.")) return "/icons/installapps/Microsoft-DotNet.svg";
+  if (lower.startsWith("microsoft.dotnet.")) return DOTNET_ICON;
   if (lower.startsWith("microsoft.vcredist.")) return "/icons/installapps/Visual-Cpp-Redist.svg";
   if (lower.startsWith("openscad.openscad")) return "/icons/installapps/OpenSCAD.svg";
   if (lower.startsWith("github.copilot")) return "/icons/installapps/GitHub-Copilot.svg";

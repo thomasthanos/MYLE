@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Windows Application Compatibility</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#236DA6"/><stop offset="1" stop-color="#14264F"/>
+    </linearGradient>
+    <linearGradient id="panes" x2="0" y2="1">
+      <stop stop-color="#AEEDFF"/><stop offset="1" stop-color="#5CABF9"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#CCEFFF" stroke-opacity=".36" stroke-width="4"/>
+  <path d="M52 56h60v60H52zm70 0h60v60h-60zm-70 70h60v60H52zm70 0h60v60h-60z" fill="url(#panes)"/>
+  <circle cx="169" cy="169" r="47" fill="#103459" stroke="#ABEDFF" stroke-width="6"/>
+  <path d="m147 169 15 15 29-31" stroke="#DBFAFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

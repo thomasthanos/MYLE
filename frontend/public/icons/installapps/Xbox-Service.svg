@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Xbox Service</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#286C34"/><stop offset="1" stop-color="#0F2516"/>
+    </linearGradient>
+    <linearGradient id="orb" x2="0" y2="1">
+      <stop stop-color="#E4FFE2"/><stop offset="1" stop-color="#89E095"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#DAFFD6" stroke-opacity=".36" stroke-width="4"/>
+  <circle cx="128" cy="134" r="75" fill="#081B10" opacity=".58"/>
+  <circle cx="128" cy="128" r="75" fill="url(#orb)"/>
+  <path d="M78 83c17 3 35 13 50 25 15-12 33-22 50-25-13 9-27 21-40 35 18 18 32 41 37 63-14-18-30-34-47-48-17 14-33 30-47 48 5-22 19-45 37-63-13-14-27-26-40-35Z" fill="#1F6D36"/>
+</svg>

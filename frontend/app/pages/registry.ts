@@ -2,6 +2,7 @@
 import type { Component } from "svelte";
 import IconDiscordQuests from "../../lib/icons/IconDiscordQuests.svelte";
 import IconInstallApps from "../../lib/icons/IconInstallApps.svelte";
+import IconUninstallApps from "@lucide/svelte/icons/package-minus";
 import IconSpotifyHub from "../../lib/icons/IconSpotifyHub.svelte";
 import IconGameSaves from "../../lib/icons/IconGameSaves.svelte";
 import IconProjectBackups from "../../lib/icons/IconProjectBackups.svelte";
@@ -38,6 +39,10 @@ const defs = [
   { id: "install-apps", label: "Install & Update Apps", group: "apps", icon: IconInstallApps,
     load: () => import("./install-apps/InstallApps.svelte"),
     description: "Install, update and keep track of your apps." },
+  { id: "uninstall-apps", label: "Uninstall Apps", group: "apps", icon: IconUninstallApps, numbered: false,
+    load: () => import("./uninstall-apps/UninstallApps.svelte"),
+    fill: true,
+    description: "Uninstall apps and review the files and Registry entries they leave behind." },
   { id: "creative-hub", label: "Creative Suite", group: "apps", icon: IconCreativeHub,
     load: () => import("./creative-hub/CreativeHub.svelte"),
     description: "Adobe, Clip Studio Paint and Office, set up in one click." },

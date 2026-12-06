@@ -19,6 +19,22 @@ fn main() {
     if let Some(exit_code) = myle_lib::run_disk_analyzer_helper() {
         std::process::exit(exit_code);
     }
+    if let Some(exit_code) = myle_lib::run_install_monitor_helper() {
+        std::process::exit(exit_code);
+    }
+    // Remove an old cleanup service or reject a launch from its retired mode.
+    if let Some(exit_code) = myle_lib::cleanup_service::run_from_args() {
+        std::process::exit(exit_code);
+    }
+    if let Some(exit_code) = myle_lib::run_uninstall_cleanup_helper() {
+        std::process::exit(exit_code);
+    }
+    if let Some(exit_code) = myle_lib::run_steam_registration_helper() {
+        std::process::exit(exit_code);
+    }
+    if let Some(exit_code) = myle_lib::run_uninstall_vendor_helper() {
+        std::process::exit(exit_code);
+    }
     if let Some(exit_code) = myle_lib::run_steam_helper() {
         std::process::exit(exit_code);
     }

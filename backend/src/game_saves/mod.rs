@@ -2,6 +2,7 @@ pub(crate) mod atomic;
 pub(crate) mod commands;
 pub(crate) mod covers;
 mod detection;
+pub(crate) use detection::parse_library_paths;
 mod engine;
 pub(crate) mod headless;
 mod models;

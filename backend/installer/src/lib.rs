@@ -7,6 +7,7 @@
 //! - `uninstall.exe` is installed next to the app and removes it again,
 //!   running from a copy of itself in %TEMP% (see `relocate`).
 
+mod cache;
 mod cleanup;
 mod cli;
 mod engine;
@@ -59,7 +60,7 @@ pub fn setup_main(payload: &'static [u8]) -> i32 {
                     },
                     Cli::default(),
                 );
-                after_exit.finish();
+                finish_and_report(after_exit, cli.silent);
             } else {
                 shell::message(
                     product::NAME,
@@ -90,8 +91,9 @@ pub fn setup_main(payload: &'static [u8]) -> i32 {
             return FAILED;
         }
     }
+    let silent = cli.silent;
     let (code, after_exit) = ui::run(ui::Mode::Install { payload }, cli);
-    after_exit.finish();
+    finish_and_report(after_exit, silent);
     code
 }
 
@@ -148,6 +150,9 @@ fn silent_install(payload: &'static [u8], cli: &Cli) -> i32 {
 
 pub fn uninstall_main() -> i32 {
     let cli = cli::parse(std::env::args().skip(1));
+    // Read before the closure: `cli.parent` is moved out of `cli` further
+    // down, which a closure holding `&cli` would make impossible.
+    let silent_caller = cli.silent;
     let not_installed = || {
         if webview2::installed() {
             let (_code, after_exit) = ui::run(
@@ -159,7 +164,7 @@ pub fn uninstall_main() -> i32 {
                 },
                 Cli::default(),
             );
-            after_exit.finish();
+            finish_and_report(after_exit, silent_caller);
             return FAILED;
         }
         shell::message(
@@ -194,7 +199,7 @@ pub fn uninstall_main() -> i32 {
             // Its file, and so the folder, can only go once it has exited.
             parent.wait(Duration::from_secs(60));
         }
-        after_exit.finish();
+        finish_and_report(after_exit, cli.silent);
         return code;
     }
 
@@ -210,8 +215,32 @@ pub fn uninstall_main() -> i32 {
         return already_running(false);
     };
     let (code, after_exit) = uninstall_from(dir);
-    after_exit.finish();
+    finish_and_report(after_exit, cli.silent);
     code
+}
+
+/// Deletes what could only go once the window was closed, and tells the user
+/// what Windows would not let go of. A folder left behind without a word is
+/// exactly what makes an uninstall feel like it did not work.
+fn finish_and_report(after_exit: AfterExit, silent: bool) {
+    let left = after_exit.finish();
+    if left.is_empty() || silent {
+        return;
+    }
+    let names: Vec<String> = left.paths.iter().map(|path| path.display().to_string()).collect();
+    let advice = if left.queued {
+        "They are queued for deletion the next time Windows starts: restart to finish removing them."
+    } else {
+        "Close whatever still uses them and delete them yourself."
+    };
+    shell::message(
+        &format!("Uninstall {}", product::NAME),
+        &format!(
+            "Some items could not be deleted while they were in use:\n\n{}\n\n{advice}",
+            names.join("\n")
+        ),
+        false,
+    );
 }
 
 fn already_running(silent: bool) -> i32 {
@@ -227,7 +256,7 @@ fn already_running(silent: bool) -> i32 {
                 },
                 Cli::default(),
             );
-            after_exit.finish();
+            finish_and_report(after_exit, silent);
             return ALREADY_RUNNING;
         }
         shell::message(product::NAME, "Setup is already running.", false);

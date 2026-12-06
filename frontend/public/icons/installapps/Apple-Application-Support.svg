@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Apple Application Support</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#525D71"/><stop offset="1" stop-color="#171E30"/>
+    </linearGradient>
+    <linearGradient id="fruit" x2="0" y2="1">
+      <stop stop-color="#FFF"/><stop offset="1" stop-color="#B7C7E0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#EFF4FF" stroke-opacity=".26" stroke-width="4"/>
+  <path d="M128 94c-17-13-40-14-55 2-23 23-10 75 13 91 15 11 25-2 42-2s27 13 42 2c23-16 36-68 13-91-15-16-38-15-55-2Z" transform="translate(0 7)" fill="#121A2B" opacity=".6"/>
+  <path d="M128 94c-17-13-40-14-55 2-23 23-10 75 13 91 15 11 25-2 42-2s27 13 42 2c23-16 36-68 13-91-15-16-38-15-55-2Z" fill="url(#fruit)"/>
+  <path d="M131 81c0-23 15-37 37-39-1 24-17 38-37 39Z" fill="#E6F1FF"/>
+  <path d="M114 138h28m-14-14v28" stroke="#445875" stroke-width="9" stroke-linecap="round"/>
+</svg>

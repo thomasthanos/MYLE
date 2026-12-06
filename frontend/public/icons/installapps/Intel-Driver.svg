@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Intel driver</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#0877BD"/><stop offset="1" stop-color="#092345"/>
+    </linearGradient>
+    <linearGradient id="chip" x2="0" y2="1">
+      <stop stop-color="#B7F3FF"/><stop offset="1" stop-color="#3EBDFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#B6E9FF" stroke-opacity=".36" stroke-width="4"/>
+  <path d="M102 44v26m26-26v26m26-26v26m-52 116v26m26-26v26m26-26v26M44 102h26m-26 26h26m-26 26h26m116-52h26m-26 26h26m-26 26h26" stroke="#BBEDFF" stroke-width="10" stroke-linecap="round"/>
+  <rect x="69" y="73" width="118" height="118" rx="24" fill="#041830" opacity=".55"/>
+  <rect x="69" y="69" width="118" height="118" rx="24" fill="url(#chip)"/>
+  <rect x="91" y="91" width="74" height="74" rx="15" fill="#074379"/>
+  <path d="M107 128h12l8-14 10 26 6-12h6" stroke="#DCF8FF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

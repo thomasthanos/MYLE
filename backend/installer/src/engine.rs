@@ -538,6 +538,51 @@ fn set_hidden(path: &Path, hidden: bool) {
     }
 }
 
+/// Queues everything in `dir` that is not the app's own files list: files go
+/// outright, folders only once empty (deepest first, because that is the
+/// order `cleanup::AfterExit::finish` needs). A program still running from
+/// the folder is queued for after it exits rather than skipped, so the folder
+/// can still go.
+///
+/// `keep_data` is the user's "Keep my settings and data": the app keeps its
+/// local settings, caches and web view profile under `data` *inside* this
+/// folder (see the app's `storage.rs`), so that one folder stays and the
+/// install folder survives holding it. With the data going, nothing is kept.
+fn sweep_install_dir(
+    dir: &Path,
+    in_use: &[PathBuf],
+    after_exit: &mut AfterExit,
+    keep_data: bool,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if keep_data
+            && entry.file_name() == DATA_DIR
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let path = entry.path();
+        if in_use.iter().any(|program| shell::same_file(program, &path)) {
+            if !after_exit.remove.iter().any(|queued| shell::same_file(queued, &path)) {
+                after_exit.remove.push(path);
+            }
+            continue;
+        }
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() && !kind.is_symlink() => {
+                sweep_install_dir(&path, in_use, after_exit, keep_data);
+                after_exit.remove_if_empty.push(path);
+            }
+            // A link is deleted as a name, never followed.
+            Ok(_) => after_exit.remove.push(path),
+            Err(_) => {}
+        }
+    }
+}
+
 /// Removes folders that held `files` once they are empty, deepest first.
 fn remove_empty_dirs(dir: &Path, files: &[String]) {
     let mut folders: Vec<PathBuf> = files
@@ -728,6 +773,28 @@ pub fn data_folders() -> Vec<PathBuf> {
 /// sweep of old copies leave it alone.
 const DATA_DIR: &str = "data";
 
+/// What a kept install still tidies away: every data folder that is not the
+/// install folder itself. They are removed only if empty, so a user who asked
+/// to keep their settings keeps all of them; what is left is a husk an older
+/// build made (`%LOCALAPPDATA%\MakeYourLifeEasier`, the `%TEMP%` staging
+/// folders) and nothing anybody would miss.
+fn stale_data_folders(dir: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = data_folders()
+        .into_iter()
+        // A folder inside the install folder goes with it, and one that holds
+        // the install folder must never be removed whole.
+        .filter(|folder| !shell::is_within(folder, dir) && !shell::is_within(dir, folder))
+        .collect();
+    // The publisher's own folder, once nothing of ours lives in it any more.
+    for key in [shell::local_app_data(), shell::roaming_app_data()]
+        .into_iter()
+        .flatten()
+    {
+        folders.push(key.join(product::PUBLISHER));
+    }
+    folders
+}
+
 pub fn uninstall(
     dir: &Path,
     remove_data: bool,
@@ -757,6 +824,14 @@ pub fn uninstall(
         &shell::system32("schtasks.exe"),
         &["/Delete", "/TN", product::GAME_SAVES_TASK, "/F"],
     );
+    // The optional cleanup service (`backend/src/cleanup_service.rs`) points at
+    // this folder's executable: removed here so a boot does not keep trying to
+    // start a program that is gone. Without administrator rights this fails
+    // harmlessly, and a broken service entry is worse than none.
+    shell::run_hidden(
+        &shell::system32("sc.exe"),
+        &["delete", "MyleCleanupService"],
+    );
 
     report(Progress::Stage {
         stage: Stage::Shortcuts,
@@ -765,6 +840,9 @@ pub fn uninstall(
     for kind in Shortcut::ALL {
         shell::remove_shortcut(kind, &exe);
     }
+    // The pins Windows keeps separately from the shortcuts above: left
+    // behind they are icons that point at a program that is gone.
+    let _ = shell::remove_taskbar_pins(&exe);
     // The uninstall removed them, not the user: a reinstall offers the same
     // shortcuts again (when the data is kept, and with it this key).
     if let Some(states) = registry::shortcut_states() {
@@ -803,6 +881,14 @@ pub fn uninstall(
         file: String::new(),
     });
     remove_empty_dirs(dir, &files);
+    // Everything the manifest does not name: the app's `data` folder (its
+    // WebView profile, the Steam caches and `session.bin`, download staging)
+    // and whatever else a build or the user left there. Without this the
+    // folder never became empty and `remove_dir` below always failed, which
+    // left the whole install behind. What cannot be deleted is reported
+    // instead of being forgotten. The kept data, when the user asked for it,
+    // is the one thing that stays.
+    sweep_install_dir(dir, &in_use, &mut after_exit, !remove_data);
     after_exit.remove_if_empty.push(dir.to_path_buf());
     // %LOCALAPPDATA%\ThomasThanos, when it held nothing else.
     if let Some(parent) = dir.parent()
@@ -817,7 +903,7 @@ pub fn uninstall(
     report(Progress::Stage {
         stage: Stage::Registering,
     });
-    registry::unregister(remove_data);
+    registry::unregister(dir, remove_data);
 
     if remove_data {
         report(Progress::Stage {
@@ -842,6 +928,15 @@ pub fn uninstall(
             }
         }
         forget_hello_key();
+    } else {
+        // Keeping the settings must not leave empty husks behind: the folders
+        // an older build used, and the temporary staging ones, are removed
+        // only if nothing is inside, so real data always survives.
+        for folder in stale_data_folders(dir) {
+            if folder.exists() {
+                after_exit.remove_if_empty.push(folder);
+            }
+        }
     }
     report(Progress::Stage {
         stage: Stage::Finishing,
@@ -1120,6 +1215,92 @@ mod tests {
             dir.join("ludusavi").exists(),
             "a folder with other files stays"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The bug this guards: `install.json` lists the files the setup wrote,
+    /// and the app's `data` folder is not one of them (it appears on its first
+    /// start). Removing only the listed files left `data` behind, so the
+    /// install folder was never empty, `remove_dir` always failed, and the
+    /// whole install survived its own uninstall.
+    #[test]
+    fn the_install_folder_goes_even_though_data_is_not_in_the_manifest() {
+        let dir = temp("data-folder");
+        std::fs::create_dir_all(dir.join("data").join("steam").join("automation")).unwrap();
+        std::fs::create_dir_all(dir.join("data").join("EBWebView").join("Default")).unwrap();
+        std::fs::create_dir_all(dir.join("extension")).unwrap();
+        std::fs::write(dir.join(product::exe_name()), b"app").unwrap();
+        std::fs::write(dir.join(product::UNINSTALLER), b"uninstaller").unwrap();
+        std::fs::write(dir.join(product::INSTALL_MANIFEST), b"{}").unwrap();
+        std::fs::write(dir.join("extension").join("manifest.json"), b"{}").unwrap();
+        std::fs::write(
+            dir.join("data").join("steam").join("automation").join("session.bin"),
+            b"Steam login",
+        )
+        .unwrap();
+        std::fs::write(dir.join("data").join("EBWebView").join("Default").join("Cookies"), b"c")
+            .unwrap();
+
+        // What `uninstall` does with the files it knows, then the sweep.
+        for file in [product::exe_name(), product::UNINSTALLER.to_string()] {
+            std::fs::remove_file(dir.join(&file)).unwrap();
+        }
+        let mut after_exit = AfterExit::default();
+        sweep_install_dir(&dir, &[], &mut after_exit, false);
+        after_exit.remove_if_empty.push(dir.clone());
+        let left = after_exit.finish();
+
+        assert!(!dir.exists(), "nothing of the install may survive: {left:?}");
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// "Keep my settings and data" keeps the app's local settings, which live
+    /// under `data` inside the install folder, so that folder is not queued
+    /// at all and the install folder survives holding it. Everything else in
+    /// the folder still goes. Choosing to remove the data takes `data` too —
+    /// see the test above.
+    #[test]
+    fn kept_settings_are_never_queued_for_removal() {
+        let dir = temp("kept-data");
+        std::fs::create_dir_all(dir.join("data").join("EBWebView").join("Local Storage")).unwrap();
+        std::fs::create_dir_all(dir.join("data").join("steam").join("automation")).unwrap();
+        std::fs::write(dir.join("data").join("settings.json"), b"{}").unwrap();
+        std::fs::write(dir.join("data").join("steam").join("automation").join("session.bin"), b"x")
+            .unwrap();
+        std::fs::write(dir.join("stray.txt"), b"x").unwrap();
+
+        let mut after_exit = AfterExit::default();
+        sweep_install_dir(&dir, &[], &mut after_exit, true);
+
+        // Nothing under the kept folder is queued, so the uninstall cannot
+        // touch it: the Steam session goes only when the data is removed.
+        assert!(
+            !after_exit
+                .remove
+                .iter()
+                .chain(after_exit.remove_if_empty.iter())
+                .any(|path| path.starts_with(dir.join("data"))),
+            "the kept data is left alone: {after_exit:?}"
+        );
+        assert!(after_exit.remove.contains(&dir.join("stray.txt")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A program still running from the folder is not skipped: it is queued
+    /// for after it exits, so the folder can still go.
+    #[test]
+    fn a_running_program_is_queued_rather_than_left_in_place() {
+        let dir = temp("running");
+        std::fs::create_dir_all(&dir).unwrap();
+        let busy = dir.join("busy.exe");
+        std::fs::write(&busy, b"x").unwrap();
+        std::fs::write(dir.join("other.txt"), b"x").unwrap();
+
+        let mut after_exit = AfterExit::default();
+        sweep_install_dir(&dir, std::slice::from_ref(&busy), &mut after_exit, false);
+
+        assert!(after_exit.remove.contains(&busy), "queued, not ignored");
+        assert!(after_exit.remove.contains(&dir.join("other.txt")));
         let _ = std::fs::remove_dir_all(dir);
     }
 

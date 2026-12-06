@@ -31,6 +31,7 @@ pub enum Mode {
 }
 /// The shell reports estimated work points: total first, completed second.
 pub type OnProgress = Arc<dyn Fn(u32, u32) + Send + Sync>;
+type BeforeDelete = Arc<dyn Fn() -> bool + Send + Sync>;
 /// COM for this thread, apartment-threaded, as the shell wants.
 pub struct Com(bool);
 impl Com {
@@ -54,6 +55,7 @@ struct Watch {
     refused: AtomicBool,
     /// The failure the shell reported for the item, if any.
     failed: AtomicI32,
+    recycled: AtomicBool,
 }
 /// Normal deletion cannot fall back to permanent deletion. Only the separate
 /// permanently-delete command, after its own confirmation, selects that mode.
@@ -62,6 +64,7 @@ struct RemovalSink {
     watch: Arc<Watch>,
     mode: Mode,
     progress: Option<OnProgress>,
+    check: Option<BeforeDelete>,
 }
 impl IFileOperationProgressSink_Impl for RemovalSink_Impl {
     fn StartOperations(&self) -> windows::core::Result<()> {
@@ -108,6 +111,10 @@ impl IFileOperationProgressSink_Impl for RemovalSink_Impl {
         Ok(())
     }
     fn PreDeleteItem(&self, flags: u32, _: Ref<'_, IShellItem>) -> windows::core::Result<()> {
+        if self.check.as_ref().is_some_and(|check| !check()) {
+            self.watch.failed.store(E_ABORT.0, Ordering::SeqCst);
+            return Err(E_ABORT.into());
+        }
         if self.mode == Mode::Recycle && flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
             // It would be gone for good: stop it.
             self.watch.refused.store(true, Ordering::SeqCst);
@@ -115,9 +122,11 @@ impl IFileOperationProgressSink_Impl for RemovalSink_Impl {
         }
         Ok(())
     }
-    fn PostDeleteItem(&self, _: u32, _: Ref<'_, IShellItem>, result: HRESULT, _: Ref<'_, IShellItem>) -> windows::core::Result<()> {
+    fn PostDeleteItem(&self, _: u32, _: Ref<'_, IShellItem>, result: HRESULT, recycled: Ref<'_, IShellItem>) -> windows::core::Result<()> {
         if result.is_err() {
             let _ = self.watch.failed.compare_exchange(0, result.0, Ordering::SeqCst, Ordering::SeqCst);
+        } else if recycled.as_ref().is_some() {
+            self.watch.recycled.store(true, Ordering::SeqCst);
         }
         Ok(())
     }
@@ -206,14 +215,18 @@ pub fn recheck(path: &Path, was_dir: bool, root_path: &Path, guard: &Guard) -> R
 /// Moves one item to the Recycle Bin. COM must be initialised on this thread
 /// (`Com::init`). An item the bin cannot take stays where it is.
 pub fn recycle(path: &Path, progress: Option<OnProgress>) -> Result<(), String> {
-    remove(path, Mode::Recycle, progress)
+    remove(path, Mode::Recycle, progress, None)
+}
+pub(crate) fn recycle_checked(path: &Path, check: BeforeDelete) -> Result<(), String> {
+    remove(path, Mode::Recycle, None, Some(check))
 }
 /// Only called by the distinct permanently-delete command. Its caller applies
 /// exactly the same scanned-path and protection checks as the Recycle Bin flow.
 pub fn permanently_delete(path: &Path, progress: Option<OnProgress>) -> Result<(), String> {
-    remove(path, Mode::Permanent, progress)
+    remove(path, Mode::Permanent, progress, None)
 }
-fn remove(path: &Path, mode: Mode, progress: Option<OnProgress>) -> Result<(), String> {
+fn remove(path: &Path, mode: Mode, progress: Option<OnProgress>, check: Option<BeforeDelete>) -> Result<(), String> {
+    let checked = check.is_some();
     let shown = display_path(path);
     // The shell takes the usual form; `\\?\` only past MAX_PATH.
     let parse = if shown.as_os_str().len() < 260 { shown } else { long_path(path) };
@@ -228,7 +241,7 @@ fn remove(path: &Path, mode: Mode, progress: Option<OnProgress>) -> Result<(), S
             flags |= FOFX_RECYCLEONDELETE.0;
         }
         operation.SetOperationFlags(FILEOPERATION_FLAGS(flags)).map_err(|e| describe(e.code()))?;
-        let sink: IFileOperationProgressSink = RemovalSink { watch: Arc::clone(&watch), mode, progress }.into();
+        let sink: IFileOperationProgressSink = RemovalSink { watch: Arc::clone(&watch), mode, progress, check }.into();
         let cookie = operation.Advise(&sink).map_err(|e| describe(e.code()))?;
         let item: windows::core::Result<IShellItem> = SHCreateItemFromParsingName(PCWSTR::from_raw(wide.as_ptr()), None::<&IBindCtx>);
         let result = match item {
@@ -260,8 +273,15 @@ fn remove(path: &Path, mode: Mode, progress: Option<OnProgress>) -> Result<(), S
         }
         Err(e) => return Err(describe(e.code())),
     }
-    if std::fs::symlink_metadata(long_path(path)).is_ok() {
-        return Err("It is still there.".into());
+    match std::fs::symlink_metadata(long_path(path)) {
+        Ok(_) => return Err("It is still there.".into()),
+        Err(e) if checked && e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("Windows could not verify the file was recycled: {e}"));
+        }
+        Err(_) => {}
+    }
+    if checked && !watch.recycled.load(Ordering::SeqCst) {
+        return Err("Windows did not confirm the destination in the Recycle Bin.".into());
     }
     Ok(())
 }
@@ -341,6 +361,29 @@ mod tests {
                     assert!(path.exists(), "an item the bin did not take is left in place");
                 }
             }
+        }
+    }
+    #[test]
+    fn checked_recycle_rechecks_the_target_and_records_its_destination() {
+        let temp = Temp::new("checked");
+        let file = temp.0.join("selected.dat");
+        std::fs::write(&file, b"fixture").unwrap();
+        let _com = Com::init();
+        let checked = Arc::new(AtomicBool::new(false));
+        let called = checked.clone();
+        let veto = recycle_checked(&file, Arc::new(move || {
+            called.store(true, Ordering::SeqCst);
+            false
+        }));
+        assert!(veto.is_err());
+        assert!(checked.load(Ordering::SeqCst));
+        assert_eq!(std::fs::read(&file).unwrap(), b"fixture");
+        match recycle_checked(&file, Arc::new(|| true)) {
+            Ok(()) => {
+                assert!(!file.exists());
+                purge_from_bin(&file);
+            }
+            Err(message) => assert!(file.exists(), "{message}"),
         }
     }
     /// Run by hand (`cargo test … -- --ignored`): it maps a drive letter for a
@@ -486,6 +529,7 @@ mod tests {
             watch: Arc::new(Watch::default()),
             mode: Mode::Recycle,
             progress: Some(Arc::new(move |total, done| received.lock().unwrap().push((total, done)))),
+            check: None,
         }
         .into();
         // SAFETY: a call to our own progress sink; no file operation is started.

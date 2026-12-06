@@ -1,6 +1,6 @@
 [package]
 name = "make-your-life-easier"
-version = "12.1.5"
+version = "13.0.0"
 description = "MYLE — Make Your Life Easier"
 authors = ["ThomasThanos"]
 edition = "2024"
@@ -36,10 +36,13 @@ tokio = { version = "1", features = ["fs", "io-util", "time", "process", "macros
 # Install Apps page
 regex-lite = "0.1"
 unicode-width = "0.2"
-winreg = "0.56"
+winreg = { version = "0.56", features = ["transactions"] }
+ferrisetw = "1.2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "aes-crypto"] }
 mslnk = "0.1"
 windows-sys = { version = "0.61", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
@@ -56,8 +59,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_Storage_CloudFilters",
     "Win32_System_Com",
+    "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Diagnostics_Etw",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_IO",
@@ -65,6 +70,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Pipes",
     "Win32_System_RemoteDesktop",
     "Win32_System_Registry",
+    # Uninstall Apps names the program that holds a leftover open (uninstall/removal.rs).
+    "Win32_System_RestartManager",
     "Win32_System_Services",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
@@ -76,6 +83,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 base64 = "0.22"
+png = "0.18"
 uuid = { version = "1", features = ["v4"] }
 # Password Manager (the vault itself is vault/): XChaCha20-Poly1305 for the
 # Windows Hello key, and key material that is wiped from memory when dropped.
@@ -142,5 +150,4 @@ opt-level = 3
 opt-level = 3
 
 [dev-dependencies]
-png = "0.18"
 qrcode = { version = "0.14.1", default-features = false }

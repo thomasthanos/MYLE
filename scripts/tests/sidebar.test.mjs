@@ -14,14 +14,14 @@ for (const page of all) {
 const everyone = all.filter((page) => !page.ownerOnly);
 const keys = (key, extra = {}) => ({ key, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, ...extra });
 test("the registry lists every page once, grouped", () => {
-  assert.equal(all.length, 15);
+  assert.equal(all.length, 16);
   assert.equal(new Set(all.map((page) => page.id)).size, all.length);
   assert.equal(all[0].id, "install-apps", "the page the app opens on comes first");
   assert.ok(all.every((page) => page.lazy), "only the selected launch destination should load its page module");
   assert.deepEqual(
     sections(all).map((section) => [section.group, section.pages.map((page) => page.id)]),
     [
-      ["apps", ["install-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper", "discord-quests"]],
+      ["apps", ["install-apps", "uninstall-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper", "discord-quests"]],
       ["data", ["password-manager", "game-saves"]],
       ["system", ["windows-optimization", "system-cleaner", "system-maintenance"]],
       ["owner", ["project-backups", "github-releases", "steam-automation"]],
@@ -60,6 +60,7 @@ test("the owner-only pages are their own group, loaded only when opened", () => 
 });
 test("numbered shortcuts follow the sidebar order and Ctrl+comma stays available", () => {
   assert.equal(shortcutOf(everyone, "install-apps"), "Ctrl+1");
+  assert.equal(shortcutOf(everyone, "uninstall-apps"), null);
   assert.equal(pageForShortcut(everyone, keys("1")).id, "install-apps");
   assert.equal(pageForShortcut(everyone, keys(",")).id, "settings");
   // The same numbers for everyone: the owner's pages come after.

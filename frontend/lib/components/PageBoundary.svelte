@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import ClipboardCopy from "@lucide/svelte/icons/clipboard-copy";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import { toast } from "../toast.svelte";
 
   let { children }: { children: Snippet } = $props();
 
@@ -9,6 +11,17 @@
 
   function report(error: unknown) {
     console.error("A page failed:", error);
+  }
+
+  /** The whole failure, copied, so it can be pasted somewhere it is read. */
+  async function copyDetails(error: unknown) {
+    const text = error instanceof Error ? `${error.message}\n\n${error.stack ?? ""}`.trim() : describe(error);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("The details are copied.");
+    } catch {
+      toast.error("The clipboard refused; select the text and copy it by hand.");
+    }
   }
 </script>
 
@@ -30,6 +43,9 @@
         <details class="diagnostics">
           <summary>Show technical details</summary>
           <pre>{describe(error)}</pre>
+          <button class="btn small" type="button" onclick={() => void copyDetails(error)}>
+            <ClipboardCopy size={12} />Copy details
+          </button>
         </details>
       {/if}
     </section>

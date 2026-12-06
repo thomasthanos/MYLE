@@ -1,7 +1,8 @@
 // ! The debloater: one-click Debloat, tweaks one by one, and Store app ! removal, with a real Undo. ! ! - `catalog.rs`: every tweak and app, fixed at compile time. The page ! sends only ids. ! - `detect.rs`: where each tweak stands, read without administrator ! rights. ! - `undo.rs`: what each change replaced, so Undo puts it back exactly. ! - The user's own settings (HKCU, the time format) are changed here, as ! the user; everything machine-wide goes through the administrator helper ! (`helper.rs`), started once per session with one UAC prompt.
 mod catalog;
 mod detect;
-mod helper;
+// Uninstall Apps' helper makes its restore points with `helper::restore_point`.
+pub(crate) mod helper;
 #[cfg(test)]
 mod sandbox_tests;
 mod start_menu;

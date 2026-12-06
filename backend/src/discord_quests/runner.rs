@@ -22,6 +22,12 @@ pub const LOG_EVENT: &str = "discord-quests://log";
 const CONFIRM_SECONDS: u64 = 60;
 /// How long two quests of one session are kept apart.
 const BETWEEN_QUESTS_SECONDS: u64 = 5;
+/// Discord counting nothing for this long means it does not see the game: the
+/// session ends with that said, instead of running all day at 0%.
+const STALL_SECONDS: u64 = 600;
+/// A game quest may not run longer than its own target plus this, whatever
+/// Discord does, so no session can last hours at 0%.
+const OVERTIME_SECONDS: u64 = 1800;
 /// What a run was started with.
 pub struct Plan {
     pub quest: Quest,
@@ -442,11 +448,23 @@ impl Run<'_> {
         let interval = u64::from(self.plan.settings.heartbeat_interval_seconds.max(10));
         let mut counted_something = quest.progress_seconds > 0;
         let mut discord_was_there = true;
+        // Two clocks, because a session can otherwise run all day at 0%: how long
+        // Discord has been counting nothing, and how long the quest has run.
+        let mut since_counted = std::time::Instant::now();
+        let mut since_started = std::time::Instant::now();
+        let mut last_counted = quest.progress_seconds;
+        // A target of zero means Discord said nothing: the cap alone decides.
+        let hard_limit = std::time::Duration::from_secs(
+            u64::try_from(quest.target_seconds.max(0)).unwrap_or(0) + OVERTIME_SECONDS,
+        );
         loop {
             if self.cancelled() {
                 return Step::Cancelled;
             }
             if self.paused() {
+                // A pause counts nothing, so it must not count against the clocks.
+                since_counted = std::time::Instant::now();
+                since_started = std::time::Instant::now();
                 if self.wait(1).await.is_err() {
                     return Step::Cancelled;
                 }
@@ -489,6 +507,26 @@ impl Run<'_> {
                         "Discord has counted none of it yet. It has to see the process: keep Discord open and in the foreground for a moment.",
                     );
                 }
+                if fresh.progress_seconds > last_counted {
+                    last_counted = fresh.progress_seconds;
+                    since_counted = std::time::Instant::now();
+                }
+            }
+            // Discord has to see the game for anything to count. Ten minutes of
+            // nothing means it does not, and an endless 0% session is no help.
+            if since_counted.elapsed() >= std::time::Duration::from_secs(STALL_SECONDS) {
+                return Step::Failed(format!(
+                    "Discord has not counted any of this quest for {} minutes. It has to see the game's window: keep Discord open and in front for a few seconds, then start it again.",
+                    STALL_SECONDS / 60
+                ));
+            }
+            if since_started.elapsed() >= hard_limit {
+                return Step::Failed(format!(
+                    "This quest has run for {} minutes and Discord still counts {} of {}. Stopping here instead of running all day: check that the game it looks for is the one playing.",
+                    hard_limit.as_secs() / 60,
+                    human_duration(quest.progress_seconds),
+                    human_duration(quest.target_seconds)
+                ));
             }
             if self.wait(interval).await.is_err() {
                 return Step::Cancelled;

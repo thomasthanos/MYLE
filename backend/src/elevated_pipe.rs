@@ -2,6 +2,7 @@
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use serde::Serialize;
@@ -37,6 +38,21 @@ pub struct Session {
 impl Session {
     /// Asks for administrator approval and starts the helper.
     pub async fn start(helper: &Helper) -> Result<Self, String> {
+        Self::start_with(helper, false).await
+    }
+
+    pub(crate) async fn start_lifetime(helper: &Helper) -> Result<Self, String> {
+        Self::start_with(helper, true).await
+    }
+
+    pub(crate) fn answers_for_current_account(&self) -> bool {
+        let mut pid = 0;
+        // SAFETY: the connected pipe handle is valid and pid is writable.
+        let known = unsafe { GetNamedPipeClientProcessId(self.pipe.get_ref().as_raw_handle(), &mut pid) } != 0;
+        known && !serves_once(process_account(std::process::id()), process_account(pid))
+    }
+
+    async fn start_with(helper: &Helper, lifetime: bool) -> Result<Self, String> {
         let name = format!("{}{}", helper.pipe_prefix, uuid::Uuid::new_v4().simple());
         // First instance: the name is ours before the helper even starts, so nothing else can pose as the app to it.
         let mut options = ServerOptions::new();
@@ -47,33 +63,35 @@ impl Session {
         if exe_version(&executable).is_some_and(|on_disk| Some(on_disk) != running_version()) {
             return Err("MYLE was updated. Close it and open it again to use this.".into());
         }
-        let executable = executable
-            .to_str()
-            .ok_or_else(|| "The application path is not valid Unicode.".to_string())?;
         let args = [
             helper.flag.to_string(),
             "serve".into(),
-            name,
+            name.clone(),
             std::process::id().to_string(),
         ];
-        match start_elevated(executable, &args).await? {
-            0 => {}
-            ERROR_CANCELLED => return Err(DECLINED.into()),
-            code => {
-                return Err(format!(
-                    "The {} could not start (exit code {code}).",
-                    helper.what
-                ));
+        let launched = if lifetime {
+            Some(launch_scoped(executable, args).await?)
+        } else {
+            let executable = executable.to_str().ok_or("The application path is not valid Unicode.")?;
+            match start_elevated(executable, &args).await? {
+                0 => {}
+                ERROR_CANCELLED => return Err(DECLINED.into()),
+                code => return Err(format!("The {} could not start (exit code {code}).", helper.what)),
             }
-        }
+            None
+        };
         tokio::time::timeout(CONNECT_WAIT, server.connect())
             .await
             .map_err(|_| format!("The {} did not start.", helper.what))?
             .map_err(err)?;
         // Only this very program may answer: not another process of the user's that connected first.
-        if !client_is_this_program(&server) {
-            return Err(format!("The {} could not be verified.", helper.what));
-        }
+        let verified = match &launched {
+            Some(process) => client_is_launched(&server, process).then_some(()).ok_or_else(|| {
+                "the process that answered is not the one that was started".to_string()
+            }),
+            None => client_problem(&server),
+        };
+        verified.map_err(|why| format!("The {} could not be verified: {why}.", helper.what))?;
         Ok(Self {
             pipe: BufReader::new(server),
         })
@@ -106,6 +124,35 @@ impl Session {
         let mut payload = vec![0u8; length as usize];
         self.pipe.read_exact(&mut payload).await?;
         Ok((answer, payload))
+    }
+}
+
+async fn launch_scoped(executable: PathBuf, args: [String; 4]) -> Result<OwnedHandle, String> {
+    use crate::windows_optimization::elevated::{PromptOutcome, start_with_prompt};
+    let (sender, answer) = tokio::sync::oneshot::channel();
+    // A Windows approval dialog can outlive MYLE. Dropping the receiver
+    // releases the pipe immediately without blocking the app's shutdown.
+    std::thread::Builder::new().spawn(move || {
+        let _com = crate::disk_analyzer::delete::Com::init();
+        let _ = sender.send(start_with_prompt(&executable, &args, false));
+    }).map_err(err)?;
+    match answer.await.map_err(err)?? {
+        PromptOutcome::Started(process) => Ok(process),
+        PromptOutcome::Cancelled => Err(DECLINED.into()),
+        PromptOutcome::NeedsAdmin => Err("Windows denied administrator approval.".into()),
+    }
+}
+
+fn client_is_launched(server: &NamedPipeServer, process: &OwnedHandle) -> bool {
+    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+    use windows_sys::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
+    let mut connected = 0;
+    // Match the pipe peer to the process handle returned by the approved
+    // runas launch rather than querying a potentially different account's token.
+    unsafe {
+        GetNamedPipeClientProcessId(server.as_raw_handle(), &mut connected) != 0
+            && connected != 0 && GetProcessId(process.as_raw_handle()) == connected
+            && WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT
     }
 }
 /// Major, minor and patch of the program file at `path` (its version
@@ -195,7 +242,7 @@ pub(crate) fn create_private(options: &ServerOptions, name: &str) -> std::io::Re
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     let user = process_account(std::process::id())
         .ok_or_else(|| std::io::Error::other("The app's own account could not be read."))?;
-    let sddl: Vec<u16> = format!("D:P(A;;GA;;;{user})(A;;GA;;;BA)(A;;GA;;;SY)")
+    let sddl: Vec<u16> = format!("O:{user}D:P(A;;GA;;;{user})(A;;GA;;;BA)(A;;GA;;;SY)")
         .encode_utf16()
         .chain(Some(0))
         .collect();
@@ -222,12 +269,38 @@ pub(crate) fn create_private(options: &ServerOptions, name: &str) -> std::io::Re
 /// the user's own could start this program unelevated as the helper and win
 /// the connection: its requests would then quietly run without
 /// administrator rights.
+#[allow(dead_code)]
 fn client_is_this_program(server: &NamedPipeServer) -> bool {
+    client_problem(server).is_ok()
+}
+
+/// Why the pipe's client is not an acceptable helper, or `Ok(())` when it is.
+/// The reason is shown to the user: "could not be verified" alone never said
+/// whether the wrong program answered or the right one was not elevated.
+fn client_problem(server: &NamedPipeServer) -> Result<(), String> {
     use std::os::windows::io::AsRawHandle;
     let mut client = 0u32;
     // SAFETY: the handle is the live pipe; `client` receives the id.
     let ok = unsafe { GetNamedPipeClientProcessId(server.as_raw_handle() as HANDLE, &mut client) };
-    ok != 0 && is_this_program(client) && is_elevated(client)
+    if ok == 0 || client == 0 {
+        return Err(format!("the pipe had no client ({}).", std::io::Error::last_os_error()));
+    }
+    let Some(path) = process_path(client) else {
+        return Err(format!("what answered (process {client}) could not be read."));
+    };
+    let mine = std::env::current_exe().ok();
+    if !mine.as_deref().is_some_and(|mine| same_file(mine, &path)) {
+        return Err(format!(
+            "another program answered (process {client} runs {}) instead of MYLE.",
+            path.display()
+        ));
+    }
+    if !is_elevated(client) {
+        return Err(format!(
+            "MYLE answered without administrator rights (process {client})."
+        ));
+    }
+    Ok(())
 }
 /// Whether `pid` runs with an elevated (administrator) token.
 pub fn is_elevated(pid: u32) -> bool {
@@ -277,16 +350,30 @@ pub fn process_path(pid: u32) -> Option<PathBuf> {
 /// The SID of the account `pid` runs as ("S-1-5-21-..."): whose hive is the
 /// app's own when the helper runs as another administrator.
 pub fn process_account(pid: u32) -> Option<String> {
+    process_account_for_event(pid, None)
+}
+
+pub(crate) fn process_account_for_event(pid: u32, event_time: Option<u64>) -> Option<String> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
-    use windows_sys::Win32::System::Threading::OpenProcessToken;
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcessToken};
     // SAFETY: both handles are closed below; the buffer is u64-aligned and
     // as large as Windows asks; the SID string is freed with LocalFree.
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
             return None;
+        }
+        if let Some(event_time) = event_time {
+            use windows_sys::Win32::Foundation::FILETIME;
+            let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+            let time = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
+            let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+            if time == 0 || created > event_time {
+                CloseHandle(process);
+                return None;
+            }
         }
         let mut token = std::ptr::null_mut();
         let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token) != 0;
@@ -375,7 +462,71 @@ where
     Q: DeserializeOwned,
     R: Serialize,
 {
-    serve_with(helper, pipe, app_pid, move |request| (handle(request), None), move || (invalid(), None))
+    serve_with(helper, pipe, app_pid, false, Some(HELPER_IDLE), move |request, _| (handle(request), None), move || (invalid(), None))
+}
+
+/// Serves one app-owned operation whose handler releases its resources on
+/// disconnect. Use for a single capture with start, poll and stop messages.
+pub(crate) fn serve_lifetime<Q, R>(
+    helper: &Helper, pipe: &str, app_pid: u32,
+    mut handle: impl FnMut(Q, &str) -> R, invalid: impl Fn() -> R,
+) -> Result<(), String>
+where
+    Q: DeserializeOwned,
+    R: Serialize,
+{
+    serve_with(helper, pipe, app_pid, true, None, |request, owner| (handle(request, owner), None), || (invalid(), None))
+}
+
+/// `serve_lifetime` for a helper whose approval lasts `idle` (Uninstall Apps'
+/// administrator cleanup): with no request for that long, it exits.
+pub(crate) fn serve_lifetime_until_idle<Q, R>(
+    helper: &Helper, pipe: &str, app_pid: u32, idle: Duration,
+    mut handle: impl FnMut(Q, &str) -> R, invalid: impl Fn() -> R,
+) -> Result<(), String>
+where
+    Q: DeserializeOwned,
+    R: Serialize,
+{
+    serve_with(helper, pipe, app_pid, true, Some(idle), |request, owner| (handle(request, owner), None), || (invalid(), None))
+}
+
+/// The longest request line a helper reads: anything longer ends the session.
+pub(crate) const MAX_REQUEST: u64 = 1 << 20;
+
+/// One request line (without its line end), at most `MAX_REQUEST` bytes:
+/// `None` when the pipe is closed or the line is longer.
+fn read_request(reader: &mut impl std::io::BufRead) -> Option<String> {
+    use std::io::{BufRead, Read};
+    let mut line = Vec::new();
+    // At most the limit and its line end.
+    let read = reader.by_ref().take(MAX_REQUEST + 1).read_until(b'\n', &mut line).ok()?;
+    if read == 0 || (!line.ends_with(b"\n") && line.len() as u64 > MAX_REQUEST) {
+        return None;
+    }
+    String::from_utf8(line).ok().map(|text| text.trim_end_matches(['\n', '\r']).to_string())
+}
+
+/// Watches a helper's last request: once none has run for `idle` (checked
+/// every `every`) and none is running, calls `on_idle` (the helper exits).
+fn watch_idle(
+    state: std::sync::Arc<std::sync::Mutex<(std::time::Instant, bool)>>,
+    idle: Duration,
+    every: Duration,
+    on_idle: impl FnOnce() + Send + 'static,
+) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(every);
+        let guard = state.lock().unwrap_or_else(|p| p.into_inner());
+        let (last, busy) = *guard;
+        if !busy && last.elapsed() >= idle {
+            // G5: under the same lock a request takes before it starts, so
+            // one arriving right at the idle mark is never cut off half-way.
+            on_idle();
+            drop(guard);
+            return;
+        }
+    });
 }
 /// As `serve`, for answers that come with bytes (read with
 /// `Session::ask_with_payload`).
@@ -394,7 +545,9 @@ where
         helper,
         pipe,
         app_pid,
-        move |request| {
+        false,
+        Some(HELPER_IDLE),
+        move |request, _| {
             let (response, payload) = handle(request);
             (response, Some(payload))
         },
@@ -408,23 +561,29 @@ fn serve_with<Q, R>(
     helper: &Helper,
     pipe: &str,
     app_pid: u32,
-    mut handle: impl FnMut(Q) -> (R, Option<Vec<u8>>),
+    lifetime: bool,
+    idle: Option<Duration>,
+    mut handle: impl FnMut(Q, &str) -> (R, Option<Vec<u8>>),
     invalid: impl Fn() -> (R, Option<Vec<u8>>),
 ) -> Result<(), String>
 where
     Q: DeserializeOwned,
     R: Serialize,
 {
-    use std::io::{BufRead, BufReader};
+    use std::io::BufReader;
     use std::os::windows::io::AsRawHandle;
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
     validate_pipe_name(helper, pipe)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(pipe)
-        .map_err(err)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    if lifetime {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+        // The requesting GUI must never impersonate the elevated collector.
+        options.security_qos_flags(SECURITY_IDENTIFICATION);
+    }
+    let file = options.open(pipe).map_err(err)?;
     let mut server_pid = 0u32;
     // SAFETY: the handle is the open pipe; `server_pid` receives the id.
     let ok = unsafe { GetNamedPipeServerProcessId(file.as_raw_handle() as HANDLE, &mut server_pid) };
@@ -432,34 +591,32 @@ where
     if ok == 0 || server_pid != app_pid || !is_this_program(server_pid) {
         return Err(format!("The {} pipe does not belong to the app.", helper.what));
     }
+    let owner = if lifetime {
+        pipe_owner(file.as_raw_handle()).ok_or("Windows could not verify the app's account.")?
+    } else {
+        String::new()
+    };
     // When the last request ended, and whether one is being handled. The
     // idle check and the exit happen under the same lock that a request
     // takes before it starts: a request that arrives at the half-hour mark
     // is never cut off half-way (removing Edge, say).
     let state = Arc::new(Mutex::new((Instant::now(), false)));
-    {
-        let state = Arc::clone(&state);
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(30));
-            let guard = state.lock().unwrap_or_else(|p| p.into_inner());
-            let (last, busy) = *guard;
-            if !busy && last.elapsed() >= HELPER_IDLE {
-                std::process::exit(0);
-            }
-        });
+    if let Some(idle) = idle {
+        watch_idle(Arc::clone(&state), idle, Duration::from_secs(30).min(idle), || std::process::exit(0));
     }
     // An administrator typed their credentials for a standard user (the app
     // runs as another account): that approval was for this one request, not
     // half an hour of them. The app starts a new helper, and asks again,
     // for the next.
-    let one_request = serves_once(process_account(app_pid), process_account(std::process::id()));
+    let one_request = !lifetime && serves_once(process_account(app_pid), process_account(std::process::id()));
     let mut writer = file.try_clone().map_err(err)?;
-    for line in BufReader::new(file).lines() {
-        // A broken pipe: the app has closed it or exited.
-        let Ok(line) = line else { break };
+    let mut reader = BufReader::new(file);
+    // A broken pipe (the app has closed it or exited), or a line longer than
+    // any request: the session ends.
+    while let Some(line) = read_request(&mut reader) {
         state.lock().unwrap_or_else(|p| p.into_inner()).1 = true;
         let (response, payload) = match serde_json::from_str::<Q>(&line) {
-            Ok(request) => handle(request),
+            Ok(request) => handle(request, &owner),
             Err(_) => invalid(),
         };
         let mut out = serde_json::to_string(&response).map_err(err)?;
@@ -477,6 +634,30 @@ where
         }
     }
     Ok(())
+}
+
+fn pipe_owner(handle: HANDLE) -> Option<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+    // The security descriptor owns the SID. Both it and the converted text
+    // are freed here after copying the Windows-assigned owner.
+    unsafe {
+        let mut owner = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        let error = GetSecurityInfo(handle, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION,
+            &mut owner, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut descriptor);
+        if error != 0 { return None; }
+        let mut sid = std::ptr::null_mut();
+        let result = if !owner.is_null() && ConvertSidToStringSidW(owner, &mut sid) != 0 && !sid.is_null() {
+            let length = (0..).take_while(|&n| *sid.add(n) != 0).count();
+            let value = String::from_utf16_lossy(std::slice::from_raw_parts(sid, length));
+            LocalFree(sid.cast());
+            Some(value)
+        } else { None };
+        LocalFree(descriptor.cast());
+        result
+    }
 }
 /// Whether the helper answers one request only: when the app runs as
 /// another account than the helper (an over-the-shoulder approval), or
@@ -525,6 +706,74 @@ pub mod tests {
         Session {
             pipe: BufReader::new(server),
         }
+    }
+    #[test]
+    fn a_lifetime_helper_handles_poll_messages_and_releases_its_state_on_disconnect() {
+        runtime().block_on(async {
+            let name = format!("{}{}", TEST_HELPER.pipe_prefix, uuid::Uuid::new_v4().simple());
+            let mut options = ServerOptions::new();
+            options.first_pipe_instance(true).reject_remote_clients(true);
+            let server = create_private(&options, &name).unwrap();
+            let helper = std::thread::spawn(move || {
+                let mut received = 0u32;
+                let expected = process_account(std::process::id()).unwrap();
+                serve_lifetime(&TEST_HELPER, &name, std::process::id(), |(): (), owner| {
+                    assert_eq!(owner, expected);
+                    received += 1;
+                    received
+                }, || 0).unwrap();
+                received
+            });
+            let mut session = connect_to(server).await;
+            use std::os::windows::io::FromRawHandle;
+            use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
+            // This fixture's pipe client is a thread in this test process.
+            let handle = unsafe {
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, std::process::id())
+            };
+            assert!(!handle.is_null());
+            let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+            assert!(client_is_launched(session.pipe.get_ref(), &process));
+            assert!(session.answers_for_current_account());
+            assert_eq!(session.ask::<(), u32>(&()).await.unwrap(), 1);
+            assert_eq!(session.ask::<(), u32>(&()).await.unwrap(), 2);
+            drop(session);
+            let exited = tokio::task::spawn_blocking(move || helper.join().unwrap());
+            assert_eq!(tokio::time::timeout(Duration::from_secs(5), exited).await.unwrap().unwrap(), 2);
+        });
+    }
+    // E8: a request longer than any is never read whole; the session ends.
+    #[test]
+    fn a_request_longer_than_the_limit_ends_the_session() {
+        let short = b"{\"op\":\"x\"}\r\n{\"op\":\"y\"}\n".to_vec();
+        let mut reader = std::io::BufReader::new(short.as_slice());
+        assert_eq!(read_request(&mut reader).as_deref(), Some("{\"op\":\"x\"}"));
+        assert_eq!(read_request(&mut reader).as_deref(), Some("{\"op\":\"y\"}"));
+        assert_eq!(read_request(&mut reader), None);
+        let mut exact = vec![b'a'; MAX_REQUEST as usize];
+        exact.push(b'\n');
+        assert_eq!(read_request(&mut std::io::BufReader::new(exact.as_slice())).map(|line| line.len()), Some(MAX_REQUEST as usize));
+        let mut long = vec![b'a'; MAX_REQUEST as usize + 1];
+        long.extend_from_slice(b"\n{\"op\":\"y\"}\n");
+        assert_eq!(read_request(&mut std::io::BufReader::new(long.as_slice())), None);
+    }
+    // E8: a helper with no request for its idle time exits.
+    #[test]
+    fn an_idle_helper_exits_and_a_busy_one_does_not() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Instant;
+        let (sender, ended) = std::sync::mpsc::channel();
+        let state = Arc::new(Mutex::new((Instant::now(), false)));
+        // G5: it exits while it still holds the lock a request takes first.
+        let watched = Arc::clone(&state);
+        watch_idle(Arc::clone(&state), Duration::from_millis(50), Duration::from_millis(10), move || {
+            sender.send(watched.try_lock().is_err()).unwrap();
+        });
+        assert_eq!(ended.recv_timeout(Duration::from_secs(5)), Ok(true), "the lock is held while it exits");
+        let (sender, ended) = std::sync::mpsc::channel();
+        let busy = Arc::new(Mutex::new((Instant::now(), true)));
+        watch_idle(Arc::clone(&busy), Duration::from_millis(50), Duration::from_millis(10), move || sender.send(()).unwrap());
+        assert!(ended.recv_timeout(Duration::from_millis(300)).is_err(), "a request is running");
     }
     #[test]
     fn only_the_apps_random_pipe_names_are_accepted() {

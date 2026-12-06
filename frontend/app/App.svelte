@@ -109,9 +109,15 @@
       gameSavesState.startWatcher();
       stopGameWatcher = () => gameSavesState.stopWatcher();
     }).catch(() => {});
-    const cancelPreload = schedulePreload(async (signal) => {
+    const cancelGamePreload = schedulePreload(async (signal) => {
       const { gameSavesState } = await import("./pages/game-saves/state.svelte");
       if (!signal.aborted) await gameSavesState.preload();
+    });
+    const cancelUninstallPreload = schedulePreload(async (signal) => {
+      const page = pages.find((item) => item.id === "uninstall-apps");
+      if (page?.load) void modules.load(page.id, page.load);
+      const { uninstallState } = await import("./pages/uninstall-apps/state.svelte");
+      await uninstallState.preload(signal);
     });
     const cancelNotices = schedulePreload(async (signal) => {
       const { default: Pin } = await import("../lib/components/TaskbarPin.svelte");
@@ -127,7 +133,8 @@
     });
     return () => {
       disposed = true;
-      cancelPreload();
+      cancelGamePreload();
+      cancelUninstallPreload();
       cancelNotices();
       stopGameWatcher?.();
       void unlisten.then((off) => off()).catch(() => {});

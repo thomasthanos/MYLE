@@ -48,6 +48,9 @@
   let startup = $state({ enabled: false, minimized: true, canChange: false });
   let startupBusy = $state(false);
 
+  let legacyCleanupService = $state(false);
+  let removingCleanupService = $state(false);
+
   /** Closing the window keeps the app running next to the clock. */
   let keepInTray = $state(false);
 
@@ -97,6 +100,9 @@
     void invoke<typeof publisher>("publisher_get").then((value) => (publisher = value)).catch(() => {});
     void invoke<typeof startup>("startup_get").then((value) => (startup = value)).catch(() => {});
     void invoke<boolean>("tray_get").then((value) => (keepInTray = value)).catch(() => {});
+    void invoke<boolean>("cleanup_service_installed")
+      .then((value) => (legacyCleanupService = value))
+      .catch(() => {});
     void passwordsApi.browserGet().then(
       (setup) => (browser = setup),
       (error) => (browserError = message(error)),
@@ -168,8 +174,22 @@
   }
 
 
+  async function removeCleanupService() {
+    removingCleanupService = true;
+    try {
+      await invoke("cleanup_service_remove");
+      legacyCleanupService = false;
+      toast.success("The old cleanup service was removed.");
+    } catch (error) {
+      toast.error(message(error));
+    } finally {
+      removingCleanupService = false;
+    }
+  }
+
+
   // --- Sections and the search ---------------------
-  type SectionId = "account" | "appearance" | "extension" | "startup" | "updates" | "about";
+  type SectionId = "account" | "appearance" | "extension" | "startup" | "cleanup" | "updates" | "about";
 
   /** The words each setting is found by, beyond its title. */
   const words: Record<string, string> = {
@@ -179,6 +199,7 @@
     startWindows: "startup start with windows sign in boot launch autostart",
     startMinimized: "startup minimized minimised tray hidden background launch",
     tray: "tray close quit background notification area clock shortcut ctrl shift l browser filling",
+    silentCleanup: "cleanup silent administrator admin elevated uac prompt approve leftovers uninstall service permission",
     updates: "updates update version check install download release",
     extension: "browser extension chrome web store edge brave firefox passwords autofill fill passkeys 2fa install",
     about: "about github repository releases what's new changelog notes version",
@@ -201,6 +222,7 @@
     startWindows: shows("startWindows", "Start with Windows"),
     startMinimized: shows("startMinimized", "Start minimized"),
     tray: shows("tray", "Keep running in the tray"),
+    silentCleanup: shows("silentCleanup", "Cleanup permissions"),
     updates: shows("updates", "Updates"),
     extension: shows("extension", "Browser extension"),
     about: shows("about", "About MYLE"),
@@ -211,6 +233,7 @@
     appearance: showing.theme || showing.discordQuests,
     extension: showing.extension,
     startup: showing.startWindows || (showing.startMinimized && startup.enabled) || showing.tray,
+    cleanup: showing.silentCleanup,
     updates: showing.updates,
     about: showing.about,
   });
@@ -376,6 +399,32 @@
       </div>
     </section>
 
+    <section id="settings-cleanup" class="group" hidden={hiddenSection("cleanup")} aria-labelledby="cleanup-heading">
+      <header class="group-head">
+        <h2 id="cleanup-heading">Uninstall cleanup</h2>
+      </header>
+      <div class="panel rows">
+        <div class="row">
+          <span class="row-icon"><ShieldCheck size={13} /></span>
+          <span class="text">
+            <strong>Cleanup permissions</strong>
+            <small>Cleanup uses your Windows account. Administrator approval from that account can be reused in Uninstall Apps for up to five minutes.</small>
+          </span>
+        </div>
+        {#if legacyCleanupService}
+          <div class="row">
+            <span class="text">
+              <strong>Old cleanup service</strong>
+              <small>Windows asks for approval to remove this service.</small>
+            </span>
+            <button type="button" class="btn" disabled={removingCleanupService} onclick={removeCleanupService}>
+              {removingCleanupService ? "Removing…" : "Remove service"}
+            </button>
+          </div>
+        {/if}
+      </div>
+    </section>
+
     <section id="settings-extension" class="group" hidden={hiddenSection("extension")} aria-labelledby="extension-heading">
       <header class="group-head">
         <h2 id="extension-heading">Browser extension</h2>
@@ -516,6 +565,7 @@
       grid-template-areas:
         "account   appearance"
         "startup   appearance"
+        "cleanup   appearance"
         "extension appearance"
         "updates   about";
     }
@@ -523,6 +573,7 @@
     .content:not(.filtered) #settings-account { grid-area: account; }
     .content:not(.filtered) #settings-appearance { grid-area: appearance; }
     .content:not(.filtered) #settings-startup { grid-area: startup; }
+    .content:not(.filtered) #settings-cleanup { grid-area: cleanup; }
     .content:not(.filtered) #settings-extension { grid-area: extension; }
     .content:not(.filtered) #settings-updates { grid-area: updates; }
     .content:not(.filtered) #settings-about { grid-area: about; }
@@ -532,6 +583,7 @@
   }
 
   .group { min-width: 0; display: grid; gap: 7px; scroll-margin-top: 10px; }
+
   .content[hidden],
   .group[hidden],
   .theme-setting[hidden],

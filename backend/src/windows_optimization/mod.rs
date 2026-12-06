@@ -1,6 +1,6 @@
 // ! The Windows Optimization page's Tools: Auto-Logon and the restart to the ! BIOS/UEFI. (Debloating is `crate::debloat`.)
 mod autologon;
-mod elevated;
+pub(crate) mod elevated;
 mod firmware_restart;
 mod models;
 mod state;

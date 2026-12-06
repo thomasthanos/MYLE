@@ -1,0 +1,473 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
+import { checkUninstallLabel, cleanupOutcomeCopy, uninstallOutcomeCopy } from "../../frontend/app/pages/uninstall-apps/result-copy.ts";
+
+const source = readFileSync(new URL("../../frontend/app/pages/uninstall-apps/state.svelte.ts", import.meta.url), "utf8")
+  .replace(/^import .*\r?\n/gm, "")
+  .replace(/^export /gm, "");
+const executable = transpileModule(source + "\nglobalThis.state = uninstallState;", {
+  compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.ESNext },
+}).outputText;
+const settleSizes = () => new Promise(resolve => setImmediate(resolve));
+
+function harness({ blocked = false, measured = [], batchResult = [], readSizes, readHistory, start, preview, previewAll, recheck, apply, createRestorePoint, monitorStatus, monitorLogs } = {}) {
+  const calls = { list: 0, history: 0, sizes: 0 };
+  const actions = [];
+  const inventory = { apps: [{ id: "app", canUninstall: true, sizePending: true }], storeError: null, sizeScanId: "initial" };
+  let now = 0;
+  let list = () => Promise.resolve(inventory);
+  const sandbox = vm.createContext({
+    $state: (value) => value,
+    $derived: (value) => value,
+    performance: { now: () => now },
+    operationGate: { lockedFor: () => blocked, begin: () => !blocked, end: () => {} },
+    confirm: async () => true,
+    uninstallOutcomeCopy,
+    api: {
+      list: () => { calls.list++; return list(); },
+      history: async () => { calls.history++; return readHistory?.() ?? { jobs: [], changes: [] }; },
+      sizes: async (...args) => { calls.sizes++; return readSizes?.(...args) ?? measured; },
+      start,
+      preview,
+      previewAll,
+      recheck,
+      apply,
+      createRestorePoint,
+      monitorStatus,
+      monitorLogs,
+      batch: async (ids, localRemovals, steamEntries, autoCleanup) => {
+        actions.push(["batch", [...ids], [...localRemovals], [...steamEntries], autoCleanup]);
+        return { results: batchResult, error: null };
+      },
+    },
+  });
+  vm.runInContext(executable, sandbox);
+  return {
+    state: sandbox.state,
+    inventory,
+    calls,
+    actions,
+    advance: (ms) => { now += ms; },
+    replaceList: (next) => { list = next; },
+  };
+}
+
+test("saved uninstall results explain what users can do about blocked removal", () => {
+  assert.deepEqual(uninstallOutcomeCopy({
+    status: "failed",
+    message: "Could not run the uninstaller: In use by NVIDIA Broadcast, Microsoft Edge",
+  }), {
+    label: "Files in use",
+    message: "Close NVIDIA Broadcast and Microsoft Edge, then try uninstalling again.",
+  });
+  assert.equal(uninstallOutcomeCopy({
+    status: "failed",
+    message: "Could not run the uninstaller: Another installed app uses this folder. It was kept.",
+  }).label, "Shared folder kept");
+  assert.equal(uninstallOutcomeCopy({
+    status: "awaitingLauncher",
+    message: "Finish uninstalling in Steam, then choose Check again.",
+  }).message, "Finish uninstalling in Steam, then check the uninstall status here.");
+  assert.equal(checkUninstallLabel("stillInstalled"), "Check uninstall status");
+  assert.equal(checkUninstallLabel("rebootRequired"), "Check after restart");
+});
+
+test("saved cleanup issues distinguish a rescan, a live executable and a protected key from a failed deletion", () => {
+  for (const [message, status] of [
+    ["The Registry key changed. Preview again before removing anything.", "changed"],
+    ["The executable is present again or could not be checked. Scan again.", "waitingForFiles"],
+    ["The Registry key TypeLib is shared by Windows or other programs.", "protected"],
+    ["The administrator cleanup could not be verified.", "failed"],
+  ]) {
+    assert.equal(cleanupOutcomeCopy({ status: "failed", message }).status, status);
+  }
+});
+
+test("cleanup retains partial results and reports already-gone and scheduled items separately", async () => {
+  const { state } = harness({
+    apply: async (id, selected) => {
+      assert.equal(id, "preview");
+      assert.deepEqual([...selected], ["one", "two", "three", "four", "five"]);
+      return {
+        changes: [{ status: "recycled" }, { status: "alreadyGone" }, { status: "scheduled" }, { status: "waitingForFiles" }],
+        remaining: 1,
+        message: "The app was detected again. The remaining items were kept.",
+      };
+    },
+  });
+  state.preview = { id: "preview", name: "Fixture", findings: ["one", "two", "three", "four", "five"].map(id => ({ id, eligible: true })) };
+  state.selectUserItems();
+  await state.apply();
+  assert.equal(state.error, "");
+  assert.equal(state.result, "Removed (1). Already gone (1). Pending restart (1). Waiting for files (1). Kept (1). The app was detected again. The remaining items were kept.");
+  assert.equal(state.tab, "history");
+});
+
+test("selecting user cleanup items excludes items that need administrator approval", () => {
+  const { state } = harness();
+  state.preview = { findings: [
+    { id: "user", eligible: true },
+    { id: "machine", eligible: true, needsAdmin: true },
+    { id: "review", eligible: false },
+  ] };
+  state.select("machine", true);
+  state.selectUserItems();
+  assert.deepEqual([...state.selected], ["user"]);
+  state.select("machine", true);
+  assert.deepEqual([...state.selected], ["user", "machine"]);
+  state.clearCleanupSelection();
+  assert.equal(state.selected.length, 0);
+});
+
+test("review all opens one preview with eligible items selected and waits for removal", async () => {
+  let resolvePreview;
+  const removed = [];
+  const { state } = harness({
+    previewAll: report => {
+      report({ checked: 1, total: 2 });
+      return new Promise(resolve => { resolvePreview = resolve; });
+    },
+    apply: async (id, selected) => {
+      removed.push([id, [...selected]]);
+      return { changes: [{ status: "recycled" }], remaining: 0, message: null };
+    },
+  });
+  const review = state.reviewAll();
+  assert.equal(state.work.message, "Checked 1 of 2 apps…");
+  resolvePreview({ id: "history", name: "History leftovers", findings: [
+    { id: "cache", eligible: true, level: "veryGood" },
+    { id: "good", eligible: true, level: "good" },
+    { id: "questionable", eligible: true, level: "questionable" },
+    { id: "machine", eligible: true, needsAdmin: true, level: "good" },
+    { id: "profile", eligible: true, containsPersonalData: true, level: "veryGood" },
+    { id: "protected", eligible: false },
+  ] });
+  await review;
+  assert.equal(state.preview.id, "history");
+  assert.deepEqual([...state.selected], ["cache"]);
+  assert.deepEqual(removed, []);
+  state.clearCleanupSelection();
+  state.selectAllCleanupItems();
+  state.select("good", false);
+  state.select("questionable", false);
+  state.select("machine", false);
+  state.select("profile", false);
+  state.select("protected", true);
+  await state.apply();
+  assert.deepEqual(removed, [["history", ["cache"]]]);
+});
+
+test("the visible app checkbox preserves selections outside the current view", () => {
+  const { state } = harness();
+  state.queueMany(["hidden", "visible-one", "visible-two"], true);
+  state.queueMany(["visible-one", "visible-two"], false);
+  assert.deepEqual([...state.queued], ["hidden"]);
+  state.queueMany(["visible-one", "visible-two"], true);
+  assert.deepEqual([...state.queued], ["hidden", "visible-one", "visible-two"]);
+});
+
+test("a recovered monitor status clears the warning while preserving saved captures", async () => {
+  let unavailable = false;
+  let logReads = 0;
+  const { state } = harness({
+    monitorStatus: async () => {
+      if (unavailable) throw new Error("Monitor connection interrupted");
+      return { active: true, tracking: 1 };
+    },
+    monitorLogs: async () => { logReads++; return [{ id: "capture" }]; },
+  });
+  await state.refreshMonitor();
+  unavailable = true;
+  await state.refreshMonitor();
+  assert.match(state.monitorReadError, /Monitor connection interrupted/);
+  unavailable = false;
+  await state.refreshMonitor();
+  assert.equal(state.monitorReadError, "");
+  assert.equal(state.logs[0].id, "capture");
+  assert.equal(logReads, 1);
+});
+
+test("the uninstall panel rechecks a pending removal and opens its leftover review", async () => {
+  const { state } = harness({
+    start: async () => ({ id: "job", name: "Fixture", status: "stillInstalled", message: "Windows still lists this installation." }),
+    recheck: async id => {
+      assert.equal(id, "job");
+      return { id, name: "Fixture", status: "removed", message: "Windows no longer lists this installation." };
+    },
+    preview: async id => {
+      assert.equal(id, "job");
+      return { id: "preview", name: "Fixture", findings: [{ id: "file", eligible: true }] };
+    },
+  });
+  state.start({ id: "app", name: "Fixture", canUninstall: true });
+  await state.confirmOperation();
+  assert.equal(state.operation.jobId, "job");
+  assert.equal(state.resultStatus, "stillInstalled");
+  await state.verifyOperation();
+  assert.equal(state.resultStatus, "removed");
+  assert.equal(state.operation.phase, "finished");
+  assert.equal(state.operation.review.id, "preview");
+});
+
+test("a stale Steam entry has immediate visible progress and no empty review panel", async () => {
+  let send;
+  let finish;
+  const { state } = harness({
+    start: (id, local, entryOnly, autoCleanup, report) => {
+      assert.equal(id, "bombanana");
+      assert.equal(local, true);
+      assert.equal(entryOnly, true);
+      assert.equal(autoCleanup, true);
+      send = report;
+      return new Promise(resolve => { finish = resolve; });
+    },
+    preview: async () => assert.fail("the uninstall command already cleaned up"),
+  });
+  state.start({ id: "bombanana", name: "BOMBANANA!", canUninstall: true,
+    steamStatus: "noFiles", steamLocalRemoval: true });
+  assert.equal(state.operation.phase, "confirm");
+  assert.equal(state.operation.request.label, "Remove Steam entry");
+  assert.equal(send, undefined);
+  const removal = state.confirmOperation();
+  await settleSizes();
+  assert.equal(state.work.title, "BOMBANANA!");
+  assert.match(state.work.message, /checking/i);
+  send({ kind: "started", appName: "BOMBANANA!", jobId: "job", action: "steamEntry" });
+  assert.match(state.work.message, /Windows entry/i);
+  send({ kind: "scanningLeftovers", appName: "BOMBANANA!" });
+  assert.match(state.work.message, /scanning for leftovers/i);
+  const cache = { key: "cache-1", label: "C:/example/GPUCache/data", category: "cache", sizeBytes: 16, status: "found" };
+  send({ kind: "leftoversFound", jobId: "job", total: 1, complete: false, findings: [cache] });
+  assert.equal(state.operation.totalFound, 1);
+  assert.equal(state.operation.findings[0].category, "cache");
+  send({ kind: "leftoversFound", jobId: "old-job", total: 99, complete: true, findings: [] });
+  assert.equal(state.operation.totalFound, 1);
+  send({ kind: "leftoversFound", jobId: "job", total: 1, complete: true, findings: [cache] });
+  send({ kind: "cleaningLeftovers", appName: "BOMBANANA!" });
+  assert.match(state.work.message, /removing verified leftovers/i);
+  send({ kind: "leftoverHandled", jobId: "job", key: "cache-1", status: "recycled" });
+  assert.equal(state.operation.findings[0].status, "recycled");
+  finish({ id: "job", name: "BOMBANANA!", status: "removed", message: "MYLE removed the outdated Windows entry for this Steam app. The game files were already gone.", cleanup: { removed: 1, remaining: 0, failed: 0 } });
+  await removal;
+  assert.equal(state.work, null);
+  assert.equal(state.preview, null);
+  assert.equal(state.resultStatus, "removed");
+  assert.equal(state.operation.phase, "finished");
+  assert.equal(state.operation.findings[0].status, "recycled");
+  assert.match(state.result, /files were already gone/i);
+  assert.match(state.result, /1 leftover removed automatically/);
+});
+
+test("installed Steam apps continue to open Steam and offer verified leftovers after removal", async () => {
+  let finish;
+  const { state } = harness({
+    start: (_id, local, entryOnly, autoCleanup, report) => {
+      assert.equal(local, false);
+      assert.equal(entryOnly, false);
+      assert.equal(autoCleanup, true);
+      report({ kind: "started", appName: "Sample Game", jobId: "job", action: "steam" });
+      report({ kind: "waitingForSteam", appName: "Sample Game" });
+      return new Promise(resolve => { finish = resolve; });
+    },
+    preview: async () => assert.fail("review uses the remaining findings from this uninstall"),
+  });
+  state.start({ id: "steam", name: "Sample Game", canUninstall: true, steamStatus: "installed" });
+  const removal = state.confirmOperation();
+  await settleSizes();
+  assert.match(state.work.message, /finish.*Steam/i);
+  assert.equal(state.preview, null);
+  finish({ id: "job", name: "Sample Game", status: "removed", message: "The installation was removed.", cleanup: { removed: 0, remaining: 1, failed: 0, preview: { id: "preview", name: "Sample Game", findings: [{ id: "file", eligible: true }] } } });
+  await removal;
+  assert.equal(state.preview, null);
+  state.reviewOperation();
+  assert.equal(state.preview.findings.length, 1);
+});
+
+test("an opted-in restore point runs before uninstall and the review-only choice reaches Windows", async () => {
+  const sequence = [];
+  const { state } = harness({
+    createRestorePoint: async () => { sequence.push("restore point"); },
+    start: async (_id, _local, _entryOnly, autoCleanup) => {
+      sequence.push("uninstall");
+      assert.equal(autoCleanup, false);
+      return { id: "job", name: "Sample", status: "removed", message: "Removed." };
+    },
+  });
+  state.start({ id: "sample", name: "Sample", sizeBytes: 1200, canUninstall: true });
+  assert.equal(state.operation.request.apps[0].name, "Sample");
+  assert.equal(state.operation.request.apps[0].sizeBytes, 1200);
+  state.operation.request.options.restorePoint = true;
+  state.operation.request.options.autoCleanup = false;
+  await state.confirmOperation();
+  assert.deepEqual(sequence, ["restore point", "uninstall"]);
+});
+
+test("a failed restore point pauses before any uninstaller starts", async () => {
+  const { state } = harness({
+    createRestorePoint: async () => { throw new Error("System Protection is off."); },
+    start: async () => assert.fail("the user cancelled after the restore point failed"),
+  });
+  state.start({ id: "sample", name: "Sample", sizeBytes: null, canUninstall: true });
+  state.operation.request.options.restorePoint = true;
+  await state.confirmOperation();
+  assert.equal(state.operation.phase, "restoreIssue");
+  assert.match(state.operation.restoreIssue, /System Protection is off/);
+  state.dismissOperation();
+  assert.equal(state.operation, null);
+});
+
+test("idle preload measures sizes before opening and opening reuses them", async () => {
+  const { state, calls } = harness({ measured: [{ appId: "app", sizeBytes: 1024, sizeSource: "installFolder" }] });
+  await state.preload();
+  assert.equal(state.apps.length, 1);
+  assert.equal(state.apps[0].sizeBytes, 1024);
+  assert.deepEqual(calls, { list: 1, history: 1, sizes: 1 });
+  await state.load();
+  await state.load();
+  assert.deepEqual(calls, { list: 1, history: 1, sizes: 1 });
+});
+
+test("preload measures without waiting for history and refresh discards results from the old scan", async () => {
+  const scans = new Map();
+  const { state, inventory, replaceList } = harness({
+    readHistory: () => new Promise(() => {}),
+    readSizes: (id, report) => new Promise(resolve => scans.set(id, { report, resolve })),
+  });
+  const preload = state.preload();
+  await settleSizes();
+  assert.equal(state.apps.length, 1);
+  assert.equal(state.historyLoading, true);
+  assert.ok(scans.has("initial"));
+
+  replaceList(async () => ({ ...inventory, sizeScanId: "refreshed", apps: [{ id: "app", sizePending: true }] }));
+  await state.refresh();
+  const oldSize = { appId: "app", sizeBytes: 1024, sizeSource: "installFolder" };
+  scans.get("initial").report(oldSize);
+  scans.get("initial").resolve([oldSize]);
+  await preload;
+  assert.equal(state.apps[0].sizePending, true);
+  scans.get("refreshed").resolve([{ ...oldSize, sizeBytes: 2048 }]);
+  await settleSizes();
+  assert.equal(state.apps[0].sizeBytes, 2048);
+});
+
+test("opening during preload shares the inventory request", async () => {
+  const { state, calls, inventory, replaceList } = harness();
+  let release;
+  replaceList(() => new Promise(resolve => { release = resolve; }));
+  const preload = state.preload();
+  const opening = state.load();
+  assert.equal(calls.list, 1);
+  assert.equal(state.loading, true);
+  release(inventory);
+  await Promise.all([preload, opening]);
+  assert.deepEqual(calls, { list: 1, history: 1, sizes: 1 });
+  assert.equal(state.loading, false);
+});
+
+test("old or failed inventory is retried and Refresh always reads Windows again", async () => {
+  const { state, calls, inventory, advance, replaceList } = harness();
+  replaceList(() => Promise.reject(new Error("Windows inventory unavailable")));
+  await state.preload();
+  assert.equal(state.checked, false);
+  replaceList(() => Promise.resolve(inventory));
+  await state.load();
+  assert.equal(state.apps.length, 1);
+  assert.equal(calls.list, 2);
+  advance(10 * 60_000);
+  await state.load();
+  assert.equal(calls.list, 3);
+  await state.refresh();
+  assert.equal(calls.list, 4);
+});
+
+test("idle preload skips an active operation from another page", async () => {
+  const { state, calls } = harness({ blocked: true });
+  await state.preload();
+  assert.deepEqual(calls, { list: 0, history: 0, sizes: 0 });
+});
+
+test("the verified Adobe estimate stays visible alongside the measured install folder", async () => {
+  const { state, inventory } = harness({
+    measured: [{ appId: "app", sizeBytes: 5_821_585_547, sizeSource: "installFolder" }],
+  });
+  Object.assign(inventory.apps[0], { sizeBytes: 6_542_862_336, sizeSource: "adobeInstaller" });
+  await state.load();
+  await settleSizes();
+  assert.equal(state.apps[0].sizeBytes, 6_542_862_336);
+  assert.equal(state.apps[0].sizeSource, "adobeInstaller");
+  assert.equal(state.apps[0].folderSizeBytes, 5_821_585_547);
+  assert.equal(state.apps[0].sizePending, false);
+});
+
+test("an ordinary registry estimate or a smaller Adobe estimate yields to the measured folder", async () => {
+  for (const [sizeSource, sizeBytes] of [["registry", 9_000], ["adobeInstaller", 100]]) {
+    const { state, inventory } = harness({
+      measured: [{ appId: "app", sizeBytes: 5_000, sizeSource: "installFolder" }],
+    });
+    Object.assign(inventory.apps[0], { sizeBytes, sizeSource });
+    await state.load();
+    await settleSizes();
+    assert.equal(state.apps[0].sizeBytes, 5_000);
+    assert.equal(state.apps[0].sizeSource, "installFolder");
+  }
+});
+
+test("Steam folder rows use the normal app size scan", async () => {
+  const { state, inventory, calls } = harness({
+    measured: [{ appId: "steam-folder:sample", sizeBytes: 12345, sizeSource: "installFolder" }],
+  });
+  inventory.apps = [{ id: "steam-folder:sample", name: "Sample", location: "D:/SteamLibrary/steamapps/common/Sample",
+    kind: "win32", steamStatus: "filesOnly", sizeBytes: null, sizePending: true, canUninstall: false }];
+  await state.preload();
+  assert.equal(calls.sizes, 1);
+  await state.load();
+  await settleSizes();
+  assert.equal(calls.sizes, 1);
+  assert.equal(state.apps[0].sizeBytes, 12345);
+  assert.equal(state.apps[0].sizePending, false);
+});
+
+test("Steam estimates are replaced by measured sizes when game files are available", async () => {
+  const { state, inventory } = harness({
+    measured: [{ appId: "with-files", sizeBytes: 2048, sizeSource: "installFolder" }],
+  });
+  inventory.apps = [
+    { id: "missing-files", sizeBytes: 1706158457, sizeSource: "steamEstimate", sizePending: false },
+    { id: "with-files", sizeBytes: 1706158457, sizeSource: "steamEstimate", sizePending: true },
+  ];
+  await state.load();
+  await settleSizes();
+  assert.equal(state.apps[0].sizeBytes, 1706158457);
+  assert.equal(state.apps[0].sizeSource, "steamEstimate");
+  assert.equal(state.apps[1].sizeBytes, 2048);
+  assert.equal(state.apps[1].sizeSource, "installFolder");
+});
+
+test("mixed selection shows failed apps, accounts for later removals, and preserves unfinished items", async () => {
+  const { state, inventory, actions } = harness({ batchResult: [
+    { id: "removed-1", appId: "app", status: "removed", cleanup: { removed: 2, remaining: 1 } },
+    { id: "", appId: "steam", name: "", status: "failed", message: "The installation changed." },
+    { id: "removed-2", appId: "stale", status: "removed" },
+  ] });
+  inventory.apps.push(
+    { id: "steam", name: "Sample Game", canUninstall: true, steamStatus: "installed" },
+    { id: "stale", name: "Old Game", canUninstall: true, steamStatus: "noFiles", steamLocalRemoval: true },
+    { id: "obs", name: "OBS Studio", canUninstall: true, localFolderRemoval: true },
+  );
+  await state.load();
+  state.queueMany(["app", "steam", "stale", "obs"], true);
+  state.batch();
+  assert.equal(actions.length, 0);
+  await state.confirmOperation();
+  assert.deepEqual(actions, [["batch", ["app", "steam", "stale", "obs"], ["stale", "obs"], ["stale"], true]]);
+  assert.deepEqual([...state.queued], ["steam", "obs"]);
+  assert.equal(state.operation.queueResults[1].name, "Sample Game");
+  assert.match(state.result, /2 of 4 apps removed/);
+  assert.match(state.result, /1 uninstall is unfinished.*1 app was left in the queue/);
+  assert.match(state.result, /Removed 2 leftovers automatically/);
+  assert.match(state.result, /See cleanup details for 1 app in History/);
+});

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
+use super::REBOOT_REQUIRED;
 use super::tasks::{Step, system32};
 use crate::apps::process::{ERROR_CANCELLED, encode_command, hidden, run_elevated};
 use crate::console::{Line, LineSplitter};
@@ -12,6 +13,9 @@ use crate::apps::process::ps_quote;
 const POLL: Duration = Duration::from_millis(180);
 const DISK_SCAN: &str = include_str!("disk_scan.ps1");
 const ELEVATED_OUTPUT: &str = include_str!("elevated_output.ps1");
+const BLUETOOTH_RESTART: &str = include_str!("bluetooth_restart.ps1");
+// Reserved by our Network Reset worker for a failed IP reset after Winsock succeeded.
+pub const NETWORK_RESET_PARTIAL: i32 = 0x4D4C0001;
 /// Where a run is told about a program starting, as opposed to UAC still being
 /// on screen with nothing running yet.
 pub enum Phase {
@@ -79,7 +83,29 @@ pub async fn run_batch_elevated(
     workspace: &Workspace,
     on_line: &mut (dyn FnMut(Line) + Send),
 ) -> Result<i32, String> {
-    let code = elevate(batch_script(steps, &workspace.log)).await?;
+    run_logged_elevated(batch_script(steps, &workspace.log), workspace, on_line).await
+}
+pub async fn run_bluetooth_restart(
+    workspace: &Workspace,
+    on_phase: &mut (dyn FnMut(Phase) + Send),
+    on_line: &mut (dyn FnMut(Line) + Send),
+) -> Result<i32, String> {
+    watch(bluetooth_script(&workspace.log), workspace, true, on_phase, on_line).await
+}
+pub async fn run_network_reset(
+    steps: &[Step],
+    workspace: &Workspace,
+    on_phase: &mut (dyn FnMut(Phase) + Send),
+    on_line: &mut (dyn FnMut(Line) + Send),
+) -> Result<i32, String> {
+    watch(network_reset_script(steps, &workspace.log), workspace, true, on_phase, on_line).await
+}
+async fn run_logged_elevated(
+    script: String,
+    workspace: &Workspace,
+    on_line: &mut (dyn FnMut(Line) + Send),
+) -> Result<i32, String> {
+    let code = elevate(script).await?;
     if let Ok(bytes) = std::fs::read(&workspace.log) {
         emit_all(&bytes, on_line);
     }
@@ -301,6 +327,34 @@ fn batch_script(steps: &[Step], log: &Path) -> String {
     script.push_str("exit 0\n");
     script
 }
+fn network_reset_script(steps: &[Step], log: &Path) -> String {
+    let mut script = script_start(log);
+    append_network_reset_steps(&mut script, steps);
+    script
+}
+fn append_network_reset_steps(script: &mut String, steps: &[Step]) {
+    script.push_str("$needsRestart = $false\n");
+    for step in steps {
+        let command = step_command(&system32(step.exe), step.args, None);
+        script.push_str(&format!("$code = {command}\n"));
+        if !step.allow_failure {
+            script.push_str(&format!(
+                "if ($code -ne 0 -and $code -ne {REBOOT_REQUIRED}) {{\n  \
+                   if ($needsRestart) {{ exit {NETWORK_RESET_PARTIAL} }}\n  \
+                   exit $code\n\
+                 }}\n\
+                 $needsRestart = $true\n"
+            ));
+        }
+    }
+    script.push_str("exit 0\n");
+}
+fn bluetooth_script(log: &Path) -> String {
+    let mut script = script_start(log);
+    script.push_str(BLUETOOTH_RESTART);
+    script.push_str("\nInvoke-MyleBluetoothRestart\n");
+    script
+}
 /// One program, watched so it can be stopped: this process cannot kill an
 /// elevated child itself, so it drops a sentinel file and the elevated script
 /// does the killing. Cancelling that way needs no second UAC prompt.
@@ -351,12 +405,14 @@ mod tests {
         assert_eq!(tail, r#"/d /s /c ""C:\x\a.exe" 2>&1""#);
     }
     #[test]
-    fn the_batch_script_keeps_the_steps_in_order_and_stops_at_the_first_failure() {
+    fn the_network_reset_script_keeps_the_steps_in_order_and_stops_at_the_first_failure() {
         let (_, action) = tasks::find("net-reset").unwrap();
-        let tasks::Run::Batch(steps) = &action.run else {
-            panic!("net-reset is a batch")
+        // A network reset has its own script: a failed IP reset after Winsock
+        // succeeded is worth its own exit code, so it is not a plain batch.
+        let tasks::Run::NetworkReset(steps) = &action.run else {
+            panic!("net-reset is a network reset")
         };
-        let script = batch_script(steps, Path::new(r"C:\Temp\out.log"));
+        let script = network_reset_script(steps, Path::new(r"C:\Temp\out.log"));
         let winsock = script.find("winsock reset").expect("winsock step");
         let ip = script.find("int ip reset").expect("ip step");
         let ipv6 = script.find("int ipv6 reset").expect("ipv6 step");
@@ -364,9 +420,10 @@ mod tests {
         // Two hard steps guard their exit code; the optional third does not.
         assert_eq!(
             script
-                .matches("if ($code -ne 0) { exit $code }")
+                .matches(&format!("if ($code -ne 0 -and $code -ne {}", REBOOT_REQUIRED))
                 .count(),
-            2
+            2,
+            "both hard steps guard their exit code"
         );
         assert!(script.ends_with("exit 0\n"));
     }
@@ -395,7 +452,8 @@ mod tests {
             .flat_map(|action| match &action.run {
                 tasks::Run::Batch(steps) => steps.iter().collect::<Vec<_>>(),
                 tasks::Run::Stream(step) => vec![step],
-                tasks::Run::DiskScan => Vec::new(),
+                tasks::Run::DiskScan | tasks::Run::BluetoothRestart => Vec::new(),
+                tasks::Run::NetworkReset(steps) => steps.iter().collect(),
             })
             .map(|step| system32(step.exe).to_string_lossy().to_ascii_lowercase())
             .chain([
@@ -419,6 +477,10 @@ mod tests {
                         Path::new(r"C:\Temp\o.log"),
                         Path::new(r"C:\Temp\o.stop"),
                     ),
+                    tasks::Run::BluetoothRestart => bluetooth_script(Path::new(r"C:\Temp\o.log")),
+                    tasks::Run::NetworkReset(steps) => {
+                        network_reset_script(steps, Path::new(r"C:\Temp\o.log"))
+                    }
                 };
                 for exe in script.match_indices(".exe").map(|(at, _)| at) {
                     let start = script[..exe].rfind(['\'', '"']).unwrap() + 1;
@@ -444,6 +506,8 @@ mod tests {
                     tasks::Run::Batch(steps) => batch_script(steps, &log),
                     tasks::Run::Stream(step) => stream_script(step, &log, &stop),
                     tasks::Run::DiskScan => disk_script(&log, &stop),
+                    tasks::Run::BluetoothRestart => bluetooth_script(&log),
+                    tasks::Run::NetworkReset(steps) => network_reset_script(steps, &log),
                 };
                 // What the UAC prompt starts: powershell.exe plus its arguments.
                 let program = crate::apps::process::powershell().to_string_lossy().into_owned();

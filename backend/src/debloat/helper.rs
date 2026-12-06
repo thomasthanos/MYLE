@@ -98,7 +98,9 @@ pub fn handle(request: Request, account: Option<&str>) -> Reply {
             None => Reply::error("Unknown tweak."),
         },
         Request::RemoveApps { packages } => remove_apps(&packages),
-        Request::RestorePoint { turn_on } => Reply { restore_point: Some(restore_point(turn_on)), ..Reply::default() },
+        Request::RestorePoint { turn_on } => {
+            Reply { restore_point: Some(restore_point(turn_on, "MYLE Debloat")), ..Reply::default() }
+        }
         Request::SetHideRecommended { hide } => match super::start_menu::apply_machine_hide_recommended(hide, account) {
             Ok(()) => Reply::default(),
             Err(e) => Reply::error(e),
@@ -218,6 +220,35 @@ fn undo(tweak: &catalog::Tweak, saved: &[Saved], account: Option<&str>) -> Reply
 fn powershell() -> PathBuf {
     system::windows_dir().join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
+/// Windows PowerShell's own folder (`$PSHOME`), from System32 (never from the
+/// environment or the user's settings).
+pub(crate) fn ps_home() -> PathBuf {
+    crate::apps::process::powershell().parent().map(Path::to_path_buf).unwrap_or_default()
+}
+/// Windows PowerShell from System32, hidden, running `script` (encoded, never
+/// spliced into a command line) for an administrator helper (Uninstall Apps
+/// E4, G4): no profile, no prompts, the `Restricted` policy (commands only, no
+/// script files), and `environment` only, none of the user's variables
+/// (`uninstall::elevated::system_command`): modules come only from
+/// `$PSHOME\Modules` (its `PSModulePath`), never from a user's
+/// `Documents\WindowsPowerShell\Modules`, and no profiler or other loader a
+/// user set reaches it. The script imports what it uses from `$PSHOME` and
+/// names its commands with their module.
+pub(crate) fn system_powershell(script: &str, environment: &[(String, String)]) -> Command {
+    let mut command = crate::uninstall::elevated::system_command(crate::apps::process::powershell(), environment);
+    command
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-EncodedCommand"])
+        .arg(crate::apps::process::encode_command(script));
+    command
+}
+/// `system_powershell` with the administrator helper's own environment
+/// (`uninstall::elevated::child_environment`), run to the end; what it printed.
+fn run_system_script(script: &str, timeout: Duration) -> Result<String, String> {
+    let environment = crate::uninstall::elevated::child_environment()?;
+    let output = crate::apps::process::output_within(system_powershell(script, &environment), timeout)
+        .map_err(|e| if e.contains("took too long") { "PowerShell took too long.".to_string() } else { e })?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
 /// Runs a script hidden and returns what it printed.
 /// The output is read while it runs (it was read only after it exited, so
 /// more than a pipe's 4 KB of warnings stalled it until the timeout).
@@ -312,29 +343,51 @@ fn protection_on() -> bool {
     else {
         return false;
     };
-    key.enum_values().flatten().any(|(name, _)| {
-        key.get_value::<Vec<String>, _>(&name)
-            .is_ok_and(|volumes| volumes.iter().any(|volume| volume.to_ascii_uppercase().contains(&marker)))
-    })
+    // Uninstall Apps' safe enumeration (E8): winreg's `enum_values` overruns a
+    // fixed buffer for long value names.
+    let Ok(values) = crate::uninstall::elevated::safe_values(&key) else { return false };
+    values.flatten().any(|(_, value)| protects(&value, &marker))
 }
-fn restore_point(turn_on: bool) -> RestorePoint {
+/// Whether an `SPP\Clients` value lists the volume `marker` ("(C%3A)") names.
+fn protects(value: &winreg::RegValue, marker: &str) -> bool {
+    let units: Vec<u16> = value.bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    value.vtype == winreg::enums::RegType::REG_MULTI_SZ
+        && units
+            .split(|&unit| unit == 0)
+            .any(|volume| String::from_utf16_lossy(volume).to_ascii_uppercase().contains(marker))
+}
+/// The module restore points come from, loaded only from `$PSHOME` (E4).
+const MANAGEMENT: &str = r#"Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop"#;
+/// The PowerShell that creates a restore point named `description`, quoted for
+/// PowerShell, never spliced in as code.
+fn checkpoint_script(description: &str) -> String {
+    let description = crate::apps::process::ps_quote(description);
+    format!(
+        "try {{ {MANAGEMENT}; Microsoft.PowerShell.Management\\Checkpoint-Computer -Description {description} -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; 'MYLE-CREATED' }} catch {{ 'MYLE-FAILED:' + $_.Exception.Message }}"
+    )
+}
+/// The PowerShell that turns on System Protection for `drive` ("C:").
+fn protection_script(drive: &str) -> String {
+    let drive = crate::apps::process::ps_quote(&format!("{drive}\\"));
+    format!("{MANAGEMENT}; Microsoft.PowerShell.Management\\Enable-ComputerRestore -Drive {drive} -ErrorAction Stop")
+}
+/// A restore point named `description` ("MYLE Debloat", "MYLE Uninstall");
+/// `turn_on` first turns on System Protection for the Windows drive. Needs
+/// administrator rights (the Debloat and Uninstall Apps helpers).
+pub(crate) fn restore_point(turn_on: bool, description: &str) -> RestorePoint {
     if !protection_on() {
         if !turn_on {
             return RestorePoint::ProtectionOff;
         }
         let drive = system::windows_dir().to_string_lossy().chars().take(2).collect::<String>();
-        let script = format!("Enable-ComputerRestore -Drive '{drive}\\'");
-        if let Err(message) = run_script(&script, Duration::from_secs(120)) {
+        if let Err(message) = run_system_script(&protection_script(&drive), Duration::from_secs(120)) {
             return RestorePoint::Failed { message };
         }
     }
     // Windows makes at most one a day unless told otherwise; put its own setting back afterwards.
     let before = system::read(Hive::Machine, SYSTEM_RESTORE, "SystemRestorePointCreationFrequency");
     let _ = system::write(Hive::Machine, SYSTEM_RESTORE, "SystemRestorePointCreationFrequency", Data::Dword(0));
-    let result = run_script(
-        "try { Checkpoint-Computer -Description 'MYLE Debloat' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; 'MYLE-CREATED' } catch { 'MYLE-FAILED:' + $_.Exception.Message }",
-        Duration::from_secs(600),
-    );
+    let result = run_system_script(&checkpoint_script(description), Duration::from_secs(600));
     let _ = system::restore(Hive::Machine, SYSTEM_RESTORE, "SystemRestorePointCreationFrequency", &before, None);
     match result {
         Ok(output) if output.contains("MYLE-CREATED") => RestorePoint::Created,
@@ -462,6 +515,76 @@ mod tests {
         assert_eq!(json, r#"{"do":"restorePoint","turnOn":true}"#);
         let reply = handle(Request::Apply { tweak: "../../evil".into() }, None);
         assert!(!reply.errors.is_empty());
+    }
+    #[test]
+    fn a_restore_point_is_named_by_whoever_asks_for_it() {
+        let debloat = checkpoint_script("MYLE Debloat");
+        assert!(debloat.contains("-Description 'MYLE Debloat' "), "{debloat}");
+        let uninstall = checkpoint_script("MYLE Uninstall");
+        assert!(uninstall.contains("-Description 'MYLE Uninstall' "), "{uninstall}");
+        // A quote in the name stays text.
+        let odd = checkpoint_script("it's; Remove-Item C:\\");
+        assert!(odd.contains("-Description 'it''s; Remove-Item C:\\' "), "{odd}");
+    }
+    // E4: an administrator helper's PowerShell takes modules only from $PSHOME.
+    #[test]
+    fn restore_points_use_only_windows_powershells_own_modules() {
+        let checkpoint = checkpoint_script("MYLE Uninstall");
+        let protection = protection_script("C:");
+        for script in [&checkpoint, &protection] {
+            assert!(script.contains(r#"Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1""#), "{script}");
+        }
+        assert!(checkpoint.contains("Microsoft.PowerShell.Management\\Checkpoint-Computer -Description 'MYLE Uninstall' "), "{checkpoint}");
+        assert!(protection.contains(r"Microsoft.PowerShell.Management\Enable-ComputerRestore -Drive 'C:\'"), "{protection}");
+        let environment = crate::uninstall::elevated::system_variables().unwrap();
+        let command = system_powershell(&checkpoint, &environment);
+        assert!(command.get_program().to_string_lossy().to_lowercase().ends_with(r"system32\windowspowershell\v1.0\powershell.exe"));
+        let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..5], ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-EncodedCommand"]);
+        assert_eq!(args[5], crate::apps::process::encode_command(&checkpoint));
+        // G4: exactly the system's variables, `PSModulePath` Windows PowerShell's own.
+        let mut env: Vec<(String, String)> = command
+            .get_envs()
+            .map(|(name, value)| (name.to_string_lossy().into_owned(), value.unwrap_or_default().to_string_lossy().into_owned()))
+            .collect();
+        let mut expected = environment.clone();
+        env.sort();
+        expected.sort();
+        assert_eq!(env, expected);
+        let modules = ps_home().join("Modules");
+        assert!(environment.contains(&("PSModulePath".into(), modules.to_string_lossy().into_owned())));
+        assert!(ps_home().join("powershell.exe").is_file());
+    }
+    // G4: the child gets nothing of the parent's environment (no user's
+    // `COR_PROFILER`, `PSModulePath`, `USERPROFILE`…), only the system's.
+    #[test]
+    fn an_administrator_helpers_powershell_sees_only_the_systems_variables() {
+        let environment = crate::uninstall::elevated::system_variables().unwrap();
+        let script = "[Environment]::GetEnvironmentVariables().Keys -join '|'";
+        let output = crate::apps::process::output_within(system_powershell(script, &environment), Duration::from_secs(60)).unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let names: Vec<String> = text.trim().split('|').map(|name| name.to_lowercase()).collect();
+        assert!(names.len() > 5, "{text}");
+        // Windows adds what a process always has; PowerShell its policy for this run.
+        let added = ["pseexecutionpolicypreference", "psexecutionpolicypreference", "processor_architecture", "number_of_processors", "computername", "os", "pathext", "processor_identifier", "processor_level", "processor_revision", "username", "userdomain", "systemdrive"];
+        for name in &names {
+            let ours = environment.iter().any(|(known, _)| known.to_lowercase() == *name);
+            assert!(ours || added.contains(&name.as_str()), "{name} reached the child: {text}");
+        }
+        assert!(!names.iter().any(|name| name == "userprofile" || name == "appdata" || name == "localappdata"), "{text}");
+    }
+    // E8: System Protection is read with Uninstall Apps' safe enumeration.
+    #[test]
+    fn a_protected_volume_is_found_in_its_list() {
+        let list = |text: &str| winreg::RegValue {
+            bytes: text.encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>().into(),
+            vtype: winreg::enums::RegType::REG_MULTI_SZ,
+        };
+        let value = list("\\\\?\\Volume{1}\\:(C%3A)\0\\\\?\\Volume{2}\\:(D%3A)");
+        assert!(protects(&value, "(C%3A)") && protects(&value, "(D%3A)"));
+        assert!(!protects(&value, "(E%3A)"));
+        let text = winreg::RegValue { vtype: winreg::enums::RegType::REG_SZ, ..list("(C%3A)") };
+        assert!(!protects(&text, "(C%3A)"), "only the list Windows writes");
     }
     #[test]
     fn the_users_policies_are_the_helpers_and_go_to_the_apps_account() {

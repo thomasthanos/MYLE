@@ -3,7 +3,7 @@ pub(crate) mod delete;
 mod elevated;
 mod mft;
 mod probes;
-mod protect;
+pub(crate) mod protect;
 mod scan;
 mod tree;
 use std::path::{Path, PathBuf};

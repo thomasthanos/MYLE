@@ -271,10 +271,6 @@
   .select-all:hover { background: rgb(255 255 255 / 0.03); }
   .select-all:has(input:disabled) { cursor: default; opacity: 0.55; }
   .select-all strong { color: var(--text-1); font-weight: 600; }
-  /* Some ticked, not all: a dash in the box. */
-  .select-all .check:indeterminate { border-color: transparent; background: var(--accent-grad); }
-  .select-all .check:indeterminate::after { content: ""; position: absolute; left: 4px; top: 7px; width: 7px; height: 2px; border-radius: 1px; background: #fff; }
-
   .selection { color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
   .link-btn { padding: 3px 7px; border-radius: 6px; color: rgb(var(--accent-soft-rgb)); font-size: 11.5px; font-weight: 550; }

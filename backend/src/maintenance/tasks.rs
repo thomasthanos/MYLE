@@ -24,6 +24,10 @@ pub struct Step {
 pub enum Run {
     /// Runs the steps in order; when elevated, all of them share one UAC prompt.
     Batch(&'static [Step]),
+    /// Once Winsock is reset, Windows needs a restart even if the IP reset fails.
+    NetworkReset(&'static [Step]),
+    /// Restarts the Bluetooth service after waiting for its pending transitions.
+    BluetoothRestart,
     /// One long-running program whose output is streamed while it runs.
     Stream(Step),
     /// Windows Storage's online check, independent of the chkdsk executable.
@@ -131,23 +135,7 @@ pub const CARDS: &[Card] = &[
         actions: &[Action {
             id: "bluetooth-fix",
             label: "Fix",
-            run: Run::Batch(&[
-                Step {
-                    exe: "net.exe",
-                    args: "stop bthserv /y",
-                    allow_failure: true,
-                },
-                Step {
-                    exe: "net.exe",
-                    args: "start bthserv",
-                    allow_failure: false,
-                },
-                Step {
-                    exe: "net.exe",
-                    args: "start BTAGService",
-                    allow_failure: true,
-                },
-            ]),
+            run: Run::BluetoothRestart,
             ..NO_ACTION_EXTRAS
         }],
     },
@@ -159,11 +147,11 @@ pub const CARDS: &[Card] = &[
         icon: "network",
         elevation: Elevation::Yes,
         caution: Some("Removes third-party network drivers and needs a restart"),
-        console: false,
+        console: true,
         actions: &[Action {
             id: "net-reset",
             label: "Reset",
-            run: Run::Batch(&[
+            run: Run::NetworkReset(&[
                 Step {
                     exe: "netsh.exe",
                     args: "winsock reset",
@@ -295,9 +283,9 @@ mod tests {
     use super::*;
     fn steps(action: &Action) -> Vec<&Step> {
         match &action.run {
-            Run::Batch(list) => list.iter().collect(),
+            Run::Batch(list) | Run::NetworkReset(list) => list.iter().collect(),
             Run::Stream(step) => vec![step],
-            Run::DiskScan => Vec::new(),
+            Run::BluetoothRestart | Run::DiskScan => Vec::new(),
         }
     }
     fn actions() -> impl Iterator<Item = (&'static Card, &'static Action)> {
@@ -381,7 +369,7 @@ mod tests {
         for card in CARDS.iter().filter(|c| c.console) {
             for action in card.actions {
                 assert!(
-                    matches!(action.run, Run::Stream(_) | Run::DiskScan),
+                    matches!(action.run, Run::Stream(_) | Run::DiskScan | Run::NetworkReset(_)),
                     "{} has a console but produces no live output",
                     action.id
                 );

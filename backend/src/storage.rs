@@ -30,7 +30,7 @@ const ROAMING_TIDIED: &[&str] = &[
 /// put because other programs hold their paths.
 const HIDDEN: [&str; 3] = [INTERNAL, "EBWebView", "native-messaging"];
 /// Earlier homes of the same data, oldest first.
-const LEGACY: [&str; 2] = ["com.thomasthanos.makeyourlifeeasier", "Make Your Life Easier"];
+pub(crate) const LEGACY: [&str; 2] = ["com.thomasthanos.makeyourlifeeasier", "Make Your Life Easier"];
 struct Dirs {
     roaming: PathBuf,
     local: PathBuf,

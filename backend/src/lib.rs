@@ -1,6 +1,7 @@
 mod account;
 mod autoclicker;
 mod apps;
+mod uninstall;
 pub mod cleaner;
 mod cloud;
 mod console;
@@ -12,6 +13,9 @@ mod elevated_pipe;
 pub mod game_saves;
 pub mod github_releases;
 pub mod crash_log;
+/// The optional Windows service that starts the cleanup helpers without a
+/// prompt, and its install/remove modes.
+pub mod cleanup_service;
 pub mod project_backups;
 mod maintenance;
 mod passwords;
@@ -61,6 +65,22 @@ pub fn run_discord_quest_dummy() -> Option<i32> {
 /// Handles the Disk Analyzer's fast-scan helper before Tauri starts.
 pub fn run_disk_analyzer_helper() -> Option<i32> {
     disk_analyzer::run_elevated_helper_from_args()
+}
+/// Handles the Install Monitor trace collector before Tauri starts.
+pub fn run_install_monitor_helper() -> Option<i32> {
+    uninstall::monitor::run_helper()
+}
+/// Handles the administrator helper for stale Steam registrations.
+pub fn run_steam_registration_helper() -> Option<i32> {
+    uninstall::steam_cleanup::run_helper()
+}
+/// Handles Uninstall Apps' administrator cleanup helper before Tauri starts.
+pub fn run_uninstall_cleanup_helper() -> Option<i32> {
+    uninstall::elevated::run_helper_from_args()
+}
+/// Handles the administrator helper for registered vendor uninstallers.
+pub fn run_uninstall_vendor_helper() -> Option<i32> {
+    uninstall::vendor::run_helper()
 }
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -375,6 +395,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(account_state)
         .manage(jobs.clone())
+        .manage(uninstall::UninstallState::default())
         .manage(cleanup.clone())
         .manage(apps::creative::WandEnhancer::default())
         .manage(running.clone())
@@ -537,6 +558,8 @@ pub fn run() {
             tray::tray_set,
             startup::startup_get,
             startup::startup_set_enabled,
+            cleanup_service::cleanup_service_installed,
+            cleanup_service::cleanup_service_remove,
             startup::startup_set_minimized,
             publisher_offer::publisher_get,
             publisher_offer::publisher_offered,
@@ -555,6 +578,28 @@ pub fn run() {
             account::account_pull,
             account::account_push,
             apps::apps_installed,
+            uninstall::uninstall_list,
+            uninstall::uninstall_sizes,
+            uninstall::uninstall_icon,
+            uninstall::uninstall_open_folder,
+            uninstall::uninstall_registered_drivers,
+            uninstall::uninstall_create_restore_point,
+            uninstall::uninstall_start,
+            uninstall::uninstall_batch,
+            uninstall::uninstall_cancel_queue,
+            uninstall::uninstall_preview,
+            uninstall::uninstall_preview_all,
+            uninstall::uninstall_force_preview,
+            uninstall::uninstall_stale_preview,
+            uninstall::uninstall_apply,
+            uninstall::uninstall_history,
+            uninstall::uninstall_recheck,
+            uninstall::uninstall_restore,
+            uninstall::uninstall_open_tool,
+            uninstall::monitor::uninstall_monitor_start,
+            uninstall::monitor::uninstall_monitor_stop,
+            uninstall::monitor::uninstall_monitor_status,
+            uninstall::monitor::uninstall_monitor_logs,
             apps::apps_cancel,
             apps::winget::apps_search,
             apps::winget::apps_package_links,
@@ -787,6 +832,7 @@ pub fn run() {
             disk_analyzer_state.cancel();
             autoclicker_state.shutdown();
             jobs.cancel_all();
+            app.state::<uninstall::UninstallState>().monitor.shutdown();
             app.state::<discord_quests::DiscordQuestsState>().shutdown();
             app.state::<apps::creative::WandEnhancer>().shutdown();
             cleanup.run_once();

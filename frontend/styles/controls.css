@@ -1,3 +1,8 @@
+/*
+ * From Uiverse.io by cbolson - https://uiverse.io/cbolson/calm-wasp-75
+ * MIT License, Copyright (c) cbolson (Chris Bolson)
+ */
+
 /* Shared form controls: buttons, chips, checkboxes, inputs, menus, status dots. */
 
 /*
@@ -71,25 +76,127 @@
 
 .chip.active .count { color: rgb(var(--accent-soft-rgb)); }
 
-/* Tick box, shared by every list: a soft inset when empty, the primary blue with a white tick when ticked. */
-.check { appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 0; border: 1.5px solid rgb(255 255 255 / 0.24); border-radius: 6px; background: rgb(0 0 0 / 0.2); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35); cursor: pointer; transition: background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast); }
+/* Custom checkboxes; switches retain their separate track-and-knob treatment. */
+:root {
+  --myle-checkbox-primary: var(--btn-control-border, var(--btn-border));
+  --myle-checkbox-hover: var(--accent);
+  --myle-checkbox-checked: var(--accent);
+}
 
-.check:hover:not(:disabled) { border-color: rgb(var(--accent-rgb) / 0.75); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 3px rgb(var(--accent-rgb) / 0.12); }
+input[type="checkbox"]:not(.switch):not([role="switch"]) {
+  --_clr-primary: var(--myle-checkbox-primary);
+  --_clr-hover: var(--myle-checkbox-hover);
+  --_clr-checked: var(--myle-checkbox-checked);
+  --_clr-current: var(--_clr-primary);
+  appearance: none;
+  outline: none;
+  width: 18px;
+  height: 18px;
+  aspect-ratio: 1;
+  padding: 2px;
+  margin: 0;
+  flex: none;
+  background: var(--control-face), var(--input-fill);
+  border: 1px solid var(--_clr-current);
+  border-radius: 5px;
+  display: grid;
+  place-content: center;
+  box-shadow: var(--btn-sheen);
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
 
-.check:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="checkbox"]:not(.switch):not([role="switch"])::after {
+  content: "\2714";
+  opacity: 0;
+  transition: opacity 150ms ease-in-out;
+  color: var(--_clr-checked);
+  font-size: 11px;
+  line-height: 1;
+  font-family: var(--font-sans);
+}
 
-.check:checked { border-color: rgb(255 255 255 / 0.14); background: var(--control-face), var(--btn-primary); box-shadow: var(--btn-sheen); }
+input[type="checkbox"]:not(.switch):not([role="switch"]):hover:not(:disabled),
+input[type="checkbox"]:not(.switch):not([role="switch"]):focus-visible {
+  --_clr-current: var(--_clr-hover);
+  border-color: var(--_clr-hover);
+  box-shadow: var(--btn-sheen-hover), 0 0 0 3px rgb(var(--accent-rgb) / 0.1);
+}
 
-.check:checked:hover:not(:disabled) { background: var(--control-face), var(--btn-primary-hover); }
+input[type="checkbox"]:not(.switch):not([role="switch"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
-.check:checked::after { content: ""; position: absolute; left: 5px; top: 1.5px; width: 5px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); animation: check-tick var(--dur-med) var(--ease-out); }
+input[type="checkbox"]:not(.switch):not([role="switch"]):hover:not(:disabled):not(:checked) {
+  background: var(--control-face), var(--btn-fill-hover);
+}
 
-.check:disabled { cursor: not-allowed; opacity: 0.45; box-shadow: none; }
+input[type="checkbox"]:not(.switch):not([role="switch"]):hover:not(:disabled)::after,
+input[type="checkbox"]:not(.switch):not([role="switch"]):focus-visible::after {
+  opacity: 0.5;
+  color: var(--_clr-hover);
+}
+
+input[type="checkbox"]:not(.switch):not([role="switch"]):checked:not(:indeterminate) {
+  --_clr-current: var(--_clr-checked);
+  border-color: rgb(var(--accent-rgb) / 0.78);
+  background: var(--control-face), var(--btn-primary);
+  box-shadow: var(--btn-sheen);
+}
+
+input[type="checkbox"]:not(.switch):not([role="switch"]):checked:hover:not(:disabled):not(:indeterminate) {
+  background: var(--control-face), var(--btn-primary-hover);
+  box-shadow: var(--btn-sheen-hover), 0 0 0 3px rgb(var(--accent-rgb) / 0.12);
+}
+
+input[type="checkbox"]:not(.switch):not([role="switch"]):checked:not(:indeterminate)::after {
+  opacity: 1;
+  color: var(--btn-primary-text);
+}
+
+input[type="checkbox"]:not(.switch):not([role="switch"]):indeterminate::after {
+  content: "−";
+  opacity: 1;
+  color: #fff;
+}
+
+input[type="checkbox"]:not(.switch):not([role="switch"]):indeterminate {
+  border-color: transparent;
+  background: var(--accent-grad);
+  box-shadow: var(--btn-sheen);
+}
+
+input[type="checkbox"]:not(.switch):not([role="switch"]):disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+label:has(:where(input[type="checkbox"]:not(.switch):not([role="switch"]))),
+input[type="checkbox"]:not(.switch):not([role="switch"]) + label {
+  color: var(--text-2);
+  transition: color 150ms ease-in-out;
+}
+
+label:has(:where(input[type="checkbox"]:not(.switch):not([role="switch"]):checked:not(:disabled))),
+input[type="checkbox"]:not(.switch):not([role="switch"]):checked + label:not(:hover) {
+  color: var(--myle-checkbox-checked);
+}
+
+label:hover:has(:where(input[type="checkbox"]:not(.switch):not([role="switch"]):not(:disabled))),
+label:focus-within:has(:where(input[type="checkbox"]:not(.switch):not([role="switch"]):focus-visible)),
+input[type="checkbox"]:not(.switch):not([role="switch"]) + label:hover {
+  color: var(--myle-checkbox-hover);
+}
+
+input[type="checkbox"]:not(.switch):not([role="switch"]):hover:not(:disabled) + label,
+input[type="checkbox"]:not(.switch):not([role="switch"]):focus-visible + label {
+  color: var(--myle-checkbox-hover);
+  transition: color 150ms ease-in-out;
+}
 
 /* A control that cannot be used says so under the pointer, the native ones too. */
 input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allowed; }
-
-@keyframes check-tick { from { opacity: 0; transform: rotate(45deg) scale(0.5); } }
 
 /* On/off switch, shared by Settings and the System Cleaner. */
 .switch { appearance: none; flex: none; position: relative; width: 40px; height: 22px; margin: 0; border-radius: 999px; background: rgb(255 255 255 / 0.1); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35); transition: background var(--dur-med) var(--ease-out); }
@@ -121,7 +228,9 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
 
 @media (prefers-reduced-motion: reduce) {
   :where(button, [role="button"], .btn, .chip, .icon-btn):active { scale: 1 !important; translate: none !important; }
-  .check:checked::after { animation: none; }
+  input[type="checkbox"]:not(.switch):not([role="switch"])::after,
+  label:has(:where(input[type="checkbox"]:not(.switch):not([role="switch"]))),
+  input[type="checkbox"]:not(.switch):not([role="switch"]) + label { transition: none; }
 }
 
 /* Floating menus (popovers). Solid fill: no blur stacked on blur. */

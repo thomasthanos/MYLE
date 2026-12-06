@@ -329,6 +329,46 @@ pub fn refresh_taskbar_shortcuts(exe: &Path) -> Vec<String> {
     warnings
 }
 
+/// Removes the taskbar pins that belong to this installation. A pin is a
+/// shortcut file in the user's profile; once the program is gone the icon
+/// stays on the bar and does nothing. Only links whose target is our
+/// executable are touched, so a pin the user made to another program keeps
+/// working.
+pub fn remove_taskbar_pins(exe: &Path) -> Vec<String> {
+    let Some(roaming) = roaming_app_data() else {
+        return Vec::new();
+    };
+    let folder = roaming.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("lnk"))
+        {
+            continue;
+        }
+        let Some(details) = details_at(&path) else {
+            continue;
+        };
+        if !managed_link(&details, exe) && !legacy_managed_link(&details, exe) {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => crate::shell_identity::notify_update(&path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => warnings.push(format!(
+                "The taskbar shortcut {} could not be removed: {error}",
+                path.display()
+            )),
+        }
+    }
+    warnings
+}
+
 /// Writes (or rewrites) a shortcut and checks what Windows persisted.
 pub fn create_shortcut(kind: Shortcut, exe: &Path) -> Result<(), String> {
     let link_path = link_path_for(kind, exe)?;

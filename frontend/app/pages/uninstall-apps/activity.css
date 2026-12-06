@@ -1,0 +1,140 @@
+.uninstall-activity {
+  --activity-pad: clamp(14px, 2cqi, 22px);
+  --activity-danger: color-mix(in srgb, var(--danger) 68%, var(--text-1));
+  min-width: 0;
+}
+
+.uninstall-activity .activity-panel { background: var(--solid-fill-top); }
+.uninstall-activity .activity-header,
+.uninstall-activity .activity-toolbar,
+.uninstall-activity .activity-actions,
+.uninstall-activity .activity-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.uninstall-activity .activity-header { justify-content: space-between; gap: 13px; padding: 18px var(--activity-pad); }
+.uninstall-activity .activity-title { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.uninstall-activity .activity-title h2 { font-size: 1.2rem; line-height: 1.25; }
+.uninstall-activity .activity-title p, .uninstall-activity .activity-copy { font-size: .91rem; color: var(--text-2); overflow-wrap: anywhere; }
+.uninstall-activity .activity-title p { margin-top: 3px; }
+.uninstall-activity .activity-toolbar { padding: 12px var(--activity-pad); border-block: 1px solid var(--glass-border); background: var(--solid-fill-bottom); }
+.uninstall-activity .activity-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 43px;
+  flex: 1 1 215px;
+  padding: 3px 7px 3px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  color: var(--text-2);
+  background: var(--input-fill);
+}
+.uninstall-activity .activity-search:focus-within { border-color: var(--accent); }
+.uninstall-activity .activity-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+}
+.uninstall-activity .activity-search input::placeholder { color: var(--text-3); opacity: 1; }
+.uninstall-activity .activity-button,
+.uninstall-activity .activity-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 39px;
+  padding: 5px 11px;
+  border: 1px solid var(--glass-border);
+  border-radius: 7px;
+  background: var(--input-fill);
+  color: var(--text-1);
+  font: inherit;
+  font-size: .89rem;
+  font-weight: 700;
+}
+.uninstall-activity .activity-button:hover:not(:disabled),
+.uninstall-activity .activity-icon-button:hover:not(:disabled) { background: var(--hover); }
+.uninstall-activity .activity-button.is-primary { background: var(--btn-primary); color: var(--btn-primary-text); }
+.uninstall-activity .activity-button.is-primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
+.uninstall-activity .activity-button.is-icon { width: 39px; padding: 0; }
+.uninstall-activity .activity-icon-button { width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; }
+.uninstall-activity .activity-button:disabled { opacity: .56; }
+.uninstall-activity .activity-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--input-fill);
+}
+.uninstall-activity .activity-switch button { min-height: 34px; border-radius: 6px; padding: 4px 10px; color: var(--text-2); font-size: .88rem; font-weight: 700; }
+.uninstall-activity .activity-switch button[aria-pressed="true"] { color: rgb(var(--accent-soft-rgb)); background: rgb(var(--accent-rgb) / .16); }
+.uninstall-activity .activity-switch button:hover:not([aria-pressed="true"]) { background: var(--hover); }
+.uninstall-activity .activity-switch button > span { margin-inline-start: 4px; font-size: .76rem; font-variant-numeric: tabular-nums; }
+.uninstall-activity .activity-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 11px;
+  color: rgb(var(--accent-soft-rgb));
+  background: rgb(var(--accent-rgb) / .13);
+}
+.uninstall-activity .activity-status,
+.uninstall-activity .activity-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: .77rem;
+  font-weight: 700;
+}
+.uninstall-activity .activity-count { font-variant-numeric: tabular-nums; }
+.uninstall-activity .activity-alert {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  margin: 0 var(--activity-pad) 11px;
+  padding: 9px 11px;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: var(--input-fill);
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+}
+.uninstall-activity .activity-alert > svg { flex: none; margin-top: 2px; }
+.uninstall-activity .activity-alert p { margin: 0; color: var(--text-2); }
+.uninstall-activity [data-tone="accent"] { color: rgb(var(--accent-soft-rgb)); background: rgb(var(--accent-rgb) / .13); }
+.uninstall-activity [data-tone="success"] { color: color-mix(in srgb, var(--ok) 76%, var(--text-1)); background: color-mix(in srgb, var(--ok) 12%, var(--solid-fill-top)); }
+.uninstall-activity [data-tone="warning"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--solid-fill-top)); }
+.uninstall-activity [data-tone="danger"] { color: var(--activity-danger); background: color-mix(in srgb, var(--danger) 10%, var(--solid-fill-top)); }
+.uninstall-activity .activity-icon[data-tone="neutral"] { color: var(--text-2); background: var(--hover); }
+.uninstall-activity .activity-empty {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 27px var(--activity-pad) 32px;
+  border-block-start: 1px solid var(--glass-border);
+  text-align: center;
+}
+.uninstall-activity .activity-empty p { max-width: 52ch; color: var(--text-2); font-size: .88rem; }
+.uninstall-activity .activity-empty > button { margin-top: 4px; }
+.uninstall-activity .activity-more {
+  justify-content: space-between;
+  padding: 10px var(--activity-pad);
+  color: var(--text-2);
+  font-size: .85rem;
+}

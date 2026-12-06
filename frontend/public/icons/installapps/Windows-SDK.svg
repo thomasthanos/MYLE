@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Windows SDK</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#245DA4"/><stop offset="1" stop-color="#102353"/>
+    </linearGradient>
+    <linearGradient id="window" x2="0" y2="1">
+      <stop stop-color="#95E8FF"/><stop offset="1" stop-color="#4299F9"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#D3E5FF" stroke-opacity=".32" stroke-width="4"/>
+  <path d="M51 58h67v67H51zm76 0h67v67h-67zm-76 76h67v67H51zm76 0h67v67h-67z" fill="url(#window)"/>
+  <rect x="105" y="129" width="111" height="76" rx="17" fill="#122D61" stroke="#96D1FF" stroke-width="5"/>
+  <path d="m142 153-14 14 14 14m37-28 14 14-14 14m-12-34-12 40" stroke="#E3F8FF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

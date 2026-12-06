@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <title>Realtek driver</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#275D85"/><stop offset="1" stop-color="#101D3A"/>
+    </linearGradient>
+    <linearGradient id="wave" x2="0" y2="1">
+      <stop stop-color="#CBFBFF"/><stop offset="1" stop-color="#58CBDC"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" stroke="#A5E4F0" stroke-opacity=".32" stroke-width="4"/>
+  <rect x="43" y="70" width="170" height="116" rx="26" fill="#102337" stroke="#538DAE" stroke-width="5"/>
+  <path d="M64 130h15l14-25 16 50 19-64 19 73 16-55 14 21h15" stroke="url(#wave)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M92 54h72m-72 148h72" stroke="#75ABC8" stroke-width="6" stroke-linecap="round"/>
+</svg>

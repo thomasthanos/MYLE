@@ -245,6 +245,33 @@ pub async fn maintenance_run(
             )
             .await?
         }
+        Run::NetworkReset(steps) => {
+            runner::run_network_reset(
+                steps,
+                &workspace,
+                &mut |phase| {
+                    let _ = on_event.send(match phase {
+                        runner::Phase::Waiting => TaskEvent::Waiting,
+                        runner::Phase::Started => TaskEvent::Started,
+                    });
+                },
+                &mut |line| sink.line(line),
+            )
+            .await?
+        }
+        Run::BluetoothRestart => {
+            runner::run_bluetooth_restart(
+                &workspace,
+                &mut |phase| {
+                    let _ = on_event.send(match phase {
+                        runner::Phase::Waiting => TaskEvent::Waiting,
+                        runner::Phase::Started => TaskEvent::Started,
+                    });
+                },
+                &mut |line| sink.line(line),
+            )
+            .await?
+        }
     };
     if running.is_cancelled() {
         return Ok(TaskOutcome::Cancelled);
