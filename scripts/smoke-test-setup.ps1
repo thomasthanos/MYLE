@@ -72,6 +72,29 @@ function Wait-UninstallExit($Process, $WindowProcess, [int]$ExpectedCode) {
   Assert ($WindowProcess.WaitForExit(30000)) "the temporary uninstaller exited"
 }
 
+function Select-UninstallChoice($Control) {
+  $pattern = $null
+  if ($Control.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+    $pattern.Select()
+    return
+  }
+  if ($Control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+    $pattern.Invoke()
+    return
+  }
+
+  # A WebView radio button may expose the element without an action pattern.
+  # Focus that exact control and use its native keyboard activation.
+  Add-Type -AssemblyName System.Windows.Forms
+  $Control.SetFocus()
+  $deadline = (Get-Date).AddSeconds(3)
+  while (-not $Control.Current.HasKeyboardFocus -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 100
+  }
+  Assert $Control.Current.HasKeyboardFocus "the requested data choice has keyboard focus"
+  [System.Windows.Forms.SendKeys]::SendWait(" ")
+}
+
 $registryEntries = @(
   @{ Name = "product"; Path = $productKey; NativePath = "HKEY_CURRENT_USER\Software\$publisher\MakeYourLifeEasier" }
   @{ Name = "uninstall"; Path = $uninstallKey; NativePath = "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\MakeYourLifeEasier" }
@@ -209,11 +232,13 @@ $rootElement = [System.Windows.Automation.AutomationElement]::RootElement
 $children = [System.Windows.Automation.TreeScope]::Children
 $descendants = [System.Windows.Automation.TreeScope]::Descendants
 $invoke = [System.Windows.Automation.InvokePattern]::Pattern
-$select = [System.Windows.Automation.SelectionItemPattern]::Pattern
 $windowType = [System.Windows.Automation.ControlType]::Window
 $buttonType = [System.Windows.Automation.ControlType]::Button
 $radioButtonType = [System.Windows.Automation.ControlType]::RadioButton
 $uninstaller = Join-Path $dir "uninstall.exe"
+$keepFile = Join-Path $dir "data\smoke-settings.txt"
+New-Item -ItemType Directory -Path (Split-Path -Parent $keepFile) -Force | Out-Null
+Set-Content -LiteralPath $keepFile -Value "keep these settings"
 
 $cancelled = Start-Process -FilePath $uninstaller -ArgumentList @("/S", "/P", "/PURGE") -PassThru
 $uninstallProcesses += $cancelled
@@ -232,7 +257,7 @@ $uninstallProcesses += $confirmed
 $window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children $windowType
 $copy = [Diagnostics.Process]::GetProcessById($window.Current.ProcessId)
 $uninstallProcesses += $copy
-(Wait-UninstallControl $window "Keep my settings and data" $descendants $radioButtonType).GetCurrentPattern($select).Select()
+Select-UninstallChoice (Wait-UninstallControl $window "Keep my settings and data" $descendants $radioButtonType)
 (Wait-UninstallControl $window "Uninstall" $descendants $buttonType -Enabled).GetCurrentPattern($invoke).Invoke()
 (Wait-UninstallControl $window "Finish" $descendants $buttonType).GetCurrentPattern($invoke).Invoke()
 Wait-UninstallExit $confirmed $copy 0
@@ -240,17 +265,10 @@ Assert (-not (Test-Path $uninstallKey)) "Installed apps entry removed"
 foreach ($name in $shortcutPaths.Keys) {
   Assert (-not (Test-Path -LiteralPath $shortcutPaths[$name])) "$name shortcut removed"
 }
-# The uninstaller runs from a copy in %TEMP%, which removes the original
-# and the folder once the original has exited.
-$deadline = (Get-Date).AddSeconds(30)
-while ((Test-Path $dir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
-if (Test-Path $dir) {
-  $left = Get-ChildItem $dir -Recurse -Force | ForEach-Object { $_.FullName.Substring($dir.Length) }
-  Write-Host "Still in the install folder: $($left -join ', ')"
-  Get-Process | Where-Object { $_.Path -like "*$binary*" -or $_.Path -like "*uninstall*" } |
-    ForEach-Object { Write-Host "Running: $($_.Id) $($_.Path)" }
-}
-Assert (-not (Test-Path $dir)) "install folder removed"
+Assert (Test-Path -LiteralPath $keepFile) "the selected keep-data choice preserves settings"
+Assert ((Get-Content -LiteralPath $keepFile -Raw).Trim() -eq "keep these settings") "saved settings remain intact"
+$left = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object Name -ne "data")
+Assert ($left.Count -eq 0) "only the kept data folder remains (found $(@($left | ForEach-Object Name) -join ', '))"
 Write-Host "Setup smoke test passed."
 }
 finally {
