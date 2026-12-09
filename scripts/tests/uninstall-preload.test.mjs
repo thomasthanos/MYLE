@@ -13,7 +13,7 @@ const executable = transpileModule(source + "\nglobalThis.state = uninstallState
 }).outputText;
 const settleSizes = () => new Promise(resolve => setImmediate(resolve));
 
-function harness({ blocked = false, measured = [], batchResult = [], readSizes, readHistory, start, preview, previewAll, recheck, apply, createRestorePoint, monitorStatus, monitorLogs } = {}) {
+function harness({ blocked = false, measured = [], batchResult = [], readSizes, readHistory, start, preview, previewAll, recheck, apply, applyAutomatic, confirm = async () => true, createRestorePoint, monitorStatus, monitorLogs } = {}) {
   const calls = { list: 0, history: 0, sizes: 0 };
   const actions = [];
   const inventory = { apps: [{ id: "app", canUninstall: true, sizePending: true }], storeError: null, sizeScanId: "initial" };
@@ -24,7 +24,7 @@ function harness({ blocked = false, measured = [], batchResult = [], readSizes, 
     $derived: (value) => value,
     performance: { now: () => now },
     operationGate: { lockedFor: () => blocked, begin: () => !blocked, end: () => {} },
-    confirm: async () => true,
+    confirm,
     uninstallOutcomeCopy,
     api: {
       list: () => { calls.list++; return list(); },
@@ -35,6 +35,7 @@ function harness({ blocked = false, measured = [], batchResult = [], readSizes, 
       previewAll,
       recheck,
       apply,
+      applyAutomatic,
       createRestorePoint,
       monitorStatus,
       monitorLogs,
@@ -45,6 +46,7 @@ function harness({ blocked = false, measured = [], batchResult = [], readSizes, 
     },
   });
   vm.runInContext(executable, sandbox);
+  Object.defineProperty(sandbox.state, "locked", { get: () => sandbox.state.busy || blocked });
   return {
     state: sandbox.state,
     inventory,
@@ -102,8 +104,12 @@ test("cleanup retains partial results and reports already-gone and scheduled ite
   state.selectUserItems();
   await state.apply();
   assert.equal(state.error, "");
-  assert.equal(state.result, "Removed (1). Already gone (1). Pending restart (1). Waiting for files (1). Kept (1). The app was detected again. The remaining items were kept.");
-  assert.equal(state.tab, "history");
+  assert.equal(state.cleanupRun.phase, "finished");
+  assert.deepEqual(Array.from(state.cleanupRun.counts, ({ label, value }) => [label, value]), [
+    ["Cleaned", 1], ["Kept", 1], ["Waiting for files", 1], ["Pending restart", 1], ["Already gone", 1],
+  ]);
+  assert.match(state.cleanupRun.issues[0], /The app was detected again/);
+  assert.equal(state.tab, "installed");
 });
 
 test("selecting user cleanup items excludes items that need administrator approval", () => {
@@ -122,42 +128,50 @@ test("selecting user cleanup items excludes items that need administrator approv
   assert.equal(state.selected.length, 0);
 });
 
-test("review all opens one preview with eligible items selected and waits for removal", async () => {
+test("history cleanup opens the progress dialog and applies its fresh scan automatically", async () => {
   let resolvePreview;
+  let resolveApply;
   const removed = [];
+  let scans = 0;
+  const kept = [{ id: "profile", eligible: true, containsPersonalData: true }];
   const { state } = harness({
-    previewAll: report => {
+    confirm: () => assert.fail("automatic cleanup already started from its button"),
+    previewAll: (report, jobs) => {
+      assert.deepEqual(jobs, ["job"]);
+      if (++scans > 1) return Promise.resolve({ id: "kept", name: "Leftovers", findings: kept });
       report({ checked: 1, total: 2 });
       return new Promise(resolve => { resolvePreview = resolve; });
     },
-    apply: async (id, selected) => {
-      removed.push([id, [...selected]]);
-      return { changes: [{ status: "recycled" }], remaining: 0, message: null };
+    applyAutomatic: async (id, report) => {
+      removed.push(id);
+      report({ checked: 1, total: 2 });
+      return new Promise(resolve => { resolveApply = resolve; });
     },
   });
-  const review = state.reviewAll();
-  assert.equal(state.work.message, "Checked 1 of 2 apps…");
+  const cleanup = state.cleanLeftovers(["job"]);
+  assert.equal(state.cleanupRun.phase, "scanning");
+  assert.equal(state.cleanupRun.message, "Checked 1 of 2 apps.");
+  await state.cleanLeftovers(["job"]);
+  assert.equal(scans, 1);
   resolvePreview({ id: "history", name: "History leftovers", findings: [
     { id: "cache", eligible: true, level: "veryGood" },
-    { id: "good", eligible: true, level: "good" },
-    { id: "questionable", eligible: true, level: "questionable" },
-    { id: "machine", eligible: true, needsAdmin: true, level: "good" },
-    { id: "profile", eligible: true, containsPersonalData: true, level: "veryGood" },
-    { id: "protected", eligible: false },
+    ...kept,
   ] });
-  await review;
-  assert.equal(state.preview.id, "history");
-  assert.deepEqual([...state.selected], ["cache"]);
-  assert.deepEqual(removed, []);
-  state.clearCleanupSelection();
-  state.selectAllCleanupItems();
-  state.select("good", false);
-  state.select("questionable", false);
-  state.select("machine", false);
-  state.select("profile", false);
-  state.select("protected", true);
-  await state.apply();
-  assert.deepEqual(removed, [["history", ["cache"]]]);
+  await settleSizes();
+  assert.equal(state.cleanupRun.phase, "cleaning");
+  assert.equal(state.cleanupRun.progress, 0.5);
+  resolveApply({ changes: [{ status: "recycled" }], remaining: 1, message: null });
+  await cleanup;
+  assert.deepEqual(removed, ["history"]);
+  assert.equal(state.preview, null);
+  assert.equal(state.cleanupRun.phase, "finished");
+  assert.equal(state.cleanupRun.canInspect, true);
+  assert.deepEqual(Array.from(state.cleanupRun.counts, ({ label, value }) => [label, value]), [["Cleaned", 1], ["Kept", 1]]);
+  await state.inspectCleanup();
+  assert.equal(state.cleanupRun, null);
+  assert.equal(state.preview.id, "kept");
+  assert.equal(state.selected.length, 0);
+  assert.deepEqual(removed, ["history"]);
 });
 
 test("the visible app checkbox preserves selections outside the current view", () => {

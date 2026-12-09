@@ -1,6 +1,7 @@
 use super::icons::Source as Icon;
-use super::inventory::{self, Identity, Record};
+use super::inventory::{self, Identity, InstalledApp, Record, Scope};
 use super::{presentation, shortcuts};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -8,14 +9,17 @@ use windows::Win32::UI::Shell::IShellLinkW;
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::ApplicationInstallationAndServicing::MsiGetShortcutTargetW;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_CommonPrograms, FOLDERID_Programs, FOLDERID_RoamingAppData, FOLDERID_Windows,
+    FOLDERID_CommonPrograms, FOLDERID_LocalAppData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86,
+    FOLDERID_Programs, FOLDERID_RoamingAppData, FOLDERID_Windows,
 };
 
 struct Entry {
+    label: String,
     name: String,
     product: Option<String>,
     target: Option<PathBuf>,
     icon: Icon,
+    without_arguments: bool,
 }
 
 pub(super) struct StartMenu {
@@ -117,6 +121,68 @@ impl StartMenu {
         }
         icons
     }
+
+    /// Direct Start Menu shortcuts can establish that a program is on disk.
+    /// They supply an inventory row only. Uninstall actions still use Records.
+    pub(super) fn discovered_apps(
+        &self,
+        apps: &[InstalledApp],
+        claims: &[(String, PathBuf)],
+        products: &HashSet<String>,
+    ) -> Vec<(InstalledApp, Icon)> {
+        use crate::storage::known_folder;
+
+        let roots: Vec<_> = [
+            (known_folder(&FOLDERID_ProgramFiles), Scope::Machine),
+            (known_folder(&FOLDERID_ProgramFilesX86), Scope::Machine),
+            (
+                known_folder(&FOLDERID_LocalAppData).map(|path| path.join("Programs")),
+                Scope::User,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(path, scope)| Some((path?, scope)))
+        .collect();
+        let listed_names: HashSet<_> = apps
+            .iter()
+            .map(|app| presentation::name_key(&app.name))
+            .collect();
+        let mut seen = HashSet::new();
+        // Prefer the shortcut whose name best describes the executable if several point to it.
+        let mut entries: Vec<_> = self.entries.iter().filter(|entry| entry.without_arguments).collect();
+        entries.sort_by_cached_key(|entry| {
+            let stem = entry.target.as_deref().and_then(Path::file_stem).and_then(|part| part.to_str());
+            (stem.is_none_or(|stem| presentation::name_key(stem) != entry.name), entry.name.clone())
+        });
+        entries
+            .into_iter()
+            .filter_map(|entry| {
+                if listed_names.contains(&entry.name)
+                    || entry.product.as_ref().is_some_and(|code| products.contains(code))
+                {
+                    return None;
+                }
+                let target = entry.target.as_deref()?;
+                let folder = inventory::derived_location(Some(target))?;
+                let scope = shortcut_scope(&folder, &roots)?;
+                if !shortcut_matches(&entry.name, target, &folder)
+                    || claims.iter().any(|(_, root)| inventory::within(target, root))
+                {
+                    return None;
+                }
+                let path = inventory::plain_path(target).ok()?;
+                if !inventory::same_path(&path, target) || !path.is_file() {
+                    return None;
+                }
+                let executable = target.to_str()?.to_lowercase();
+                if !seen.insert(executable.clone()) {
+                    return None;
+                }
+                let icon = Icon::File { path: target.to_owned(), index: 0 };
+                Some((entry.summary(executable, folder, scope), icon))
+            })
+            .collect()
+    }
 }
 
 impl Entry {
@@ -127,30 +193,86 @@ impl Entry {
             return None;
         }
         let link = shortcuts::load_link(path)?;
+        let label = path.file_stem()?.to_str()?.trim().to_owned();
         let target = shortcuts::link_target(&link);
-        let icon = link_icon(&link).or_else(|| {
+        let icon = link_icon(&link).filter(|icon| {
+            matches!(icon, Icon::File { path, .. } if inventory::plain_path(path).is_ok_and(|path| path.is_file()))
+        }).or_else(|| {
             let path = target.clone()?;
-            if !path.extension()?.eq_ignore_ascii_case("exe") {
+            if !path.extension()?.eq_ignore_ascii_case("exe")
+                || !inventory::plain_path(&path).is_ok_and(|path| path.is_file())
+            {
                 return None;
             }
             Some(Icon::File { path, index: 0 })
         })?;
-        let Icon::File {
-            path: icon_path, ..
-        } = &icon
-        else {
-            return None;
-        };
-        if !inventory::plain_path(icon_path).is_ok_and(|path| path.is_file()) {
-            return None;
-        }
         Some(Self {
-            name: presentation::name_key(path.file_stem()?.to_str()?),
+            name: presentation::name_key(&label),
+            label,
             product: advertised_product(path),
             target,
             icon,
+            without_arguments: link_has_no_arguments(&link),
         })
     }
+
+    fn summary(&self, executable: String, folder: PathBuf, scope: Scope) -> InstalledApp {
+        InstalledApp {
+            id: format!("start-menu:{executable}"),
+            name: self.label.clone(),
+            publisher: String::new(),
+            version: String::new(),
+            about_url: None,
+            help_url: None,
+            scope,
+            kind: "win32",
+            steam_status: None,
+            steam_local_removal: false,
+            local_folder_removal: false,
+            location: Some(folder),
+            files_location: None,
+            registration: "Start Menu".into(),
+            start_menu_only: true,
+            protected: false,
+            can_uninstall: false,
+            quiet_uninstaller: false,
+            can_review_stale: false,
+            can_force: false,
+            component: false,
+            size_bytes: None,
+            size_source: None,
+            size_pending: false,
+            installed_on: None,
+            date_source: None,
+            has_icon: true,
+        }
+    }
+}
+
+fn shortcut_scope(folder: &Path, roots: &[(PathBuf, Scope)]) -> Option<Scope> {
+    roots.iter().find_map(|(root, scope)| {
+        (inventory::within(folder, root) && !inventory::same_path(folder, root)).then_some(*scope)
+    })
+}
+
+fn shortcut_matches(name: &str, target: &Path, folder: &Path) -> bool {
+    let Some(stem) = target.file_stem().and_then(|part| part.to_str()) else { return false };
+    let executable = presentation::name_key(stem);
+    if name.is_empty() || executable.starts_with("unins")
+        || ["installer", "setup", "update", "updater", "repair"].contains(&executable.as_str())
+    {
+        return false;
+    }
+    name == executable || folder.file_name().and_then(|part| part.to_str()).is_some_and(|label| {
+        let folder_name = presentation::name_key(label);
+        folder_name.len() >= 4 && name.starts_with(&folder_name)
+    })
+}
+
+fn link_has_no_arguments(link: &IShellLinkW) -> bool {
+    let mut buffer = [0u16; 1024];
+    // Read the stored arguments without resolving the shortcut.
+    unsafe { link.GetArguments(&mut buffer).is_ok() && buffer[0] == 0 }
 }
 
 fn link_icon(link: &IShellLinkW) -> Option<Icon> {
@@ -187,4 +309,42 @@ fn advertised_product(path: &Path) -> Option<String> {
     }
     let end = product.iter().position(|&unit| unit == 0)?;
     inventory::product_code(&String::from_utf16(&product[..end]).ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_menu_discovery_keeps_matching_programs_and_refuses_uninstallers() {
+        let root = PathBuf::from(r"C:\Program Files");
+        let folder = root.join("7-Zip");
+        let roots = [(root.clone(), Scope::Machine)];
+        assert_eq!(shortcut_scope(&folder, &roots), Some(Scope::Machine));
+        assert_eq!(shortcut_scope(&root, &roots), None);
+        assert!(shortcut_matches("7zipfilemanager", &folder.join("7zFM.exe"), &folder));
+        assert!(!shortcut_matches("7zipuninstall", &folder.join("Uninstall.exe"), &folder));
+        assert!(!shortcut_matches("managemyapp", &folder.join("helper.exe"), &folder));
+    }
+
+    #[test]
+    #[ignore = "reads the installed Windows apps and Start Menu shortcuts on this PC"]
+    fn local_shortcuts_add_only_inventory_rows() {
+        let desktop = inventory::scan_desktop();
+        if let Some(error) = desktop.error {
+            println!("{error}");
+        }
+        let (apps, icons, _) = super::super::assemble_inventory(desktop.records);
+        let mut count = 0;
+        for app in apps.iter().filter(|app| app.start_menu_only) {
+            assert!(!app.can_uninstall && !app.can_force && !app.can_review_stale);
+            assert!(app.location.as_deref().is_some_and(Path::is_dir));
+            assert!(icons.contains_key(&app.id));
+            count += 1;
+            if count <= 8 {
+                println!("{}", app.name);
+            }
+        }
+        println!("Additional Start Menu apps: {count}");
+    }
 }

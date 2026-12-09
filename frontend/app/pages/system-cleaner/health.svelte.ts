@@ -2,8 +2,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { confirm } from "../../../lib/confirm.svelte";
 import { toast } from "../../../lib/toast.svelte";
+import type { CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
 import { formatSize, cleanerApi } from "./api";
-import type { BatchItem } from "./health-model";
+import { automaticCleanupPlan, CLEANUP_MODULES, type BatchItem } from "./health-model";
 export type HealthModule =
   | "leftovers" | "broken" | "redundant" | "hibernation"
   | "permissions" | "notifications" | "installers" | "suspicious";
@@ -61,9 +62,9 @@ export const healthApi = {
     const channel = new Channel<HealthEvent>(); channel.onmessage = onEvent;
     return invoke<ModuleReport[]>("cleaner_health_scan", { modules, onEvent: channel });
   },
-  batch: async (items: BatchItem[], onEvent: (event: BatchProgress) => void) => {
+  batch: async (items: BatchItem[], onEvent: (event: BatchProgress) => void, automatic = false) => {
     const channel = new Channel<BatchProgress>(); channel.onmessage = onEvent;
-    return invoke<ApplyResult[]>("cleaner_health_apply_batch", { items, onEvent: channel });
+    return invoke<ApplyResult[]>("cleaner_health_apply_batch", { items, onEvent: channel, automatic });
   },
   restoreList: () => invoke<RestoreEntry[]>("cleaner_health_restore_list"),
   undo: (id: string) => invoke<void>("cleaner_health_restore", { id }),
@@ -82,6 +83,7 @@ export class HealthState {
   overrides = $state<Record<string, HealthAction>>({});
   operation = $state<BatchProgress | null>(null);
   lastResults = $state<ApplyResult[]>([]);
+  cleanupRun = $state<CleanupRun | null>(null);
   #seen = new Set<string>();
   #seenModules = new Map<string, HealthModule>();
   #attempts = new Map<string, BatchItem>();
@@ -120,7 +122,7 @@ export class HealthState {
     if (this.scanning || this.busy) return;
     await this.#scan(modules, true);
   }
-  async #scan(modules: HealthModule[], recommend: boolean) {
+  async #scan(modules: HealthModule[], recommend: boolean, reportInDialog = false): Promise<ModuleReport[]> {
     void this.checkElevated();
     const ids = modules.length ? modules : MODULES.map((m) => m.id);
     this.scanning = true;
@@ -161,14 +163,17 @@ export class HealthState {
         this.#seenModules.set(f.id, f.module);
       }
       this.selected = new Set(this.selected);
+      return reports;
     } catch (e) {
+      if (reportInDialog) throw e;
       toast.error(`Software Health scan failed: ${e}`);
+      return [];
     } finally {
       this.scanning = false;
       this.current = "";
       this.running = new Set();
+      await this.loadRestore();
     }
-    await this.loadRestore();
   }
   toggle(id: string) {
     if (this.busy || this.scanning) return;
@@ -182,69 +187,165 @@ export class HealthState {
     await this.applyBatch(items.filter((f) => f.module === module && f.actions.includes(action)).map((f) => ({ id: f.id, action })));
   }
   async applyBatch(requests: BatchItem[]) {
+    await this.#applySelected(requests, false);
+  }
+
+  async cleanSelected(requests: BatchItem[]) {
+    await this.#applySelected(requests, true);
+  }
+
+  async #applySelected(requests: BatchItem[], showDialog: boolean) {
     if (!requests.length || this.busy || this.scanning) return;
     const byId = new Map(this.findings.map((f) => [f.id, f]));
     const items = [...new Map(requests.filter((i) => byId.get(i.id)?.actions.includes(i.action)).map((i) => [i.id, i])).values()];
     if (!items.length) return;
-    // Lock before preview: a second click, scan or restore cannot race it.
+    const eligible = showDialog
+      ? new Set(automaticCleanupPlan(this.findings.filter((f) => !this.reports[f.module]?.error)).map((i) => i.id))
+      : new Set<string>();
+    const automatic = items.every((i) => i.action === "recycle" && eligible.has(i.id));
+
+    // Hold the lock through confirmation and the refresh for the affected modules.
     this.busy = true;
-    let attempted = false;
-    const modules = [...new Set(items.filter((i) => i.action !== "open").map((i) => byId.get(i.id)!.module))];
     try {
-      if (items.some((i) => i.action !== "open")) {
-        const groups = new Map<HealthAction, Finding[]>();
-        for (const i of items) groups.set(i.action, [...groups.get(i.action) ?? [], byId.get(i.id)!]);
-        const bytes = items.reduce((n, i) => n + (byId.get(i.id)?.size ?? 0), 0);
-        const hasAdminItems = items.some((i) => byId.get(i.id)?.flags.some((fl) => fl.toLowerCase().includes("admin")));
-        const adminWarning = this.appElevated === false && hasAdminItems ? "\n\n⚠️ Notice: Some items require Administrator privileges. If cleaning fails, you can restart MYLE as Administrator." : "";
-        const message = [...groups].map(([action, rows]) => `${ACTION_LABELS[action]} (${rows.length})\n${ACTION_NOTES[action] ?? "Changes are recorded for restore."}\n${rows.map((f) => `• ${f.title}${f.module === "permissions" && f.flags[0] ? ` (${f.flags[0]})` : ""}${f.path ? ` — ${f.path}` : ""}`).join("\n")}`).join("\n\n");
-        if (!await confirm({ title: `Review ${items.length} selected item${items.length === 1 ? "" : "s"}`, message: `${message}${bytes ? `\n\nSelected files: ${formatSize(bytes)}` : ""}${adminWarning}`, confirmLabel: "Apply changes", danger: items.some((i) => i.action === "forceClean") })) return;
-      }
-      attempted = true;
-      for (const item of items) this.#attempts.set(item.id, item);
-      this.operation = { done: 0, total: items.length, current: "Preparing changes…" };
-      const results = await healthApi.batch(items, (progress) => { this.operation = progress; });
-      // A missing native result must never be counted as successful.
-      const received = new Map(results.map((r) => [r.id, r]));
-      this.lastResults = items.map((i) => received.get(i.id) ?? { id: i.id, ok: false, message: "No result received. Scan again before retrying." });
-      const failed = this.lastResults.filter((r) => !r.ok);
-      const failures = { ...this.failures };
-      const selected = new Set(this.selected);
-      for (const r of this.lastResults) {
-        if (r.ok) { delete failures[r.id]; selected.delete(r.id); }
-        else { failures[r.id] = r.message ?? "Failed"; selected.add(r.id); }
-      }
-      this.failures = failures;
-      this.selected = selected;
-
-      // Optimistically remove succeeded findings immediately so the UI updates without delay
-      const succeededIds = new Set(this.lastResults.filter((r) => r.ok).map((r) => r.id));
-      if (succeededIds.size > 0) {
-        const nextReports: Record<string, ModuleReport> = {};
-        for (const [k, v] of Object.entries(this.reports)) {
-          nextReports[k] = { ...v, findings: v.findings.filter((f) => !succeededIds.has(f.id)) };
-        }
-        this.reports = nextReports;
-      }
-
-      const okCount = this.lastResults.length - failed.length;
-      if (okCount) toast.success(`${okCount} selected item${okCount === 1 ? "" : "s"} completed.`);
-      if (failed.length) toast.error(`${failed.length} could not be changed: ${failed[0].message ?? ""}`);
-    } catch (e) {
-      const failures = { ...this.failures };
-      for (const item of items) failures[item.id] = String(e);
-      this.failures = failures;
-      this.lastResults = items.map(item => ({ id: item.id, ok: false, message: String(e) }));
-      this.selected = new Set([...this.selected, ...items.map(item => item.id)]);
-      toast.error(String(e));
+      if (!automatic && items.some((i) => i.action !== "open") && !await this.#confirmBatch(items, byId)) return;
+      if (showDialog) this.cleanupRun = { title: "Software cleanup", phase: "cleaning", message: "Preparing changes." };
+      await this.#executeBatch(items, byId, automatic, showDialog);
+      if (showDialog) this.#finishCleanup(0);
     } finally {
       this.busy = false;
       this.operation = null;
-      if (attempted && modules.length) {
-        void this.#scan(modules, false);
-      }
     }
   }
+
+  async scanAndClean() {
+    if (this.busy || this.scanning) return;
+    this.busy = true;
+    this.lastResults = [];
+    this.cleanupRun = { title: "Software cleanup", phase: "scanning", message: "Checking for leftovers and temporary files." };
+    try {
+      const reports = await this.#scan([...CLEANUP_MODULES], false, true);
+      const byModule = new Map(reports.map((report) => [report.module, report]));
+      const issues = MODULES.filter((module) => CLEANUP_MODULES.has(module.id)).flatMap((module) => {
+        const report = byModule.get(module.id);
+        const reason = report ? report.error : "No scan result received.";
+        return reason ? [`${module.title} — ${reason}`] : [];
+      });
+      const fresh = reports.filter((report) => CLEANUP_MODULES.has(report.module));
+      const items = automaticCleanupPlan(fresh.filter((report) => !report.error).flatMap((report) => report.findings));
+      const found = fresh.flatMap((report) => report.findings);
+      if (items.length) {
+        this.cleanupRun = { title: "Software cleanup", phase: "cleaning", message: "Moving verified files to the Recycle Bin." };
+        await this.#executeBatch(items, new Map(found.map((f) => [f.id, f])), true, true);
+      }
+      this.#finishCleanup(found.length - items.length, issues);
+    } catch (error) {
+      this.cleanupRun = { title: "Software cleanup", phase: "finished", message: "Cleanup could not finish.", issues: [String(error)] };
+    } finally {
+      this.busy = false;
+      this.operation = null;
+    }
+  }
+
+  closeCleanup() {
+    if (this.cleanupRun?.phase !== "finished") return;
+    this.cleanupRun = null;
+    this.lastResults = [];
+  }
+
+  #finishCleanup(kept: number, scanIssues: string[] = []) {
+    const failed = this.lastResults.filter((r) => !r.ok);
+    const cleaned = this.lastResults.length - failed.length;
+    const counts: NonNullable<CleanupRun["counts"]> = [];
+    if (cleaned) counts.push({ label: "Cleaned", value: cleaned, tone: "success" });
+    if (kept) counts.push({ label: "Kept", value: kept });
+    if (failed.length) counts.push({ label: "Couldn't clean", value: failed.length, tone: "warning" });
+    const issues = [...new Set([...scanIssues, ...failed.flatMap((r) => r.message ? [r.message] : [])])].slice(0, 4);
+    this.cleanupRun = {
+      title: "Software cleanup", phase: "finished", counts, issues,
+      message: failed.length || scanIssues.length ? "Cleanup finished with items to check."
+        : cleaned ? "Cleanup complete." : "No files eligible for automatic cleanup.",
+    };
+  }
+
+  #confirmBatch(items: BatchItem[], byId: ReadonlyMap<string, Finding>) {
+    const groups = new Map<HealthAction, Finding[]>();
+    for (const item of items) {
+      const rows = groups.get(item.action) ?? [];
+      rows.push(byId.get(item.id)!);
+      groups.set(item.action, rows);
+    }
+    const bytes = items.reduce((n, i) => n + (byId.get(i.id)?.size ?? 0), 0);
+    const hasAdminItems = items.some((i) => byId.get(i.id)?.flags.some((flag) => flag.toLowerCase().includes("admin")));
+    const adminWarning = this.appElevated === false && hasAdminItems
+      ? "\n\nSome items require administrator privileges."
+      : "";
+    const message = [...groups].map(([action, rows]) => {
+      const names = rows.map((f) => {
+        const capability = f.module === "permissions" && f.flags[0] ? ` (${f.flags[0]})` : "";
+        return `• ${f.title}${capability}${f.path ? ` — ${f.path}` : ""}`;
+      });
+      return [`${ACTION_LABELS[action]} (${rows.length})`, ACTION_NOTES[action] ?? "Changes are recorded for restore.", ...names].join("\n");
+    }).join("\n\n");
+    return confirm({
+      title: `Apply changes to ${items.length} ${items.length === 1 ? "item" : "items"}?`,
+      message: `${message}${bytes ? `\n\nSelected files total ${formatSize(bytes)}.` : ""}${adminWarning}`,
+      confirmLabel: "Apply changes", danger: items.some((i) => i.action === "forceClean"),
+    });
+  }
+
+  async #executeBatch(items: BatchItem[], byId: ReadonlyMap<string, Finding>, automatic: boolean, showDialog: boolean) {
+    for (const item of items) this.#attempts.set(item.id, item);
+    this.operation = { done: 0, total: items.length, current: "Preparing changes." };
+    let receivingProgress = true;
+    try {
+      const results = await healthApi.batch(items, (progress) => {
+        if (receivingProgress) this.operation = progress;
+      }, automatic);
+      // A missing native result must never be counted as successful.
+      const received = new Map(results.map((r) => [r.id, r]));
+      this.lastResults = items.map((i) => received.get(i.id) ?? { id: i.id, ok: false, message: "No result received. Scan again before retrying." });
+    } catch (error) {
+      this.lastResults = items.map((item) => ({ id: item.id, ok: false, message: String(error) }));
+    } finally {
+      receivingProgress = false;
+    }
+
+    const failures = { ...this.failures };
+    const selected = new Set(this.selected);
+    const succeededIds = new Set<string>();
+    for (const result of this.lastResults) {
+      if (result.ok) {
+        succeededIds.add(result.id);
+        delete failures[result.id];
+        selected.delete(result.id);
+      } else {
+        failures[result.id] = result.message ?? "Failed";
+        selected.add(result.id);
+      }
+    }
+    this.failures = failures;
+    this.selected = selected;
+    if (succeededIds.size) {
+      this.reports = Object.fromEntries(Object.entries(this.reports).map(([id, report]) => [
+        id, { ...report, findings: report.findings.filter((f) => !succeededIds.has(f.id)) },
+      ]));
+    }
+    const failed = this.lastResults.filter((r) => !r.ok);
+    if (!showDialog) {
+      if (succeededIds.size) toast.success(`${succeededIds.size} selected ${succeededIds.size === 1 ? "item" : "items"} completed.`);
+      if (failed.length) toast.error(`${failed.length} could not be changed. ${failed[0].message ?? ""}`);
+    }
+
+    const modules = [...new Set(items.filter((i) => i.action !== "open").map((i) => byId.get(i.id)!.module))];
+    this.operation = null;
+    if (modules.length && (!automatic || failed.length)) {
+      if (this.cleanupRun) this.cleanupRun.message = "Updating results.";
+      await this.#scan(modules, false);
+    } else if (modules.length) {
+      await this.loadRestore();
+    }
+  }
+
   async retryFailed() { await this.applyBatch([...this.#attempts.values()].filter((i) => !!this.failures[i.id])); }
   async loadRestore() {
     this.restore = await healthApi.restoreList().catch(() => []);

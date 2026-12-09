@@ -188,8 +188,6 @@ pub(super) fn remove_path_checked(
 
 /// `cleanup::hold_parent_directories`, worded for this flow.
 fn pin_parents(path: &Path) -> Result<Vec<std::fs::File>, String> {
-    // `cleanup::hold_parent_directories` opens to read attributes only, which
-    // holds nothing: Windows leaves such handles out of its sharing checks.
     hold_parents(path)
 }
 
@@ -1502,27 +1500,11 @@ pub(super) fn restore_value_in(
 
 // The administrator helper's files and folders.
 
-/// Opens a folder itself (never through a link) to list it, sharing all but
-/// deletion: while the handle is open nobody can rename or delete the folder.
-/// (A handle that may only read attributes, as `cleanup::hold_parent_directories`
-/// opens, would not do: Windows leaves such handles out of its sharing checks.)
-/// `None` when it is not a plain folder or cannot be opened so.
+/// A folder held against rename, deletion and replacement by a link
+/// (`apps::custom::lock_directory`). `None` when it is not a plain folder or
+/// cannot be opened so.
 pub(super) fn hold_folder(folder: &Path) -> Option<std::fs::File> {
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-        GetFileInformationByHandle,
-    };
-    let held = std::fs::OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(folder)
-        .ok()?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the handle is open; `info` receives the answer.
-    let read = unsafe { GetFileInformationByHandle(std::os::windows::io::AsRawHandle::as_raw_handle(&held), &mut info) } != 0;
-    let plain = info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == FILE_ATTRIBUTE_DIRECTORY;
-    (read && plain).then_some(held)
+    crate::apps::custom::lock_directory(folder).ok()
 }
 
 /// Every folder above `path` held (`hold_folder`), from the drive down: none

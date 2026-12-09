@@ -1,4 +1,5 @@
 // ! System Cleaner's Software Health: eight scans of what installed ! software leaves, starts, may use and shows, and the reversible changes ! offered for each finding. ! ! The page sends finding ids only. What a finding points at (a folder, a ! registry key, a service) stays here, from the scan that found it, so a ! change can only ever touch what a scan listed. Every change is ! non-destructive: files go to the Recycle Bin, a registry key is exported ! to a .reg file before it is deleted, and every switch is written to the ! restore list with the value it had.
+mod registry_leftovers;
 mod scans;
 pub(crate) mod sys;
 pub(crate) use scans::install_locations;
@@ -397,7 +398,7 @@ mod identity_tests {
     async fn native_commands_refuse_concurrent_changes_and_stale_ids() {
         let guard = OPERATION.lock().await;
         assert!(
-            apply_batch(vec![], None)
+            apply_batch(vec![], false, None)
                 .await
                 .unwrap_err()
                 .contains("busy")
@@ -414,6 +415,7 @@ mod identity_tests {
                 id: "no-such-fixture".into(),
                 action: "recycle".into(),
             }],
+            false,
             None,
         )
         .await
@@ -559,7 +561,7 @@ pub async fn cleaner_health_scan(
                         let _ = on_event.send(HealthEvent::Step { module, fraction });
                     };
                     let (mut items, error) = match scans::scan(module, &tick) {
-                        Ok(items) => (items, None),
+                        Ok(result) => (result.items, result.warning),
                         Err(error) => (Vec::new(), Some(error)),
                     };
                     for (finding, target) in &mut items {
@@ -598,12 +600,14 @@ pub async fn cleaner_health_scan(
 #[tauri::command]
 pub async fn cleaner_health_apply_batch(
     items: Vec<BatchItem>,
+    automatic: Option<bool>,
     on_event: Channel<BatchProgress>,
 ) -> Result<Vec<ApplyResult>, String> {
-    apply_batch(items, Some(on_event)).await
+    apply_batch(items, automatic.unwrap_or(false), Some(on_event)).await
 }
 async fn apply_batch(
     items: Vec<BatchItem>,
+    automatic: bool,
     on_event: Option<Channel<BatchProgress>>,
 ) -> Result<Vec<ApplyResult>, String> {
     let _operation = OPERATION
@@ -665,6 +669,20 @@ async fn apply_batch(
             });
             continue;
         }
+        if automatic
+            && !(action == "recycle"
+                && finding.cleanup_action == Some("recycle")
+                && finding.recommended
+                && matches!(target, Target::Paths(_))
+                && !finding.flags.iter().any(|flag| flag == "Downloads"))
+        {
+            results.push(ApplyResult {
+                id,
+                ok: false,
+                message: Some("Kept because this item requires a separate cleanup choice.".into()),
+            });
+            continue;
+        }
         let claims = action_claims(&target, &action);
         let target = if action != "open" {
             let earlier = covered
@@ -694,7 +712,7 @@ async fn apply_batch(
             target
         };
         let claims = action_claims(&target, &action);
-        let outcome = apply_one(&finding, &target, &action).await;
+        let outcome = apply_one(&finding, &target, &action, automatic).await;
         let result = match outcome {
             Ok(()) => ApplyResult {
                 id,
@@ -907,8 +925,14 @@ fn closed(exe: &str) -> Result<(), String> {
 /// Moves `paths` to the Recycle Bin on a thread of its own (the shell wants
 /// COM there), then records only what actually went, so the restore list
 /// never offers an item that was refused and is still in place.
-async fn recycle_and_remember(module: &str, title: &str, paths: Vec<PathBuf>) -> Result<(), String> {
-    let (moved, result) = tauri::async_runtime::spawn_blocking(move || sys::recycle(&paths))
+async fn recycle_and_remember(
+    module: &'static str,
+    title: &str,
+    paths: Vec<PathBuf>,
+    automatic: bool,
+) -> Result<(), String> {
+    let rule = automatic.then_some(module);
+    let (moved, result) = tauri::async_runtime::spawn_blocking(move || sys::recycle(&paths, rule))
         .await
         .map_err(|e| e.to_string())?;
     if !moved.is_empty() {
@@ -934,16 +958,25 @@ async fn run_tool(program: &str, args: &[&str]) -> Result<String, String> {
     .await
     .map_err(|e| e.to_string())?
 }
-async fn apply_one(finding: &Finding, target: &Target, action: &str) -> Result<(), String> {
+async fn apply_one(
+    finding: &Finding,
+    target: &Target,
+    action: &str,
+    automatic: bool,
+) -> Result<(), String> {
     let module = finding.module;
     let title = &finding.title;
     match (target, action) {
         (Target::Paths(paths), "recycle") => {
-            let present: Vec<PathBuf> = paths.iter().filter(|p| p.exists()).cloned().collect();
+            let present: Vec<PathBuf> = paths
+                .iter()
+                .filter(|p| automatic || p.exists())
+                .cloned()
+                .collect();
             if present.is_empty() {
                 return Ok(());
             }
-            recycle_and_remember(module, title, present).await
+            recycle_and_remember(module, title, present, automatic).await
         }
         (Target::UninstallKey { hive, path, dirs }, "deleteKey" | "forceClean") => {
             let file = health_dir()?.join("backups").join(format!(
@@ -968,7 +1001,7 @@ async fn apply_one(finding: &Finding, target: &Target, action: &str) -> Result<(
             if action == "forceClean" {
                 let present: Vec<PathBuf> = dirs.iter().filter(|d| d.is_dir()).cloned().collect();
                 if !present.is_empty() {
-                    recycle_and_remember(module, &format!("{title}: folders"), present).await?;
+                    recycle_and_remember(module, &format!("{title}: folders"), present, false).await?;
                 }
             }
             sys::root(hive)

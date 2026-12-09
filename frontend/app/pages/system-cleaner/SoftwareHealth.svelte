@@ -32,11 +32,12 @@
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import ProgressBar from "../../../lib/components/ProgressBar.svelte";
+  import CleanupDialog from "../../../lib/components/CleanupDialog.svelte";
   import Select, { type SelectOption } from "../../../lib/components/Select.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import { formatSize } from "./api";
   import { cleanerState } from "./state.svelte";
-  import { ACTION_LABELS, MODULES, health, healthApi, type HealthAction, type Finding } from "./health.svelte";
+  import { ACTION_LABELS, MODULES, health, healthApi, type HealthAction } from "./health.svelte";
   import { CLEANUP_MODULES, cleanupPlan, compatibleActions, filterFindings, selectResults, type ListFilter } from "./health-model";
 
   let category = $state("cleanup");
@@ -75,19 +76,28 @@
   const controlActions = $derived(compatibleActions(controls));
   const selectedBytes = $derived(health.picked.reduce((n, f) => n + (f.size ?? 0), 0));
   const failedCount = $derived(Object.keys(health.failures).filter((id) => health.findings.some((f) => f.id === id)).length);
+  const cleanupRun = $derived.by(() => {
+    const run = health.cleanupRun;
+    if (run?.phase === "scanning") return { ...run, progress: health.fraction, message: `Checked ${health.done} of ${health.total} categories.` };
+    if (run?.phase === "cleaning" && health.operation) {
+      const { done, total, current } = health.operation;
+      return { ...run, progress: total ? done / total : null, message: current || "Updating results." };
+    }
+    return run;
+  });
 
   function isSharingViolation(msg: string): boolean {
     const m = msg.toLowerCase();
     return m.includes("0x80270028") || m.includes("open in another program") || m.includes("sharing violation") || m.includes("in use");
   }
 
-  function humanizeDetail(detail: string, _f: Finding): string {
+  function humanizeDetail(detail: string): string {
     const prefix = "Nothing on this PC uses this name: no installed program, running or recently run app, service, Store app, shortcut, command-line tool or game.";
     if (detail.startsWith(prefix)) {
       const remainder = detail.slice(prefix.length).trim();
       const empty = isEmptyFolder(detail);
       if (empty) {
-        return `Orphaned empty folder left behind by an uninstalled program. ${remainder} 100% safe to remove.`.replace(/\s+/g, " ").trim();
+        return `Likely leftover folder. ${remainder}`.replace(/\s+/g, " ").trim();
       }
       return `Residual folder from an uninstalled program. ${remainder}`.replace(/\s+/g, " ").trim();
     }
@@ -101,7 +111,7 @@
   }
   const moduleTitle = (id: string) => MODULES.find((m) => m.id === id)?.title ?? id;
   const count = (id: string) => health.findings.filter((f) => id === "cleanup" ? CLEANUP_MODULES.has(f.module) : id === "controls" ? !CLEANUP_MODULES.has(f.module) : f.module === id).length;
-  const filters: { id: ListFilter; label: string }[] = [{ id: "all", label: "All results" }, { id: "recommended", label: "Recommended" }, { id: "review", label: "Needs review" }, { id: "failed", label: "Failed" }];
+  const filters: { id: ListFilter; label: string }[] = [{ id: "all", label: "All results" }, { id: "recommended", label: "Recommended" }, { id: "failed", label: "Failed" }];
   const lastSucceeded = $derived(health.lastResults.filter((r) => r.ok).length);
   const lastFailed = $derived(health.lastResults.filter((r) => !r.ok).length);
   const categoryError = $derived(health.reports[category]?.error);
@@ -208,7 +218,7 @@
   <header class="overview">
     <div>
       <h2>Software Health</h2>
-      <p>Clean leftover files or manage what your apps can do. Review changes before applying them.</p>
+      <p>Find leftovers, clean temporary files, or manage app settings.</p>
     </div>
     <div class="actions">
       {#if health.appElevated === false}
@@ -229,14 +239,18 @@
       {#if health.restore.length}
         <button class="btn" disabled={disabled} aria-expanded={showRestore} onclick={() => showRestore = !showRestore}><History size={15} /> History ({health.restore.length})</button>
       {/if}
-      <button class="btn primary" disabled={disabled} onclick={() => health.scan()}>
+      <button class="btn" disabled={disabled} onclick={() => health.scan()}>
         {#if health.scanning}<LoaderCircle size={15} class="spin" />{:else}<Radar size={15} />{/if}
         {health.scanning ? "Scanning…" : "Scan software"}
+      </button>
+      <button class="btn primary" type="button" disabled={disabled} onclick={() => health.scanAndClean()}
+        title="Scan cleanup categories and move verified files to the Recycle Bin">
+        <Sparkles size={15} /> Scan &amp; clean
       </button>
     </div>
   </header>
 
-  {#if health.scanning || health.operation}
+  {#if !cleanupRun && (health.scanning || health.operation)}
     <div class="work surface" role="status">
       {#if health.operation}
         <span>{health.operation.current || "Finishing changes…"}<b>{health.operation.done}/{health.operation.total}</b></span>
@@ -254,7 +268,7 @@
     </div>
   {/if}
 
-  {#if health.lastResults.length && !disabled}
+  {#if !cleanupRun && health.lastResults.length && !disabled}
     <div class="outcome" role="status">
       <CheckCheck size={16} />
       <span>{lastSucceeded} completed{lastFailed ? ` · ${lastFailed} need attention` : " · Changes applied"}</span>
@@ -352,8 +366,8 @@
       {#if !rows.length}
         <div class="empty">
           <Radar size={32} />
-          <h3>{!Object.keys(health.reports).length ? "Start with a software scan" : query || filter !== "all" ? "No matching results" : "Nothing to review here"}</h3>
-          <p>{!Object.keys(health.reports).length ? "Find leftovers and app settings, then review your selections together." : "Choose another category or change your filters."}</p>
+          <h3>{!Object.keys(health.reports).length ? "Start with a software scan" : query || filter !== "all" ? "No matching results" : "No results in this category"}</h3>
+          <p>{!Object.keys(health.reports).length ? "Scan for leftovers and app settings, or clean verified files automatically." : "Choose another category or change your filters."}</p>
         </div>
       {:else}
         <ul class="list" aria-label="Software results">
@@ -387,11 +401,11 @@
                         <span class="tag capability">{f.flags[0]}</span>
                       {/if}
                       {#if f.recommended}
-                        <span class="tag recommended" title="Verified safe leftover to remove">
-                          <ShieldCheck size={11} /> 100% Safe
+                        <span class="tag recommended">
+                          <ShieldCheck size={11} /> Recommended
                         </span>
                       {:else if f.actions.length && f.cleanupAction}
-                        <span class="tag review">Needs review</span>
+                        <span class="tag review">Manual choice</span>
                       {/if}
                       {#if f.enabled !== null}
                         <span class="tag status" class:active-status={f.enabled}>
@@ -425,7 +439,7 @@
                     </div>
                   </div>
 
-                  <p class="detail-text">{humanizeDetail(f.detail, f)}</p>
+                  <p class="detail-text">{humanizeDetail(f.detail)}</p>
 
                   {#if hasFailure}
                     <div class="failure-callout" role="status">
@@ -558,13 +572,17 @@
             <RotateCcw size={14} /> Retry failed ({failedCount})
           </button>
         {/if}
-        <button class="btn primary review-clean-btn" disabled={disabled || !plan.length} onclick={() => health.applyBatch(plan)}>
-          <CheckCheck size={16} /> Review cleanup ({plan.length})
+        <button class="btn primary clean-selected-btn" disabled={disabled || !plan.length} onclick={() => health.cleanSelected(plan)}>
+          <CheckCheck size={16} /> Clean selected ({plan.length})
         </button>
       </div>
     </footer>
   {/if}
 </section>
+
+{#if cleanupRun}
+  <CleanupDialog run={cleanupRun} onClose={() => health.closeCleanup()} />
+{/if}
 
 <style>
   .health { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; gap: 0; }
@@ -758,7 +776,7 @@
     font-size: var(--fluid-xs);
     color: #f87171;
   }
-  .review-clean-btn {
+  .clean-selected-btn {
     font-weight: 600;
     padding: 8px 16px;
     border-radius: 9px;

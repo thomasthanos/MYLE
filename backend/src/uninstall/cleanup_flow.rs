@@ -339,6 +339,10 @@ fn automatic(candidate: &Candidate) -> bool {
         )
 }
 
+pub(super) fn automatic_from_history(candidate: &Candidate) -> bool {
+    automatic(candidate) && !candidate.view.contains_personal_data
+}
+
 /// A Very good machine-wide finding the automatic cleanup hands to the
 /// administrator helper, after every one of the user's own (spec §2: one UAC
 /// prompt; declined, they wait for review marked "Needs administrator").
@@ -547,8 +551,8 @@ fn compatibility_waits_for_files(target: &Target) -> bool {
     compatibility_executable(target).is_some_and(|path| !inventory::missing_on_local_drive(path))
 }
 
-const WAITING_FOR_FILES: &str = "Windows could not confirm the executable is gone. Check the file, then find leftovers again.";
-const REGISTRY_RESCAN: &str = "The Registry value changed after the scan. Find leftovers again to check the current entry.";
+const WAITING_FOR_FILES: &str = "Windows could not confirm the executable is gone. Check the file, then run Clean leftovers again.";
+const REGISTRY_RESCAN: &str = "The Registry value changed after the scan. Scan again to check the current entry.";
 
 fn explain_compatibility_dependencies(candidates: &mut [Candidate]) {
     let paths: Vec<_> = candidates
@@ -971,7 +975,7 @@ pub(super) async fn apply_item(
                 if matches!(result.outcome, Outcome::NeedsAdmin) {
                     NEEDS_ADMINISTRATOR
                 } else {
-                    "The Recycle Bin couldn't take this item. Open Find leftovers to choose how to remove it."
+                    "The Recycle Bin couldn't take this item. Open the cleanup details to choose how to remove it."
                 }
                 .into(),
             );
@@ -1214,7 +1218,11 @@ mod tests {
             None,
             false,
         );
-        assert!(automatic(&value));
+        assert!(automatic_from_history(&value));
+        let mut personal = value.clone();
+        personal.view.contains_personal_data = true;
+        assert!(automatic(&personal));
+        assert!(!automatic_from_history(&personal));
         let mut uncertain = value.clone();
         uncertain.view.level = Level::Good;
         assert!(!automatic(&uncertain));

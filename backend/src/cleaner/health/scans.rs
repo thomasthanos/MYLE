@@ -1,28 +1,36 @@
 // ! The eight Software Health scans. Each returns findings paired with the ! target the backend keeps to act on them. Every scan is read-only and ! holds to the safety lists in `sys`: Windows, Microsoft, drivers, hardware ! vendors and MYLE are never offered for a change.
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf, Prefix};
 use uuid::Uuid;
-use super::sys;
+use super::{registry_leftovers, sys};
 use super::{Finding, Target};
 /// Reports how far a scan is, 0..1.
 pub type Tick<'a> = &'a (dyn Fn(f32) + Sync);
-pub fn scan(module: &str, tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
-    match module {
-        "leftovers" => leftovers(tick),
-        "broken" => Ok(broken()),
-        "redundant" => Ok(redundant()),
-        "hibernation" => Ok(hibernation(tick)),
-        "permissions" => Ok(permissions()),
-        "notifications" => Ok(notifications(tick)),
-        "installers" => Ok(installers()),
-        "suspicious" => Ok(suspicious(tick)),
-        other => Err(format!("Unknown module {other}")),
-    }
+pub(super) struct Scan {
+    pub items: Vec<(Finding, Target)>,
+    pub warning: Option<String>,
+}
+
+pub(super) fn scan(module: &str, tick: Tick) -> Result<Scan, String> {
+    let items = match module {
+        "leftovers" => return Ok(leftovers(tick)),
+        "broken" => broken(),
+        "redundant" => redundant(),
+        "hibernation" => hibernation(tick),
+        "permissions" => permissions(),
+        "notifications" => notifications(tick),
+        "installers" => installers(),
+        "suspicious" => suspicious(tick),
+        other => return Err(format!("Unknown module {other}")),
+    };
+    Ok(Scan { items, warning: None })
 }
 fn id() -> String {
     Uuid::new_v4().simple().to_string()
 }
-fn finding(module: &'static str, title: impl Into<String>) -> Finding {
+pub(super) fn finding(module: &'static str, title: impl Into<String>) -> Finding {
     Finding {
         id: id(),
         module,
@@ -279,6 +287,13 @@ fn in_use(folder: &Path, live: &[String]) -> bool {
     let inside = format!("{}\\", folder.to_string_lossy().to_lowercase().trim_end_matches('\\'));
     live.iter().any(|path| path.contains(&inside))
 }
+/// The names of a key's values, read with Uninstall Apps' safe enumeration
+/// (winreg's `enum_values` writes past a fixed buffer for a value name of 2048
+/// characters or more): none from a key holding such a name, every readable
+/// one from any other.
+fn value_names(key: &winreg::RegKey) -> Vec<String> {
+    crate::uninstall::readable_values(key).map(|(name, _)| name).collect()
+}
 /// What starts with Windows (the Run keys) and the folders on the PATH,
 /// lowercase, for `in_use`.
 fn startup_and_path() -> Vec<String> {
@@ -286,7 +301,7 @@ fn startup_and_path() -> Vec<String> {
         .into_iter()
         .filter_map(|hive| sys::open(hive, RUN))
         .flat_map(|key| {
-            let names: Vec<String> = key.enum_values().flatten().map(|(name, _)| name).collect();
+            let names = value_names(&key);
             names.into_iter().filter_map(move |name| key.get_value::<String, _>(name).ok())
         })
         .map(|command| sys::expand(&command).to_lowercase())
@@ -332,17 +347,27 @@ struct Live {
 }
 fn live() -> Result<Live, String> {
     let script = "$ErrorActionPreference = 'Stop'; $r = @(Get-Process | Where-Object Path | ForEach-Object Path); $p = $r | ForEach-Object { Split-Path (Split-Path $_) -Leaf; Split-Path $_ -Leaf }; $s = @(Get-CimInstance Win32_Service | ForEach-Object { $_.PathName }); $a = Get-AppxPackage | ForEach-Object { $_.Name }; $w = New-Object -ComObject WScript.Shell; $n = [Collections.Generic.List[object]]::new(); $t = [Collections.Generic.List[object]]::new(); @([Environment]::GetFolderPath('StartMenu'),[Environment]::GetFolderPath('CommonStartMenu'),[Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory')) | Where-Object { $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $n.Add($_.BaseName); $t.Add($w.CreateShortcut($_.FullName).TargetPath) } }; @{ names = @($p) + $s + @($a) + @($n) + @($t); paths = $r + $s + @($t) } | ConvertTo-Json -Compress";
-    let text = sys::powershell(script).map_err(|e| format!("Installed apps and shortcuts could not be checked. Leftover folders were not classified: {e}"))?;
-    let value: serde_json::Value = serde_json::from_str(text.trim()).unwrap_or_default();
-    let strings = |key: &str| -> Vec<String> {
-        sys::json_list(&value.get(key).map(serde_json::Value::to_string).unwrap_or_default())
+    let text = sys::powershell(script).map_err(|_| "Windows could not verify the full list of active software. Folder checks need the apps, services and shortcuts lists.")?;
+    parse_live(&text)
+}
+
+fn parse_live(text: &str) -> Result<Live, String> {
+    #[derive(serde::Deserialize)]
+    struct Evidence {
+        names: Vec<Option<String>>,
+        paths: Vec<Option<String>>,
+    }
+
+    let evidence: Evidence = serde_json::from_str(text.trim())
+        .map_err(|_| "Windows returned an unreadable active software list.")?;
+    let strings = |values: Vec<Option<String>>| {
+        values
             .into_iter()
-            .filter_map(|item| item.as_str().map(str::to_string))
+            .flatten()
             .filter(|text| !text.is_empty())
-            .collect()
     };
     let mut tokens = HashSet::new();
-    for text in strings("names") {
+    for text in strings(evidence.names) {
         for part in text.split(['\\', '"', '.']) {
             let w = sys::norm(part);
             if w.len() >= 4 && w != "exe" && w != "program" && w != "programfiles" {
@@ -350,7 +375,7 @@ fn live() -> Result<Live, String> {
             }
         }
     }
-    let paths: Vec<String> = strings("paths").into_iter().map(|path| path.to_lowercase()).collect();
+    let paths: Vec<String> = strings(evidence.paths).map(|path| path.to_lowercase()).collect();
     // Short names too ("uv.exe"), which claim a folder of exactly their name.
     tokens.extend(paths.iter().filter_map(|path| program_name(Path::new(path.trim_matches('"')))));
     Ok(Live { tokens, paths })
@@ -457,7 +482,7 @@ fn ran_programs() -> Vec<PathBuf> {
     let mut names: Vec<String> = Vec::new();
     let values = |hive: &str, path: &str| -> Vec<String> {
         sys::open(hive, path)
-            .map(|key| key.enum_values().flatten().map(|(name, _)| name).collect())
+            .map(|key| value_names(&key))
             .unwrap_or_default()
     };
     // "C:\…\app.exe.FriendlyAppName", "C:\…\app.exe.ApplicationCompany"
@@ -583,8 +608,9 @@ fn unclaimed_candidate(name: &str) -> bool {
     let letters = name.chars().filter(|c| c.is_alphabetic()).count();
     !id_like && letters >= 2 && !WINDOWS_OWN.contains(&folder.as_str())
 }
-fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
-    let list = installed_list();
+fn leftovers(tick: Tick) -> Scan {
+    let keys = uninstall_keys();
+    let list: Vec<_> = keys.iter().map(|(_, _, app)| app.clone()).collect();
     let active: Vec<_> = list
         .iter()
         .filter(|app| {
@@ -594,13 +620,24 @@ fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
         .cloned()
         .collect();
     let mut tokens = installed_tokens(&active);
+    let mut out: Vec<_> = registry_leftovers::vmware_interfaces().into_iter().collect();
+    tick(0.1);
+    let (mut running, warning) = match live() {
+        Ok(live) => {
+            tokens.extend(live.tokens);
+            (live.paths, None)
+        }
+        Err(warning) => (Vec::new(), Some(warning)),
+    };
+    out.extend(registry_leftovers::brave_settings(&tokens));
+    if warning.is_some() {
+        return Scan { items: out, warning };
+    }
+
+    let active_paths: Vec<_> = active.iter().flat_map(registered_paths).collect();
     tokens.extend(path_tokens());
     tokens.extend(ran_tokens(&ran_programs()));
     let save_roots = game_save_roots();
-    tick(0.1);
-    let live = live()?;
-    tokens.extend(live.tokens);
-    let mut running = live.paths;
     running.extend(startup_and_path());
     tick(0.4);
 
@@ -637,7 +674,7 @@ fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
             let tokens = &tokens;
             let running = &running;
             let list = &list;
-            let active = &active;
+            let active_paths = &active_paths;
             let save_roots = &save_roots;
             let progress_counter = &progress_counter;
             let handle = s.spawn(move || {
@@ -674,10 +711,9 @@ fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
                         continue;
                     }
                     // Fast reject: Matches an active installed app location.
-                    if active
+                    if active_paths
                         .iter()
-                        .flat_map(registered_paths)
-                        .any(|installed| related_folder(&path, &installed))
+                        .any(|installed| related_folder(&path, installed))
                     {
                         continue;
                     }
@@ -727,7 +763,7 @@ fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
                             "Nothing on this PC uses this name: no installed program, running or recently run app, service, Store app, shortcut, command-line tool or game. {holds}"
                         );
                         f.confidence = Some(unclaimed_confidence(idle, empty));
-                        if empty && deletable {
+                        if empty && deletable && directory_is_empty(&path) {
                             f.recommended = true;
                         } else if saves {
                             f.review_reason = Some("Games keep their saves here: check none of them is a game you still play before moving it to the Recycle Bin.".into());
@@ -751,7 +787,6 @@ fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
         handles.into_iter().map(|h| h.join().unwrap_or_default()).collect::<Vec<_>>()
     });
 
-    let mut out = Vec::new();
     let mut seen = HashSet::new();
     for thread_findings in per_thread_findings {
         for (f, target) in thread_findings {
@@ -766,7 +801,7 @@ fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
     }
     tick(0.95);
     // Orphaned Uninstall keys: no uninstaller and no install folder.
-    for (hive, key_name, app) in uninstall_keys() {
+    for (hive, key_name, app) in keys {
         if sys::protected_name(&app.name) || sys::protected_name(&app.publisher) {
             continue;
         }
@@ -803,7 +838,7 @@ fn leftovers(tick: Tick) -> Result<Vec<(Finding, Target)>, String> {
             },
         ));
     }
-    Ok(out)
+    Scan { items: out, warning: None }
 }
 // ─── 2. Broken uninstalls ────────────────────────────────────────────────────
 fn broken() -> Vec<(Finding, Target)> {
@@ -867,6 +902,17 @@ struct Rule {
     rel: &'static str,
     what: &'static str,
     exe: Option<&'static str>,
+}
+impl Rule {
+    fn path(&self, local: Option<&Path>, roaming: Option<&Path>) -> Option<PathBuf> {
+        let (root, rel) = self.rel.split_once(':')?;
+        match root {
+            "L" => local,
+            "R" => roaming,
+            _ => None,
+        }
+        .map(|base| base.join(rel))
+    }
 }
 const REDUNDANT: &[Rule] = &[
     Rule {
@@ -959,13 +1005,9 @@ fn redundant() -> Vec<(Finding, Target)> {
     let roaming = sys::env_dir("APPDATA");
     let mut out = Vec::new();
     for rule in REDUNDANT {
-        let (base, rel) = match rule.rel.split_once(':') {
-            Some(("L", rel)) => (local.clone(), rel),
-            Some(("R", rel)) => (roaming.clone(), rel),
-            _ => (None, rule.rel),
+        let Some(path) = rule.path(local.as_deref(), roaming.as_deref()) else {
+            continue;
         };
-        let Some(base) = base else { continue };
-        let path = base.join(rel);
         if !path.is_dir() {
             continue;
         }
@@ -974,8 +1016,8 @@ fn redundant() -> Vec<(Finding, Target)> {
             continue;
         }
         let mut f = finding("redundant", format!("{}: {}", rule.app, rule.what));
-        let running = rule.exe.map(sys::running).unwrap_or(false);
-        if running {
+        let running = rule.exe.map(sys::running_status).transpose();
+        if matches!(running, Ok(Some(true))) {
             f.detail = format!(
                 "{} is currently open and using this cache. Close {} to clean it.",
                 rule.app, rule.app
@@ -985,9 +1027,13 @@ fn redundant() -> Vec<(Finding, Target)> {
                 rule.app
             ));
             f.recommended = false;
-        } else {
+        } else if running.is_ok() {
             f.detail = "Rebuilt by the app when needed; settings and sign-ins are left alone.".into();
             f.recommended = true;
+        } else {
+            f.detail = format!("Could not check if {} is running.", rule.app);
+            f.review_reason =
+                Some("Close the app before moving its cache to the Recycle Bin.".into());
         }
         f.path = Some(path.to_string_lossy().into_owned());
         f.size = Some(size);
@@ -1015,7 +1061,7 @@ fn hibernation(tick: Tick) -> Vec<(Finding, Target)> {
         let Some(key) = sys::open(hive, RUN) else {
             continue;
         };
-        for name in key.enum_values().flatten().map(|(n, _)| n) {
+        for name in value_names(&key) {
             let command = sys::string(&key, &name).unwrap_or_default();
             let program = sys::program_of(&command).unwrap_or_default();
             if sys::protected_name(&name)
@@ -1510,19 +1556,79 @@ fn is_installer(name: &str) -> bool {
     }
     false
 }
-fn installers() -> Vec<(Finding, Target)> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let dirs: Vec<(PathBuf, bool)> = [
-        sys::env_dir("TEMP").map(|p| (p, false)),
-        sys::env_dir("LOCALAPPDATA").map(|p| (p.join("Temp"), false)),
-        crate::cleaner::downloads::downloads_folder()
-            .ok()
-            .map(|p| (p, true)),
+fn temp_folders() -> impl Iterator<Item = PathBuf> {
+    [
+        sys::env_dir("TEMP"),
+        sys::env_dir("LOCALAPPDATA").map(|path| path.join("Temp")),
     ]
     .into_iter()
     .flatten()
-    .collect();
+}
+
+fn old_installer(path: &Path, meta: &fs::Metadata) -> bool {
+    meta.is_file()
+        && meta.len() >= 1_000_000
+        && meta.modified().is_ok_and(|time| sys::days_since(time) >= 7)
+        && path.file_name().and_then(|name| name.to_str()).is_some_and(is_installer)
+}
+
+fn directory_is_empty(path: &Path) -> bool {
+    fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Recheck the live path at the point Windows is about to recycle it.
+pub(super) fn safe_to_recycle(module: &str, path: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM};
+    let local_drive = matches!(path.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
+    if !local_drive
+        || !path.is_absolute()
+        || sys::system_path(&path.to_string_lossy())
+        || path.components().any(|part| part == Component::ParentDir)
+    {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_attributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SYSTEM) != 0
+        || !path.ancestors().skip(1).all(|parent| {
+            fs::symlink_metadata(parent)
+                .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+        })
+    {
+        return false;
+    }
+    match module {
+        "leftovers" => meta.is_dir() && directory_is_empty(path),
+        "installers" => {
+            temp_folders().any(|parent| path.parent() == Some(parent.as_path()))
+                && old_installer(path, &meta)
+        }
+        "redundant" => {
+            let local = sys::env_dir("LOCALAPPDATA");
+            let roaming = sys::env_dir("APPDATA");
+            meta.is_dir()
+                && REDUNDANT.iter().any(|rule| {
+                    rule.path(local.as_deref(), roaming.as_deref()).as_deref() == Some(path)
+                        && rule.exe.is_none_or(|image| {
+                            sys::running_status(image).is_ok_and(|running| !running)
+                        })
+                })
+        }
+        _ => false,
+    }
+}
+
+fn installers() -> Vec<(Finding, Target)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    // Give Downloads precedence if Windows points Temp to the same folder.
+    let dirs = crate::cleaner::downloads::downloads_folder()
+        .ok()
+        .into_iter()
+        .map(|path| (path, true))
+        .chain(temp_folders().map(|path| (path, false)));
     for (dir, downloads) in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -1530,22 +1636,11 @@ fn installers() -> Vec<(Finding, Target)> {
         for entry in entries.flatten().take(5000) {
             let path = entry.path();
             let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !is_installer(&name) || meta.len() < 1_000_000 {
-                continue;
-            }
             // Older than 7 days, like the Downloads rule.
-            let old = meta
-                .modified()
-                .map(|m| sys::days_since(m) >= 7)
-                .unwrap_or(false);
-            if !old || !seen.insert(path.to_string_lossy().to_lowercase()) {
+            if !old_installer(&path, &meta) || !seen.insert(path.to_string_lossy().to_lowercase()) {
                 continue;
             }
-            let mut f = finding("installers", name);
+            let mut f = finding("installers", entry.file_name().to_string_lossy().into_owned());
             f.detail = format!("An old installer in {}.", dir.display());
             if downloads {
                 f.flags.push("Downloads".into());
@@ -1670,7 +1765,7 @@ fn suspicious_startup() -> Vec<(Finding, Target)> {
     let mut programs = Vec::new();
     for hive in ["HKLM", "HKCU"] {
         if let Some(key) = sys::open(hive, RUN) {
-            for name in key.enum_values().flatten().map(|(n, _)| n) {
+            for name in value_names(&key) {
                 if let Some(program) = sys::string(&key, &name).and_then(|c| sys::program_of(&c))
                     && Path::new(&program).is_file()
                     && !sys::system_path(&program)
@@ -1761,6 +1856,29 @@ fn suspicious_tasks() -> Vec<(Finding, Target)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_leftover_check_rejects_a_folder_that_gains_a_file() {
+        let folder = std::env::temp_dir().join(format!("myle-empty-{}", Uuid::new_v4()));
+        fs::create_dir(&folder).unwrap();
+        let was_empty = safe_to_recycle("leftovers", &folder);
+        let file = folder.join("new.txt");
+        fs::write(&file, b"saved after scan").unwrap();
+        let still_eligible = safe_to_recycle("leftovers", &folder);
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(folder).unwrap();
+        assert!(was_empty);
+        assert!(!still_eligible);
+    }
+
+    #[test]
+    fn unreadable_live_inventory_is_never_an_empty_installed_set() {
+        assert!(parse_live("PowerShell error").is_err());
+        assert!(parse_live(r#"{"names":[]}"#).is_err());
+        let inventory = parse_live(r#"{"names":["Brave Browser",null],"paths":["C:\\Apps\\Brave\\brave.exe",null]}"#).unwrap();
+        assert!(inventory.tokens.contains("brave"));
+        assert_eq!(inventory.paths, [r"c:\apps\brave\brave.exe"]);
+    }
     #[test]
     fn installers_are_told_from_ordinary_exes() {
         assert!(is_installer("npp.8.5.Installer.x64.exe"));
@@ -2074,7 +2192,11 @@ mod tests {
     #[ignore = "scans this PC's leftovers (PowerShell, AppData); changes nothing"]
     fn this_pc_s_leftovers() {
         println!("{} programs that ran are still on disk", ran_programs().len());
-        let found = leftovers(&|_| {}).unwrap();
+        let scan = leftovers(&|_| {});
+        if let Some(warning) = scan.warning {
+            println!("{warning}");
+        }
+        let found = scan.items;
         for (f, _) in &found {
             let tag = if f.recommended { "Recommended" } else { "Needs review" };
             println!("{} · {tag} · {} · {:?} KB · conf {:?} · {}", f.title, f.path.as_deref().unwrap_or(""), f.size.map(|s| s / 1024), f.confidence, f.detail);
@@ -2112,5 +2234,26 @@ mod tests {
         assert!(orphan_folder_owner(&dir, std::slice::from_ref(&app)).is_none());
         std::fs::remove_file(dir.join("uninstall.exe")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+    // winreg's `enum_values` writes past a 2048-character buffer: a Run key (or
+    // any other the scans read) holding a name that long gives no names, and is
+    // never read past.
+    #[test]
+    fn value_names_are_read_safely() {
+        struct Fixture(String);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = sys::root("HKCU").delete_subkey_all(&self.0);
+            }
+        }
+        let fixture = Fixture(format!("Software\\MYLE-Health-Scan-Test-{}", uuid::Uuid::new_v4()));
+        let (key, _) = sys::root("HKCU").create_subkey(&fixture.0).unwrap();
+        key.set_value("Tool", &r"C:\Tools\tool.exe").unwrap();
+        key.set_value("n".repeat(2047), &"fits").unwrap();
+        let mut names = value_names(&key);
+        names.sort();
+        assert_eq!(names, ["Tool".to_string(), "n".repeat(2047)]);
+        key.set_value("n".repeat(2048), &"too long").unwrap();
+        assert!(value_names(&key).is_empty());
     }
 }

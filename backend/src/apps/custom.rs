@@ -730,38 +730,33 @@ fn lock_installer(path: &Path) -> Result<InstallerGuard, String> {
         _directories: directories,
     })
 }
+/// Opens a folder itself (never through a link) to list it, sharing all but
+/// deletion: while the handle is open nobody can rename, delete or replace the
+/// folder, and what is inside can still be created, renamed and removed.
+/// Listing access is what makes it hold: Windows leaves a handle that may only
+/// read attributes out of its sharing checks, so such a handle pins nothing.
 pub(crate) fn lock_directory(path: &Path) -> Result<std::fs::File, String> {
-    use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::FromRawHandle;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
         FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
-        OPEN_EXISTING,
     };
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let handle = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-            std::ptr::null_mut(),
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(format!(
-            "The installer folder {} could not be locked: {}",
-            path.display(),
-            std::io::Error::last_os_error()
-        ));
-    }
-    let file = unsafe { std::fs::File::from_raw_handle(handle) };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|error| {
+            format!(
+                "The installer folder {} could not be locked: {error}",
+                path.display()
+            )
+        })?;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0
+    // SAFETY: the handle is open for this call; `info` receives the answer.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
         || info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
             != FILE_ATTRIBUTE_DIRECTORY
     {
@@ -1338,6 +1333,57 @@ mod tests {
             "the verified leaf must not be writable through another handle"
         );
         drop(guard);
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_held_folder_cannot_be_renamed_until_the_hold_is_dropped() {
+        // Nothing inside the folder is open: an open child alone makes Windows
+        // refuse the rename, which would hide a hold that holds nothing.
+        let root = crate::test_dirs::temp_dir("held-folder");
+        let folder = root.join("held");
+        let moved = root.join("moved");
+        std::fs::create_dir(&folder).unwrap();
+        let held = lock_directory(&folder).unwrap();
+        let again = lock_directory(&folder).expect("a second hold on the same folder");
+        assert!(
+            std::fs::rename(&folder, &moved).is_err(),
+            "a held folder must not be renamed out from under its path"
+        );
+        assert!(
+            std::fs::remove_dir(&folder).is_err(),
+            "a held folder must not be deleted"
+        );
+        // What the callers do inside a held folder still works.
+        std::fs::write(folder.join("item"), b"x").unwrap();
+        std::fs::rename(folder.join("item"), folder.join("renamed")).unwrap();
+        std::fs::create_dir(folder.join("child")).unwrap();
+        std::fs::rename(folder.join("child"), root.join("child")).unwrap();
+        drop(held);
+        assert!(
+            std::fs::rename(&folder, &moved).is_err(),
+            "every hold must be dropped before the folder can move"
+        );
+        drop(again);
+        std::fs::rename(&folder, &moved).unwrap();
+        assert!(moved.join("renamed").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_link_is_never_held_as_a_folder() {
+        let root = crate::test_dirs::temp_dir("held-link");
+        let target = root.join("target");
+        let link = root.join("link");
+        std::fs::create_dir(&target).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "a junction for the test");
+        assert!(lock_directory(&link).is_err());
+        assert!(lock_directory(&target).is_ok());
+        let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(root);
     }
     #[test]

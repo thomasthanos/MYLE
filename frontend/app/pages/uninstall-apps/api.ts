@@ -16,6 +16,7 @@ export interface InstalledApp {
   location: string | null;
   filesLocation: string | null;
   registration: string;
+  startMenuOnly?: boolean;
   protected: boolean;
   canUninstall: boolean;
   quietUninstaller: boolean;
@@ -36,7 +37,7 @@ export interface MeasuredSize { appId: string; sizeBytes: number; sizeSource: Si
 export function installationDetails(app: InstalledApp): string {
   return [app.publisher, app.version, app.scope === "machine" ? "All users" : "Current user"].filter(Boolean).join(" · ");
 }
-export interface Inventory { apps: InstalledApp[]; storeError: string | null; sizeScanId: string }
+export interface Inventory { apps: InstalledApp[]; desktopError: string | null; storeError: string | null; sizeScanId: string }
 export type Status = "running" | "removed" | "cancelled" | "rebootRequired" | "stillInstalled" |
   "verificationUnavailable" | "awaitingLauncher" | "failed" | "needsSettings" | "staleEntry";
 export interface Job { id: string; name: string; version: string; at: number; status: Status; message: string; code: number | null; cleanup?: CleanupSummary; appId?: string }
@@ -67,7 +68,6 @@ export interface DriverDetail {
   filePresent: boolean | null;
 }
 export interface CleanupSummary { removed: number; alreadyGone?: number; scheduled?: number; remaining: number; failed: number; freedBytes?: number; error?: string | null; preview?: Preview | null }
-export interface ForceReview { path: string; matches: InstalledApp[]; staleReview: Preview | null; leftoverReview: Preview | null }
 export type LiveCategory = "cache" | "files" | "appData" | "registry" | "drivers" | "system";
 export type LiveStatus = "found" | "review" | "removed" | "recycled" | "backedUp" | "alreadyGone" | "scheduled" | "waitingForFiles" | "kept";
 export interface LiveFinding { key: string; label: string; category: LiveCategory; sizeBytes: number | null; detail?: string; status: LiveStatus }
@@ -108,9 +108,10 @@ export const api = {
   previewAll: (onProgress: (progress: ReviewProgress) => void, jobIds?: string[]) =>
     invoke<Preview>("uninstall_preview_all", { onProgress: channel(onProgress), jobIds }),
   stale: (appId: string) => invoke<Preview>("uninstall_stale_preview", { appId }),
-  force: (folder: boolean) => invoke<ForceReview | null>("uninstall_force_preview", { folder }),
   apply: (previewId: string, findingIds: string[]) =>
     invoke<AppliedCleanup>("uninstall_apply", { previewId, findingIds }),
+  applyAutomatic: (previewId: string, onProgress: (progress: ReviewProgress) => void) =>
+    invoke<AppliedCleanup>("uninstall_apply_automatic", { previewId, onProgress: channel(onProgress) }),
   history: () => invoke<History>("uninstall_history"),
   recheck: (jobId: string, onEvent: (event: Progress) => void) =>
     invoke<Job>("uninstall_recheck", { jobId, onEvent: channel(onEvent) }),

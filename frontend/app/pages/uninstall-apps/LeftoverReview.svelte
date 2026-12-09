@@ -1,11 +1,15 @@
 <script lang="ts">
   // What an uninstall left behind, grouped by kind, for the user to pick from.
   // Nothing starts ticked: removing an item is always the user's choice here.
+  import { fade, scale } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import X from "@lucide/svelte/icons/x";
   import { formatBytes } from "../../../lib/format";
+  import { dialogFocus } from "../../../lib/dialog-focus";
+  import { portal } from "../../../lib/portal";
   import { toast } from "../../../lib/toast.svelte";
   import { api, type Finding, type FindingGroup, type FindingLevel, type Preview } from "./api";
   import { uninstallState as feature } from "./state.svelte";
@@ -32,6 +36,14 @@
     questionable: { label: "Questionable", hint: "Questionable: check it before you remove it." },
   };
   let revealing = $state(false);
+  let closeButton = $state<HTMLButtonElement>();
+
+  $effect(() => {
+    const button = closeButton;
+    if (!button) return;
+    const frame = requestAnimationFrame(() => button.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  });
 
   const busy = $derived(feature.locked);
   const selected = $derived(new Set(feature.selected));
@@ -72,7 +84,15 @@
   }
 </script>
 
-<section class="review" aria-labelledby="review-title">
+<svelte:window onkeydown={(event) => {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  event.preventDefault();
+  if (!busy) onClose();
+}} />
+
+<div class="backdrop" role="presentation" {@attach portal} in:fade={{ duration: 140 }}>
+<div class="review glass glass--3" role="dialog" aria-modal="true" aria-labelledby="review-title" tabindex="-1"
+  {@attach dialogFocus} in:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
   <div class="heading">
     <div>
       <h2 id="review-title">{preview.apps ? "Leftovers by app" : `Leftovers from ${preview.name}`}</h2>
@@ -80,7 +100,8 @@
         <p>{preview.findings.length} {preview.findings.length === 1 ? "item" : "items"} found{#if eligible.length} · {selected.size} selected{/if}</p>
       {/if}
     </div>
-    <button class="icon-btn" type="button" aria-label="Close preview" title="Close preview" disabled={busy} onclick={onClose}><X size={18} /></button>
+    <button class="icon-btn" type="button" aria-label="Close preview" title="Close preview" disabled={busy}
+      bind:this={closeButton} onclick={onClose}><X size={18} /></button>
   </div>
   <div class="review-body">
     {#if error}<p class="notice error" role="alert">{error}</p>{/if}
@@ -125,7 +146,7 @@
                       {#if typeof finding.sizeBytes === "number"}<span class="tag size">{formatBytes(finding.sizeBytes)}</span>{/if}
                       {#if finding.needsAdmin}<span class="tag admin" title="Windows asks for administrator approval to remove this item.">Needs administrator</span>{/if}
                       {#if finding.containsPersonalData}<span class="tag warn">May contain saved data</span>{/if}
-                      {#if !finding.eligible}<span class="tag">Review only</span>{/if}
+                      {#if !finding.eligible}<span class="tag">Kept</span>{/if}
                       {#if location || finding.tool}
                         <span class="finding-actions">
                           {#if location}
@@ -153,10 +174,20 @@
       </button>
     </div>
   {/if}
-</section>
+</div>
+</div>
 
 <style>
-  .review { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .backdrop { position: fixed; inset: 0; z-index: 91; display: grid; place-items: center; padding: 20px; background: var(--scrim); }
+  .review {
+    display: flex;
+    flex-direction: column;
+    width: min(660px, 100%);
+    max-height: calc(var(--modal-viewport-height, 100vh) - 40px);
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 18px;
+  }
   .heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 9px; padding: 17px; border-bottom: 1px solid var(--glass-border); }
   .heading > div { min-width: 0; overflow-wrap: anywhere; }
   h2, h3, p { margin: 0; }

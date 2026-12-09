@@ -191,6 +191,15 @@ fn undo_user(tweak: &'static Tweak, saved: &[Saved]) -> (Vec<usize>, Vec<String>
     }
     (undone, errors)
 }
+/// Edge's autostart entries in a Run key, read with Uninstall Apps' safe
+/// enumeration (winreg's `enum_values` writes past a fixed buffer for a value
+/// name of 2048 characters or more): none from a key holding such a name.
+fn edge_autostarts(key: &winreg::RegKey) -> Vec<String> {
+    crate::uninstall::readable_values(key)
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("MicrosoftEdgeAutoLaunch_"))
+        .collect()
+}
 /// After Edge is gone: the user's own shortcuts and its autostart entries.
 fn edge_user_cleanup() {
     use winreg::RegKey;
@@ -200,13 +209,7 @@ fn edge_user_cleanup() {
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
     ] {
         if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(run, KEY_ALL_ACCESS) {
-            let names: Vec<String> = key
-                .enum_values()
-                .flatten()
-                .map(|(name, _)| name)
-                .filter(|name| name.starts_with("MicrosoftEdgeAutoLaunch_"))
-                .collect();
-            for name in names {
+            for name in edge_autostarts(&key) {
                 let _ = key.delete_value(name);
             }
         }
@@ -570,6 +573,27 @@ mod tests {
         let tweak = catalog::find("location").unwrap();
         let kept = vec![Saved { op: 0, before: Before::Reg { value: system::Value::Absent, created: None } }];
         assert_eq!(undo_records(tweak, kept.clone(), &[]), kept);
+    }
+    // winreg's `enum_values` writes past a 2048-character buffer: a Run key
+    // holding a name that long gives no names, and is never read past.
+    #[test]
+    fn edges_autostarts_are_read_safely() {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        struct Fixture(String);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+            }
+        }
+        let fixture = Fixture(format!(r"Software\MYLE-test-edge-run-{}", Uuid::new_v4().simple()));
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&fixture.0).unwrap();
+        key.set_value("MicrosoftEdgeAutoLaunch_0123", &"msedge.exe --no-startup-window").unwrap();
+        key.set_value("OneDrive", &"OneDrive.exe /background").unwrap();
+        key.set_value("n".repeat(2047), &"fits").unwrap();
+        assert_eq!(edge_autostarts(&key), ["MicrosoftEdgeAutoLaunch_0123"]);
+        key.set_value("n".repeat(2048), &"too long").unwrap();
+        assert!(edge_autostarts(&key).is_empty());
     }
     #[test]
     fn events_and_outcomes_keep_their_shape() {

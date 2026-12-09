@@ -217,9 +217,6 @@ fn undo(tweak: &catalog::Tweak, saved: &[Saved], account: Option<&str>) -> Reply
     reply
 }
 // --------------------------------------------------------------------------- Store apps
-fn powershell() -> PathBuf {
-    system::windows_dir().join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
-}
 /// Windows PowerShell's own folder (`$PSHOME`), from System32 (never from the
 /// environment or the user's settings).
 pub(crate) fn ps_home() -> PathBuf {
@@ -243,43 +240,45 @@ pub(crate) fn system_powershell(script: &str, environment: &[(String, String)]) 
 }
 /// `system_powershell` with the administrator helper's own environment
 /// (`uninstall::elevated::child_environment`), run to the end; what it printed.
+/// Every PowerShell the Debloat helper starts goes through this. The output is
+/// read while it runs (it was read only after it exited, so more than a pipe's
+/// 4 KB of warnings stalled it until the timeout).
 fn run_system_script(script: &str, timeout: Duration) -> Result<String, String> {
     let environment = crate::uninstall::elevated::child_environment()?;
     let output = crate::apps::process::output_within(system_powershell(script, &environment), timeout)
         .map_err(|e| if e.contains("took too long") { "PowerShell took too long.".to_string() } else { e })?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
-/// Runs a script hidden and returns what it printed.
-/// The output is read while it runs (it was read only after it exited, so
-/// more than a pipe's 4 KB of warnings stalled it until the timeout).
-fn run_script(script: &str, timeout: Duration) -> Result<String, String> {
-    let mut command = Command::new(powershell());
-    command
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
-        .arg(crate::apps::process::encode_command(script))
-        .creation_flags(CREATE_NO_WINDOW);
-    let output = crate::apps::process::output_within(command, timeout)
-        .map_err(|e| if e.contains("took too long") { "PowerShell took too long.".to_string() } else { e })?;
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+/// Windows PowerShell's own Store app module (every user's apps), loaded only
+/// from `$PSHOME` (E4).
+const APPX: &str = r#"Import-Module "$PSHOME\Modules\Appx\Appx.psd1" -ErrorAction Stop"#;
+/// Windows PowerShell's own servicing module (apps provisioned for new users,
+/// parts of Windows), loaded only from `$PSHOME` (E4).
+const DISM: &str = r#"Import-Module "$PSHOME\Modules\Dism\Dism.psd1" -ErrorAction Stop"#;
+/// The PowerShell that removes (or adds back) the parts of Windows whose
+/// capability name starts with `name` (quoted for PowerShell, never spliced in
+/// as code).
+fn capability_script(name: &str, add: bool) -> String {
+    let (wanted, verb) = if add { ("-ne 'Installed'", "Add") } else { ("-eq 'Installed'", "Remove") };
+    let pattern = crate::apps::process::ps_quote(&format!("{name}*"));
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {{
+    {DISM}
+    $found = @(Dism\Get-WindowsCapability -Online | Where-Object {{ $_.Name -like {pattern} -and $_.State {wanted} }})
+    foreach ($item in $found) {{ Dism\{verb}-WindowsCapability -Online -Name $item.Name | Out-Null }}
+    "MYLE-DONE:$($found.Count)"
+}} catch {{
+    "MYLE-ERROR:$($_.Exception.Message)"
+}}"#
+    )
 }
 /// Removes (or adds back) the parts of Windows whose capability name starts
 /// with `name`, one of the catalog's. Adding back downloads it from Windows
 /// Update. True when something changed.
 fn capability(name: &str, add: bool) -> Result<bool, String> {
-    let (wanted, verb) = if add { ("-ne 'Installed'", "Add") } else { ("-eq 'Installed'", "Remove") };
-    let pattern = crate::apps::process::ps_quote(&format!("{name}*"));
-    let script = format!(
-        r#"$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-try {{
-    $found = @(Get-WindowsCapability -Online | Where-Object {{ $_.Name -like {pattern} -and $_.State {wanted} }})
-    foreach ($item in $found) {{ {verb}-WindowsCapability -Online -Name $item.Name | Out-Null }}
-    "MYLE-DONE:$($found.Count)"
-}} catch {{
-    "MYLE-ERROR:$($_.Exception.Message)"
-}}"#
-    );
-    let output = run_script(&script, Duration::from_secs(15 * 60))?;
+    let output = run_system_script(&capability_script(name, add), Duration::from_secs(15 * 60))?;
     for line in output.lines().map(str::trim) {
         if let Some(count) = line.strip_prefix("MYLE-DONE:") {
             return Ok(count.trim() != "0");
@@ -289,6 +288,27 @@ try {{
         }
     }
     Err("Windows did not say whether the feature changed.".into())
+}
+/// The PowerShell that removes the Store apps `names` (each quoted for
+/// PowerShell, never spliced in as code) for every user and for users still to
+/// come. A module that will not load ends it with `MYLE-ERROR:`.
+fn remove_apps_script(names: &[&String]) -> String {
+    let list = names
+        .iter()
+        .map(|name| crate::apps::process::ps_quote(name))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"$ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+try {{ {APPX}; {DISM} }} catch {{ "MYLE-ERROR:$($_.Exception.Message)"; exit }}
+$provisioned = @(Dism\Get-AppxProvisionedPackage -Online)
+foreach ($name in @({list})) {{
+    Appx\Get-AppxPackage -AllUsers -Name $name | ForEach-Object {{ Appx\Remove-AppxPackage -Package $_.PackageFullName -AllUsers }}
+    $provisioned | Where-Object {{ $_.DisplayName -eq $name }} | ForEach-Object {{ Dism\Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName | Out-Null }}
+    if (Appx\Get-AppxPackage -AllUsers -Name $name) {{ "MYLE-LEFT:$name" }} else {{ "MYLE-GONE:$name" }}
+}}"#
+    )
 }
 fn remove_apps(packages: &[String]) -> Reply {
     let mut reply = Reply::default();
@@ -300,28 +320,15 @@ fn remove_apps(packages: &[String]) -> Reply {
     if names.is_empty() {
         return reply;
     }
-    let list = names
-        .iter()
-        .map(|name| crate::apps::process::ps_quote(name))
-        .collect::<Vec<_>>()
-        .join(",");
-    let script = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
-$ProgressPreference = 'SilentlyContinue'
-$provisioned = @(Get-AppxProvisionedPackage -Online)
-foreach ($name in @({list})) {{
-    Get-AppxPackage -AllUsers -Name $name | ForEach-Object {{ Remove-AppxPackage -Package $_.PackageFullName -AllUsers }}
-    $provisioned | Where-Object {{ $_.DisplayName -eq $name }} | ForEach-Object {{ Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName | Out-Null }}
-    if (Get-AppxPackage -AllUsers -Name $name) {{ "MYLE-LEFT:$name" }} else {{ "MYLE-GONE:$name" }}
-}}"#
-    );
-    match run_script(&script, Duration::from_secs(60 + 60 * names.len() as u64)) {
+    match run_system_script(&remove_apps_script(&names), Duration::from_secs(60 + 60 * names.len() as u64)) {
         Ok(output) => {
             for line in output.lines().map(str::trim) {
                 if let Some(name) = line.strip_prefix("MYLE-GONE:") {
                     reply.removed.push(name.to_string());
                 } else if let Some(name) = line.strip_prefix("MYLE-LEFT:") {
                     reply.errors.push(format!("{name} could not be removed."));
+                } else if let Some(error) = line.strip_prefix("MYLE-ERROR:") {
+                    reply.errors.push(error.trim().to_string());
                 }
             }
         }
@@ -491,14 +498,19 @@ mod edge {
             Ok(true)
         }
     }
-    /// The Start menu and public desktop shortcuts every user shares.
+    /// The Start menu and public desktop shortcuts every user shares, in the
+    /// folders Windows' Known Folders name: never from the environment, which
+    /// the user's programs could set (this runs with administrator rights). A
+    /// folder Windows cannot locate is skipped.
+    pub(super) fn common_shortcuts() -> Vec<PathBuf> {
+        use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_PublicDesktop};
+        let program_data = crate::storage::known_folder(&FOLDERID_ProgramData)
+            .map(|folder| folder.join(r"Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk"));
+        let public_desktop = crate::storage::known_folder(&FOLDERID_PublicDesktop).map(|folder| folder.join("Microsoft Edge.lnk"));
+        program_data.into_iter().chain(public_desktop).collect()
+    }
     fn remove_common_shortcuts() {
-        let program_data = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-        let public = std::env::var_os("PUBLIC").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
-        for shortcut in [
-            program_data.join(r"Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk"),
-            public.join(r"Desktop\Microsoft Edge.lnk"),
-        ] {
+        for shortcut in common_shortcuts() {
             let _ = std::fs::remove_file(shortcut);
         }
     }
@@ -636,5 +648,90 @@ mod tests {
         assert_eq!(switches, ["--uninstall", "--msedge", "--channel=stable", "--system-level", "--verbose-logging"]);
         let root = std::env::temp_dir();
         assert!(!edge::trusted_setup(&std::env::current_exe().unwrap(), &root));
+    }
+    // E4: Store apps and parts of Windows use Windows PowerShell's own Appx
+    // and Dism modules, imported from $PSHOME, each command named with its
+    // module (never one a user's `PSModulePath` or a planted module supplies).
+    #[test]
+    fn store_apps_and_windows_parts_use_only_windows_powershells_own_modules() {
+        assert_eq!(APPX, r#"Import-Module "$PSHOME\Modules\Appx\Appx.psd1" -ErrorAction Stop"#);
+        assert_eq!(DISM, r#"Import-Module "$PSHOME\Modules\Dism\Dism.psd1" -ErrorAction Stop"#);
+        let name = "it's; Remove-Item C:\\".to_string();
+        let apps = remove_apps_script(&[&name]);
+        assert!(apps.contains(&format!("try {{ {APPX}; {DISM} }} catch {{ \"MYLE-ERROR:")), "{apps}");
+        assert!(apps.contains("@('it''s; Remove-Item C:\\')"), "a name stays text: {apps}");
+        let remove = capability_script("Media.WindowsMediaPlayer", false);
+        let add = capability_script("Media.WindowsMediaPlayer", true);
+        for script in [&remove, &add] {
+            assert!(script.contains(DISM), "{script}");
+            assert!(script.contains("-like 'Media.WindowsMediaPlayer*'"), "{script}");
+        }
+        assert!(remove.contains(r"Dism\Remove-WindowsCapability -Online") && add.contains(r"Dism\Add-WindowsCapability -Online"));
+        // Every use of every command carries its module's name.
+        let qualified = |script: &str, module: &str, command: &str| {
+            let uses: Vec<usize> = script.match_indices(command).map(|(at, _)| at).collect();
+            !uses.is_empty() && uses.iter().all(|&at| script[..at].ends_with(&format!("{module}\\")))
+        };
+        assert!(qualified(&apps, "Appx", "Get-AppxPackage") && qualified(&apps, "Appx", "Remove-AppxPackage"), "{apps}");
+        assert!(qualified(&apps, "Dism", "Get-AppxProvisionedPackage") && qualified(&apps, "Dism", "Remove-AppxProvisionedPackage"), "{apps}");
+        assert!(qualified(&remove, "Dism", "Get-WindowsCapability") && qualified(&remove, "Dism", "Remove-WindowsCapability"), "{remove}");
+        assert!(qualified(&add, "Dism", "Get-WindowsCapability") && qualified(&add, "Dism", "Add-WindowsCapability"), "{add}");
+    }
+    // G4: the modules load and answer in the helper's own PowerShell (System32,
+    // `Restricted`, the system's variables only), and every module loaded is
+    // one of $PSHOME's (Appx's commands themselves load from Windows' own .NET
+    // assembly cache, as its manifest says).
+    #[test]
+    fn windows_own_appx_and_dism_modules_load_in_the_helpers_powershell() {
+        let environment = crate::uninstall::elevated::system_variables().unwrap();
+        let script = format!(
+            r#"{APPX}; {DISM}
+(Get-Command Appx\Get-AppxPackage, Appx\Remove-AppxPackage, Dism\Get-AppxProvisionedPackage, Dism\Remove-AppxProvisionedPackage, Dism\Get-WindowsCapability, Dism\Add-WindowsCapability, Dism\Remove-WindowsCapability | ForEach-Object {{ $_.Source }}) -join '|'
+(Get-Module | ForEach-Object {{ $_.Name + '=' + $_.ModuleBase }}) -join '|'
+"MYLE-APPS:$(@(Appx\Get-AppxPackage -Name 'MYLE.No.Such.App').Count)""#
+        );
+        let output = crate::apps::process::output_within(system_powershell(&script, &environment), Duration::from_secs(120)).unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let failed = format!("{text}{}", String::from_utf8_lossy(&output.stderr));
+        let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        assert_eq!(lines.next(), Some(r"Appx|Appx|Dism|Dism|Dism|Dism|Dism"), "{failed}");
+        let loaded: Vec<(String, String)> = lines
+            .next()
+            .unwrap_or_default()
+            .split('|')
+            .filter_map(|module| module.split_once('='))
+            .map(|(name, path)| (name.to_string(), path.to_lowercase()))
+            .collect();
+        let home = ps_home().to_string_lossy().to_lowercase();
+        for name in ["Appx", "Dism"] {
+            let base = &loaded.iter().find(|(loaded, _)| loaded == name).unwrap_or_else(|| panic!("{name}: {failed}")).1;
+            assert_eq!(*base, format!(r"{home}\modules\{}", name.to_lowercase()), "{failed}");
+        }
+        assert!(loaded.iter().all(|(_, base)| *base == home || base.starts_with(&format!(r"{home}\"))), "{failed}");
+        assert_eq!(lines.next(), Some("MYLE-APPS:0"), "{failed}");
+    }
+    // G4: the helper starts PowerShell only through `system_powershell` and
+    // reads no environment variable a user's program could set.
+    #[test]
+    fn the_helper_starts_no_powershell_of_its_own() {
+        let source = include_str!("helper.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        assert!(!code.contains("Bypass"));
+        assert!(!code.contains("env::var"));
+        assert!(!code.to_lowercase().contains("powershell.exe"));
+        // Edge's own uninstaller is the one other program it starts.
+        assert_eq!(code.matches("Command::new(").count(), 1);
+        assert_eq!(code.matches("run_system_script(&").count(), 4, "restore points, Windows parts, Store apps");
+    }
+    // The shared Edge shortcuts are found in the folders Windows names.
+    #[test]
+    fn edges_shared_shortcuts_are_in_windows_own_folders() {
+        use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_PublicDesktop};
+        let program_data = crate::storage::known_folder(&FOLDERID_ProgramData).unwrap();
+        let public_desktop = crate::storage::known_folder(&FOLDERID_PublicDesktop).unwrap();
+        assert_eq!(
+            edge::common_shortcuts(),
+            [program_data.join(r"Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk"), public_desktop.join("Microsoft Edge.lnk")]
+        );
     }
 }

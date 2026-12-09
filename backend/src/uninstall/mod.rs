@@ -25,8 +25,13 @@ mod store;
 pub(crate) mod vendor;
 mod vendor_trust;
 
+/// Uninstall Apps' safe enumeration of a key's values, for the rest of MYLE:
+/// winreg's `enum_values` writes past a fixed 2048-character buffer for a
+/// longer value name.
+pub(crate) use leftovers::{readable_values, safe_values};
+
 use crate::apps::{Jobs, process};
-use cleanup::{Candidate, FileIdentity, Finding, Target};
+use cleanup::{Candidate, FileIdentity, Finding};
 use history::{ChangeSummary, History, Job, JobSummary, Journal, Status};
 use inventory::{Identity, InstalledApp, Record};
 use serde::Serialize;
@@ -37,7 +42,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, State, ipc::Channel};
-use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
@@ -97,6 +101,7 @@ impl UninstallState {
 #[serde(rename_all = "camelCase")]
 pub struct Inventory {
     apps: Vec<InstalledApp>,
+    desktop_error: Option<String>,
     store_error: Option<String>,
     size_scan_id: String,
 }
@@ -199,18 +204,18 @@ struct PendingReview {
     candidates: Vec<Candidate>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ForceReview {
-    pub path: PathBuf,
-    pub matches: Vec<InstalledApp>,
-    pub stale_review: Option<Preview>,
-    pub leftover_review: Option<Preview>,
+fn revision(record: &Record) -> String {
+    revision_with_companion(record, None)
 }
 
-fn revision(record: &Record) -> String {
-    let bytes = serde_json::to_vec(record).expect("installation metadata serializes");
-    let hash: String = Sha256::digest(bytes)
+fn revision_with_companion(record: &Record, companion: Option<&obs::Companion>) -> String {
+    let mut digest = Sha256::new();
+    digest.update(serde_json::to_vec(record).expect("installation metadata serializes"));
+    if let Some(companion) = companion {
+        digest.update([0]);
+        digest.update(companion.expected.as_bytes());
+    }
+    let hash: String = digest.finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
@@ -218,11 +223,7 @@ fn revision(record: &Record) -> String {
 }
 
 fn selection_revision(record: &Record) -> String {
-    let id = revision(record);
-    match &record.display.obs_companion {
-        Some(companion) => format!("{id}:{}", companion.expected),
-        None => id,
-    }
+    revision_with_companion(record, record.display.obs_companion.as_ref())
 }
 
 fn row(record: &Record) -> InstalledApp {
@@ -303,31 +304,30 @@ async fn background<T: Send + 'static>(
 /// uninstall itself still re-checks that registration (`current`) before it
 /// starts anything, so this only saves the page from dead-ending.
 fn find_selected<'a>(records: &'a [Record], id: &str) -> Option<&'a Record> {
-    let mut same_registration = None;
-    for record in records.iter().filter(|record| !record.display.component) {
-        if selection_revision(record) == id {
-            return Some(record);
-        }
-        if same_registration.is_none()
-            && id.starts_with(&format!("{}:", record.identity.id()))
-        {
-            same_registration = Some(record);
-        }
+    let (identity, hash) = id.rsplit_once(':')?;
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
     }
-    same_registration
+    let mut matches = records.iter().filter(|record| {
+        !record.display.component && record.identity.id() == identity
+    });
+    let first = matches.next()?;
+    match matches.next() {
+        None => Some(first),
+        Some(second) => std::iter::once(first).chain(std::iter::once(second)).chain(matches)
+            .find(|record| selection_revision(record) == id),
+    }
 }
 
 async fn selected(id: &str) -> Result<Record, String> {
-    let records = if id.starts_with("store:") {
-        store::installed().await?
+    let (records, error) = if id.starts_with("store:") {
+        (store::installed().await?, None)
     } else {
-        background(inventory::desktop).await?
+        let scan = background(|| Ok(inventory::scan_desktop())).await?;
+        (scan.records, scan.error)
     };
     find_selected(&records, id).cloned().ok_or_else(|| {
-        // Nothing in the list carries this registration any more: the app's
-        // own uninstaller has already removed its entry (System Informer does
-        // that), so there is no uninstaller left to run — only what it left.
-        "This app is no longer listed. If its uninstaller already ran, use Find by folder on its folder to clean what it left.".into()
+        error.unwrap_or_else(|| "This installation is no longer listed. Refresh the installed apps list.".into())
     })
 }
 
@@ -367,8 +367,8 @@ async fn verified_gone(record: &Record) -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn uninstall_list(state: State<'_, UninstallState>) -> Result<Inventory, String> {
-    let (desktop, store) = tokio::join!(background(inventory::desktop), store::installed());
-    let mut records = desktop?;
+    let (desktop, store) = tokio::join!(background(|| Ok(inventory::scan_desktop())), store::installed());
+    let inventory::DesktopScan { mut records, error: desktop_error } = desktop?;
     let store_error = match store {
         Ok(packages) => {
             records.extend(packages);
@@ -396,6 +396,7 @@ pub async fn uninstall_list(state: State<'_, UninstallState>) -> Result<Inventor
     *active_scan = sizes;
     Ok(Inventory {
         apps,
+        desktop_error,
         store_error,
         size_scan_id,
     })
@@ -410,6 +411,7 @@ fn assemble_inventory(
 ) {
     let driver_packages = drivers::installed();
     let start_menu = start_menu::StartMenu::read();
+    let products: HashSet<_> = records.iter().filter_map(|record| record.msi.clone()).collect();
     let mut icons = HashMap::new();
     let mut sizes = SizeScan {
         id: uuid::Uuid::new_v4().to_string(),
@@ -447,6 +449,7 @@ fn assemble_inventory(
                             .filter(|root| inventory::is_launch_root(root, true))
                     })
                     .or_else(|| inventory::derived_location(record.icon.as_deref()))
+                    .or_else(|| record.display.browsable_folder.clone())
             {
                 sizes.claims.push((app.id.clone(), path));
             }
@@ -456,6 +459,10 @@ fn assemble_inventory(
             app
         })
         .collect();
+    for (app, icon) in start_menu.discovered_apps(&apps, &sizes.claims, &products) {
+        icons.insert(app.id.clone(), vec![icon]);
+        apps.push(app);
+    }
     sizes.tasks.extend(tasks_with_estimate);
     for package in driver_packages {
         let mut app = package.summary();
@@ -1393,86 +1400,6 @@ fn history_leftover_candidate(job: &Job) -> bool {
 }
 
 #[tauri::command]
-pub async fn uninstall_force_preview(
-    folder: bool,
-    app: AppHandle,
-    state: State<'_, UninstallState>,
-) -> Result<Option<ForceReview>, String> {
-    let _active = state.begin()?;
-    let chosen = background(move || {
-        let dialog = app.dialog().file().set_title("Find the application");
-        let result = if folder {
-            dialog.blocking_pick_folder()
-        } else {
-            dialog
-                .add_filter("Application", &["exe"])
-                .blocking_pick_file()
-        };
-        result
-            .map(|path| path.into_path().map_err(|e| e.to_string()))
-            .transpose()
-    })
-    .await?;
-    let Some(path) = chosen else {
-        return Ok(None);
-    };
-    let input = path.clone();
-    let history = state.journal()?.jobs;
-    let (matches, stale, leftovers) = background(move || {
-        let selected_path = inventory::plain_path(&input)?;
-        let exact = |p: &std::path::Path| inventory::plain_path(p).is_ok_and(|p| {
-            inventory::same_path(&p, &selected_path)
-        });
-        let installed = inventory::desktop()?;
-        let matches: Vec<_> = installed.iter().filter(|r| {
-            if folder { r.location.as_deref().is_some_and(exact) }
-            else { r.icon.as_deref().is_some_and(exact) || inventory::desktop_command(r).is_some_and(|(p, _, launcher)| launcher.is_none() && exact(&p)) }
-        }).cloned().collect();
-        let stale = if matches.len() == 1 { cleanup::stale(&matches[0]) } else { None };
-        let leftovers = if matches.is_empty() {
-            let mut verified = Vec::new();
-            for job in history.into_iter().rev().filter(|j| j.status == Status::Removed) {
-                let Some(root) = &job.record.location else { continue };
-                let belongs = if folder { inventory::same_path(root, &input) } else { inventory::within(&input, root) };
-                if !belongs || !history::desktop_absent(&job.record).unwrap_or(false) { continue; }
-                let others = cleanup_flow::others_than(&installed, &job.record);
-                let findings: Vec<_> = cleanup_flow::find(&job, &others, &|_| {}).into_iter().filter(|candidate| {
-                    matches!(&candidate.target, Some(Target::File { path, .. } | Target::Path { path, .. })
-                        if folder && inventory::within(path, &input) || inventory::same_path(path, &input))
-                }).collect();
-                if !findings.is_empty() {
-                    verified.push((job, findings));
-                    if verified.len() > 1 { break; }
-                }
-            }
-            if verified.len() == 1 { verified.pop() } else { None }
-        } else { None };
-        Ok((matches, stale, leftovers))
-    }).await?;
-    let stale_review = stale.map(|finding| {
-        review(
-            &state,
-            new_job(
-                matches[0].clone(),
-                Status::StaleEntry,
-                "Removed a stale Windows uninstall entry.",
-            ),
-            vec![finding],
-            true,
-        )
-    });
-    let leftover_review = leftovers.map(|(job, findings)| review(&state, job, findings, false));
-    let matches: Vec<_> = matches.iter().map(row).collect();
-    lock(&state.installed_locations).extend(install_locations(&matches));
-    Ok(Some(ForceReview {
-        path,
-        matches,
-        stale_review,
-        leftover_review,
-    }))
-}
-
-#[tauri::command]
 pub async fn uninstall_stale_preview(
     app_id: String,
     state: State<'_, UninstallState>,
@@ -1496,6 +1423,30 @@ pub async fn uninstall_apply(
     state: State<'_, UninstallState>,
     jobs: State<'_, Jobs>,
 ) -> Result<AppliedCleanup, String> {
+    apply_cleanup(preview_id, CleanupChoice::Selected(finding_ids), &state, &jobs).await
+}
+
+#[tauri::command]
+pub async fn uninstall_apply_automatic(
+    preview_id: String,
+    on_progress: Channel<ReviewProgress>,
+    state: State<'_, UninstallState>,
+    jobs: State<'_, Jobs>,
+) -> Result<AppliedCleanup, String> {
+    apply_cleanup(preview_id, CleanupChoice::Automatic(on_progress), &state, &jobs).await
+}
+
+enum CleanupChoice {
+    Selected(Vec<String>),
+    Automatic(Channel<ReviewProgress>),
+}
+
+async fn apply_cleanup(
+    preview_id: String,
+    choice: CleanupChoice,
+    state: &UninstallState,
+    jobs: &Jobs,
+) -> Result<AppliedCleanup, String> {
     let _active = state.begin()?;
     let _jobs = jobs.start_exclusive("Uninstall Apps")?;
     let _health = crate::cleaner::health::operation()?;
@@ -1509,24 +1460,45 @@ pub async fn uninstall_apply(
         }
         review.take().expect("The preview ID matched")
     };
-    let unique: HashSet<_> = finding_ids.iter().collect();
-    if unique.len() != finding_ids.len() || unique.is_empty() {
-        return Err("Select each item once.".into());
-    }
-    let findings: HashMap<_, _> = pending.reviews.iter().flat_map(|review| {
-        review.candidates.iter().map(|candidate| (candidate.view.id.as_str(), (&review.job, candidate)))
-    }).collect();
-    let mut targets: Vec<_> = finding_ids
-        .iter()
-        .map(|id| {
-            let (job, candidate) = findings.get(id.as_str()).copied()
-                .ok_or("An item is no longer in this preview.")?;
-            if candidate.target.is_none() || !candidate.view.eligible {
-                return Err("This item is for review only.".into());
+    let automatic = matches!(choice, CleanupChoice::Automatic(_));
+    let mut targets: Vec<_> = match &choice {
+        CleanupChoice::Automatic(_) => {
+            if pending.stale {
+                return Err("Automatic cleanup requires a leftovers scan.".into());
             }
-            Ok::<_, String>((job, candidate))
-        })
-        .collect::<Result<_, _>>()?;
+            pending.reviews.iter().flat_map(|review| {
+                review.candidates.iter()
+                    .filter(|candidate| cleanup_flow::automatic_from_history(candidate))
+                    .map(|candidate| (&review.job, candidate))
+            }).collect()
+        }
+        CleanupChoice::Selected(finding_ids) => {
+            let findings: HashMap<_, _> = pending.reviews.iter().flat_map(|review| {
+                review.candidates.iter().map(|candidate| (candidate.view.id.as_str(), (&review.job, candidate)))
+            }).collect();
+            let unique: HashSet<_> = finding_ids.iter().collect();
+            if unique.len() != finding_ids.len() || unique.is_empty() {
+                return Err("Select each item once.".into());
+            }
+            finding_ids.iter().map(|id| {
+                let (job, candidate) = findings.get(id.as_str()).copied()
+                    .ok_or("An item is no longer in this preview.")?;
+                if candidate.target.is_none() || !candidate.view.eligible {
+                    return Err("This item is for review only.".into());
+                }
+                Ok::<_, String>((job, candidate))
+            }).collect::<Result<_, _>>()?
+        }
+    };
+    let total = targets.len();
+    let mut result = AppliedCleanup {
+        changes: Vec::new(),
+        remaining: if automatic { pending.reviews.iter().map(|review| review.candidates.len()).sum() } else { total },
+        message: None,
+    };
+    if total == 0 {
+        return Ok(result);
+    }
     targets.sort_by_key(|(_, candidate)| cleanup_flow::cleanup_order(candidate));
     if pending.stale {
         let job = &pending.reviews[0].job;
@@ -1549,14 +1521,12 @@ pub async fn uninstall_apply(
     // Each app is judged against the installed apps other than itself.
     let mut others_by_job: HashMap<&str, Arc<Vec<Record>>> = HashMap::new();
     let places = Arc::new(leftovers::guard::Places::of_this_pc());
-    let mut result = AppliedCleanup {
-        changes: Vec::new(),
-        remaining: targets.len(),
-        message: None,
-    };
     let mut approval = elevated::CleanupApproval::default();
     let mut skipped = HashSet::new();
-    for (job, candidate) in targets {
+    for (checked, (job, candidate)) in targets.into_iter().enumerate() {
+        if let CleanupChoice::Automatic(channel) = &choice {
+            let _ = channel.send(ReviewProgress { checked, total });
+        }
         if skipped.contains(job.id.as_str()) {
             continue;
         }
@@ -1581,10 +1551,12 @@ pub async fn uninstall_apply(
             .entry(job.id.as_str())
             .or_insert_with(|| Arc::new(cleanup_flow::others_than(&installed, &job.record)))
             .clone();
-        match cleanup_flow::apply_item(
-            &state, job, candidate, others, places.clone(),
-            cleanup_flow::ApplyMode::Reviewed(&mut approval),
-        ).await {
+        let mode = if automatic {
+            cleanup_flow::ApplyMode::Automatic(None)
+        } else {
+            cleanup_flow::ApplyMode::Reviewed(&mut approval)
+        };
+        match cleanup_flow::apply_item(state, job, candidate, others, places.clone(), mode).await {
             Ok(change) => {
                 result.remaining -= 1;
                 result.changes.push(change);
@@ -1854,6 +1826,7 @@ mod tests {
         let listed = record("3.1", r"SOFTWARE\Uninstall\{ABC}");
         let moved = record("3.2", r"SOFTWARE\Uninstall\{ABC}");
         let other = record("3.2", r"SOFTWARE\Uninstall\{XYZ}");
+        let longer = record("3.2", r"SOFTWARE\Uninstall\{ABC}:another");
 
         let id = selection_revision(&listed);
         assert_ne!(selection_revision(&moved), id, "the metadata did move");
@@ -1866,6 +1839,7 @@ mod tests {
             find_selected(std::slice::from_ref(&other), &id).is_none(),
             "another installation is never matched"
         );
+        assert!(find_selected(std::slice::from_ref(&listed), &selection_revision(&longer)).is_none());
         assert!(
             find_selected(std::slice::from_ref(&listed), &id)
                 .is_some_and(|found| std::ptr::eq(found, &listed)),

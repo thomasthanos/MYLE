@@ -12,7 +12,7 @@ const hooks = registerHooks({
     }).outputText };
   },
 });
-const { filterFindings, cleanupPlan, compatibleActions, selectResults } = await import("../../frontend/app/pages/system-cleaner/health-model.ts");
+const { automaticCleanupPlan, filterFindings, cleanupPlan, compatibleActions, selectResults } = await import("../../frontend/app/pages/system-cleaner/health-model.ts");
 hooks.deregister();
 const finding = (id, module, actions, extra = {}) => ({ id, module, title: id, detail: "", path: null, size: null, enabled: null, confidence: null, flags: [], actions, cleanupAction: null, recommended: false, reviewReason: null, ...extra });
 const rows = [
@@ -34,11 +34,16 @@ test("filtering and select all retain choices outside the visible results", () =
   assert.deepEqual([...selectResults(new Set(["cache"]), visible)], ["cache", "registry"]);
   assert.equal(selectResults(new Set(), rows).has("info"), false);
 });
-test("recommended/review/failed and size sort match the list being shown", () => {
+test("recommended and failed filters leave the rest in the size-sorted results", () => {
   const options = { category: "cleanup", query: "", filter: "recommended", sort: "size", failures: { folder: "locked" } };
   assert.deepEqual(filterFindings(rows, options).map(r => r.id), ["cache"]);
   assert.deepEqual(filterFindings(rows, { ...options, filter: "failed" }).map(r => r.id), ["folder"]);
-  assert.deepEqual(filterFindings(rows, { ...options, filter: "review" }).map(r => r.id), ["folder", "registry"]);
+  assert.deepEqual(filterFindings(rows, { ...options, filter: "all" }).map(r => r.id), ["cache", "folder", "registry"]);
+});
+test("automatic cleanup picks recommended recyclable findings and leaves Downloads and Registry entries", () => {
+  const downloads = finding("setup", "installers", ["recycle"], { flags: ["Downloads"], recommended: true, cleanupAction: "recycle" });
+  const registry = { ...rows[1], recommended: true };
+  assert.deepEqual(automaticCleanupPlan([...rows, downloads, registry]), [{ id: "cache", action: "recycle" }]);
 });
 test("mixed controls show compatible action counts instead of hiding all buttons", () => {
   assert.deepEqual(compatibleActions(rows.slice(3)), [{ action: "disable", count: 1 }, { action: "enable", count: 1 }, { action: "manual", count: 1 }]);

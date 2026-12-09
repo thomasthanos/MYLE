@@ -1,6 +1,7 @@
 import { confirm } from "../../../lib/confirm.svelte";
 import { operationGate } from "../../../lib/operation-gate.svelte";
-import { api, type ForceReview, type History, type InstalledApp, type Job, type LiveFinding, type MeasuredSize, type MonitorLog, type MonitorStatus, type Preview, type Progress, type Status, type WindowsTool } from "./api";
+import type { CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
+import { api, type AppliedCleanup, type History, type InstalledApp, type Job, type LiveFinding, type MeasuredSize, type MonitorLog, type MonitorStatus, type Preview, type Progress, type ReviewProgress, type Status, type WindowsTool } from "./api";
 import type { UninstallOptions } from "./options";
 import { uninstallOutcomeCopy } from "./result-copy";
 
@@ -70,7 +71,8 @@ class UninstallState {
   apps = $state<InstalledApp[]>([]);
   history = $state<History>({ jobs: [], changes: [] });
   preview = $state<Preview | null>(null);
-  force = $state<ForceReview | null>(null);
+  cleanupRun = $state<(CleanupRun & { canInspect?: boolean }) | null>(null);
+  #cleanupJobIds: string[] | undefined;
   monitor = $state<MonitorStatus | null>(null);
   logs = $state<MonitorLog[]>([]);
   selected = $state<string[]>([]);
@@ -90,6 +92,7 @@ class UninstallState {
   monitorActionError = $state("");
   checked = $state(false);
   error = $state("");
+  desktopError = $state("");
   storeError = $state("");
   result = $state("");
   resultTitle = $state("");
@@ -137,6 +140,7 @@ class UninstallState {
     try {
       const inventory = await api.list();
       this.apps = inventory.apps;
+      this.desktopError = inventory.desktopError ?? "";
       this.storeError = inventory.storeError ?? "";
       const selectable = new Set(this.apps.filter(app => app.canUninstall).map(app => app.id));
       this.queued = this.queued.filter(id => selectable.has(id));
@@ -394,7 +398,6 @@ class UninstallState {
           const force = request.force === true;
           const job = await api.start(app.id, !force && !!(app.steamLocalRemoval || app.localFolderRemoval), !force && steamEntryOnly(app),
             request.options.autoCleanup, event => this.#recordProgress(event), force);
-          this.force = null;
           operation.queueResults = [{ ...job, name: job.name || app.name, appId: job.appId ?? app.id }];
           this.#showResult(job);
         }
@@ -443,9 +446,9 @@ class UninstallState {
     catch (error) { this.stopping = false; this.error = errorText(error); }
   }
 
-  #showPreview(preview: Preview, selectAll = false) {
+  #showPreview(preview: Preview) {
     this.preview = preview;
-    this.selected = selectAll ? preview.findings.filter(finding => finding.eligible && finding.level === "veryGood" && !finding.needsAdmin && !finding.containsPersonalData).map(finding => finding.id) : [];
+    this.selected = [];
   }
 
   closePreview() {
@@ -453,29 +456,80 @@ class UninstallState {
     this.selected = [];
   }
 
-  async review(job: Job) {
+  closeCleanup() {
+    if (this.cleanupRun?.phase === "finished") this.cleanupRun = null;
+  }
+
+  async cleanLeftovers(jobIds?: string[]) {
+    await this.#historyCleanup(jobIds, true);
+  }
+
+  async inspectCleanup() {
+    if (!this.cleanupRun?.canInspect) return;
+    await this.#historyCleanup(this.#cleanupJobIds, false);
+  }
+
+  async #historyCleanup(jobIds: string[] | undefined, automatic: boolean) {
     if (this.locked) return;
     if (this.operation) this.dismissOperation();
     await this.#action(async () => {
       this.closePreview();
-      this.resultTitle = job.name;
-      await this.#checkLeftovers(job);
+      this.#cleanupJobIds = jobIds;
+      const title = "Leftover cleanup";
+      this.cleanupRun = { title, phase: "scanning", message: "Checking uninstalled apps for leftovers." };
+      try {
+        const preview = await api.previewAll((progress) => this.#cleanupProgress("scanning", progress), jobIds);
+        if (automatic) {
+          let result: AppliedCleanup = { changes: [], remaining: 0, message: null };
+          if (preview.findings.length) {
+            this.cleanupRun = { title, phase: "cleaning", message: "Removing verified leftovers." };
+            result = await api.applyAutomatic(preview.id, (progress) => this.#cleanupProgress("cleaning", progress));
+          }
+          await this.refreshHistory();
+          this.#finishCleanup(title, result, preview.skippedApps ?? 0, true);
+        } else {
+          this.#showPreview(preview);
+          this.cleanupRun = null;
+        }
+      } catch (error) {
+        this.cleanupRun = { title, phase: "finished", message: "Cleanup could not finish.", issues: [errorText(error)] };
+      }
     });
   }
 
-  async reviewAll(jobIds?: string[]) {
-    if (this.locked) return;
-    if (this.operation) this.dismissOperation();
-    await this.#action(async () => {
-      this.closePreview();
-      this.work = { title: jobIds ? "Queue leftovers" : "History leftovers", message: "Looking for leftovers…" };
-      const preview = await api.previewAll(({ checked, total }) => {
-        if (this.work && total) this.work.message = `Checked ${checked} of ${total} apps…`;
-      }, jobIds);
-      // The History scan preselects eligible Very good items without saved data.
-      this.#showPreview(preview, !jobIds);
-      if (!jobIds) await this.refreshHistory();
-    });
+  #cleanupProgress(phase: "scanning" | "cleaning", { checked, total }: ReviewProgress) {
+    const run = this.cleanupRun;
+    if (!total || run?.phase !== phase) return;
+    run.progress = checked / total;
+    run.message = phase === "scanning" ? `Checked ${checked} of ${total} apps.` : `Processed ${checked} of ${total} items.`;
+  }
+
+  #finishCleanup(title: string, { changes, remaining, message }: AppliedCleanup, skippedApps = 0, canInspect = false) {
+    const counts: NonNullable<CleanupRun["counts"]> = [];
+    const outcomes = new Map<string, number>();
+    for (const change of changes) outcomes.set(change.status, (outcomes.get(change.status) ?? 0) + 1);
+    const count = (status: string) => outcomes.get(status) ?? 0;
+    const removed = count("removed") + count("recycled") + count("backedUp");
+    const failed = count("failed");
+    const waiting = count("waitingForFiles");
+    const scheduled = count("scheduled");
+    const gone = count("alreadyGone");
+    const kept = remaining + changes.length - removed - failed - waiting - scheduled - gone;
+    if (removed) counts.push({ label: "Cleaned", value: removed, tone: "success" });
+    if (kept) counts.push({ label: "Kept", value: kept });
+    if (failed) counts.push({ label: "Couldn't clean", value: failed, tone: "warning" });
+    if (waiting) counts.push({ label: "Waiting for files", value: waiting, tone: "warning" });
+    if (scheduled) counts.push({ label: "Pending restart", value: scheduled });
+    if (gone) counts.push({ label: "Already gone", value: gone });
+    if (skippedApps) counts.push({ label: "Apps skipped", value: skippedApps, tone: "warning" });
+    const issues = [...new Set([message, ...changes.filter((change) => ["failed", "changed", "protected", "kept"].includes(change.status)).map((change) => change.message)]
+      .filter((issue): issue is string => !!issue))];
+    this.cleanupRun = {
+      title, phase: "finished", counts, issues: issues.slice(0, 3), canInspect: canInspect && kept + failed + waiting > 0,
+      message: failed || waiting || skippedApps || issues.length ? "Cleanup finished with items to check."
+        : kept ? "Some leftovers need a separate check."
+        : counts.length ? "Cleanup complete." : "No leftovers found.",
+    };
   }
 
   get canRecheckOperation() {
@@ -515,16 +569,6 @@ class UninstallState {
     if (this.operation?.phase === "running") this.operation.phase = "finished";
   }
 
-  async locate(folder: boolean) {
-    await this.#action(async () => {
-      const match = await api.force(folder);
-      if (!match) return;
-      this.force = match;
-      if (match.staleReview) this.#showPreview(match.staleReview);
-      else if (match.leftoverReview) this.#showPreview(match.leftoverReview);
-    });
-  }
-
   async stale(app: InstalledApp) {
     await this.#action(async () => this.#showPreview(await api.stale(app.id)));
   }
@@ -553,7 +597,8 @@ class UninstallState {
     const preview = this.preview;
     const selected = [...this.selected];
     if (!preview || this.locked || !selected.length) return;
-    const findings = preview.findings.filter(finding => selected.includes(finding.id));
+    const ids = new Set(selected);
+    const findings = preview.findings.filter(finding => ids.has(finding.id));
     const details = ["MYLE sends files to the Recycle Bin and backs up Registry entries. If Windows refuses to recycle an item, MYLE can move it to a local backup you can restore from History."];
     if (findings.some(finding => finding.containsPersonalData)) {
       details.push("Your selection includes items that may contain saved app data or settings.");
@@ -569,31 +614,18 @@ class UninstallState {
     await this.#action(async () => {
       if (this.preview?.id !== preview.id) return;
       this.closePreview();
-      this.work = { title: preview.name, message: "Removing selected leftovers…" };
-      const { changes, remaining, message } = await api.apply(preview.id, selected);
-      const removed = changes.filter(change => change.status === "removed" || change.status === "recycled").length;
-      const backedUp = changes.filter(change => change.status === "backedUp").length;
-      const alreadyGone = changes.filter(change => change.status === "alreadyGone").length;
-      const scheduled = changes.filter(change => change.status === "scheduled").length;
-      const waiting = changes.filter(change => change.status === "waitingForFiles").length;
-      const kept = remaining + changes.length - removed - backedUp - alreadyGone - scheduled - waiting;
-      const labels = [
-        removed ? `Removed (${removed}).` : "",
-        backedUp ? `Moved to MYLE backup (${backedUp}).` : "",
-        alreadyGone ? `Already gone (${alreadyGone}).` : "",
-        scheduled ? `Pending restart (${scheduled}).` : "",
-        waiting ? `Waiting for files (${waiting}).` : "",
-        kept ? `Kept (${kept}).` : "",
-        message ?? "",
-      ];
-      this.tab = "history";
-      await this.refreshHistory();
-      this.resultTitle = preview.name;
-      this.result = labels.filter(Boolean).join(" ");
+      const title = preview.name;
+      this.cleanupRun = { title, phase: "cleaning", message: "Removing selected leftovers." };
+      try {
+        const result = await api.apply(preview.id, selected);
+        await this.refresh();
+        await this.refreshHistory();
+        this.#finishCleanup(title, result);
+      } catch (error) {
+        await this.refreshHistory();
+        this.cleanupRun = { title, phase: "finished", message: "Cleanup could not finish.", issues: [errorText(error)] };
+      }
     });
-    const message = this.error;
-    await this.refresh();
-    if (message) this.error = message;
   }
 
   async restore(id: string) {

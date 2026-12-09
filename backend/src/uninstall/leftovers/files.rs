@@ -5,6 +5,7 @@ use super::score::{Level, NameMatch, Reason, Score, is_generic, name_match, norm
 use super::{Evidence, Group};
 use crate::uninstall::cleanup::{self, Candidate, Target, file_identity};
 use crate::uninstall::inventory::{self, Record};
+use std::collections::HashSet;
 use std::fs::Metadata;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -88,7 +89,7 @@ const PROFILE_DATA: &[&str] = &[
 ];
 const CACHE_NAMES: &[&str] = &[
     "cache", "cacheddata", "code cache", "dawncache", "dawngraphitecache", "dawnwebgpucache",
-    "gpucache", "grshadercache", "httpcache", "inetcache", "shadercache", "v8-code-cache",
+    "gpucache", "graphitedawncache", "grshadercache", "httpcache", "inetcache", "shadercache", "v8-code-cache",
 ];
 const CACHE_DEPTH: u8 = 8;
 /// Documents and saves count everywhere.
@@ -391,7 +392,7 @@ struct Scanner<'a> {
     executables: Vec<PathBuf>,
     /// Lowercase file names of the captured executables, once each, without
     /// generic helper names (`update.exe`…), which say nothing by name alone.
-    exe_names: Vec<String>,
+    exe_names: HashSet<String>,
     publisher_keys: Vec<String>,
     /// Normalized names of the other installed apps, with and without their publisher.
     other_names: Vec<String>,
@@ -422,7 +423,7 @@ impl Scanner<'_> {
         if !dir && is_driver_binary(path) {
             reasons.push(Reason::DriverFiles);
         }
-        let group = if reasons.contains(&Reason::AppCache) {
+        let group = if reasons.contains(&Reason::AppCache) || reasons.contains(&Reason::TraceExecutableName) {
             Group::Cache
         } else if reasons.contains(&Reason::AppData) {
             Group::AppData
@@ -553,11 +554,7 @@ impl Scanner<'_> {
             let name = entry.file_name().to_string_lossy().to_lowercase();
             let path = entry.path();
             if CACHE_NAMES.contains(&name.as_str()) || (parent.eq_ignore_ascii_case("Service Worker") && name == "scriptcache") {
-                if self.used_by_other(&path) || guard::check_path(&path, self.places, None).is_err() { continue; }
-                let stats = self.walk(&path, true);
-                if !stats.personal && !stats.incomplete && !stats.links && !stats.unknown_executable && !stats.driver_binary {
-                    self.add(&path, true, vec![Reason::AppCache], "Cache from the removed app", Some(stats.size));
-                }
+                self.add_cache_folder(&path, "Cache from the removed app");
             } else if matches!(name.as_str(), "user data" | "default" | "partitions" | "ebwebview" | "webview2" | "localcache" | "ac" | "service worker")
                 || name.ends_with(".webview2")
                 || name.strip_prefix("profile ").is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
@@ -746,33 +743,29 @@ impl Scanner<'_> {
     }
 
     fn prefetch_and_dumps(&mut self) {
-        if let Some(prefetch) = self.roots.prefetch.clone()
-            && let Ok(entries) = std::fs::read_dir(&prefetch)
-        {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                let hit = self.exe_names.iter().any(|exe| {
-                    name.strip_prefix(&format!("{exe}-"))
-                        .and_then(|rest| rest.strip_suffix(".pf"))
-                        .is_some_and(|hash| hash.len() == 8 && hash.chars().all(|c| c.is_ascii_hexdigit()))
-                });
-                if hit && entry.metadata().is_ok_and(|m| m.is_file() && !is_link(&m)) {
-                    self.add_plain_file(&entry.path(), "A Windows startup trace of the removed app");
-                }
-            }
+        if self.exe_names.is_empty() {
+            return;
+        }
+        if let Some(prefetch) = self.roots.prefetch.clone() {
+            self.trace_files(&prefetch, Trace::Prefetch);
         }
         for dumps in self.roots.crash_dumps.clone() {
-            let Ok(entries) = std::fs::read_dir(&dumps) else { continue };
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                let hit = self.exe_names.iter().any(|exe| {
-                    name.strip_prefix(&format!("{exe}."))
-                        .and_then(|rest| rest.strip_suffix(".dmp"))
-                        .is_some_and(|pid| !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()))
-                });
-                if hit && entry.metadata().is_ok_and(|m| m.is_file() && !is_link(&m)) {
-                    self.add_plain_file(&entry.path(), "A crash report of the removed app");
-                }
+            self.trace_files(&dumps, Trace::CrashDump);
+        }
+    }
+
+    fn trace_files(&mut self, dir: &Path, trace: Trace) {
+        if inventory::unlinked_local_path(dir).is_err() {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if trace.executable_name(&name).is_some_and(|exe| self.exe_names.contains(exe))
+                && let Ok(metadata) = entry.metadata()
+                && metadata.is_file() && !is_link(&metadata)
+            {
+                self.add(&entry.path(), false, vec![Reason::TraceExecutableName], trace.detail(), Some(metadata.len()));
             }
         }
     }
@@ -787,34 +780,29 @@ impl Scanner<'_> {
             && let Some(base) = self.roots.roaming.clone().map(|dir| dir.join("Code"))
         {
             for name in crate::uninstall::rules::CODE_CACHES {
-                self.app_folder(&base.join(name), "Visual Studio Code cache");
+                self.add_cache_folder(&base.join(name), "Visual Studio Code cache");
             }
         }
         if let Some(cache) = self.e.steam_cache.clone()
             && !others.iter().any(|other| crate::uninstall::launchers::steam_id(other) == Some(cache.app_id))
         {
             let detail = format!("Steam shader cache for App ID {} in the game's registered library.", cache.app_id);
-            self.app_folder(&cache.folder, &detail);
+            self.add_cache_folder(&cache.folder, &detail);
         }
     }
 
-    fn app_folder(&mut self, folder: &Path, detail: &str) {
-        if std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && !is_link(&m)) {
-            let stats = self.walk(folder, true);
-            let mut reasons = vec![Reason::Explicit];
-            if stats.personal {
-                reasons.push(Reason::PersonalFiles);
-            }
-            if stats.incomplete {
-                reasons.push(Reason::Incomplete);
-            }
-            self.add(folder, true, reasons, detail, Some(stats.size));
+    fn add_cache_folder(&mut self, folder: &Path, detail: &str) {
+        if self.budget == 0
+            || !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && !is_link(&m))
+            || guard::check_path(folder, self.places, None).is_err()
+            || self.used_by_other(folder)
+        {
+            return;
         }
-    }
-
-    fn add_plain_file(&mut self, path: &Path, detail: &str) {
-        let size = std::fs::symlink_metadata(path).ok().map(|m| m.len());
-        self.add(path, false, vec![Reason::Explicit], detail, size);
+        let stats = self.walk(folder, true);
+        if safe_contents(&stats, false) {
+            self.add(folder, true, vec![Reason::AppCache], detail, Some(stats.size));
+        }
     }
 
     fn store_package(&mut self, caches_only: bool) {
@@ -868,14 +856,67 @@ impl Scanner<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Trace {
+    Prefetch,
+    CrashDump,
+}
+
+impl Trace {
+    fn executable_name(self, name: &str) -> Option<&str> {
+        match self {
+            Self::Prefetch => {
+                let (exe, hash) = name.strip_suffix(".pf")?.rsplit_once('-')?;
+                (hash.len() == 8 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(exe)
+            }
+            Self::CrashDump => {
+                let (exe, pid) = name.strip_suffix(".dmp")?.rsplit_once('.')?;
+                (!pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit())).then_some(exe)
+            }
+        }
+    }
+
+    fn detail(self) -> &'static str {
+        match self {
+            Self::Prefetch => "Windows startup trace matching this app's executable name",
+            Self::CrashDump => "Crash dump matching this app's executable name",
+        }
+    }
+}
+
+fn trace_names(executables: &[PathBuf], others: &[Record]) -> HashSet<String> {
+    let basename = |path: &Path| path.file_name().map(|name| name.to_string_lossy().to_lowercase());
+    let mut names: HashSet<String> = executables.iter()
+        .filter_map(|path| basename(path))
+        .filter(|name| !super::generic_helper(name))
+        .collect();
+    for other in others {
+        if names.is_empty() {
+            break;
+        }
+        let command = other.command.as_deref().and_then(inventory::parse_registered_command);
+        for path in other.icon.iter().chain(command.iter().map(|(exe, _)| exe)) {
+            if let Some(name) = basename(path) {
+                names.remove(&name);
+            }
+        }
+    }
+    names
+}
+
 /// Every other installed app's registered folder, as written and as Windows resolves it.
-pub(super) fn claimed_folders(others: &[Record]) -> Vec<(PathBuf, Option<PathBuf>)> {
+pub(super) fn claimed_folders(others: &[Record], places: &Places) -> Vec<(PathBuf, Option<PathBuf>)> {
+    let shared = |path: &Path| places.protected_roots.iter().any(|root| inventory::same_path(path, root));
     others
         .iter()
-        .filter_map(cleanup::root)
-        .map(|raw| {
+        .filter_map(|record| {
+            let raw = record.display.steam_recovered_folder.clone().or_else(|| cleanup::root(record))?;
+            inventory::local_path(&raw)?;
+            if shared(&raw) {
+                return None;
+            }
             let canonical = std::fs::canonicalize(&raw).ok();
-            (raw, canonical)
+            (!canonical.as_deref().is_some_and(shared)).then_some((raw, canonical))
         })
         .collect()
 }
@@ -913,18 +954,11 @@ fn scan_with(e: &Evidence, others: &[Record], roots: &Roots, places: &Places, ou
 
 fn scan_observed(e: &Evidence, others: &[Record], roots: &Roots, places: &Places, out: &mut Vec<Candidate>, (rules, caches_only): (&Rules, bool), observe: &dyn Fn(&Candidate)) {
     // Programs that sit in another app's folder, or in a folder we do not trust, are not this app's.
-    let e = &e.filtered_with(others, places, rules);
-    let claims = claimed_folders(others);
+    let claims = claimed_folders(others, places);
+    let e = &e.filtered_claims(&claims, places, rules);
     let vetted = vetted_root(e, &claims, places, rules);
     let executables = e.executables.clone();
-    // Names alone tie a trace to the app only when they are not a helper many apps share.
-    let mut exe_names: Vec<String> = executables
-        .iter()
-        .filter_map(|exe| exe.file_name().map(|n| n.to_string_lossy().to_lowercase()))
-        .filter(|name| !super::generic_helper(name))
-        .collect();
-    exe_names.sort();
-    exe_names.dedup();
+    let exe_names = trace_names(&executables, others);
     let root_media = vetted.as_ref().is_some_and(|(_, trust)| *trust == Trust::ByName);
     let root = vetted.map(|(root, _)| root);
     let root_dir = root.clone().filter(|root| std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir() && !is_link(&m)));
@@ -951,17 +985,17 @@ fn scan_observed(e: &Evidence, others: &[Record], roots: &Roots, places: &Places
         observe,
     };
     if !caches_only {
-        scanner.install_folder();
+        scanner.app_caches(others, rules);
         if let Some(root) = scanner.root_dir.clone() {
             scanner.cache_folders(&root, 0);
         }
+        scanner.install_folder();
         for root in &roots.program_files {
             scanner.visit(root, 0, None, false, false);
         }
         scanner.msi_files();
         scanner.shortcuts();
         scanner.prefetch_and_dumps();
-        scanner.app_caches(others, rules);
     }
     for root in &roots.data {
         scanner.visit(root, 0, None, true, caches_only);
@@ -1281,7 +1315,7 @@ mod tests {
     }
 
     #[test]
-    fn the_install_folder_prefetch_crash_dumps_and_store_packages_are_explicit() {
+    fn installation_and_package_folders_are_stronger_evidence_than_windows_traces() {
         let tmp = temp("files-explicit");
         let root = tmp.join("pf").join("Anything");
         let prefetch = tmp.join("prefetch");
@@ -1310,13 +1344,32 @@ mod tests {
         let found = run(&e, &[], &roots);
         let _ = std::fs::remove_dir_all(&tmp);
         let got = paths(&found);
-        let has = |p: PathBuf| got.iter().any(|g| inventory::same_path(g, &p));
-        assert!(has(root));
-        assert!(has(prefetch.join("WAND.EXE-1A2B3C4D.pf")));
-        assert!(has(dumps.join("wand.exe.1234.dmp")));
-        assert!(has(packages.join("Wand.App_abc")));
         assert_eq!(got.len(), 4, "{got:?}");
-        assert!(found.iter().all(|c| c.view.level == Level::VeryGood));
+        assert_eq!(level_of(&found, &root), Some(Level::VeryGood));
+        assert_eq!(level_of(&found, &packages.join("Wand.App_abc")), Some(Level::VeryGood));
+        assert_eq!(level_of(&found, &prefetch.join("WAND.EXE-1A2B3C4D.pf")), Some(Level::Good));
+        assert_eq!(level_of(&found, &dumps.join("wand.exe.1234.dmp")), Some(Level::Good));
+    }
+
+    #[test]
+    fn a_shared_registration_root_does_not_hide_an_apps_files() {
+        let tmp = temp("files-shared-registration");
+        let shared = tmp.join("Program Files");
+        let root = shared.join("Wand");
+        std::fs::create_dir_all(&root).unwrap();
+        let e = Evidence { root: Some(root.clone()), ..evidence("Wand", "Acme") };
+        let mut places = places();
+        places.protected_roots.push(shared.clone());
+        let rules = Rules::new(&|_| true, &|_| false);
+
+        let mut found = Vec::new();
+        scan_with(&e, &[record("Other App", "Other", &shared)], &Roots::default(), &places, &mut found, &rules);
+        let mut owned = Vec::new();
+        scan_with(&e, &[record("Other App", "Other", &root)], &Roots::default(), &places, &mut owned, &rules);
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        assert_eq!(level_of(&found, &root), Some(Level::VeryGood));
+        assert!(at(&owned, &root).is_none());
     }
 
     fn level_of(found: &[Candidate], path: &Path) -> Option<Level> {
@@ -1762,7 +1815,7 @@ mod tests {
 
     // K3
     #[test]
-    fn generic_helper_names_never_tie_a_trace_by_name_alone() {
+    fn generic_and_shared_executables_do_not_claim_windows_traces() {
         let tmp = temp("files-generic");
         let prefetch = tmp.join("prefetch");
         let dumps = tmp.join("dumps");
@@ -1781,11 +1834,18 @@ mod tests {
         e.executables = vec![gone.join("Update.exe"), gone.join("unins000.exe"), gone.join("wand.exe")];
         let roots = Roots { prefetch: Some(prefetch.clone()), crash_dumps: vec![dumps.clone()], ..Default::default() };
         let found = run(&e, &[], &roots);
+        let other_folder = tmp.join("Other App");
+        let mut other = record("Other App", "Other", &other_folder);
+        other.icon = Some(other_folder.join("Wand.exe"));
+        assert!(run(&e, &[other], &roots).is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
         let got = paths(&found);
         assert_eq!(got.len(), 2, "{got:?}");
-        assert!(at(&found, &prefetch.join("WAND.EXE-1A2B3C4D.pf")).is_some());
-        assert!(at(&found, &dumps.join("wand.exe.123.dmp")).is_some());
+        for path in [prefetch.join("WAND.EXE-1A2B3C4D.pf"), dumps.join("wand.exe.123.dmp")] {
+            let item = at(&found, &path).expect("possible Windows cache leftover");
+            assert_eq!(item.view.group, Group::Cache);
+            assert_eq!(item.view.level, Level::Good);
+        }
     }
 
     // K4: the vetting's "inside another app's folder" rule is what keeps this shortcut out
@@ -1984,7 +2044,7 @@ mod tests {
         for name in ["Cache", "CachedData", "GPUCache", "Code Cache"] {
             let finding = at(&found, &tmp.join("Code").join(name)).unwrap_or_else(|| panic!("{name}"));
             assert_eq!(finding.view.level, Level::VeryGood, "{name}");
-            assert_eq!(finding.view.group, Group::Files, "{name}");
+            assert_eq!(finding.view.group, Group::Cache, "{name}");
             assert!(finding.view.eligible);
             assert_eq!(finding.view.size_bytes, Some(4));
         }
@@ -2022,7 +2082,7 @@ mod tests {
         let folder = tmp.join("steamapps").join("shadercache").join("730");
         let finding = at(&found, &folder).expect("shader cache");
         assert_eq!(finding.view.level, Level::VeryGood);
-        assert_eq!(finding.view.group, Group::Files);
+        assert_eq!(finding.view.group, Group::Cache);
         assert!(finding.view.detail.contains("App ID 730"));
         assert_eq!(finding.view.size_bytes, Some(4));
     }
@@ -2033,7 +2093,7 @@ mod tests {
         let (tmp, e) = steam_fixture("steam-shared");
         let other = Record { identity: Identity::Steam { app_id: 730, library: tmp.clone() }, ..record("Wand Game", "Acme", &tmp) };
         let kept = run(&e, &[other], &Roots::default());
-        let unrelated = Record { identity: Identity::Steam { app_id: 440, library: tmp.clone() }, ..record("Other Game", "Acme", &tmp) };
+        let unrelated = Record { identity: Identity::Steam { app_id: 440, library: tmp.clone() }, ..record("Other Game", "Acme", &tmp.join(r"steamapps\common\Other Game")) };
         let removed = run(&e, &[unrelated], &Roots::default());
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(kept.is_empty());

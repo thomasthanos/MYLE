@@ -1,6 +1,7 @@
 use crate::apps::{process, winget};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::{
     fs::{MetadataExt, OpenOptionsExt},
@@ -8,9 +9,7 @@ use std::os::windows::{
 };
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::null;
-use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, LocalFree,
-};
+use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, LocalFree};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, GetDriveTypeW,
@@ -150,6 +149,7 @@ pub struct InstalledApp {
     pub location: Option<PathBuf>,
     pub files_location: Option<PathBuf>,
     pub registration: String,
+    pub start_menu_only: bool,
     pub protected: bool,
     pub can_uninstall: bool,
     pub quiet_uninstaller: bool,
@@ -226,6 +226,7 @@ impl Record {
                 Identity::Steam { app_id, .. } => format!("Steam · App ID {app_id}"),
                 Identity::ObsFolder { .. } => "OBS installation folder".into(),
             },
+            start_menu_only: false,
             protected: self.protected,
             can_review_stale: false,
             can_force: false,
@@ -260,47 +261,82 @@ impl Record {
     }
 }
 
-pub fn desktop() -> Result<Vec<Record>, String> {
-    let mut records = Vec::new();
-    // HKCU\Software is shared between WOW64 views. Query it through one
-    // explicit view and query both views of the machine's redirected key.
-    for (scope, view) in [
-        (Scope::User, View::Registry64),
-        (Scope::Machine, View::Registry64),
-        (Scope::Machine, View::Registry32),
-    ] {
+// HKCU\Software is shared between WOW64 views. The machine key is redirected.
+const UNINSTALL_VIEWS: [(Scope, View); 3] = [
+    (Scope::User, View::Registry64),
+    (Scope::Machine, View::Registry64),
+    (Scope::Machine, View::Registry32),
+];
+
+#[derive(Default)]
+pub(super) struct DesktopScan {
+    pub records: Vec<Record>,
+    pub error: Option<String>,
+}
+
+impl DesktopScan {
+    fn unreadable(&mut self, scope: Scope, view: View, error: impl std::fmt::Display) {
+        self.error.get_or_insert_with(|| {
+            format!("Some Windows apps could not be read ({scope:?}, {view:?}). {error}")
+        });
+    }
+}
+
+pub(super) fn scan_desktop() -> DesktopScan {
+    let mut scan = DesktopScan::default();
+    for (scope, view) in UNINSTALL_VIEWS {
+        let flags = KEY_READ | view.flag();
         let root = match scope
             .key()
-            .open_subkey_with_flags(UNINSTALL, KEY_READ | view.flag())
+            .open_subkey_with_flags(UNINSTALL, flags)
         {
             Ok(root) => root,
-            Err(e) if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => continue,
-            Err(e) => return Err(format!("Could not read installed apps: {e}")),
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                scan.unreadable(scope, view, error);
+                continue;
+            }
         };
         for name in root.enum_keys() {
-            let name = name.map_err(|e| e.to_string())?;
+            let name = match name {
+                Ok(name) => name,
+                Err(error) => {
+                    scan.unreadable(scope, view, error);
+                    break;
+                }
+            };
             let identity = Identity::Desktop {
                 scope,
                 view,
                 key: format!("{UNINSTALL}\\{name}"),
             };
-            if let Some(record) = read_desktop(&identity)? {
-                records.push(record);
+            match root.open_subkey_with_flags(&name, flags) {
+                Ok(key) => match read_key(&key, &identity) {
+                    Ok(Some(record)) => scan.records.push(record),
+                    Ok(None) => {}
+                    Err(error) => scan.unreadable(scope, view, error),
+                },
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => scan.unreadable(scope, view, error),
             }
         }
     }
-    super::launchers::add_steam_inventory(&mut records);
-    super::obs::complete_inventory(&mut records);
-    Ok(records)
+    super::launchers::add_steam_inventory(&mut scan.records);
+    if scan.error.is_none() {
+        super::obs::complete_inventory(&mut scan.records);
+    }
+    scan
+}
+
+/// Cleanup needs the full list to check whether another app owns a finding.
+pub fn desktop() -> Result<Vec<Record>, String> {
+    let DesktopScan { records, error } = scan_desktop();
+    error.map_or(Ok(records), Err)
 }
 
 pub fn steam_registered(app_id: u32) -> Result<bool, String> {
     let key = format!("{UNINSTALL}\\Steam App {app_id}");
-    for (scope, view) in [
-        (Scope::User, View::Registry64),
-        (Scope::Machine, View::Registry64),
-        (Scope::Machine, View::Registry32),
-    ] {
+    for (scope, view) in UNINSTALL_VIEWS {
         if desktop_registered(&Identity::Desktop {
             scope,
             view,
@@ -338,17 +374,24 @@ pub fn read_desktop(identity: &Identity) -> Result<Option<Record>, String> {
 }
 
 pub(super) fn read_key(registry: &RegKey, identity: &Identity) -> Result<Option<Record>, String> {
-    let Identity::Desktop { key, .. } = identity else {
+    let Identity::Desktop { scope, key, .. } = identity else {
         return Err("This is not a desktop installation.".into());
     };
     let value = |name: &str| crate::cleaner::health::sys::string(registry, name);
-    let Some(name) = value("DisplayName") else {
-        return Ok(None);
-    };
     let leaf = key.rsplit('\\').next().unwrap_or_default();
     let msi = (registry.get_value::<u32, _>("WindowsInstaller").ok() == Some(1))
         .then(|| product_code(leaf))
         .flatten();
+    let registered_name = value("DisplayName");
+    let product = registered_name.is_none()
+        .then(|| super::msi_metadata::Product::find_for(msi.as_deref()?, *scope))
+        .flatten();
+    let product_value = |property| {
+        product.as_ref()?.property(property)?.into_string().ok().and_then(non_empty_value)
+    };
+    let Some(name) = registered_name.or_else(|| product_value("InstalledProductName")) else {
+        return Ok(None);
+    };
     let location =
         value("InstallLocation").and_then(|s| local_path(Path::new(s.trim().trim_matches('"'))));
     let registered_icon = value("DisplayIcon");
@@ -390,8 +433,8 @@ pub(super) fn read_key(registry: &RegKey, identity: &Identity) -> Result<Option<
     Ok(Some(Record {
         identity: identity.clone(),
         name,
-        publisher: value("Publisher").unwrap_or_default(),
-        version: value("DisplayVersion").unwrap_or_default(),
+        publisher: value("Publisher").or_else(|| product_value("Publisher")).unwrap_or_default(),
+        version: value("DisplayVersion").or_else(|| product_value("VersionString")).unwrap_or_default(),
         location,
         icon,
         command: regular.or(quiet),
@@ -591,12 +634,20 @@ pub fn missing_on_local_drive(path: &Path) -> bool {
 }
 
 pub fn within(path: &Path, root: &Path) -> bool {
+    fn drive(component: Component<'_>) -> Option<u8> {
+        let Component::Prefix(prefix) = component else { return None };
+        match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => Some(letter.to_ascii_uppercase()),
+            _ => None,
+        }
+    }
     let mut child = path.components();
     root.components().all(|r| {
         child.next().is_some_and(|c| {
-            c.as_os_str()
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&r.as_os_str().to_string_lossy())
+            match (drive(c), drive(r)) {
+                (Some(left), Some(right)) => left == right,
+                _ => c.as_os_str().to_string_lossy().eq_ignore_ascii_case(&r.as_os_str().to_string_lossy()),
+            }
         })
     })
 }
@@ -1073,6 +1124,15 @@ pub fn winget_alias() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_disk_paths_match_their_registered_paths() {
+        let root = Path::new(r"C:\Program Files\Example");
+        assert!(same_path(Path::new(r"\\?\C:\PROGRAM FILES\Example"), root));
+        assert!(within(Path::new(r"\\?\C:\Program Files\Example\app.exe"), root));
+        assert!(!within(Path::new(r"\\?\C:\Program Files\Example Next\app.exe"), root));
+        assert!(!within(Path::new(r"D:\Program Files\Example\app.exe"), root));
+    }
 
     #[test]
     fn registered_windir_points_to_windows_system_directory() {

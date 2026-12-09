@@ -433,14 +433,27 @@ pub fn can_delete(path: &Path) -> bool {
 /// too long) is refused and stays where it is, never deleted for good.
 /// Blocking, and needs its own thread for COM: call it from `spawn_blocking`.
 /// Returns the paths that went to the bin, and the first failure.
-pub fn recycle(paths: &[PathBuf]) -> (Vec<PathBuf>, Result<(), String>) {
-    let _com = crate::disk_analyzer::delete::Com::init();
+pub fn recycle(
+    paths: &[PathBuf],
+    automatic: Option<&'static str>,
+) -> (Vec<PathBuf>, Result<(), String>) {
+    use crate::disk_analyzer::delete;
+    let _com = delete::Com::init();
     let mut moved = Vec::new();
     for path in paths {
         if !path.is_absolute() || path.parent().is_none() {
             return (moved, Err(format!("Refused: {}", path.display())));
         }
-        if let Err(error) = crate::disk_analyzer::delete::recycle(path, None) {
+        let result = if let Some(module) = automatic {
+            let checked = path.clone();
+            delete::recycle_checked(
+                path,
+                std::sync::Arc::new(move || super::scans::safe_to_recycle(module, &checked)),
+            )
+        } else {
+            delete::recycle(path, None)
+        };
+        if let Err(error) = result {
             return (moved, Err(format!("{}: {error}", path.display())));
         }
         moved.push(path.clone());
@@ -467,12 +480,14 @@ pub fn export_key(hive: &str, path: &str, file: &Path) -> Result<(), String> {
 }
 /// Whether a program of this name runs now (`chrome.exe`).
 pub fn running(image: &str) -> bool {
+    running_status(image).unwrap_or(false)
+}
+pub fn running_status(image: &str) -> Result<bool, String> {
     run(
         &crate::apps::process::system32_str("tasklist.exe"),
         &["/FI", &format!("IMAGENAME eq {image}"), "/NH", "/FO", "CSV"],
     )
     .map(|text| text.to_lowercase().contains(&image.to_lowercase()))
-    .unwrap_or(false)
 }
 #[cfg(test)]
 mod executable_tests {

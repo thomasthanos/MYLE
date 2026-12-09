@@ -15,12 +15,14 @@ $packagesByName = @{}
 $storeRoots = @()
 if ($presentation) {
     try { $storeRoots = @(Get-AppxVolume | Where-Object { -not $_.IsOffline } | ForEach-Object PackageStorePath) } catch {}
-    foreach ($app in (Get-StartApps | Sort-Object AppID)) {
-        $family, $appId = $app.AppID -split '!', 2
-        if ($family -and $appId -and $app.Name -and -not $startApps.ContainsKey($family)) {
-            $startApps[$family] = $app
+    try {
+        foreach ($app in (Get-StartApps | Sort-Object AppID)) {
+            $family, $appId = $app.AppID -split '!', 2
+            if ($family -and $appId -and $app.Name -and -not $startApps.ContainsKey($family)) {
+                $startApps[$family] = $app
+            }
         }
-    }
+    } catch {}
     try {
         $manager = [Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime]::new()
         foreach ($package in $manager.FindPackagesForUser('')) {
@@ -95,7 +97,7 @@ struct Package {
 impl Package {
     fn record(self, presentation: bool) -> Record {
         let name = self.display_name.filter(|s| !s.trim().is_empty());
-        let component = presentation && name.is_none();
+        let component = presentation && self.protected && name.is_none();
         let publisher = self
             .publisher_name
             .filter(|s| !s.trim().is_empty())
@@ -275,9 +277,18 @@ mod tests {
         let mut no_start_entry: Package = serde_json::from_str(payload).unwrap();
         no_start_entry.display_name = None;
         no_start_entry.app_id = None;
-        let hidden = no_start_entry.record(true);
-        assert!(record.same_registration(&hidden));
-        let row = super::super::row(&hidden);
+        let no_start_entry = no_start_entry.record(true);
+        assert!(record.same_registration(&no_start_entry));
+        let row = super::super::row(&no_start_entry);
+        assert_eq!(row.name, "Example.Message");
+        assert!(!row.component);
+        assert!(row.can_uninstall);
+
+        let mut protected_package: Package = serde_json::from_str(payload).unwrap();
+        protected_package.display_name = None;
+        protected_package.app_id = None;
+        protected_package.protected = true;
+        let row = super::super::row(&protected_package.record(true));
         assert!(row.component);
         assert!(!row.can_uninstall);
     }
@@ -288,7 +299,7 @@ mod tests {
         let records = installed().await.unwrap();
         let start_apps: Vec<_> = records
             .iter()
-            .filter(|record| !record.display.component)
+            .filter(|record| record.display.icon.is_some())
             .collect();
         assert!(!start_apps.is_empty());
         assert!(start_apps.iter().all(|row| row.display.name.is_some()));

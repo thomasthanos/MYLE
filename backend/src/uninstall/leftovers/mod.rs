@@ -171,22 +171,8 @@ impl Evidence {
     }
 
     fn filtered_with(&self, others: &[Record], places: &guard::Places, rules: &files::Rules) -> Evidence {
-        let claims = files::claimed_folders(others);
+        let claims = files::claimed_folders(others, places);
         self.filtered_claims(&claims, places, rules)
-    }
-
-    fn filtered_for_drivers(&self, others: &[Record], places: &guard::Places) -> Evidence {
-        let mut claims = files::claimed_folders(others);
-        // A package can register Program Files itself as its location. For
-        // driver reporting, a shared Windows folder is not a claim on every app in it.
-        claims.retain(|(raw, canonical)| {
-            inventory::local_path(raw).is_some()
-                && !places.protected_roots.iter().any(|shared| {
-                    inventory::same_path(raw, shared)
-                        || canonical.as_ref().is_some_and(|path| inventory::same_path(path, shared))
-                })
-        });
-        self.filtered_claims(&claims, places, &files::Rules::real())
     }
 
     fn filtered_claims(&self, claims: &[(PathBuf, Option<PathBuf>)], places: &guard::Places, rules: &files::Rules) -> Evidence {
@@ -216,7 +202,7 @@ impl Evidence {
 
 pub(super) fn registered_drivers(record: &Record, others: &[Record]) -> Result<Vec<system::DriverDetail>, String> {
     let places = guard::Places::of_this_pc();
-    let evidence = Evidence::capture_vetting(record, &files::Rules::real()).filtered_for_drivers(others, &places);
+    let evidence = Evidence::capture_vetting(record, &files::Rules::real()).filtered(others, &places);
     system::registered_drivers(&evidence, &places)
 }
 
@@ -261,14 +247,13 @@ fn scan_observed(
     system_items: impl FnOnce() -> Option<system::SystemItems>,
     observe: &dyn Fn(&Candidate),
 ) -> Vec<Candidate> {
-    let e = evidence.filtered(others, places);
     let mut found = Vec::new();
-    files::scan(&e, others, roots, places, &mut found, observe);
-    registry::scan_in(&e, others, reg_roots, places, &mut found, observe);
+    files::scan(evidence, others, roots, places, &mut found, observe);
+    registry::scan_in(evidence, others, reg_roots, places, &mut found, observe);
     if let Some(items) = system_items() {
         let start = found.len();
-        let driver_evidence = evidence.filtered_for_drivers(others, places);
-        system::scan_in(&e, &driver_evidence, &items, places, &mut found);
+        let e = evidence.filtered(others, places);
+        system::scan_in(&e, &items, places, &mut found);
         found[start..].iter().for_each(observe);
     }
     in_review_order(found)
@@ -436,9 +421,10 @@ fn reg_type(kind: u32) -> Option<winreg::enums::RegType> {
     })
 }
 
-/// `safe_values` for the scanners: nothing from a refused key, and the values
-/// that can be read from any other.
-pub(super) fn readable_values(key: &winreg::RegKey) -> impl Iterator<Item = (String, winreg::RegValue<'static>)> + '_ {
+/// `safe_values` for the scanners (here, in the Cleaner's health scans and in
+/// Debloat): nothing from a refused key, and the values that can be read from
+/// any other.
+pub(crate) fn readable_values(key: &winreg::RegKey) -> impl Iterator<Item = (String, winreg::RegValue<'static>)> + '_ {
     safe_values(key).into_iter().flatten().flatten()
 }
 

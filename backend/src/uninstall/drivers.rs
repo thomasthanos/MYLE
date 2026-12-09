@@ -234,6 +234,7 @@ impl Package {
             location: Some(self.folder().to_owned()),
             files_location: Some(self.folder().to_owned()),
             registration: self.published_inf.clone(),
+            start_menu_only: false,
             protected: true,
             can_uninstall: false,
             quiet_uninstaller: false,

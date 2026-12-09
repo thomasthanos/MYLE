@@ -58,9 +58,15 @@ fn split(key: &str) -> io::Result<(RegKey, &str)> {
     }
     Ok((RegKey::predef(hive), path))
 }
+/// A key's values, read with Uninstall Apps' safe enumeration (winreg's
+/// `enum_values` writes past a fixed buffer for a value name of 2048
+/// characters or more): a key holding such a name is an error, never read past.
+fn values(key: &RegKey) -> io::Result<impl Iterator<Item = io::Result<(String, RegValue<'static>)>> + '_> {
+    crate::uninstall::safe_values(key).map_err(io::Error::other)
+}
 fn read_tree(key: &RegKey) -> io::Result<KeyCopy> {
     let mut copy = KeyCopy::default();
-    for value in key.enum_values() {
+    for value in values(key)? {
         let (name, value) = value?;
         copy.values.insert(name, ValueCopy { kind: value.vtype as u32, data: crate::download::to_hex(&value.bytes) });
     }
@@ -77,7 +83,7 @@ fn write_tree(key: &RegKey, copy: &KeyCopy) -> io::Result<()> {
         key.set_raw_value(name, &RegValue { bytes: bytes.into(), vtype: reg_type(value.kind)? })?;
     }
     // Names in the registry ignore case.
-    let present: Vec<String> = key.enum_values().map(|value| value.map(|(name, _)| name)).collect::<io::Result<_>>()?;
+    let present: Vec<String> = values(key)?.map(|value| value.map(|(name, _)| name)).collect::<io::Result<_>>()?;
     for name in present.iter().filter(|name| !holds(copy.values.keys(), name)) {
         key.delete_value(name)?;
     }
@@ -180,6 +186,23 @@ pub(crate) mod tests {
         assert!(capture("HKEY_CLASSES_ROOT\\Something").is_err());
         assert!(capture("HKEY_CURRENT_USER").is_err());
         assert!(put_back("HKEY_CURRENT_USER\\", None).is_err());
+    }
+    // winreg's `enum_values` writes past a 2048-character buffer: a value name
+    // that long is refused, both when a key is copied and when one is put back.
+    #[test]
+    fn a_value_name_too_long_to_read_safely_is_refused() {
+        let key = TestKey::new("long-name");
+        let opened = key.open();
+        opened.set_value("n".repeat(2047), &"fits").unwrap();
+        let copy = capture(&key.0).unwrap().unwrap();
+        assert!(copy.values.contains_key(&"n".repeat(2047)));
+        put_back(&key.0, Some(&copy)).unwrap();
+        assert_eq!(capture(&key.0).unwrap().unwrap(), copy);
+        opened.set_value("n".repeat(2048), &"too long").unwrap();
+        assert!(capture(&key.0).is_err());
+        assert!(put_back(&key.0, Some(&copy)).is_err());
+        // The long one is still there: nothing was deleted on the way.
+        assert_eq!(opened.get_value::<String, _>("n".repeat(2048)).unwrap(), "too long");
     }
     #[test]
     fn hex_round_trips_and_damage_is_refused() {

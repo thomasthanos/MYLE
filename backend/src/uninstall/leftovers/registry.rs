@@ -1009,7 +1009,8 @@ pub(super) fn scan_with(e: &Evidence, others: &[Record], roots: &RegRoots, branc
 }
 
 fn scan_observed(e: &Evidence, others: &[Record], roots: &RegRoots, branches: &Branches, context: &Context, out: &mut Vec<Candidate>, observe: &dyn Fn(&Candidate)) {
-    let e = &e.filtered_with(others, context.places, context.rules);
+    let claims = files::claimed_folders(others, context.places);
+    let e = &e.filtered_claims(&claims, context.places, context.rules);
     // Classes are read through the 64-bit view, with their 32-bit halves by name.
     let classes: Vec<(Scope, View, String)> = branches
         .software
@@ -1020,7 +1021,7 @@ fn scan_observed(e: &Evidence, others: &[Record], roots: &RegRoots, branches: &B
     let mut scanner = Scanner {
         e,
         deny: context.deny,
-        claims: files::claimed_folders(others),
+        claims,
         publisher_keys: files::publisher_keys(&e.publisher),
         other_names: others
             .iter()

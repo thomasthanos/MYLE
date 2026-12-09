@@ -109,6 +109,7 @@ pub fn is_generic(name: &str) -> bool {
 pub enum Reason {
     Explicit,
     AppCache,
+    TraceExecutableName,
     AppData,
     Exact,
     Close,
@@ -144,7 +145,7 @@ impl Reason {
     pub fn points(&self) -> i32 {
         match self {
             Reason::Explicit | Reason::AppCache | Reason::AppData => 5,
-            Reason::Exact => 3,
+            Reason::Exact | Reason::TraceExecutableName => 3,
             Reason::Close => 2,
             Reason::Dodgy => -2,
             Reason::Depth(depth) => 2 - 2 * i32::from(*depth),
@@ -171,6 +172,7 @@ impl Reason {
         match self {
             Reason::Explicit => "The app's own records point to it",
             Reason::AppCache => "A known cache inside this app's own data folder",
+            Reason::TraceExecutableName => "The trace matches an executable name captured before uninstall",
             Reason::AppData => "A matching data folder in the current user's AppData",
             Reason::Exact => "Its name is the app's name",
             Reason::Close => "Its name is very close to the app's name",

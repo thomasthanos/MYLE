@@ -62,16 +62,16 @@ export function cleanupOutcomeCopy({ status, message }: Pick<Change, "status" | 
   if (status === "failed") {
     if (message === "The Registry key changed. Preview again before removing anything."
         || message === "The Registry value changed. Scan again.") {
-      return { status: "changed", message: "Find leftovers again to check the current Registry entry." };
+      return { status: "changed", message: "Run Clean leftovers again to check the current Registry entry." };
     }
     if (message === "The executable is present again or could not be checked. Scan again.") {
-      return { status: "waitingForFiles", message: "MYLE couldn't confirm the executable was gone. Check the file, then find leftovers again." };
+      return { status: "waitingForFiles", message: "MYLE couldn't confirm the executable was gone. Check the file, then run Clean leftovers again." };
     }
     if (message?.endsWith("is shared by Windows or other programs.")) {
       return { status: "protected", message: "Windows or another app may still use this Registry item. MYLE kept it." };
     }
     if (message === "The administrator cleanup could not be verified.") {
-      return { status, message: "MYLE couldn't verify its administrator helper. Find leftovers again to check what remains." };
+      return { status, message: "MYLE couldn't verify its administrator helper. Run Clean leftovers again to check what remains." };
     }
   }
   return { status, message };

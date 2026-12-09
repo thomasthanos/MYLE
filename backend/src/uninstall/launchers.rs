@@ -628,6 +628,7 @@ impl SteamFolder {
             location: Some(self.path),
             files_location: None,
             registration: "Steam library folder".into(),
+            start_menu_only: false,
             protected: false,
             can_uninstall: false,
             quiet_uninstaller: false,

@@ -10,7 +10,6 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Copy from "@lucide/svelte/icons/copy";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
-  import FolderSearch from "@lucide/svelte/icons/folder-search";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ArrowDownUp from "@lucide/svelte/icons/arrow-down-up";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
@@ -18,6 +17,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import FileSearch from "@lucide/svelte/icons/file-search";
+  import BrushCleaning from "@lucide/svelte/icons/brush-cleaning";
   import Shield from "@lucide/svelte/icons/shield";
   import Package from "@lucide/svelte/icons/package";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
@@ -26,6 +26,7 @@
   import X from "@lucide/svelte/icons/x";
   import Wrench from "@lucide/svelte/icons/wrench";
   import PageHeader from "../../../lib/components/PageHeader.svelte";
+  import CleanupDialog from "../../../lib/components/CleanupDialog.svelte";
   import Popover from "../../../lib/components/Popover.svelte";
   import { confirm } from "../../../lib/confirm.svelte";
   import { formatBytes } from "../../../lib/format";
@@ -40,7 +41,7 @@
   import LeftoverReview from "./LeftoverReview.svelte";
   import { rememberUninstallOptions, savedUninstallOptions } from "./options";
   import { uninstallActionLabel, uninstallState as feature, type UninstallOperation } from "./state.svelte";
-  import { api, installationDetails, type InstalledApp, type Job, type Preview } from "./api";
+  import { api, installationDetails, type InstalledApp, type Job } from "./api";
   import { uninstallStatuses } from "./result-copy";
 
   const desktop = isTauri();
@@ -53,7 +54,7 @@
   let showDrivers = $state(false);
   let sort = $state<"name" | "size" | "date">("name");
   let descending = $state(false);
-  let openMenu = $state<"manage" | "filters" | "tools" | null>(null);
+  let openMenu = $state<"manage" | "filters" | null>(null);
   let monitorIntro = $state(false);
   let manageButton = $state<HTMLButtonElement>();
   let selectedAppId = $state<string | null>(null);
@@ -65,7 +66,7 @@
   let visitedHistory = $state(false);
   let visitedMonitor = $state(false);
   let panelTrigger: HTMLElement | undefined;
-  type Panel = { kind: "details"; app: InstalledApp } | { kind: "review"; preview: Preview }
+  type Panel = { kind: "details"; app: InstalledApp }
     | { kind: "operation"; operation: UninstallOperation } | { kind: "monitorIntro" };
   const panelMotionMs = 220;
   let outgoingPanel = $state.raw<Panel | null>(null);
@@ -93,12 +94,11 @@
       return order * (descending ? -1 : 1) || collator.compare(a.name, b.name) || a.id.localeCompare(b.id);
     });
   });
-  const selectedApp = $derived(shown.find(app => app.id === selectedAppId) ?? feature.force?.matches.find(app => app.id === selectedAppId) ?? null);
+  const selectedApp = $derived(shown.find(app => app.id === selectedAppId) ?? null);
   // The confirmation is a dialog of its own; the panel shows the run once it starts.
   // A force uninstall was confirmed already and starts at once.
   const confirming = $derived(feature.operation?.phase === "confirm" && !feature.operation.request?.force ? feature.operation.request : null);
   const panel: Panel | null = $derived(feature.operation && !confirming ? { kind: "operation", operation: feature.operation }
-    : feature.preview ? { kind: "review", preview: feature.preview }
     : selectedApp ? { kind: "details", app: selectedApp }
     : monitorIntro && feature.tab === "installed" && !confirming ? { kind: "monitorIntro" } : null);
   const shownPanel = $derived(panel ?? outgoingPanel);
@@ -159,15 +159,6 @@
     if (trigger && !panelElement?.contains(trigger)) panelTrigger = trigger;
   }
 
-  async function locateApp(folder: boolean) {
-    const trigger = workspace?.querySelector<HTMLElement>('[aria-controls="uninstall-tools"]') ?? undefined;
-    rememberPanelTrigger(trigger);
-    openMenu = null;
-    trigger?.focus({ preventScroll: true });
-    await feature.locate(folder);
-    if (feature.preview) selectedAppId = null;
-  }
-
   async function reviewStaleApp(app: InstalledApp, trigger?: HTMLElement) {
     rememberPanelTrigger(trigger);
     await feature.stale(app);
@@ -218,7 +209,6 @@
   function closePanel() {
     if (!canClosePanel) return;
     if (panel?.kind === "operation") void closeOperation();
-    else if (panel?.kind === "review") void closeReview();
     else if (panel?.kind === "details") void closeDetails();
     else if (panel?.kind === "monitorIntro") {
       dismissMonitorIntro();
@@ -452,12 +442,12 @@
 
   onMount(() => {
     if (!desktop) return;
-    if (!feature.operation && !feature.preview) feature.tab = "installed";
+    if (!feature.operation && !feature.preview && !feature.cleanupRun) feature.tab = "installed";
     void feature.load();
     let mounted = true;
     void feature.refreshMonitor().then(() => {
       if (mounted && feature.monitor && !feature.monitor.active && !feature.monitor.starting
-          && !readFlag(monitorIntroSeen, false) && !panel && !feature.locked && feature.tab === "installed") {
+          && !readFlag(monitorIntroSeen, false) && !panel && !feature.preview && !feature.cleanupRun && !feature.locked && feature.tab === "installed") {
         monitorIntro = true;
       }
     });
@@ -499,24 +489,24 @@
     else workspace?.querySelector<HTMLElement>(`#uninstall-tab-content-${tab}`)?.focus({ preventScroll: true });
   }
 
-  async function reviewFromHistory(job: Job, trigger: HTMLButtonElement) {
+  async function cleanFromHistory(job: Job, trigger: HTMLButtonElement) {
     rememberPanelTrigger(trigger);
-    await feature.review(job);
-    if (!feature.preview) await restorePanelFocus();
+    await feature.cleanLeftovers([job.id]);
+    if (!feature.cleanupRun) await restorePanelFocus();
   }
 
-  async function reviewAllFromHistory(trigger: HTMLButtonElement) {
+  async function cleanAllFromHistory(trigger: HTMLButtonElement) {
     rememberPanelTrigger(trigger);
-    await feature.reviewAll();
-    if (!feature.preview) await restorePanelFocus();
+    await feature.cleanLeftovers();
+    if (!feature.cleanupRun) await restorePanelFocus();
   }
 
-  async function findLeftoversFromMenu() {
+  async function cleanLeftoversFromMenu() {
     openMenu = null;
     monitorIntro = false;
     if (!manageButton) return;
     manageButton.focus({ preventScroll: true });
-    await reviewAllFromHistory(manageButton);
+    await cleanAllFromHistory(manageButton);
   }
 
   async function closeReview() {
@@ -526,7 +516,12 @@
 
   async function applyReview() {
     await feature.apply();
-    if (!feature.preview) await restorePanelFocus();
+    if (!feature.preview && !feature.cleanupRun) await restorePanelFocus();
+  }
+
+  async function closeCleanup() {
+    feature.closeCleanup();
+    await restorePanelFocus();
   }
 </script>
 
@@ -551,7 +546,7 @@
           Manage {#if feature.monitor?.active}<span class="live" aria-label="Monitoring active"></span>{/if}<ChevronDown size={14} />
         </button>
         <div class="menu-panel tools-menu" id="uninstall-manage" hidden={openMenu !== "manage"}>
-          <button type="button" disabled={busy} onclick={findLeftoversFromMenu}><FileSearch size={16} /> Find leftovers</button>
+          <button type="button" disabled={busy} onclick={cleanLeftoversFromMenu}><BrushCleaning size={16} /> Clean leftovers</button>
           <button type="button" onclick={() => goToTab("history")}><History size={16} /> Uninstall history</button>
           <button type="button" onclick={() => goToTab("monitor")}><Radar size={16} /> Installation monitoring</button>
         </div>
@@ -622,16 +617,8 @@
               </div>
               <button class="tool-button inline-icon refresh" aria-label="Refresh installed apps" title="Refresh installed apps"
                 disabled={feature.loading || busy} onclick={() => feature.refresh()}><RefreshCw size={16} /></button>
-              <div class="inventory-menu">
-                <button class="tool-button inline-icon" aria-label="App tools" title="App tools"
-                  aria-expanded={openMenu === "tools"} aria-controls="uninstall-tools"
-                  onclick={() => openMenu = openMenu === "tools" ? null : "tools"}><Ellipsis size={19} /></button>
-                <div class="menu-panel tools-menu" id="uninstall-tools" hidden={openMenu !== "tools"}>
-                  <button disabled={busy} onclick={() => locateApp(false)}><FileSearch size={16} /> Find by executable</button>
-                  <button disabled={busy} onclick={() => locateApp(true)}><FolderSearch size={16} /> Find by folder</button>
-                  <button onclick={() => { openMenu = null; void feature.open("installed"); }}><ExternalLink size={16} /> Windows Installed Apps</button>
-                </div>
-              </div>
+              <button class="tool-button inline-icon" aria-label="Open Windows Installed Apps" title="Open Windows Installed Apps"
+                onclick={() => void feature.open("installed")}><ExternalLink size={16} /></button>
             </div>
           </div>
           <label class="compact-sort"><span>Sort by</span>
@@ -657,23 +644,8 @@
           </div>
         {/if}
         <div class="inventory-results">
+        {#if category === "windows" && feature.desktopError}<p class="notice" role="status">{feature.desktopError}</p>{/if}
         {#if category === "microsoft" && feature.storeError}<p class="notice" role="status">{feature.storeError}</p>{/if}
-        {#if feature.force}
-          <div class="force-panel">
-            <div class="heading"><div><h3>Force Uninstall review</h3><p>{feature.force.path}</p></div>
-              <button class="icon-button" aria-label="Close Force Uninstall review" onclick={() => feature.force = null}><X size={16} /></button>
-            </div>
-            {#if feature.force.matches.length}
-              <table class="app-table" aria-label="Matched applications"><tbody>
-                {#each feature.force.matches as app (app.id)}
-                  {@render appRow(app, false)}
-                {/each}
-              </tbody></table>
-            {:else if !feature.force.leftoverReview}
-              <p>MYLE could not verify an installed app or leftover at this location.</p>
-            {/if}
-          </div>
-        {/if}
         {#if shown.length}
           <table class="app-table" aria-label={categoryName}>
             <thead><tr>
@@ -698,7 +670,7 @@
             </tr></thead>
             <tbody>
               {#each shown as app (app.id)}
-                {@render appRow(app, true)}
+                {@render appRow(app)}
               {/each}
             </tbody>
           </table>
@@ -721,7 +693,7 @@
     </div>
     <section class="tab-content" id="uninstall-tab-content-history" aria-label="Uninstall history" tabindex="-1" hidden={feature.tab !== "history"}>
       {#if visitedHistory || feature.tab === "history"}
-        <UninstallHistory onBrowse={() => goToTab("installed")} onReview={reviewFromHistory} onReviewAll={reviewAllFromHistory} />
+        <UninstallHistory onBrowse={() => goToTab("installed")} onClean={cleanFromHistory} onCleanAll={cleanAllFromHistory} />
       {/if}
     </section>
     <section class="tab-content" id="uninstall-tab-content-monitor" aria-label="Installation monitoring" tabindex="-1" hidden={feature.tab !== "monitor"}>
@@ -739,8 +711,6 @@
       <div class="side-panel surface" class:compact-panel={shownPanel?.kind === "monitorIntro"} id="uninstall-side-panel" role="region" aria-label="Uninstall Apps details and actions" tabindex="-1" bind:this={panelElement}>
         {#if shownPanel?.kind === "operation"}
           <UninstallOperationPanel operation={shownPanel.operation} onClose={closeOperation} onHistory={showOperationHistory} />
-        {:else if shownPanel?.kind === "review"}
-          <LeftoverReview preview={shownPanel.preview} error={panel?.kind === "review" ? feature.error : ""} onClose={closeReview} onApply={applyReview} />
         {:else if shownPanel?.kind === "details"}
           {@render appDetails(shownPanel.app)}
         {:else if shownPanel?.kind === "monitorIntro"}
@@ -780,6 +750,16 @@
   </div>
   {#if confirming}
     <ConfirmUninstall request={confirming} onCancel={cancelConfirmation} onConfirm={runOperation} />
+  {:else if feature.cleanupRun}
+    <CleanupDialog run={feature.cleanupRun} onClose={closeCleanup}>
+      {#snippet actions()}
+        {#if feature.cleanupRun?.canInspect}
+          <button class="btn" type="button" disabled={feature.locked} onclick={() => feature.inspectCleanup()}>See kept items</button>
+        {/if}
+      {/snippet}
+    </CleanupDialog>
+  {:else if feature.preview}
+    <LeftoverReview preview={feature.preview} error={feature.error} onClose={closeReview} onApply={applyReview} />
   {/if}
 {/if}
 
@@ -821,7 +801,7 @@
         <dl class="detail-list">
           {#if selectedApp.version}<div><dt>Version</dt><dd>{selectedApp.version}</dd></div>{/if}
           <div><dt>Installed for</dt><dd>{selectedApp.scope === "machine" ? "All users" : "Current user"}</dd></div>
-          <div><dt>App type</dt><dd>{selectedApp.steamStatus ? "Steam app" : installTypes[selectedApp.kind]}</dd></div>
+          <div><dt>App type</dt><dd>{selectedApp.startMenuOnly ? "Detected from Start Menu" : selectedApp.steamStatus ? "Steam app" : installTypes[selectedApp.kind]}</dd></div>
         </dl>
         <div class="install-path">
           <h3>{noLocalSteamFiles(selectedApp) ? "Last known installation location" : "Installation location"}</h3>
@@ -841,7 +821,7 @@
             {#if helpUrl}<a href={helpUrl} title={helpUrl} target="_blank" rel="noopener noreferrer">Support <ExternalLink size={13} /></a>{/if}
           </div>
         {/if}
-        {#if desktop && !selectedApp.steamStatus && (selectedApp.kind === "win32" || selectedApp.kind === "msi") && !selectedApp.localFolderRemoval}
+        {#if desktop && !selectedApp.startMenuOnly && !selectedApp.steamStatus && (selectedApp.kind === "win32" || selectedApp.kind === "msi") && !selectedApp.localFolderRemoval}
           <KernelDrivers appId={selectedApp.id} />
         {/if}
       </div>
@@ -866,17 +846,15 @@
   </section>
 {/snippet}
 
-{#snippet appRow(app: InstalledApp, queueable: boolean)}
+{#snippet appRow(app: InstalledApp)}
   {@const duplicate = (nameCounts.get(app.name.toLowerCase()) ?? 0) > 1}
   {@const description = [app.name, installationDetails(app), app.location, app.registration].filter(Boolean).join(", ")}
   <tr class:queued={queuedIds.has(app.id)} class:selected={panel?.kind === "details" && selectedAppId === app.id}>
     <td class="select-cell">
-      {#if queueable}
-        <input type="checkbox" aria-label={"Select " + description}
-          title={!app.canUninstall ? "No verified uninstall action" : undefined}
-          disabled={busy || !app.canUninstall} checked={queuedIds.has(app.id)}
-          onchange={(event) => feature.queue(app.id, event.currentTarget.checked)} />
-      {/if}
+      <input type="checkbox" aria-label={"Select " + description}
+        title={!app.canUninstall ? "No verified uninstall action" : undefined}
+        disabled={busy || !app.canUninstall} checked={queuedIds.has(app.id)}
+        onchange={(event) => feature.queue(app.id, event.currentTarget.checked)} />
     </td>
     <td class="identity-cell">
       <button type="button" class="app-select" aria-expanded={panel?.kind === "details" && selectedAppId === app.id}
@@ -992,7 +970,7 @@
     .panel-slot, .wide.workspace-columns { transition: none; }
   }
   .surface { overflow: clip; }
-  .actions, .heading { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
   .button, .icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: inherit; font: inherit; border: 1px solid var(--border, #3a3b50); background: var(--surface, transparent); border-radius: 8px; padding: 7px 11px; cursor: pointer; }
   button:disabled { opacity: .52; cursor: default; }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent, #8b83ff); outline-offset: 2px; }
@@ -1014,15 +992,12 @@
   .monitor-intro-actions .button { min-height: 38px; }
   .monitor-intro-actions .intro-primary { background: var(--btn-primary); color: var(--btn-primary-text); }
   .intro-primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
-  .heading { padding: 12px 15px; justify-content: space-between; }
-  .heading h3, .heading p { margin: 0; }
-  .heading p { margin-top: 4px; color: var(--muted, #a4a5ba); overflow-wrap: anywhere; }
   input[type="checkbox"] { flex: none; }
   strong { font-weight: 650; }
   small { color: var(--muted, #a4a5ba); font-size: .85rem; }
   small { display: block; margin-top: 4px; }
   .live { width: 7px; height: 7px; border-radius: 50%; background: #49cda2; }
-  .notice, .force-panel { padding: 12px 15px; margin: 0; overflow-wrap: anywhere; }
+  .notice { padding: 12px 15px; margin: 0; overflow-wrap: anywhere; }
   .notice { border: 1px solid var(--border, #3a3b50); border-radius: 8px; }
   .notice.error, .danger { color: var(--danger, #fa8b9f); }
   .operation-panel {
@@ -1066,7 +1041,6 @@
   .detail-footer .danger:hover:not(:disabled), .batch-bar .danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
-  .force-panel { margin: 0 15px 12px; border: 1px solid var(--border, #3a3b50); border-radius: 8px; }
   .app-details { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .detail-body { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
   .inventory-header {

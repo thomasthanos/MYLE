@@ -195,10 +195,12 @@ fn remove_empty_keys(at: Root, path: &str, top: &str) {
     };
     let mut current = path.to_string();
     loop {
+        // Counted, never enumerated: winreg's `enum_values` writes past a fixed
+        // buffer for a value name of 2048 characters or more.
         let empty = base
             .open_subkey_with_flags(&current, KEY_READ | KEY_WOW64_64KEY)
-            .map(|key| key.enum_keys().next().is_none() && key.enum_values().next().is_none())
-            .unwrap_or(false);
+            .and_then(|key| key.query_info())
+            .is_ok_and(|info| info.sub_keys == 0 && info.values == 0);
         if !empty || base.delete_subkey_with_flags(&current, KEY_WOW64_64KEY).is_err() {
             return;
         }
@@ -699,6 +701,21 @@ mod tests {
         assert!(read(Hive::User, &path, "").matches(Data::Sz("")));
         restore(Hive::User, &path, "", &Value::Absent, created.as_deref()).unwrap();
         assert!(first_missing(Hive::User, &path).is_some());
+    }
+    // winreg's `enum_values` writes past a 2048-character buffer: a key holding
+    // a value name that long is counted as not empty, never enumerated, and kept.
+    #[test]
+    fn a_key_holding_a_long_value_name_is_kept() {
+        let key = TestKey::new();
+        let top = format!(r"{}\Policies", key.0);
+        let path = format!(r"{top}\Deep");
+        let (deep, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&path).unwrap();
+        deep.set_value("n".repeat(2048), &"kept").unwrap();
+        remove_empty_keys(Hive::User.into(), &path, &top);
+        assert_eq!(first_missing(Hive::User, &path), None, "a key holding a value stays");
+        deep.delete_value("n".repeat(2048)).unwrap();
+        remove_empty_keys(Hive::User.into(), &path, &top);
+        assert_eq!(first_missing(Hive::User, &path), Some(top), "empty, it goes with its empty parents");
     }
     #[test]
     fn undo_removes_only_keys_on_the_way_to_the_value() {

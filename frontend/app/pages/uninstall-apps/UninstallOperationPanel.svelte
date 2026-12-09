@@ -66,7 +66,7 @@
   function reviewJob(job: Job) {
     // A single uninstall already holds its remaining findings; a queue's are read per app.
     if (singlePreviewReady) feature.reviewOperation();
-    else void feature.review(job);
+    else void feature.cleanLeftovers([job.id]);
   }
 </script>
 
@@ -118,7 +118,7 @@
               {#if job.cleanup?.error}<small class="result-error">{job.cleanup.error}</small>{/if}
               {#if reviewable(job)}
                 <button type="button" class="btn small result-review" disabled={feature.locked} onclick={() => reviewJob(job)}>
-                  <FileSearch size={13} /> {singlePreviewReady ? "See leftovers" : "Find leftovers"}
+                  <FileSearch size={13} /> {singlePreviewReady ? "See leftovers" : "Clean leftovers"}
                 </button>
               {/if}
             </li>
@@ -161,7 +161,7 @@
         {:else}
           <button type="button" class="btn" onclick={onHistory}><History size={15} /> History</button>
           {#if queueReviewIds.length > 1}
-            <button type="button" class="btn primary" disabled={feature.locked} onclick={() => feature.reviewAll(queueReviewIds)}><FileSearch size={15} /> Find all leftovers</button>
+            <button type="button" class="btn primary" disabled={feature.locked} onclick={() => feature.cleanLeftovers(queueReviewIds)}><FileSearch size={15} /> Clean leftovers</button>
           {:else if operation.review && !results.some(reviewable)}
             <button type="button" class="btn primary" disabled={feature.locked} onclick={() => feature.reviewOperation()}><FileSearch size={15} /> See leftovers</button>
           {:else if feature.canRecheckOperation}

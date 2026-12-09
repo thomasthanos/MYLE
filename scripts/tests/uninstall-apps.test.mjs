@@ -7,6 +7,7 @@ const source = (path) => readFileSync(new URL("../../" + path, import.meta.url),
 test("the cleanup request sends opaque finding IDs and the preview's ID", () => {
   const api = source("frontend/app/pages/uninstall-apps/api.ts");
   assert.match(api, /"uninstall_apply", \{ previewId, findingIds \}/);
+  assert.match(api, /"uninstall_apply_automatic", \{ previewId, onProgress: channel\(onProgress\) \}/);
   assert.match(api, /"uninstall_restore", \{ changeId \}/);
 });
 
@@ -34,7 +35,7 @@ test("Steam apps use the Windows app list and the same confirmed uninstall queue
 
 test("the Uninstall Apps backend commands are reachable through Tauri", () => {
   const backend = source("backend/src/lib.rs");
-  for (const command of ["list", "sizes", "icon", "open_folder", "create_restore_point", "start", "preview", "preview_all", "apply", "history", "restore", "batch", "force_preview", "monitor_start", "monitor_stop"]) {
+  for (const command of ["list", "sizes", "icon", "open_folder", "create_restore_point", "start", "preview", "preview_all", "apply", "apply_automatic", "history", "restore", "batch", "monitor_start", "monitor_stop"]) {
     assert.match(backend, new RegExp("uninstall::(?:monitor::)?uninstall_" + command + ","));
   }
 });
@@ -78,8 +79,10 @@ test("review findings start unchecked and are grouped by kind", () => {
     assert.ok(review.includes(`"${label}"`) || review.includes(`>${label}<`) || review.includes(`> ${label}<`), label);
   }
   assert.match(review, /Remove selected \(\{feature\.selected\.length\}\)/);
-  // A run's own review (by job IDs) preselects nothing.
-  assert.match(state, /this\.#showPreview\(preview, !jobIds\)/);
+  assert.match(state, /#showPreview\(preview: Preview\) \{\s*this\.preview = preview;\s*this\.selected = \[\];/);
+  assert.match(review, /role="dialog"/);
+  assert.match(review, /\{@attach portal\}/);
+  assert.doesNotMatch(source("frontend/app/pages/uninstall-apps/UninstallApps.svelte"), /kind: "review"/);
   // "Open location" uses MYLE's shared reveal command, which refuses network paths.
   assert.match(source("frontend/app/pages/uninstall-apps/api.ts"), /"cleaner_health_reveal", \{ path \}/);
   assert.match(source("backend/src/lib.rs"), /cleaner::health::cleaner_health_reveal,/);

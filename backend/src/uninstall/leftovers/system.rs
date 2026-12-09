@@ -280,13 +280,13 @@ fn company_name(path: &Path) -> Option<String> {
 /// ones that score Bad are left out.
 #[cfg(test)]
 pub fn scan(e: &Evidence, items: &SystemItems, out: &mut Vec<Candidate>) {
-    scan_in(e, e, items, &Places::of_this_pc(), out);
+    scan_in(e, items, &Places::of_this_pc(), out);
 }
 
 /// `scan` with the deny list's places the caller already gathered.
-pub(super) fn scan_in(e: &Evidence, driver_evidence: &Evidence, items: &SystemItems, places: &Places, out: &mut Vec<Candidate>) {
+pub(super) fn scan_in(e: &Evidence, items: &SystemItems, places: &Places, out: &mut Vec<Candidate>) {
     let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    scan_with(e, driver_evidence, items, &Context { places, profile: profile.as_deref(), company: &company_name }, out);
+    scan_with(e, items, &Context { places, profile: profile.as_deref(), company: &company_name }, out);
 }
 
 struct Context<'a> {
@@ -297,9 +297,9 @@ struct Context<'a> {
     company: &'a dyn Fn(&Path) -> Option<String>,
 }
 
-fn scan_with(e: &Evidence, driver_evidence: &Evidence, items: &SystemItems, cx: &Context, out: &mut Vec<Candidate>) {
+fn scan_with(e: &Evidence, items: &SystemItems, cx: &Context, out: &mut Vec<Candidate>) {
     let Some(windows) = cx.places.windows.first() else { return };
-    services(e, driver_evidence, items, windows, cx, out);
+    services(e, items, windows, cx, out);
     tasks(e, items, windows, cx, out);
     firewall(e, items, windows, cx, out);
 }
@@ -379,11 +379,10 @@ fn service_image(e: &Evidence, name: &str, raw: &str, driver: bool, windows: &Pa
     Some((image, inside))
 }
 
-fn services(e: &Evidence, driver_evidence: &Evidence, items: &SystemItems, windows: &Path, cx: &Context, out: &mut Vec<Candidate>) {
+fn services(e: &Evidence, items: &SystemItems, windows: &Path, cx: &Context, out: &mut Vec<Candidate>) {
     let mut seen = HashSet::new();
     for (name, raw, driver) in &items.services {
-        let evidence = if *driver { driver_evidence } else { e };
-        let Some((image, inside)) = service_image(evidence, name, raw, *driver, windows, cx) else { continue };
+        let Some((image, inside)) = service_image(e, name, raw, *driver, windows, cx) else { continue };
         if !seen.insert(name.to_lowercase()) {
             continue;
         }
@@ -568,7 +567,7 @@ mod tests {
     fn run(e: &Evidence, items: &SystemItems, company: &dyn Fn(&Path) -> Option<String>, profile: Option<&Path>) -> Vec<Candidate> {
         let places = places();
         let mut out = Vec::new();
-        scan_with(e, e, items, &Context { places: &places, profile, company }, &mut out);
+        scan_with(e, items, &Context { places: &places, profile, company }, &mut out);
         out
     }
 
@@ -826,7 +825,6 @@ mod tests {
             let mut leftovers = Vec::new();
             scan_in(
                 &evidence.filtered(&others, &places),
-                &evidence.filtered_for_drivers(&others, &places),
                 &items,
                 &places,
                 &mut leftovers,

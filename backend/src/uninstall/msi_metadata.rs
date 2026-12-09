@@ -67,7 +67,11 @@ impl Product {
         let Identity::Desktop { scope, .. } = record.identity else {
             return None;
         };
-        let id = record.msi.as_deref()?;
+        Self::find_for(record.msi.as_deref()?, scope)
+    }
+
+    pub(super) fn find_for(id: &str, scope: Scope) -> Option<Self> {
+        let code = wide(id);
         let possible = [
             MSIINSTALLCONTEXT_MACHINE,
             MSIINSTALLCONTEXT_USERUNMANAGED,
@@ -77,7 +81,7 @@ impl Product {
             |context| (context == MSIINSTALLCONTEXT_MACHINE) == (scope == Scope::Machine);
         let query = |context| {
             let product = Self {
-                code: wide(id),
+                code: code.clone(),
                 context,
             };
             product.property("InstalledProductName")?;

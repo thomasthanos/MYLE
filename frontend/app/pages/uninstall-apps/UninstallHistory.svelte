@@ -2,7 +2,7 @@
   import Archive from "@lucide/svelte/icons/archive";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import Clock3 from "@lucide/svelte/icons/clock-3";
-  import FileSearch from "@lucide/svelte/icons/file-search";
+  import BrushCleaning from "@lucide/svelte/icons/brush-cleaning";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
@@ -15,10 +15,10 @@
   import { recheckableStatuses as recheckable, uninstallState as feature } from "./state.svelte";
   import "./activity.css";
 
-  let { onBrowse, onReview, onReviewAll }: {
+  let { onBrowse, onClean, onCleanAll }: {
     onBrowse: () => void;
-    onReview: (job: Job, trigger: HTMLButtonElement) => void;
-    onReviewAll: (trigger: HTMLButtonElement) => void;
+    onClean: (job: Job, trigger: HTMLButtonElement) => void;
+    onCleanAll: (trigger: HTMLButtonElement) => void;
   } = $props();
   const changeStatuses: Record<string, string> = {
     pending: "Pending",
@@ -99,13 +99,13 @@
         <span class="activity-icon"><HistoryIcon size={20} /></span>
         <div>
           <h2 id="uninstall-history-heading">Uninstall history</h2>
-          <p>See what was removed, find leftovers, and restore items from backup.</p>
+          <p>See what was removed, clean leftovers, and restore items from backup.</p>
         </div>
       </div>
       <div class="activity-actions">
         {#if feature.history.jobs.some(job => job.status === "removed" || (job.code === 0 && (job.status === "stillInstalled" || job.status === "verificationUnavailable" || job.status === "awaitingLauncher")))}
-          <button class="activity-button is-primary" disabled={feature.locked} onclick={(event) => onReviewAll(event.currentTarget)}>
-            <FileSearch size={16} /> Find all leftovers
+          <button class="activity-button is-primary" disabled={feature.locked} onclick={(event) => onCleanAll(event.currentTarget)}>
+            <BrushCleaning size={16} /> Clean leftovers
           </button>
         {/if}
         <button class="activity-button" onclick={() => feature.open("recycle")}><Trash2 size={16} /> Recycle Bin</button>
@@ -165,9 +165,9 @@
                     {#if job.status === "removed" || recheckable.has(job.status)}
                       <div class="activity-actions job-actions">
                         {#if job.status === "removed"}
-                          <button class="activity-button" aria-label={"Find leftovers for " + job.name}
-                            disabled={feature.locked} onclick={(event) => onReview(job, event.currentTarget)}>
-                            <FileSearch size={15} /> Find leftovers
+                          <button class="activity-button" aria-label={"Clean leftovers for " + job.name}
+                            disabled={feature.locked} onclick={(event) => onClean(job, event.currentTarget)}>
+                            <BrushCleaning size={15} /> Clean leftovers
                           </button>
                         {:else}
                           {@const checkLabel = checkUninstallLabel(job.status)}
