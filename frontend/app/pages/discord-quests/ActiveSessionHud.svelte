@@ -36,6 +36,9 @@
     quest ? quest.gameName.replace(/[^A-Za-z0-9 ]/g, "").trim().slice(0, 2).toUpperCase() || "DQ" : "DQ",
   );
   const nextInQueue = $derived(session?.queue[0]?.gameName ?? null);
+  const waitingForDiscord = $derived(
+    session?.method === "gameProcess" && !paused && live.seconds <= 0 && elapsed >= 90,
+  );
   const METHOD_ICONS: Record<QuestMethod, Component> = {
     pcVideo: Clapperboard,
     mobileVideo: Smartphone,
@@ -113,6 +116,9 @@
         {#if paused}
           <span class="dot-sep" aria-hidden="true">·</span>
           <span class="paused-note">Paused</span>
+        {:else if waitingForDiscord}
+          <span class="dot-sep" aria-hidden="true">·</span>
+          <span class="waiting-note">Waiting for Discord to count</span>
         {/if}
         <span
           class="burst-tip"
@@ -387,7 +393,8 @@
     font-weight: 500;
   }
 
-  .paused-note {
+  .paused-note,
+  .waiting-note {
     color: #ffd9a8;
   }
 

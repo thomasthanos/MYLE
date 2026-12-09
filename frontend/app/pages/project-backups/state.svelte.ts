@@ -4,7 +4,7 @@ import { toast } from "../../../lib/toast.svelte";
 import { confirm } from "../../../lib/confirm.svelte";
 import { nav } from "../../../lib/nav.svelte";
 import { readJson, writeJson } from "../../../lib/storage";
-import { projectBackupsApi as api, CHANGES_EVENT, SOURCE_ID, type BackupEntry, type BackupProvider, type CloudChoice, type PageState, type Project, type ProjectBackupsEvent, type ProjectResult, type Stage, type ProjectRelocation } from "./api";
+import { projectBackupsApi as api, CHANGES_EVENT, SOURCE_ID, type BackupEntry, type BackupProvider, type PageState, type Project, type ProjectBackupsEvent, type ProjectResult, type Stage, type ProjectRelocation } from "./api";
 import { formatRelative } from "../game-saves/state.svelte";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
@@ -59,7 +59,7 @@ export interface Summary {
 export interface Group { key: "attention" | "never" | "stale" | "ok" | "missing" | "unknown"; title: string; note: string; projects: Project[] }
 const emptyPage: PageState = {
   settings: { version: 2, provider: null, cloudFolder: null, projects: [], exclusions: [], smartBuild: true, followGitignore: false, imported: true },
-  clouds: [], backupRoot: null, running: false, defaultExclusions: [], missingSources: [], imported: null,
+  clouds: [], backupRoot: null, destinationError: null, running: false, defaultExclusions: [], missingSources: [], imported: null,
 };
 export function samePath(a: string, b: string) {
   const normal = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -99,6 +99,7 @@ class ProjectBackupsState {
     typeof value === "number" && Number.isFinite(value) && value > 0,
   ));
   #scheduledChecking = false;
+  #notifiedDestination: string | null = null;
   #scheduledTimer: ReturnType<typeof setInterval> | null = null;
   #detecting = false;
   /** The count the last toast was about (null: none shown yet). */
@@ -112,6 +113,16 @@ class ProjectBackupsState {
   private get knownIds(): string[] {
     return this.loaded ? this.projects.map((p) => p.id) : Object.keys(this.changes);
   }
+  readonly destinationError = $derived.by(() => {
+    if (this.page.destinationError) return this.page.destinationError;
+    for (const id of this.knownIds) {
+      const result = this.changes[id];
+      if (result?.state === "destinationUnavailable") {
+        return result.message ?? "The backup destination is unavailable.";
+      }
+    }
+    return null;
+  });
   /* Projects with changes not in a backup yet (or no backup at all). Out of reach or not checked is not a change. */
   get changedIds(): string[] {
     return this.knownIds.filter((id) => ["changed", "noBackup"].includes(this.changes[id]?.state ?? ""));
@@ -143,25 +154,42 @@ class ProjectBackupsState {
   /* Every three days, compare all current projects afresh and remind about pending changes even when their count is unchanged. An overdue check runs on startup; no backups are created by this check. */
   async checkScheduledChanges(now = Date.now()) {
     if (!isTauri() || this.#scheduledChecking || this.locked || this.checking.length) return;
-    if (this.lastChangeCheck !== null && this.lastChangeCheck <= now && now - this.lastChangeCheck < CHANGE_CHECK_EVERY) return;
+    const due = this.lastChangeCheck === null || this.lastChangeCheck > now || now - this.lastChangeCheck >= CHANGE_CHECK_EVERY;
+    if (!due && !this.destinationError) return;
     this.#scheduledChecking = true;
+    const revision = this.#settingsRevision;
     let ids: string[] = [];
     try {
       // Detection starts without opening this page: use the saved list, including projects added since the page was last looked at.
       const page = await api.getState();
-      if (page.running || this.locked || this.checking.length) return;
-      ids = page.settings.projects.map((project) => project.id);
-      if (!ids.length) return;
+      if (revision !== this.#settingsRevision || page.running || this.locked || this.checking.length) return;
       if (!this.loaded) {
         this.page = page;
         this.loaded = true;
         this.loading = false;
+      } else if (this.page.backupRoot === page.backupRoot) {
+        this.page.destinationError = page.destinationError;
       }
+      if (!page.settings.projects.length) return;
+      if (page.destinationError) {
+        if (due) this.#noticeUnavailableDestination(page, page.destinationError);
+        return;
+      }
+      ids = page.settings.projects.map((project) => project.id);
       this.checking = [...ids];
       const results = await api.changes(ids, true);
+      if (revision !== this.#settingsRevision) return;
       this.applyChanges(results, false);
+      const blocked = results.find((result) => result.state === "destinationUnavailable"
+        && this.changes[result.projectId]?.state === "destinationUnavailable");
+      if (blocked) {
+        if (due) this.#noticeUnavailableDestination(page, blocked.message);
+        return;
+      }
       // An incomplete reply is retried, rather than silently waiting three days.
       if (ids.some((id) => !results.some((result) => result.projectId === id))) return;
+      this.#notifiedDestination = null;
+      if (!due) return;
       this.lastChangeCheck = now;
       writeJson(LAST_CHANGE_CHECK_KEY, now);
       const pending = ids.filter((id) => ["changed", "noBackup"].includes(this.changes[id]?.state ?? "")).length;
@@ -191,12 +219,24 @@ class ProjectBackupsState {
       this.#scheduledChecking = false;
     }
   }
+  #noticeUnavailableDestination(page: PageState, error: string | null) {
+    const destination = page.backupRoot ?? error ?? "";
+    if (this.#notifiedDestination === destination) return;
+    this.#notifiedDestination = destination;
+    const provider = page.settings.provider;
+    toast.info({
+      title: provider ? `${providerNames[provider]} is unavailable for Project Backups.` : "The backup destination is unavailable.",
+      detail: error ?? "The check will resume when the folder is reachable.",
+    }, { label: "Review", run: () => nav.go("project-backups") });
+  }
   /* Checks `ids` (all projects by default) now. `fresh`: compare again even where the folder looks as it did. */
   async checkChanges(ids: string[] = this.projects.map((p) => p.id), fresh = false) {
     if (!isTauri() || !ids.length) return;
+    const revision = this.#settingsRevision;
     this.checking = [...this.checking, ...ids];
     try {
-      this.applyChanges(await api.changes(ids, fresh));
+      const results = await api.changes(ids, fresh);
+      if (revision === this.#settingsRevision) this.applyChanges(results);
     } catch {
       // Quietly: detection checks again by itself.
     } finally {
@@ -255,11 +295,6 @@ class ProjectBackupsState {
   get locked() { return this.operation !== null || this.busy !== null }
   get projects() { return this.page.settings.projects }
   get provider() { return this.page.settings.provider }
-  get cloud(): CloudChoice | null {
-    const folder = this.page.settings.cloudFolder;
-    if (!folder) return null;
-    return this.page.clouds.find((cloud) => samePath(cloud.path, folder)) ?? null;
-  }
   /** The projects that match the search box. */
   get filtered() {
     const query = this.query.trim().toLowerCase();
@@ -284,14 +319,15 @@ class ProjectBackupsState {
   }
   /** Where the project stands, in one word. */
   health(project: Project): Health {
-    if (this.isMissing(project)) return "missing";
+    const checked = this.changes[project.id];
+    if (this.isMissing(project) || checked?.state === "missing") return "missing";
     const failure = this.lastFailure(project);
     if (failure) return failure.cancelled ? "cancelled" : "failed";
+    if (this.destinationError || checked?.state === "unreachable" || checked?.state === "error") return "unknown";
+    if (checked?.state === "noBackup") return project.lastBackup ? "unknown" : "never";
     if (!project.lastBackup) {
-      const checked = this.changes[project.id];
       if (checked?.backupId && (checked.state === "upToDate" || checked.state === "changed")) return "backedUp";
-      // Imported configuration has no local history. Only a completed discovery can establish that the backup folder really is empty.
-      return checked?.state === "noBackup" ? "never" : "unknown";
+      return "unknown";
     }
     const days = this.daysSinceBackup(project) ?? 0;
     return days >= STALE_DAYS ? "stale" : days >= FRESH_DAYS ? "due" : "ok";
@@ -346,6 +382,8 @@ class ProjectBackupsState {
   /* Signed out, or no longer the owner: what the page knew (the projects, their folders, backups and changes) is dropped, answers still on their way are ignored, and the next visit loads it again. */
   forget() {
     this.#pageSequence++;
+    this.#settingsRevision++;
+    this.#notifiedDestination = null;
     this.loaded = false;
     this.page = emptyPage;
     this.loading = true;
@@ -404,8 +442,13 @@ class ProjectBackupsState {
   async useCloud(provider: BackupProvider, path: string | null) {
     const settings = await this.run("provider", () => api.setProvider(provider, path));
     if (!settings) return;
+    if (settings.provider !== this.provider || !samePath(settings.cloudFolder ?? "", this.page.settings.cloudFolder ?? "")) {
+      this.changes = {};
+      this.#notifiedDestination = null;
+    }
     toast.success(`Backups go to ${providerNames[provider]}.`);
     await this.refresh();
+    if (!this.error && !this.page.destinationError) await this.checkChanges(undefined, true);
   }
   async importProjects() {
     const result = await this.run("import", () => api.import());
@@ -587,8 +630,16 @@ class ProjectBackupsState {
   /** Starts Google Drive or Dropbox for a backup that could not reach it. */
   async startCloud(provider: BackupProvider) {
     const text = await this.run("cloud", () => api.startCloud(provider));
-    if (text) toast.info(`${text} Try the backup again once it is signed in.`);
-    await this.refresh();
+    if (text) toast.info(text);
+    await this.recheckDestination();
+  }
+  async recheckDestination() {
+    if (this.checking.length) return;
+    const available = await this.run("destination", async () => {
+      await this.refresh();
+      return !this.error && !this.page.destinationError;
+    });
+    if (available) await this.checkChanges(undefined, true);
   }
   /* Puts the project as last backed up (its full backup and the increments on it) into an empty folder the user picks; every file is checked. */
   async restore(project: Project) {

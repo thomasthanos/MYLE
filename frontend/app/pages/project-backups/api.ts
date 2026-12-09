@@ -59,6 +59,7 @@ export interface PageState {
   settings: ProjectBackupsSettings;
   clouds: CloudChoice[];
   backupRoot: string | null;
+  destinationError: string | null;
   running: boolean;
   defaultExclusions: string[];
   missingSources: string[];
@@ -266,8 +267,8 @@ export interface ChangedFile {
   status: "added" | "modified" | "deleted";
   size: number | null;
 }
-/* `unreachable`: the backups folder can't be reached now (the cloud app is not running), so nothing is known; `error`: the check failed (`message`). */
-export type ChangeState = "upToDate" | "changed" | "noBackup" | "missing" | "unreachable" | "error";
+/* A shared destination outage and an unreadable project history have separate states. */
+export type ChangeState = "upToDate" | "changed" | "noBackup" | "missing" | "destinationUnavailable" | "unreachable" | "error";
 export interface ProjectChanges {
   projectId: string;
   state: ChangeState;

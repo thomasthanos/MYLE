@@ -485,3 +485,26 @@ test("mixed selection shows failed apps, accounts for later removals, and preser
   assert.match(state.result, /Removed 2 leftovers automatically/);
   assert.match(state.result, /See cleanup details for 1 app in History/);
 });
+
+test("leftover cleanup details name each app, item and reason from the backend's answer", async () => {
+  const { state } = harness({
+    previewAll: async () => ({ id: "history", name: "History leftovers", findings: [{ id: "cache", eligible: true, level: "veryGood" }, { id: "drv", eligible: true }] }),
+    applyAutomatic: async () => ({
+      changes: [
+        { status: "recycled", label: "Cache", app: "Fixture App", message: null },
+        { status: "failed", label: "Logs", app: "Fixture App", message: "Open in another program." },
+      ],
+      remaining: 1,
+      message: null,
+      kept: [{ app: "Fixture App", label: "fixturedrv", reason: "Kernel driver: MYLE never removes drivers on its own." }],
+    }),
+  });
+  await state.cleanLeftovers(["job"]);
+  assert.equal(state.cleanupRun.phase, "finished");
+  assert.deepEqual(Array.from(state.cleanupRun.details, ({ app, item, status, reason }) => [app, item, status, reason]), [
+    ["Fixture App", "Logs", "failed", "Open in another program."],
+    ["Fixture App", "fixturedrv", "kept", "Kernel driver: MYLE never removes drivers on its own."],
+    ["Fixture App", "Cache", "cleaned", null],
+  ]);
+  assert.deepEqual(Array.from(state.cleanupRun.counts, ({ label, value }) => [label, value]), [["Cleaned", 1], ["Kept", 1], ["Couldn't clean", 1]]);
+});

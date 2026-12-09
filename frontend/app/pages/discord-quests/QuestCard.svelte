@@ -65,7 +65,7 @@
       ? Math.max(0, now - session.startedAt)
       : 0,
   );
-  const counted = $derived(quest.progressSeconds > 0);
+  const counted = $derived(live.seconds > 0);
   const note = $derived(actionNote(action));
   const showGameSubtitle = $derived(
     !!quest.questName && quest.questName.trim().toLowerCase() !== quest.gameName.trim().toLowerCase(),

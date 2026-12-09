@@ -183,6 +183,7 @@
   const headline = $derived.by(() => {
     if (!pb.projects.length) return "Add your first project folder to start backing up.";
     if (!hasDestination) return "Choose where backups go — Google Drive or Dropbox.";
+    if (pb.destinationError) return "Backup checks are waiting for the destination.";
     if (summary.missing) return `${summary.missing} ${summary.missing === 1 ? "folder was" : "folders were"} not found.`;
     if (summary.attention) return `${summary.attention} of ${summary.projects} ${summary.attention === 1 ? "project wants" : "projects want"} a look.`;
     if (pb.changedCount) return `${pb.changedCount} ${pb.changedCount === 1 ? "project has" : "projects have"} changes not backed up yet.`;
@@ -249,7 +250,7 @@
         Overdue checks run when you next open MYLE.
       </p>
       {#if hasDestination}
-        <button class="root-chip" title={pb.page.backupRoot ?? ""} onclick={() => pb.open("root")}>
+        <button class="root-chip" title={pb.page.backupRoot ?? ""} disabled={!!pb.destinationError} onclick={() => pb.open("root")}>
           <FolderOpen size={13} /><span class="selectable">{pb.page.backupRoot ?? "Backups folder"}</span>
         </button>
       {/if}
@@ -291,8 +292,25 @@
         </div>
       {/if}
     {/each}
-    {#if pb.cloud && !pb.cloud.available && pb.provider === "googleDrive"}
-      <p class="helper"><CloudOff size={12} /> Google Drive is not running now; it starts by itself when a backup begins.</p>
+    {#if hasDestination && pb.destinationError}
+      {@const provider = pb.provider}
+      <div class="banner warning surface" role="status">
+        <CloudOff size={17} />
+        <span>
+          <strong>Backup destination unavailable</strong>
+          <span class="destination-error selectable">{pb.destinationError}</span>
+        </span>
+        <div class="empty-actions">
+          {#if provider}
+            <button type="button" class="btn small" disabled={pb.locked} onclick={() => pb.startCloud(provider)}>
+              <Play size={13} /> Start {providerNames[provider]}
+            </button>
+          {/if}
+          <button type="button" class="btn small" disabled={pb.locked || pb.checking.length > 0} onclick={() => pb.recheckDestination()}>
+            <RefreshCw size={13} /> Check again
+          </button>
+        </div>
+      </div>
     {/if}
   </section>
 
@@ -383,7 +401,7 @@
       <button class="btn" disabled={pb.locked || !pb.changedIds.length} title="Backs up only the projects whose folders changed, saving only their changed files where the last full backup allows it" onclick={() => pb.backup(pb.changedIds, true)}>
         <CloudUpload size={15} /> Back up changed{pb.changedIds.length ? ` (${pb.changedIds.length})` : ""}
       </button>
-      <button class="icon-btn" title="Check every project folder for changes now" aria-label="Check for changes" disabled={pb.checking.length > 0} onclick={() => pb.checkChanges(undefined, true)}>
+          <button class="icon-btn" title="Check every project folder for changes now" aria-label="Check for changes" disabled={pb.locked || pb.checking.length > 0} onclick={() => pb.recheckDestination()}>
         <RefreshCw size={14} class={pb.checking.length ? "spin" : ""} />
       </button>
       <button class="btn" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={15} /> Add project</button>
@@ -522,6 +540,7 @@
   .cloud-text strong { overflow: hidden; color: var(--text-1); font-size: 12px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
   .cloud-text small { color: var(--text-3); font-size: 10.5px; }
   .cloud-tile.in-use small { color: #98dfbd; }
+  .destination-error { display: block; color: var(--text-2); overflow-wrap: anywhere; }
   .cloud-tile :global(.cloud-check) { flex: none; margin-left: auto; color: #98dfbd; }
   .folder-choices { display: flex; flex-wrap: wrap; gap: 6px; }
   .helper { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; }

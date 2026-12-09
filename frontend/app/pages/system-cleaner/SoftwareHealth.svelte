@@ -65,6 +65,7 @@
   let page = $state(1);
   let copiedId = $state<string | null>(null);
   let resultsSummary = $state<HTMLSpanElement | undefined>();
+  let scanAndCleanButton = $state<HTMLButtonElement | undefined>();
   const pageSize = 50;
   const disabled = $derived(health.scanning || health.busy || cleanerState.busy);
   const rows = $derived(filterFindings(health.findings, { category, query, filter, sort, failures: health.failures }));
@@ -243,7 +244,7 @@
         {#if health.scanning}<LoaderCircle size={15} class="spin" />{:else}<Radar size={15} />{/if}
         {health.scanning ? "Scanning…" : "Scan software"}
       </button>
-      <button class="btn primary" type="button" disabled={disabled} onclick={() => health.scanAndClean()}
+      <button class="btn primary" type="button" disabled={disabled} bind:this={scanAndCleanButton} onclick={() => health.scanAndClean()}
         title="Scan cleanup categories and move verified files to the Recycle Bin">
         <Sparkles size={15} /> Scan &amp; clean
       </button>
@@ -397,6 +398,9 @@
                   <div class="card-header-row">
                     <div class="title-group">
                       <strong class="item-title">{f.title}</strong>
+                      {#if f.app && !f.title.startsWith(f.app)}
+                        <span class="tag subtle">{f.app}</span>
+                      {/if}
                       {#if f.module === "permissions" && f.flags[0]}
                         <span class="tag capability">{f.flags[0]}</span>
                       {/if}
@@ -466,6 +470,13 @@
                     </div>
                   {/if}
 
+                  {#if health.kept[f.id] && !hasFailure}
+                    <div class="review-box" role="status">
+                      <Info size={14} class="info-icon" />
+                      <p><strong>Kept:</strong> {health.kept[f.id]}</p>
+                    </div>
+                  {/if}
+
                   <details class="card-details">
                     <summary class="details-summary">
                       <ChevronRight size={13} class="disclosure-arrow" />
@@ -502,6 +513,12 @@
                           <Info size={14} class="info-icon" />
                           <p>{f.reviewReason}</p>
                         </div>
+                      {/if}
+
+                      {#if f.evidence?.length}
+                        <ul class="evidence-list" aria-label="Evidence for {f.title}">
+                          {#each f.evidence as line, index (index)}<li>{line}</li>{/each}
+                        </ul>
                       {/if}
 
                       {#if f.flags.length}
@@ -581,7 +598,7 @@
 </section>
 
 {#if cleanupRun}
-  <CleanupDialog run={cleanupRun} onClose={() => health.closeCleanup()} />
+  <CleanupDialog run={cleanupRun} onClose={() => health.closeCleanup()} returnFocus={() => scanAndCleanButton} />
 {/if}
 
 <style>
@@ -711,6 +728,7 @@
   .review-box { display: flex; align-items: flex-start; gap: 8px; background: rgb(255 255 255 / .03); border: 1px solid rgb(255 255 255 / .06); border-radius: 8px; padding: 7px 11px; color: var(--text-2); font-size: 12px; line-height: 1.4; }
   .info-icon { color: rgb(var(--accent-soft-rgb)); flex: none; margin-top: 2px; }
   .review-box p { margin: 0; }
+  .evidence-list { display: grid; gap: 4px; max-height: 14rem; overflow-y: auto; margin: 0; padding: 0 4px 0 18px; color: var(--text-2); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; user-select: text; }
 
   /* Flags */
   .flags-row { display: flex; flex-wrap: wrap; gap: 6px; }

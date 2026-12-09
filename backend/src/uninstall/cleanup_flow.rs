@@ -136,6 +136,24 @@ pub struct LiveFinding {
     status: LiveStatus,
 }
 
+/// Whether a leftover is a cache: a cache folder itself, or a file in one
+/// (`Cache\Cache_Data\f_0001`). A folder that only lies somewhere below a
+/// "Cache" folder (an app installed under `D:\Cache\Apps`) is not.
+fn is_cache_path(path: &Path, dir: bool) -> bool {
+    const CACHES: [&str; 8] = ["cache", "cacheddata", "gpucache", "code cache", "shadercache", "webcache", "dawncache", "depotcache"];
+    let cache = |part: &std::ffi::OsStr| CACHES.contains(&part.to_string_lossy().to_ascii_lowercase().as_str());
+    let looked_at = if dir { 1 } else { 3 };
+    path.iter().rev().take(looked_at).any(cache)
+}
+
+fn cache_target(candidate: &Candidate) -> bool {
+    match &candidate.target {
+        Some(Target::Path { path, dir, .. }) => is_cache_path(path, *dir),
+        Some(Target::File { path, .. }) => is_cache_path(path, false),
+        _ => false,
+    }
+}
+
 fn is_driver(candidate: &Candidate) -> bool {
     matches!(candidate.target, Some(Target::Service { driver: true, .. }))
 }
@@ -147,26 +165,7 @@ fn live_finding(candidate: &Candidate, status: LiveStatus) -> LiveFinding {
         _ => candidate.view.group,
     };
     let category = match group {
-        Group::Files
-            if target_path(candidate).is_some_and(|path| {
-                path.iter().any(|part| {
-                    let name = part.to_string_lossy().to_ascii_lowercase();
-                    [
-                        "cache",
-                        "cacheddata",
-                        "gpucache",
-                        "code cache",
-                        "shadercache",
-                        "webcache",
-                        "dawncache",
-                        "depotcache",
-                    ]
-                    .contains(&name.as_str())
-                })
-            }) =>
-        {
-            "cache"
-        }
+        Group::Files if cache_target(candidate) => "cache",
         Group::Files => "files",
         Group::Cache => "cache",
         Group::AppData => "appData",
@@ -343,6 +342,47 @@ pub(super) fn automatic_from_history(candidate: &Candidate) -> bool {
     automatic(candidate) && !candidate.view.contains_personal_data
 }
 
+/// Why the automatic cleanup (from History) left a finding in place, for the
+/// summary: drivers, shared and machine-wide items, personal data and items
+/// with too little evidence each get their own reason.
+pub(super) fn kept_reason(candidate: &Candidate) -> String {
+    let detail = candidate.view.detail.trim();
+    if is_driver(candidate) {
+        return format!(
+            "Kernel driver: MYLE never removes drivers on its own. Review it and remove it by choosing it.{}",
+            if detail.is_empty() { String::new() } else { format!(" {detail}") }
+        );
+    }
+    if target_path(candidate).is_some_and(leftovers::files::is_driver_binary) {
+        return "A driver file: MYLE never removes drivers on its own. Review it and remove it by choosing it.".into();
+    }
+    if !candidate.view.eligible || candidate.target.is_none() {
+        // The guards say why (another installed app uses it, a protected place…).
+        return if detail.is_empty() {
+            "For review only: MYLE cannot remove this item.".into()
+        } else {
+            detail.into()
+        };
+    }
+    if candidate.view.contains_personal_data {
+        return "May hold your saved data, settings or profile. It goes only when you choose it.".into();
+    }
+    if candidate.view.level != Level::VeryGood {
+        let why = candidate.view.reasons.join("; ");
+        return format!(
+            "Not enough evidence that only this app used it{}. Review it before removing it.",
+            if why.is_empty() { String::new() } else { format!(" ({why})") }
+        );
+    }
+    match candidate.target {
+        Some(Target::Service { .. }) => "A Windows service: removed only when you choose it.".into(),
+        Some(Target::Task { .. }) => "A scheduled task: removed only when you choose it.".into(),
+        Some(Target::FirewallRule { .. }) => "A firewall rule: removed only when you choose it.".into(),
+        _ if candidate.view.needs_admin => "Needs administrator: machine-wide items are removed only when you choose them.".into(),
+        _ => "Removed only when you choose it.".into(),
+    }
+}
+
 /// A Very good machine-wide finding the automatic cleanup hands to the
 /// administrator helper, after every one of the user's own (spec §2: one UAC
 /// prompt; declined, they wait for review marked "Needs administrator").
@@ -381,11 +421,12 @@ struct Live<'a, 'b> {
     others: Arc<Vec<Record>>,
     places: Arc<Places>,
     approval: Option<&'b mut CleanupApproval>,
+    gone: super::GoneCheck,
 }
 
 impl Remover for Live<'_, '_> {
     async fn still_gone(&mut self) -> bool {
-        super::verified_gone(&self.job.record).await == Ok(true)
+        self.gone.still_gone(&self.job.id, &self.job.record).await == Ok(true)
     }
 
     async fn remove(&mut self, candidate: &Candidate, admin: bool) -> Result<ChangeSummary, String> {
@@ -714,6 +755,7 @@ pub(super) async fn finish(
             others,
             places: Arc::new(Places::of_this_pc()),
             approval,
+            gone: super::GoneCheck::default(),
         };
         let mut emit = |event: Progress| {
             if let Some(events) = events {
@@ -1017,6 +1059,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_cache_folders_and_their_files_are_called_cache() {
+        assert!(is_cache_path(Path::new(r"C:\Users\A\AppData\Local\App\GPUCache"), true));
+        assert!(is_cache_path(Path::new(r"C:\Users\A\AppData\Local\App\Cache\Cache_Data\f_0001"), false));
+        // An app folder that happens to sit below a folder named "Cache".
+        assert!(!is_cache_path(Path::new(r"D:\Cache\Apps\Tool"), true));
+        assert!(!is_cache_path(Path::new(r"D:\Cache\Apps\Tool\bin\tool.dll"), false));
+    }
+
+    #[test]
+    fn kept_findings_say_why_they_stayed() {
+        let driver = Candidate::scored(
+            "fixturedrv".into(),
+            "Kernel driver · Running · C:\\Windows\\System32\\drivers\\fixturedrv.sys".into(),
+            leftovers::Group::Services,
+            &leftovers::Score { reasons: vec![leftovers::Reason::Explicit] },
+            Some(Target::Service { name: "fixturedrv".into(), driver: true }),
+            None,
+            true,
+        );
+        assert!(!automatic_from_history(&driver));
+        assert!(kept_reason(&driver).starts_with("Kernel driver: MYLE never removes drivers on its own."));
+        assert!(kept_reason(&driver).contains("Running"));
+        let mut shared = Candidate::new("Shared folder".into(), "Another installed app uses this folder.", None);
+        shared.view.eligible = false;
+        assert_eq!(kept_reason(&shared), "Another installed app uses this folder.");
+        let mut profile = Candidate::new(
+            "Profile".into(),
+            "",
+            Some(Target::Path { path: std::env::temp_dir(), identity: cleanup::file_identity(&std::env::temp_dir()).unwrap(), dir: true }),
+        );
+        profile.view.level = Level::VeryGood;
+        profile.view.contains_personal_data = true;
+        assert!(kept_reason(&profile).starts_with("May hold your saved data"));
+        profile.view.contains_personal_data = false;
+        profile.view.level = Level::Good;
+        profile.view.reasons = vec!["Same name as the app"];
+        assert!(kept_reason(&profile).contains("Not enough evidence"));
+        assert!(kept_reason(&profile).contains("Same name as the app"));
+    }
+
+    #[test]
     fn compatibility_entries_follow_their_files_in_cleanup() {
         let folder =
             leftovers::long_temp_dir().join(format!("myle-compat-order-{}", uuid::Uuid::new_v4()));
@@ -1289,6 +1372,7 @@ mod tests {
                 status: status.into(),
                 message: message.map(str::to_string),
                 can_restore: false,
+                app: None,
             })
         }
     }

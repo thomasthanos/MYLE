@@ -34,6 +34,11 @@ impl Session {
         self.paused = false;
         self.enter(quest, queue, now);
     }
+    /// Moves on to the next quest after the current one failed, without counting it as finished.
+    pub fn skip_to_next(&mut self, quest: Quest, queue: Vec<QueueItem>, now: i64) {
+        self.paused = false;
+        self.enter(quest, queue, now);
+    }
     fn enter(&mut self, quest: Quest, queue: Vec<QueueItem>, now: i64) {
         self.method = Some(quest.task.method());
         self.target_seconds = quest.target_seconds;
@@ -47,6 +52,13 @@ impl Session {
         self.progress_seconds = seconds.max(0);
         if target > 0 {
             self.target_seconds = target;
+        }
+        if let Some(quest) = self.quest.as_mut() {
+            quest.progress_seconds = self.progress_seconds;
+            if target > 0 {
+                quest.target_seconds = target;
+            }
+            quest.progress_ratio = ratio(self.progress_seconds, self.target_seconds);
         }
     }
     pub fn set_paused(&mut self, paused: bool) {
@@ -228,6 +240,17 @@ mod tests {
         assert_eq!(snapshot.state, Some(RunState::Running), "a new quest is not paused");
         assert_eq!(snapshot.quest.unwrap().id, "2");
         assert_eq!(snapshot.started_at, Some(NOW + 300));
+    }
+    #[test]
+    fn skipping_a_failed_quest_advances_without_counting_it_finished() {
+        let mut session = Session::default();
+        session.begin(quest("1", QuestTask::PlayOnDesktop, true, 900, 0, None), Vec::new(), true, NOW);
+        session.progress(120, 900);
+        assert_eq!(session.snapshot().quest.as_ref().unwrap().progress_seconds, 120);
+        session.skip_to_next(quest("2", QuestTask::WatchVideo, true, 60, 0, None), Vec::new(), NOW + 60);
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.completed, 0);
+        assert_eq!(snapshot.quest.unwrap().id, "2");
     }
     #[test]
     fn stopping_leaves_nothing_running_and_keeps_the_reason() {

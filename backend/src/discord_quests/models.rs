@@ -190,6 +190,11 @@ impl Quest {
             && self.task.is_supported()
             && !self.is_expired(now)
     }
+    /// Whether this quest has everything MYLE needs to run it: video quests need
+    /// only Discord's API, whereas a process quest needs a published executable.
+    pub fn has_program(&self) -> bool {
+        self.task.method() != QuestMethod::GameProcess || self.executable.is_some()
+    }
     /// How long is left of it, in seconds.
     pub fn remaining_seconds(&self) -> i64 {
         (self.target_seconds - self.progress_seconds).max(0)
@@ -452,6 +457,15 @@ mod tests {
         assert!(late.is_expired(now));
         assert!(!late.is_runnable(now));
         assert!(!quest(QuestTask::PlayOnXbox, true, 60, 0).is_runnable(now));
+    }
+    #[test]
+    fn a_game_quest_needs_a_published_executable_to_run() {
+        assert!(quest(QuestTask::WatchVideo, true, 60, 0).has_program());
+        assert!(!quest(QuestTask::PlayOnDesktop, true, 60, 0).has_program());
+        assert!(!quest(QuestTask::StreamOnDesktop, true, 60, 0).has_program());
+        let mut with_exe = quest(QuestTask::PlayOnDesktop, true, 60, 0);
+        with_exe.executable = Some("game.exe".into());
+        assert!(with_exe.has_program());
     }
     #[test]
     fn settings_start_carefully_and_are_kept_inside_what_the_engine_can_do() {

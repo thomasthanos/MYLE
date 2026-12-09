@@ -206,8 +206,21 @@ class DiscordQuests {
   async syncSession() {
     if (!isTauri()) return;
     try {
-      this.session = await discordQuestsApi.session();
-      this.status = this.status ? { ...this.status, session: this.session } : this.status;
+      const next = await discordQuestsApi.session();
+      this.session = next;
+      this.status = this.status ? { ...this.status, session: next } : this.status;
+      if (next.quest) {
+        this.lastProgressAt = Date.now();
+        const at = this.quests.findIndex((quest) => quest.id === next.quest!.id);
+        if (at >= 0) {
+          this.quests[at] = {
+            ...this.quests[at],
+            progressSeconds: next.progressSeconds,
+            targetSeconds: next.targetSeconds || this.quests[at].targetSeconds,
+            progressRatio: next.fraction,
+          };
+        }
+      }
     } catch {
       // A status that cannot be read is not worth a message: the next load retries.
     }

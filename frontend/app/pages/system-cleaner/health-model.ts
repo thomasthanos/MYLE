@@ -1,7 +1,8 @@
 import type { Finding, HealthAction, HealthModule } from "./health.svelte";
 export const CLEANUP_MODULES = new Set<HealthModule>(["leftovers", "broken", "redundant", "installers"]);
 export type ListFilter = "all" | "recommended" | "failed";
-export interface BatchItem { id: string; action: HealthAction }
+/** One change to ask for; "auto" lets the backend choose the action or keep the item. */
+export interface BatchItem { id: string; action: HealthAction | "auto" }
 export function filterFindings(rows: Finding[], options: {
   category: string; query: string; filter: ListFilter; sort: "name" | "size"; failures: Record<string, string>;
 }): Finding[] {

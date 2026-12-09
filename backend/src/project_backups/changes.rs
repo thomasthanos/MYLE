@@ -27,8 +27,9 @@ pub enum ChangeState {
     Changed,
     NoBackup,
     Missing,
-    /// The cloud folder or the project's backups can't be reached now (the
-    /// cloud app is not running): nothing is known, so nothing is counted.
+    /// The destination shared by all projects could not be reached.
+    DestinationUnavailable,
+    /// Only this project's backups folder could not be read.
     Unreachable,
     /// The check failed; `message` says why.
     Error,
@@ -169,45 +170,103 @@ pub(crate) fn skip_dirs(settings: &Settings) -> Vec<PathBuf> {
     skip.extend(archive::staging_dir());
     skip
 }
-/// Checks one project (its answer is kept for the page). `fresh`: compare
-/// again even when the folder looks as it did at the last check.
-pub(crate) fn check(settings: &Settings, project: &Project, fresh: bool) -> ProjectChanges {
-    let result = check_with(settings, project, &skip_dirs(settings), fresh);
-    remember(std::slice::from_ref(&result));
-    result
+/// Checks a batch against one destination and keeps the answers for the page.
+pub(crate) fn check_projects<'a>(
+    settings: &Settings,
+    projects: impl Iterator<Item = &'a Project>,
+    fresh: bool,
+) -> Vec<ProjectChanges> {
+    let destination = checked_backup_root(settings);
+    let skip = skip_dirs(settings);
+    let results: Vec<_> = projects
+        .map(|project| check_project(settings, project, &skip, &destination, fresh))
+        .collect();
+    remember(&results);
+    results
 }
+
+#[cfg(test)]
 pub(crate) fn check_with(
     settings: &Settings,
     project: &Project,
     skip_dirs: &[PathBuf],
     fresh: bool,
 ) -> ProjectChanges {
+    check_project(settings, project, skip_dirs, &checked_backup_root(settings), fresh)
+}
+
+fn check_project(
+    settings: &Settings,
+    project: &Project,
+    skip_dirs: &[PathBuf],
+    destination: &Result<Option<PathBuf>, String>,
+    fresh: bool,
+) -> ProjectChanges {
     let mut result = ProjectChanges::new(&project.id, ChangeState::Missing);
-    if let Err(message) = examine(settings, project, skip_dirs, fresh, &mut result) {
+    if let Err(message) = examine(settings, project, skip_dirs, destination, fresh, &mut result) {
         lock(&CACHE).remove(&project.id);
+        let outage = destination.as_ref().ok().and_then(|root| root.as_deref())
+            .and_then(|root| probe_destination(root).err());
+        let (state, message) = match outage {
+            Some(error) => (ChangeState::DestinationUnavailable, error),
+            None => (ChangeState::Error, message),
+        };
         result = ProjectChanges {
+            checked_at: result.checked_at,
             message: Some(message),
-            ..ProjectChanges::new(&project.id, ChangeState::Error)
+            ..ProjectChanges::new(&project.id, state)
         };
     }
     result
 }
-/// Where a project's backups are: `Ok(None)` when none can exist yet.
-pub(crate) fn backups_folder(settings: &Settings, project: &Project) -> Result<Option<PathBuf>, ChangeState> {
-    let Some(root) = settings.backup_root() else {
+fn probe_destination(root: &Path) -> Result<(), String> {
+    let unavailable = |error| format!("Could not reach the backups folder at {}. {error}", root.display());
+    if let Some(cloud) = root.parent() {
+        std::fs::read_dir(cloud).map_err(unavailable)?;
+    }
+    match std::fs::read_dir(root) {
+        Ok(_) => Ok(()),
+        // A reachable destination may not have received its first backup yet.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(unavailable(error)),
+    }
+}
+
+pub(crate) fn checked_backup_root(settings: &Settings) -> Result<Option<PathBuf>, String> {
+    let root = settings.backup_root();
+    if let Some(root) = &root {
+        probe_destination(root)?;
+    }
+    Ok(root)
+}
+
+pub(crate) fn backups_folder(settings: &Settings, project: &Project) -> Result<Option<PathBuf>, String> {
+    let root = checked_backup_root(settings)?;
+    project_backups_folder(root.as_deref(), project).map_err(|(_, message)| message)
+}
+
+fn project_backups_folder(
+    root: Option<&Path>,
+    project: &Project,
+) -> Result<Option<PathBuf>, (ChangeState, String)> {
+    let Some(root) = root else {
         return Ok(None);
     };
-    // The cloud folder itself missing is the cloud app not running (or a drive not there): what the backups hold is unknown, not empty.
-    if !root.parent().is_some_and(Path::is_dir) {
-        return Err(ChangeState::Unreachable);
-    }
-    let Ok(dir) = engine::app_dir(&root, &project.app_name) else {
-        return Err(ChangeState::Error);
-    };
+    let dir = engine::app_dir(root, &project.app_name)
+        .map_err(|failure| (ChangeState::Error, failure.text()))?;
     match std::fs::read_dir(&dir) {
         Ok(_) => Ok(Some(dir)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(ChangeState::Unreachable),
+        // If the drive disappeared after the batch started, don't report an empty history.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => probe_destination(root)
+            .map(|()| None)
+            .map_err(|message| (ChangeState::DestinationUnavailable, message)),
+        Err(error) => match probe_destination(root) {
+            Err(message) => Err((ChangeState::DestinationUnavailable, message)),
+            Ok(()) => Err((
+                ChangeState::Unreachable,
+                format!("Could not read the project's backups at {}. {error}", dir.display()),
+            )),
+        },
     }
 }
 fn latest_full(dir: &Path, app_name: &str) -> Result<Option<(engine::BackupEntry, PathBuf)>, String> {
@@ -224,14 +283,10 @@ fn latest_full(dir: &Path, app_name: &str) -> Result<Option<(engine::BackupEntry
 /// The mirror imported on a clean install holds configuration only. Never
 /// derive this record from today's source or turn discovery into a backup
 /// attempt. An unavailable or unreadable history leaves any known record alone.
-pub(crate) fn recover_history(settings: &mut Settings) {
-    let Some(root) = settings.backup_root() else { return };
-    if !root.parent().is_some_and(Path::is_dir) {
-        return;
-    }
+pub(crate) fn recover_history(settings: &mut Settings, root: &Path) {
     for project in &mut settings.projects {
         let recovered = (|| -> Result<Option<LastBackup>, String> {
-            let dir = engine::app_dir(&root, &project.app_name).map_err(|failure| failure.text())?;
+            let dir = engine::app_dir(root, &project.app_name).map_err(|failure| failure.text())?;
             let Some((entry, path)) = latest_full(&dir, &project.app_name)? else {
                 return Ok(None);
             };
@@ -265,6 +320,7 @@ fn examine(
     settings: &Settings,
     project: &Project,
     skip_dirs: &[PathBuf],
+    destination: &Result<Option<PathBuf>, String>,
     fresh: bool,
     result: &mut ProjectChanges,
 ) -> Result<(), String> {
@@ -273,14 +329,17 @@ fn examine(
         result.state = ChangeState::Missing;
         return Ok(());
     }
-    let dir = match backups_folder(settings, project) {
+    let folder = match destination {
+        Ok(root) => project_backups_folder(root.as_deref(), project),
+        Err(message) => Err((ChangeState::DestinationUnavailable, message.clone())),
+    };
+    let dir = match folder {
         Ok(dir) => dir,
-        Err(ChangeState::Unreachable) => {
-            result.state = ChangeState::Unreachable;
-            result.message = Some("The backups folder can't be reached now; is the cloud app running?".into());
+        Err((state, message)) => {
+            result.state = state;
+            result.message = Some(message);
             return Ok(());
         }
-        Err(_) => return Err(format!("\"{}\" can't be used as a backup folder name.", project.app_name)),
     };
     let rules = Rules::compile(&settings.rule_input(Some(project)), Some(&source))?;
     let found = walk::walk(&source, &rules, skip_dirs, &|| false)?;
@@ -297,8 +356,8 @@ fn examine(
         file.size.hash(&mut hasher);
         file.modified.hash(&mut hasher);
     }
-    if let Some((entry, _)) = &latest {
-        (&entry.id, entry.size, entry.modified).hash(&mut hasher);
+    if let Some((entry, path)) = &latest {
+        (path, entry.size, entry.modified).hash(&mut hasher);
     }
     if let Some(increment) = &increment {
         (increment.id(), increment.size, increment.modified).hash(&mut hasher);
@@ -744,17 +803,12 @@ fn check_and_tell(app: &tauri::AppHandle, ids: Option<Vec<String>>) {
     let Ok(settings) = store::load() else {
         return;
     };
-    let skip = skip_dirs(&settings);
-    let results: Vec<ProjectChanges> = settings
-        .projects
-        .iter()
-        .filter(|project| ids.as_ref().is_none_or(|ids| ids.contains(&project.id)))
-        .map(|project| check_with(&settings, project, &skip, false))
-        .collect();
+    let projects = settings.projects.iter()
+        .filter(|project| ids.as_ref().is_none_or(|ids| ids.contains(&project.id)));
+    let results = check_projects(&settings, projects, false);
     if ids.is_none() {
         lock(&RESULTS).retain(|id, _| settings.projects.iter().any(|project| &project.id == id));
     }
-    remember(&results);
     if !results.is_empty() {
         let _ = app.emit(RESULTS_EVENT, &results);
     }
@@ -915,7 +969,8 @@ mod tests {
         scene.write("a.txt", b"one");
         scene.settings.cloud_folder = Some(scene.root.join("G-drive-not-running").display().to_string());
         let result = scene.check();
-        assert_eq!(result.state, ChangeState::Unreachable, "{result:?}");
+        assert_eq!(result.state, ChangeState::DestinationUnavailable, "{result:?}");
+        assert!(result.message.unwrap().contains("G-drive-not-running"));
         assert_eq!(result.added, 0, "nothing is counted as changed");
     }
     #[test]

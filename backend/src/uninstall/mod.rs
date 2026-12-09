@@ -184,6 +184,16 @@ pub struct AppliedCleanup {
     changes: Vec<ChangeSummary>,
     remaining: usize,
     message: Option<String>,
+    /// The automatic cleanup's findings that stayed, each with its reason.
+    kept: Vec<KeptItem>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KeptItem {
+    app: String,
+    label: String,
+    reason: String,
 }
 
 #[derive(Serialize)]
@@ -234,6 +244,9 @@ fn row(record: &Record) -> InstalledApp {
     if let Some(companion) = &record.display.obs_companion {
         row.version = companion.version.clone();
         row.registration = "Steam and Windows registrations".into();
+    }
+    if let Some(app) = &record.display.identity_of {
+        row.registration = format!("Package identity of {app}");
     }
     if let Some(path) = vendor::compatibility_file(record) {
         row.size_bytes = std::fs::metadata(&path).ok().map(|file| file.len());
@@ -365,10 +378,39 @@ async fn verified_gone(record: &Record) -> Result<bool, String> {
     }
 }
 
+/// "Is the app still gone?", asked before each leftover changes. A Store
+/// app's full check lists every package through PowerShell (a second or two),
+/// so it runs once per app; each later check reads the per-user package
+/// repository, which sees a reinstall of any version at once. A desktop
+/// app's check is a Registry read and runs every time.
+#[derive(Default)]
+pub(super) struct GoneCheck {
+    confirmed: HashSet<String>,
+    /// Full checks run, for the tests that count them.
+    pub(super) full_checks: usize,
+}
+
+impl GoneCheck {
+    pub(super) async fn still_gone(&mut self, job_id: &str, record: &Record) -> Result<bool, String> {
+        if let Identity::Store { package } = &record.identity
+            && self.confirmed.contains(job_id)
+        {
+            let package = package.clone();
+            return background(move || store::registered_family(&package).map(|found| !found)).await;
+        }
+        self.full_checks += 1;
+        let gone = verified_gone(record).await?;
+        if gone {
+            self.confirmed.insert(job_id.to_owned());
+        }
+        Ok(gone)
+    }
+}
+
 #[tauri::command]
 pub async fn uninstall_list(state: State<'_, UninstallState>) -> Result<Inventory, String> {
     let (desktop, store) = tokio::join!(background(|| Ok(inventory::scan_desktop())), store::installed());
-    let inventory::DesktopScan { mut records, error: desktop_error } = desktop?;
+    let inventory::DesktopScan { mut records, error: desktop_error, .. } = desktop?;
     let store_error = match store {
         Ok(packages) => {
             records.extend(packages);
@@ -376,6 +418,7 @@ pub async fn uninstall_list(state: State<'_, UninstallState>) -> Result<Inventor
         }
         Err(e) => Some(e),
     };
+    inventory::mark_identity_packages(&mut records);
     records.sort_by_cached_key(|r| (r.display_name().to_lowercase(), r.identity.id()));
     let (apps, icons, sizes) = background(move || {
         let steam_folders = launchers::untracked_steam_folders(&records, &launchers::steam_libraries());
@@ -1495,6 +1538,21 @@ async fn apply_cleanup(
         changes: Vec::new(),
         remaining: if automatic { pending.reviews.iter().map(|review| review.candidates.len()).sum() } else { total },
         message: None,
+        // What the automatic cleanup leaves for review, and why (drivers,
+        // shared items, personal data, too little evidence).
+        kept: if automatic {
+            pending.reviews.iter().flat_map(|review| {
+                review.candidates.iter()
+                    .filter(|candidate| !cleanup_flow::automatic_from_history(candidate))
+                    .map(|candidate| KeptItem {
+                        app: review.job.name().to_owned(),
+                        label: candidate.view.label.clone(),
+                        reason: cleanup_flow::kept_reason(candidate),
+                    })
+            }).collect()
+        } else {
+            Vec::new()
+        },
     };
     if total == 0 {
         return Ok(result);
@@ -1523,6 +1581,7 @@ async fn apply_cleanup(
     let places = Arc::new(leftovers::guard::Places::of_this_pc());
     let mut approval = elevated::CleanupApproval::default();
     let mut skipped = HashSet::new();
+    let mut gone_check = GoneCheck::default();
     for (checked, (job, candidate)) in targets.into_iter().enumerate() {
         if let CleanupChoice::Automatic(channel) = &choice {
             let _ = channel.send(ReviewProgress { checked, total });
@@ -1531,7 +1590,7 @@ async fn apply_cleanup(
             continue;
         }
         if !pending.stale {
-            match verified_gone(&job.record).await {
+            match gone_check.still_gone(&job.id, &job.record).await {
                 Ok(true) => {}
                 _ if pending.bulk => {
                     skipped.insert(job.id.as_str());
@@ -1557,8 +1616,9 @@ async fn apply_cleanup(
             cleanup_flow::ApplyMode::Reviewed(&mut approval)
         };
         match cleanup_flow::apply_item(state, job, candidate, others, places.clone(), mode).await {
-            Ok(change) => {
+            Ok(mut change) => {
                 result.remaining -= 1;
+                change.app = Some(job.name().to_owned());
                 result.changes.push(change);
             }
             Err(error) => {
@@ -2170,6 +2230,7 @@ mod tests {
             status: status.into(),
             message: message.map(str::to_string),
             can_restore: false,
+            app: None,
         })
     }
 
@@ -2263,5 +2324,59 @@ mod tests {
 
         let _ = std::fs::remove_file(exe);
         let _ = std::fs::remove_dir(dir);
+    }
+}
+
+
+#[cfg(test)]
+mod gone_check_tests {
+    use super::*;
+    use inventory::DisplayDetails;
+
+    fn package(full_name: &str) -> Record {
+        Record {
+            identity: Identity::Store { package: full_name.into() },
+            name: full_name.split('_').next().unwrap_or_default().into(),
+            publisher: String::new(),
+            version: String::new(),
+            location: None,
+            icon: None,
+            command: None,
+            msi: None,
+            winget: None,
+            protected: false,
+            display: DisplayDetails::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removed_store_app_is_listed_through_powershell_once_per_cleanup() {
+        let record = package("MYLE.Fixture_1.0.0.0_x64__0000000000000");
+        let mut check = GoneCheck::default();
+        for _ in 0..5 {
+            assert_eq!(check.still_gone("job", &record).await, Ok(true));
+        }
+        // Five checks before five changes: one package listing, four Registry reads.
+        assert_eq!(check.full_checks, 1);
+        // Another app gets its own full check.
+        assert_eq!(check.still_gone("other job", &record).await, Ok(true));
+        assert_eq!(check.full_checks, 2);
+    }
+
+    #[test]
+    fn the_package_repository_sees_any_version_of_an_installed_package() {
+        let installed = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")
+            .ok()
+            .and_then(|key| key.enum_keys().flatten().find(|name| name.split('_').count() == 5));
+        if let Some(full_name) = installed {
+            assert_eq!(store::registered_family(&full_name), Ok(true));
+            // Another version of the same package still counts as installed.
+            let parts: Vec<&str> = full_name.split('_').collect();
+            let other = format!("{}_0.0.0.1_{}_{}_{}", parts[0], parts[2], parts[3], parts[4]);
+            assert_eq!(store::registered_family(&other), Ok(true));
+        }
+        assert_eq!(store::registered_family("MYLE.Fixture_1.0.0.0_x64__0000000000000"), Ok(false));
+        assert!(store::registered_family("not a package").is_err());
     }
 }

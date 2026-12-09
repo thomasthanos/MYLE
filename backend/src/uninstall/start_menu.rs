@@ -167,6 +167,8 @@ impl StartMenu {
                 let scope = shortcut_scope(&folder, &roots)?;
                 if !shortcut_matches(&entry.name, target, &folder)
                     || claims.iter().any(|(_, root)| inventory::within(target, root))
+                    || windows_component(&folder, &roots)
+                    || vendor_listed(&entry.name, &folder, &roots, &listed_names)
                 {
                     return None;
                 }
@@ -255,6 +257,44 @@ fn shortcut_scope(folder: &Path, roots: &[(PathBuf, Scope)]) -> Option<Scope> {
     })
 }
 
+/// The folders between a Program Files root and `folder`, as name keys
+/// (`Elgato`, `StreamDeck` for `Program Files\Elgato\StreamDeck`).
+fn folders_below_root(folder: &Path, roots: &[(PathBuf, Scope)]) -> Vec<String> {
+    roots
+        .iter()
+        .find(|(root, _)| inventory::within(folder, root))
+        .map(|(root, _)| {
+            folder
+                .components()
+                .skip(root.components().count())
+                .map(|part| presentation::name_key(&part.as_os_str().to_string_lossy()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Windows' own tools (`Windows Kits`' debuggers, Microsoft folders): the
+/// SDK or product that put them there is the installed app, not each tool.
+fn windows_component(folder: &Path, roots: &[(PathBuf, Scope)]) -> bool {
+    folders_below_root(folder, roots)
+        .first()
+        .is_some_and(|top| top.starts_with("microsoft") || top.starts_with("windows"))
+}
+
+/// An app Windows lists under its vendor's and the program's names ("Elgato
+/// Stream Deck" for `Elgato\StreamDeck`'s "Stream Deck" shortcut): its entry
+/// names no folder, but the shortcut is that app, not a second one.
+fn vendor_listed(name: &str, folder: &Path, roots: &[(PathBuf, Scope)], listed: &HashSet<String>) -> bool {
+    let vendors: Vec<String> = folders_below_root(folder, roots)
+        .into_iter()
+        .filter(|vendor| vendor.len() >= 3 && !name.contains(vendor.as_str()))
+        .collect();
+    name.len() >= 5
+        && listed.iter().any(|app| {
+            app.len() > name.len() && app.contains(name) && vendors.iter().any(|vendor| app.contains(vendor.as_str()))
+        })
+}
+
 fn shortcut_matches(name: &str, target: &Path, folder: &Path) -> bool {
     let Some(stem) = target.file_stem().and_then(|part| part.to_str()) else { return false };
     let executable = presentation::name_key(stem);
@@ -325,6 +365,23 @@ mod tests {
         assert!(shortcut_matches("7zipfilemanager", &folder.join("7zFM.exe"), &folder));
         assert!(!shortcut_matches("7zipuninstall", &folder.join("Uninstall.exe"), &folder));
         assert!(!shortcut_matches("managemyapp", &folder.join("helper.exe"), &folder));
+    }
+
+    #[test]
+    fn a_shortcut_of_a_listed_vendor_app_or_a_windows_tool_is_not_a_second_app() {
+        let roots = [
+            (PathBuf::from(r"C:\Program Files"), Scope::Machine),
+            (PathBuf::from(r"C:\Program Files (x86)"), Scope::Machine),
+        ];
+        let listed: HashSet<String> = ["elgatostreamdeck", "7zip2600x64"].map(String::from).into();
+        // "Elgato Stream Deck" is listed (an MSI without a folder); its "Stream Deck" shortcut is that app.
+        assert!(vendor_listed("streamdeck", Path::new(r"C:\Program Files\Elgato\StreamDeck"), &roots, &listed));
+        // Another vendor's "Stream Deck" is not.
+        assert!(!vendor_listed("streamdeck", Path::new(r"C:\Program Files\Other\StreamDeck"), &roots, &listed));
+        assert!(!vendor_listed("7zipfilemanager", Path::new(r"C:\Program Files\7-Zip"), &roots, &listed));
+        // The SDK's debuggers belong to the installed Windows SDK.
+        assert!(windows_component(Path::new(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64"), &roots));
+        assert!(!windows_component(Path::new(r"C:\Program Files\Elgato\StreamDeck"), &roots));
     }
 
     #[test]

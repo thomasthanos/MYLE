@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { confirm } from "../../../lib/confirm.svelte";
 import { toast } from "../../../lib/toast.svelte";
-import type { CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
+import type { CleanupDetail, CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
 import { formatSize, cleanerApi } from "./api";
 import { automaticCleanupPlan, CLEANUP_MODULES, type BatchItem } from "./health-model";
 export type HealthModule =
@@ -15,6 +15,10 @@ export interface Finding {
   id: string;
   module: HealthModule;
   title: string;
+  /** The app the item belongs to, when the scan could tell. */
+  app?: string | null;
+  /** What ties the item to the app and supports the decision, one line each. */
+  evidence?: string[];
   detail: string;
   path: string | null;
   size: number | null;
@@ -28,7 +32,11 @@ export interface Finding {
 }
 export interface ModuleReport { module: HealthModule; findings: Finding[]; error: string | null }
 export interface RestoreEntry { id: string; at: number; module: string; title: string; undo: { kind: string } }
-export interface ApplyResult { id: string; ok: boolean; message: string | null }
+export type ApplyStatus = "cleaned" | "alreadyGone" | "kept" | "failed";
+/** One finding's outcome as the backend reports it; `ok` means cleaned or already gone. */
+export interface ApplyResult { id: string; ok: boolean; status?: ApplyStatus; message: string | null; title?: string; app?: string | null }
+/** The status of a result, for replies without one (a lost reply is a failure). */
+export const resultStatus = (result: ApplyResult): ApplyStatus => result.status ?? (result.ok ? "cleaned" : "failed");
 export interface BatchProgress { done: number; total: number; current: string }
 export type HealthEvent =
   | { event: "started"; data: { module: HealthModule } }
@@ -80,6 +88,8 @@ export class HealthState {
   selected = $state<Set<string>>(new Set());
   restore = $state<RestoreEntry[]>([]);
   failures = $state<Record<string, string>>({});
+  /** Why the backend kept an item at the last change, by finding id. */
+  kept = $state<Record<string, string>>({});
   overrides = $state<Record<string, HealthAction>>({});
   operation = $state<BatchProgress | null>(null);
   lastResults = $state<ApplyResult[]>([]);
@@ -87,6 +97,8 @@ export class HealthState {
   #seen = new Set<string>();
   #seenModules = new Map<string, HealthModule>();
   #attempts = new Map<string, BatchItem>();
+  /** The findings of the last batch, for the summary's details. */
+  #known = new Map<string, Finding>();
   get findings() { return Object.values(this.reports).flatMap((r) => r.findings); }
   get picked() { return this.findings.filter((f) => this.selected.has(f.id)); }
   get count() {
@@ -197,7 +209,7 @@ export class HealthState {
   async #applySelected(requests: BatchItem[], showDialog: boolean) {
     if (!requests.length || this.busy || this.scanning) return;
     const byId = new Map(this.findings.map((f) => [f.id, f]));
-    const items = [...new Map(requests.filter((i) => byId.get(i.id)?.actions.includes(i.action)).map((i) => [i.id, i])).values()];
+    const items = [...new Map(requests.filter((i) => i.action !== "auto" && byId.get(i.id)?.actions.includes(i.action)).map((i) => [i.id, i])).values()];
     if (!items.length) return;
     const eligible = showDialog
       ? new Set(automaticCleanupPlan(this.findings.filter((f) => !this.reports[f.module]?.error)).map((i) => i.id))
@@ -210,7 +222,7 @@ export class HealthState {
       if (!automatic && items.some((i) => i.action !== "open") && !await this.#confirmBatch(items, byId)) return;
       if (showDialog) this.cleanupRun = { title: "Software cleanup", phase: "cleaning", message: "Preparing changes." };
       await this.#executeBatch(items, byId, automatic, showDialog);
-      if (showDialog) this.#finishCleanup(0);
+      if (showDialog) this.#finishCleanup();
     } finally {
       this.busy = false;
       this.operation = null;
@@ -230,14 +242,15 @@ export class HealthState {
         const reason = report ? report.error : "No scan result received.";
         return reason ? [`${module.title} — ${reason}`] : [];
       });
-      const fresh = reports.filter((report) => CLEANUP_MODULES.has(report.module));
-      const items = automaticCleanupPlan(fresh.filter((report) => !report.error).flatMap((report) => report.findings));
-      const found = fresh.flatMap((report) => report.findings);
+      // Every finding of a complete scan goes to the backend, which checks each
+      // one again, cleans what it can prove and says why it keeps the rest.
+      const found = reports.filter((report) => CLEANUP_MODULES.has(report.module) && !report.error).flatMap((report) => report.findings);
+      const items: BatchItem[] = found.map((f) => ({ id: f.id, action: "auto" }));
       if (items.length) {
-        this.cleanupRun = { title: "Software cleanup", phase: "cleaning", message: "Moving verified files to the Recycle Bin." };
+        this.cleanupRun = { title: "Software cleanup", phase: "cleaning", message: "Checking each item again and cleaning what is verified." };
         await this.#executeBatch(items, new Map(found.map((f) => [f.id, f])), true, true);
       }
-      this.#finishCleanup(found.length - items.length, issues);
+      this.#finishCleanup(issues);
     } catch (error) {
       this.cleanupRun = { title: "Software cleanup", phase: "finished", message: "Cleanup could not finish.", issues: [String(error)] };
     } finally {
@@ -252,24 +265,35 @@ export class HealthState {
     this.lastResults = [];
   }
 
-  #finishCleanup(kept: number, scanIssues: string[] = []) {
-    const failed = this.lastResults.filter((r) => !r.ok);
-    const cleaned = this.lastResults.length - failed.length;
+  /** The pop-up's summary, counted from the backend's answer for each item. */
+  #finishCleanup(scanIssues: string[] = []) {
+    const results = this.lastResults;
+    const tally = (status: ApplyStatus) => results.filter((r) => resultStatus(r) === status).length;
+    const [cleaned, gone, kept, failed] = (["cleaned", "alreadyGone", "kept", "failed"] as const).map(tally);
     const counts: NonNullable<CleanupRun["counts"]> = [];
     if (cleaned) counts.push({ label: "Cleaned", value: cleaned, tone: "success" });
+    if (gone) counts.push({ label: "Already gone", value: gone });
     if (kept) counts.push({ label: "Kept", value: kept });
-    if (failed.length) counts.push({ label: "Couldn't clean", value: failed.length, tone: "warning" });
-    const issues = [...new Set([...scanIssues, ...failed.flatMap((r) => r.message ? [r.message] : [])])].slice(0, 4);
+    if (failed) counts.push({ label: "Couldn't clean", value: failed, tone: "warning" });
+    const order: Record<ApplyStatus, number> = { failed: 0, kept: 1, alreadyGone: 2, cleaned: 3 };
+    const details: CleanupDetail[] = results
+      .map((r) => ({ app: r.app ?? this.#known.get(r.id)?.app ?? null, item: r.title ?? this.#known.get(r.id)?.title ?? "Item", status: resultStatus(r), reason: r.message }))
+      .sort((a, b) => order[a.status] - order[b.status] || (a.app ?? "").localeCompare(b.app ?? "") || a.item.localeCompare(b.item));
+    const failures = results.filter((r) => resultStatus(r) === "failed").flatMap((r) => r.message ? [r.message] : []);
+    const issues = [...new Set([...scanIssues, ...failures])].slice(0, 4);
     this.cleanupRun = {
-      title: "Software cleanup", phase: "finished", counts, issues,
-      message: failed.length || scanIssues.length ? "Cleanup finished with items to check."
-        : cleaned ? "Cleanup complete." : "No files eligible for automatic cleanup.",
+      title: "Software cleanup", phase: "finished", counts, issues, details,
+      message: failed || scanIssues.length ? "Cleanup finished with items to check."
+        : cleaned || gone ? (kept ? "Cleanup complete. Some items were kept; the details say why." : "Cleanup complete.")
+        : results.length ? "Nothing could be cleaned automatically. The details say why each item was kept."
+        : "No leftovers or temporary files found.",
     };
   }
 
   #confirmBatch(items: BatchItem[], byId: ReadonlyMap<string, Finding>) {
     const groups = new Map<HealthAction, Finding[]>();
     for (const item of items) {
+      if (item.action === "auto") continue;
       const rows = groups.get(item.action) ?? [];
       rows.push(byId.get(item.id)!);
       groups.set(item.action, rows);
@@ -295,6 +319,7 @@ export class HealthState {
 
   async #executeBatch(items: BatchItem[], byId: ReadonlyMap<string, Finding>, automatic: boolean, showDialog: boolean) {
     for (const item of items) this.#attempts.set(item.id, item);
+    this.#known = new Map(items.flatMap((item) => byId.has(item.id) ? [[item.id, byId.get(item.id)!]] : []));
     this.operation = { done: 0, total: items.length, current: "Preparing changes." };
     let receivingProgress = true;
     try {
@@ -311,26 +336,38 @@ export class HealthState {
     }
 
     const failures = { ...this.failures };
+    const keptReasons = { ...this.kept };
     const selected = new Set(this.selected);
     const succeededIds = new Set<string>();
     for (const result of this.lastResults) {
+      const status = resultStatus(result);
       if (result.ok) {
         succeededIds.add(result.id);
         delete failures[result.id];
+        delete keptReasons[result.id];
         selected.delete(result.id);
+      } else if (status === "kept") {
+        // Left in place on purpose: not a failure, and the row says why.
+        delete failures[result.id];
+        keptReasons[result.id] = result.message ?? "Kept.";
       } else {
         failures[result.id] = result.message ?? "Failed";
         selected.add(result.id);
       }
     }
     this.failures = failures;
+    this.kept = keptReasons;
     this.selected = selected;
     if (succeededIds.size) {
       this.reports = Object.fromEntries(Object.entries(this.reports).map(([id, report]) => [
         id, { ...report, findings: report.findings.filter((f) => !succeededIds.has(f.id)) },
       ]));
     }
-    const failed = this.lastResults.filter((r) => !r.ok);
+    const failed = this.lastResults.filter((r) => resultStatus(r) === "failed");
+    const keptResults = this.lastResults.filter((r) => resultStatus(r) === "kept");
+    if (!showDialog && keptResults.length) {
+      toast.info(`${keptResults.length} ${keptResults.length === 1 ? "item was" : "items were"} kept. ${keptResults[0].message ?? ""}`.trim());
+    }
     if (!showDialog) {
       if (succeededIds.size) toast.success(`${succeededIds.size} selected ${succeededIds.size === 1 ? "item" : "items"} completed.`);
       if (failed.length) toast.error(`${failed.length} could not be changed. ${failed[0].message ?? ""}`);

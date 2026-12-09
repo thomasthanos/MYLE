@@ -71,6 +71,7 @@ function setup(projects, missing = []) {
     settings: { ...state.page.settings, provider: "googleDrive", cloudFolder: "G:\\My Drive", projects },
     missingSources: missing,
     backupRoot: "G:\\My Drive\\Projects Backup",
+    destinationError: null,
   };
   state.clock = now;
   // These age/group fixtures describe completed discovery. Reinstall cases below use a fresh state with no check results or local history at all.
@@ -399,6 +400,66 @@ test("the three-day reminder excludes unknown states, includes missing backups, 
   } finally {
     Object.assign(api, original);
     state.checking = [];
+    while (toast.visible.length) toast.dismiss(toast.visible[0].id);
+  }
+});
+test("the three-day check waits for the shared backup destination and keeps the backup history visible", async () => {
+  setup([backedUp("A", 10), backedUp("B", 11)]);
+  const checker = new state.constructor();
+  checker.clock = now;
+  const original = { getState: api.getState, changes: api.changes };
+  const title = "Google Drive is unavailable for Project Backups.";
+  const issue = "Could not reach G:\\My Drive\\Projects Backup.";
+  const page = state.page;
+  let destinationError = issue;
+  let calls = 0;
+  checker.lastChangeCheck = now - 3 * DAY;
+  api.getState = async () => ({ ...page, destinationError });
+  api.changes = async () => {
+    calls++;
+    return [answer("A", "upToDate", now), answer("B", "upToDate", now)];
+  };
+  while (toast.visible.length) toast.dismiss(toast.visible[0].id);
+  try {
+    await checker.checkScheduledChanges(now);
+    assert.equal(calls, 0, "the archived files cannot be compared while the shared destination is offline");
+    assert.equal(checker.lastChangeCheck, now - 3 * DAY, "an offline destination does not complete the scheduled check");
+    assert.equal(checker.destinationError, issue);
+    assert.equal(checker.summary.ok, 0);
+    assert.equal(checker.health(checker.projects[0]), "unknown");
+    assert.ok(checker.projects[0].lastBackup);
+    assert.deepEqual(toast.visible.map(({ title }) => title), [title]);
+    toast.dismiss(toast.visible[0].id);
+
+    await checker.checkScheduledChanges(now + 60_000);
+    assert.equal(toast.visible.length, 0, "the same outage does not repeat the reminder");
+    destinationError = null;
+    await checker.checkScheduledChanges(now + 120_000);
+    assert.equal(calls, 1, "the comparison runs when the destination returns");
+    assert.equal(checker.lastChangeCheck, now + 120_000);
+    assert.equal(checker.destinationError, null);
+    assert.equal(checker.summary.ok, 2);
+  } finally {
+    Object.assign(api, original);
+    while (toast.visible.length) toast.dismiss(toast.visible[0].id);
+  }
+});
+
+test("a destination that disconnects during comparison defers the deadline", async () => {
+  setup([backedUp("A", 1)]);
+  const checker = new state.constructor();
+  const original = { getState: api.getState, changes: api.changes };
+  checker.lastChangeCheck = null;
+  api.getState = async () => state.page;
+  api.changes = async () => [answer("A", "destinationUnavailable", now, { message: "The backup drive disconnected." })];
+  try {
+    await checker.checkScheduledChanges(now);
+    assert.equal(checker.lastChangeCheck, null);
+    assert.equal(checker.destinationError, "The backup drive disconnected.");
+    assert.equal(checker.health(checker.projects[0]), "unknown");
+    assert.ok(toast.visible.every(({ title }) => !title.includes("could not be fully checked")));
+  } finally {
+    Object.assign(api, original);
     while (toast.visible.length) toast.dismiss(toast.visible[0].id);
   }
 });

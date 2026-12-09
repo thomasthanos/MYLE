@@ -59,6 +59,7 @@ pub struct PageState {
     pub settings: Settings,
     pub clouds: Vec<CloudChoice>,
     pub backup_root: Option<String>,
+    pub destination_error: Option<String>,
     pub running: bool,
     pub default_exclusions: Vec<String>,
     /// Projects whose folder is not there (moved, renamed, a drive not
@@ -91,11 +92,15 @@ fn page_state(
     clouds: Vec<CloudChoice>,
     missing_sources: Vec<String>,
 ) -> PageState {
-    super::changes::recover_history(&mut settings);
+    let destination = super::changes::checked_backup_root(&settings);
+    if let Ok(Some(root)) = &destination {
+        super::changes::recover_history(&mut settings, root);
+    }
     PageState {
         backup_root: settings
             .backup_root()
             .map(|root| root.display().to_string()),
+        destination_error: destination.err(),
         settings,
         clouds,
         running: state.is_running(),
@@ -869,11 +874,8 @@ fn project_and_dir(project_id: &str) -> Result<(Settings, Project, PathBuf), Str
 pub async fn project_backups_changes(project_ids: Vec<String>, fresh: bool) -> Result<Vec<super::changes::ProjectChanges>, String> {
     blocking(move || {
         let settings = store::load()?;
-        Ok(project_ids
-            .iter()
-            .filter_map(|id| settings.project(id).ok())
-            .map(|project| super::changes::check(&settings, project, fresh))
-            .collect())
+        let projects = project_ids.iter().filter_map(|id| settings.project(id).ok());
+        Ok(super::changes::check_projects(&settings, projects, fresh))
     })
     .await?
 }
@@ -893,11 +895,9 @@ pub async fn project_backups_list(project_id: String) -> Result<Vec<BackupEntry>
     blocking(move || {
         let settings = store::load()?;
         let project = settings.project(&project_id)?;
-        match super::changes::backups_folder(&settings, project) {
-            Ok(Some(dir)) => engine::list_backups_checked(&dir, &project.app_name),
-            Ok(None) => Ok(Vec::new()),
-            Err(super::changes::ChangeState::Unreachable) => Err("The backups folder can't be reached now; is the cloud app running?".into()),
-            Err(_) => Err("The project's backups folder could not be checked.".into()),
+        match super::changes::backups_folder(&settings, project)? {
+            Some(dir) => engine::list_backups_checked(&dir, &project.app_name),
+            None => Ok(Vec::new()),
         }
     })
     .await?

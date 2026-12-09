@@ -205,6 +205,9 @@ pub struct ChangeSummary {
     pub status: String,
     pub message: Option<String>,
     pub can_restore: bool,
+    /// The app the change belongs to, for the cleanup summary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 impl From<&Change> for ChangeSummary {
@@ -215,6 +218,7 @@ impl From<&Change> for ChangeSummary {
             label: change.label.clone(),
             status: change.status.clone(),
             message: change.message.clone(),
+            app: None,
             can_restore: (change.backup.is_some()
                 && matches!(change.status.as_str(), "removed" | "pending" | "conflict"))
                 || (change

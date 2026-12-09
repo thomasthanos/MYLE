@@ -1,6 +1,6 @@
 import { confirm } from "../../../lib/confirm.svelte";
 import { operationGate } from "../../../lib/operation-gate.svelte";
-import type { CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
+import type { CleanupDetail, CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
 import { api, type AppliedCleanup, type History, type InstalledApp, type Job, type LiveFinding, type MeasuredSize, type MonitorLog, type MonitorStatus, type Preview, type Progress, type ReviewProgress, type Status, type WindowsTool } from "./api";
 import type { UninstallOptions } from "./options";
 import { uninstallOutcomeCopy } from "./result-copy";
@@ -504,7 +504,7 @@ class UninstallState {
     run.message = phase === "scanning" ? `Checked ${checked} of ${total} apps.` : `Processed ${checked} of ${total} items.`;
   }
 
-  #finishCleanup(title: string, { changes, remaining, message }: AppliedCleanup, skippedApps = 0, canInspect = false) {
+  #finishCleanup(title: string, { changes, remaining, message, kept: keptItems = [] }: AppliedCleanup, skippedApps = 0, canInspect = false) {
     const counts: NonNullable<CleanupRun["counts"]> = [];
     const outcomes = new Map<string, number>();
     for (const change of changes) outcomes.set(change.status, (outcomes.get(change.status) ?? 0) + 1);
@@ -524,8 +524,14 @@ class UninstallState {
     if (skippedApps) counts.push({ label: "Apps skipped", value: skippedApps, tone: "warning" });
     const issues = [...new Set([message, ...changes.filter((change) => ["failed", "changed", "protected", "kept"].includes(change.status)).map((change) => change.message)]
       .filter((issue): issue is string => !!issue))];
+    // Each item as the backend answered: app, item and why it stayed or failed.
+    const order: Record<CleanupDetail["status"], number> = { failed: 0, waiting: 1, kept: 2, scheduled: 3, alreadyGone: 4, cleaned: 5 };
+    const details: CleanupDetail[] = [
+      ...changes.map((change) => ({ app: change.app ?? null, item: change.label, status: detailStatus(change.status), reason: change.message })),
+      ...keptItems.map((item) => ({ app: item.app, item: item.label, status: "kept" as const, reason: item.reason })),
+    ].sort((a, b) => order[a.status] - order[b.status] || (a.app ?? "").localeCompare(b.app ?? ""));
     this.cleanupRun = {
-      title, phase: "finished", counts, issues: issues.slice(0, 3), canInspect: canInspect && kept + failed + waiting > 0,
+      title, phase: "finished", counts, details, issues: issues.slice(0, 3), canInspect: canInspect && kept + failed + waiting > 0,
       message: failed || waiting || skippedApps || issues.length ? "Cleanup finished with items to check."
         : kept ? "Some leftovers need a separate check."
         : counts.length ? "Cleanup complete." : "No leftovers found.",
@@ -698,3 +704,15 @@ class UninstallState {
 }
 
 export const uninstallState = new UninstallState();
+
+/** A cleanup change's status as the summary groups it. */
+function detailStatus(status: string): CleanupDetail["status"] {
+  switch (status) {
+    case "removed": case "recycled": case "backedUp": return "cleaned";
+    case "alreadyGone": return "alreadyGone";
+    case "scheduled": return "scheduled";
+    case "waitingForFiles": return "waiting";
+    case "failed": return "failed";
+    default: return "kept";
+  }
+}

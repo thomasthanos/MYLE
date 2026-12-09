@@ -95,8 +95,16 @@ pub async fn discord_quests_clear_token(app: AppHandle, state: State<'_, Discord
 /// What the cards need about each quest's game: its icon, and the program
 /// Discord watches for. The downloadable list first, then the application
 /// endpoint, asked once for all the ones it has nothing about.
-async fn fill_details(api: &DiscordApi, quests: &mut [Quest], now: i64) {
+pub(crate) async fn fill_details(api: &DiscordApi, quests: &mut [Quest], now: i64) {
     let mut game_list = GameList::default();
+    fill_details_with(api, &mut game_list, quests, now).await;
+}
+pub(crate) async fn fill_details_with(
+    api: &DiscordApi,
+    game_list: &mut GameList,
+    quests: &mut [Quest],
+    now: i64,
+) {
     game_list.ensure(api, now as u64).await;
     for quest in quests.iter_mut() {
         let icon = game_list.icon_for(&quest.application_id, &quest.game_name);
@@ -104,7 +112,7 @@ async fn fill_details(api: &DiscordApi, quests: &mut [Quest], now: i64) {
             quest.icon_url = Some(icon);
         }
         // A quest with no banner of its own gets the game's icon as its art.
-        with_artwork(quest, &game_list);
+        with_artwork(quest, game_list);
         if quest.icon_url.is_none() {
             quest.icon_url = quest.image_url.clone();
         }
@@ -209,6 +217,9 @@ pub async fn discord_quests_start(
     }
     let mut plan_quest = quest;
     fill_details(&api, std::slice::from_mut(&mut plan_quest), now).await;
+    if !plan_quest.has_program() {
+        return Err("Discord does not publish which program this game uses, so there is nothing to look for.".into());
+    }
     let plan = Plan { quest: plan_quest, auto_pilot, settings: super::settings() };
     tauri::async_runtime::spawn(async move {
         runner::run(app, plan, generation).await;

@@ -130,6 +130,50 @@ pub struct DisplayDetails {
     pub key_written_on: Option<String>,
     pub component: bool,
     pub icon: Option<super::icons::Source>,
+    /// A Store package with external content: the programs it names, which a
+    /// desktop installation provides (`mark_identity_packages`).
+    pub external_executables: Vec<String>,
+    /// The desktop app a package only gives its identity to.
+    pub identity_of: Option<String>,
+}
+
+/// A Store package with external content (VS Code's, OneDrive Photos') gives
+/// a desktop app its package identity: the app is the desktop entry, which
+/// uninstalls both. Such a package becomes part of that entry instead of a
+/// second app of the same name, when one of its programs is the entry's own
+/// program and the entry's publisher signed it.
+pub(super) fn mark_identity_packages(records: &mut [Record]) {
+    use crate::cleaner::health::sys::norm;
+    let file_name = |path: &str| Path::new(path.trim().trim_matches('"')).file_name().map(|name| name.to_string_lossy().to_lowercase());
+    let owners: Vec<(String, String, String)> = records
+        .iter()
+        .filter(|record| matches!(record.identity, Identity::Desktop { .. }) && !record.display.component)
+        .flat_map(|record| {
+            let programs = record
+                .icon
+                .iter()
+                .filter_map(|icon| file_name(&icon.to_string_lossy()))
+                .chain(record.command.as_deref().and_then(parse_registered_command).and_then(|(exe, _)| file_name(&exe.to_string_lossy())));
+            let publisher = norm(&record.publisher);
+            let name = record.display_name().to_owned();
+            programs.map(move |program| (program, publisher.clone(), name.clone())).collect::<Vec<_>>()
+        })
+        .collect();
+    for record in records.iter_mut() {
+        if !matches!(record.identity, Identity::Store { .. }) || record.display.external_executables.is_empty() {
+            continue;
+        }
+        let signer = norm(&record.publisher);
+        let owner = owners.iter().find(|(program, publisher, _)| {
+            publisher.len() >= 4
+                && signer.contains(publisher.as_str())
+                && record.display.external_executables.iter().any(|exe| file_name(exe).as_deref() == Some(program.as_str()))
+        });
+        if let Some((_, _, name)) = owner {
+            record.display.component = true;
+            record.display.identity_of = Some(name.clone());
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -272,13 +316,67 @@ const UNINSTALL_VIEWS: [(Scope, View); 3] = [
 pub(super) struct DesktopScan {
     pub records: Vec<Record>,
     pub error: Option<String>,
+    /// Entries each view could not read: (scope, view, how many, first error).
+    failures: Vec<(Scope, View, usize, String)>,
 }
 
 impl DesktopScan {
+    /// Notes an entry (or a whole view) that could not be read. The rest of
+    /// the view is still read; `error` names every view that was incomplete.
     fn unreadable(&mut self, scope: Scope, view: View, error: impl std::fmt::Display) {
-        self.error.get_or_insert_with(|| {
-            format!("Some Windows apps could not be read ({scope:?}, {view:?}). {error}")
-        });
+        match self.failures.iter_mut().find(|(s, v, _, _)| *s == scope && *v == view) {
+            Some(failure) => failure.2 += 1,
+            None => self.failures.push((scope, view, 1, error.to_string())),
+        }
+        let sources: Vec<String> = self
+            .failures
+            .iter()
+            .map(|(scope, view, count, first)| {
+                let scope = match scope {
+                    Scope::User => "this user's apps",
+                    Scope::Machine => "apps for all users",
+                };
+                let view = match view {
+                    View::Registry32 => "32-bit",
+                    View::Registry64 => "64-bit",
+                };
+                format!("{scope}, {view} Registry: {count} {} ({first})", if *count == 1 { "entry" } else { "entries" })
+            })
+            .collect();
+        self.error = Some(format!("Some Windows apps could not be read, so the list may be incomplete. {}.", sources.join("; ")));
+    }
+}
+
+/// Reads every entry of one view's Uninstall key (`root`, at `path`). An
+/// entry whose name or contents cannot be read is noted and skipped: the
+/// enumeration moves on to the next index, so it never hides the entries
+/// after it. A name that is not valid Unicode (an installer's stray byte) is
+/// still read and listed; its key name is shown with a replacement mark, and
+/// actions that reopen it by that name stop and ask for a refresh.
+fn scan_view(root: &RegKey, scope: Scope, view: View, path: &str, scan: &mut DesktopScan) {
+    let flags = KEY_READ | view.flag();
+    for name in root.enum_keys_os_string() {
+        let name = match name {
+            Ok(name) => name,
+            Err(error) => {
+                scan.unreadable(scope, view, error);
+                continue;
+            }
+        };
+        let identity = Identity::Desktop {
+            scope,
+            view,
+            key: format!("{path}\\{}", name.to_string_lossy()),
+        };
+        match root.open_subkey_with_flags(&name, flags) {
+            Ok(key) => match read_key(&key, &identity) {
+                Ok(Some(record)) => scan.records.push(record),
+                Ok(None) => {}
+                Err(error) => scan.unreadable(scope, view, error),
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => scan.unreadable(scope, view, error),
+        }
     }
 }
 
@@ -297,29 +395,7 @@ pub(super) fn scan_desktop() -> DesktopScan {
                 continue;
             }
         };
-        for name in root.enum_keys() {
-            let name = match name {
-                Ok(name) => name,
-                Err(error) => {
-                    scan.unreadable(scope, view, error);
-                    break;
-                }
-            };
-            let identity = Identity::Desktop {
-                scope,
-                view,
-                key: format!("{UNINSTALL}\\{name}"),
-            };
-            match root.open_subkey_with_flags(&name, flags) {
-                Ok(key) => match read_key(&key, &identity) {
-                    Ok(Some(record)) => scan.records.push(record),
-                    Ok(None) => {}
-                    Err(error) => scan.unreadable(scope, view, error),
-                },
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => scan.unreadable(scope, view, error),
-            }
-        }
+        scan_view(&root, scope, view, UNINSTALL, &mut scan);
     }
     super::launchers::add_steam_inventory(&mut scan.records);
     if scan.error.is_none() {
@@ -330,7 +406,7 @@ pub(super) fn scan_desktop() -> DesktopScan {
 
 /// Cleanup needs the full list to check whether another app owns a finding.
 pub fn desktop() -> Result<Vec<Record>, String> {
-    let DesktopScan { records, error } = scan_desktop();
+    let DesktopScan { records, error, .. } = scan_desktop();
     error.map_or(Ok(records), Err)
 }
 
@@ -1292,6 +1368,76 @@ mod tests {
         };
         assert_ne!(a.id(), b.id());
     }
+    #[test]
+    fn an_entry_with_an_unreadable_name_hides_none_of_the_entries_after_it() {
+        use std::os::windows::ffi::OsStringExt;
+        let base = format!(r"Software\MYLE-inventory-{}", uuid::Uuid::new_v4().simple());
+        let path = format!(r"{base}\Uninstall");
+        let hive = Scope::User.key();
+        let (root, _) = hive.create_subkey(&path).unwrap();
+        let stray = OsString::from_wide(&[u16::from(b'M'), 0xD800, u16::from(b'x')]);
+        for (name, display) in [(OsString::from("A App"), "A App"), (stray, "Stray Name App"), (OsString::from("Z App"), "Z App")] {
+            let (key, _) = root.create_subkey(&name).unwrap();
+            key.set_value("DisplayName", &display).unwrap();
+        }
+        let mut scan = DesktopScan::default();
+        scan_view(&root, Scope::User, View::Registry64, &path, &mut scan);
+        drop(root);
+        hive.delete_subkey_all(&base).unwrap();
+        let mut names: Vec<_> = scan.records.iter().map(|record| record.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["A App", "Stray Name App", "Z App"]);
+        assert!(scan.error.is_none());
+    }
+
+    #[test]
+    fn every_incomplete_view_is_named_in_the_inventory_error() {
+        let mut scan = DesktopScan::default();
+        scan.unreadable(Scope::Machine, View::Registry32, "Access is denied. (os error 5)");
+        scan.unreadable(Scope::Machine, View::Registry32, "Access is denied. (os error 5)");
+        scan.unreadable(Scope::User, View::Registry64, "The data is invalid. (os error 13)");
+        let error = scan.error.unwrap();
+        assert!(error.contains("apps for all users, 32-bit Registry: 2 entries (Access is denied. (os error 5))"), "{error}");
+        assert!(error.contains("this user's apps, 64-bit Registry: 1 entry"), "{error}");
+    }
+
+    #[test]
+    fn a_package_that_only_gives_a_desktop_app_its_identity_is_part_of_that_app() {
+        let desktop = Record {
+            identity: Identity::Desktop { scope: Scope::User, view: View::Registry64, key: format!(r"{UNINSTALL}\{{771FD6B0}}_is1") },
+            name: "Microsoft Visual Studio Code (User)".into(),
+            publisher: "Microsoft Corporation".into(),
+            version: "1.149.0".into(),
+            location: Some(PathBuf::from(r"C:\Users\Fixture\AppData\Local\Programs\Microsoft VS Code")),
+            icon: Some(PathBuf::from(r"C:\Users\Fixture\AppData\Local\Programs\Microsoft VS Code\Code.exe")),
+            command: None,
+            msi: None,
+            winget: None,
+            protected: false,
+            display: DisplayDetails::default(),
+        };
+        let package = |publisher: &str, executables: &[&str]| Record {
+            identity: Identity::Store { package: "Microsoft.VisualStudioCode_1.0.149.0_neutral__8wekyb3d8bbwe".into() },
+            name: "Microsoft.VisualStudioCode".into(),
+            publisher: publisher.into(),
+            version: "1.0.149.0".into(),
+            location: None,
+            icon: None,
+            command: None,
+            msi: None,
+            winget: None,
+            protected: false,
+            display: DisplayDetails { external_executables: executables.iter().map(|exe| exe.to_string()).collect(), ..DisplayDetails::default() },
+        };
+        let signed = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
+        let mut records = vec![desktop, package(signed, &["Code.exe"]), package("CN=Someone Else", &["Code.exe"]), package(signed, &[])];
+        mark_identity_packages(&mut records);
+        assert!(records[1].display.component);
+        assert_eq!(records[1].display.identity_of.as_deref(), Some("Microsoft Visual Studio Code (User)"));
+        assert!(!records[2].display.component, "another publisher's package stays an app of its own");
+        assert!(!records[3].display.component, "a package without external content stays an app of its own");
+    }
+
     #[test]
     fn command_requires_an_unambiguous_local_exe() {
         let (path, args) =

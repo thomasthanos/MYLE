@@ -30,6 +30,7 @@
   const backups = $derived(pb.backups[project.id] ?? []);
   const age = $derived(pb.daysSinceBackup(project));
   const change = $derived(pb.changes[project.id]);
+  const canShowChanges = $derived(!pb.destinationError);
   const checkingNow = $derived(pb.checking.includes(project.id));
   const changeCount = $derived(change ? change.added + change.modified + change.deleted : 0);
   /** "Changes detected" says more than an age-based "Up to date": it wins. */
@@ -68,17 +69,17 @@
         {#if showHealth}<span class="tag {badge.tone}" title={badge.title}><badge.icon size={11} /> {badge.label}</span>{/if}
         {#if checkingNow && !change}
           <span class="tag quiet"><LoaderCircle size={11} class="spin" /> Checking…</span>
-        {:else if change?.state === "changed"}
+        {:else if canShowChanges && change?.state === "changed"}
           <button class="tag warn change" title="Show what changed since the last backup" aria-expanded={filesOpen} onclick={() => (filesOpen = !filesOpen)}>
             <CircleAlert size={11} /> Changes detected · {changeCount}<ChevronDown size={11} class={filesOpen ? "flip" : ""} />
           </button>
-        {:else if change?.state === "upToDate"}
+        {:else if canShowChanges && change?.state === "upToDate"}
           <span class="tag ok" title={`Same as ${change.backupId ?? "the last backup"}, checked ${pb.ago(change.checkedAt)}${change.unreadable ? `. ${change.unreadable} open ${change.unreadable === 1 ? "file" : "files"} could not be read to compare.` : ""}`}>
             <CircleCheck size={11} /> No changes{change.unreadable ? ` · ${change.unreadable} in use` : ""}
           </span>
-        {:else if change?.state === "unreachable"}
+        {:else if canShowChanges && change?.state === "unreachable"}
           <span class="tag quiet" title={change.message ?? "The backups folder can't be reached now."}><CloudOff size={11} /> Backups folder not reachable</span>
-        {:else if change?.state === "error"}
+        {:else if canShowChanges && change?.state === "error"}
           <span class="tag quiet" title={change.message ?? "The folder could not be checked."}><CircleAlert size={11} /> Couldn't check</span>
         {/if}
         <span class="tag" title={`Backups are named ${project.appName}_D<day>_V<number>.zip`}>{project.appName}</span>

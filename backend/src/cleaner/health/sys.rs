@@ -478,6 +478,40 @@ pub fn export_key(hive: &str, path: &str, file: &Path) -> Result<(), String> {
     )
     .map(|_| ())
 }
+/// Whether Windows' Service Control Manager has a service or driver of this
+/// name: `Some(state)` (`SERVICE_RUNNING` is 4), `None` when it reports none.
+/// A key left in `Services` with no service behind it is not one.
+pub fn service_state(name: &str) -> std::io::Result<Option<u32>> {
+    use windows_sys::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
+        SERVICE_QUERY_STATUS, SERVICE_STATUS,
+    };
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: handles are checked and closed here; `wide` outlives the calls.
+    unsafe {
+        let manager = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
+        if manager.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let service = OpenServiceW(manager, wide.as_ptr(), SERVICE_QUERY_STATUS);
+        let result = if service.is_null() {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32) {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        } else {
+            let mut status = SERVICE_STATUS::default();
+            let state = (QueryServiceStatus(service, &mut status) != 0).then_some(status.dwCurrentState);
+            CloseServiceHandle(service);
+            Ok(Some(state.unwrap_or(0)))
+        };
+        CloseServiceHandle(manager);
+        result
+    }
+}
 /// Whether a program of this name runs now (`chrome.exe`).
 pub fn running(image: &str) -> bool {
     running_status(image).unwrap_or(false)

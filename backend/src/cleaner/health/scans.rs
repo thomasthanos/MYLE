@@ -35,6 +35,8 @@ pub(super) fn finding(module: &'static str, title: impl Into<String>) -> Finding
         id: id(),
         module,
         title: title.into(),
+        app: None,
+        evidence: Vec::new(),
         detail: String::new(),
         path: None,
         size: None,
@@ -48,28 +50,56 @@ pub(super) fn finding(module: &'static str, title: impl Into<String>) -> Finding
     }
 }
 // ─── Installed software, once, for several scans ─────────────────────────────
-#[derive(Clone)]
-struct Installed {
-    name: String,
-    install_location: Option<String>,
-    uninstall: Option<String>,
-    publisher: String,
-    display_icon: Option<String>,
+#[derive(Clone, Debug)]
+pub(super) struct Installed {
+    pub(super) name: String,
+    pub(super) install_location: Option<String>,
+    pub(super) uninstall: Option<String>,
+    pub(super) publisher: String,
+    pub(super) display_icon: Option<String>,
+}
+/// An entry of Windows' list of installed apps, components included, with
+/// the name of its key (`BraveSoftware Brave-Browser`).
+#[derive(Clone, Debug)]
+pub(super) struct Entry {
+    pub(super) key: String,
+    pub(super) app: Installed,
 }
 const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+const UNINSTALL_ROOTS: [(&str, &str); 4] = [
+    ("HKLM", UNINSTALL),
+    ("HKCU", UNINSTALL),
+    ("HKLM", r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ("HKCU", r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+];
 fn uninstall_keys() -> Vec<(&'static str, String, Installed)> {
-    uninstall_keys_at(&[
-        ("HKLM", UNINSTALL),
-        ("HKCU", UNINSTALL),
-        (
-            "HKLM",
-            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-        (
-            "HKCU",
-            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-    ])
+    uninstall_keys_at(&UNINSTALL_ROOTS)
+}
+/// Every entry, system components too: a hidden component of a vendor's
+/// still counts as that vendor being installed.
+pub(super) fn uninstall_entries() -> Vec<Entry> {
+    let mut out = Vec::new();
+    for (hive, root_path) in UNINSTALL_ROOTS {
+        let Some(root) = sys::open(hive, root_path) else {
+            continue;
+        };
+        for name in sys::subkeys(&root) {
+            let Some(key) = sys::open(hive, &format!("{root_path}\\{name}")) else {
+                continue;
+            };
+            out.push(Entry {
+                app: Installed {
+                    name: sys::string(&key, "DisplayName").unwrap_or_else(|| name.clone()),
+                    install_location: sys::string(&key, "InstallLocation"),
+                    uninstall: sys::string(&key, "UninstallString"),
+                    publisher: sys::string(&key, "Publisher").unwrap_or_default(),
+                    display_icon: sys::string(&key, "DisplayIcon"),
+                },
+                key: name,
+            });
+        }
+    }
+    out
 }
 fn uninstall_keys_at(roots: &[(&'static str, &str)]) -> Vec<(&'static str, String, Installed)> {
     let mut out = Vec::new();
@@ -620,7 +650,12 @@ fn leftovers(tick: Tick) -> Scan {
         .cloned()
         .collect();
     let mut tokens = installed_tokens(&active);
-    let mut out: Vec<_> = registry_leftovers::vmware_interfaces().into_iter().collect();
+    // Known apps first: their items carry ownership evidence, and the folder
+    // scan below finds none of them a second time (`keep_first_of_each_id`).
+    let entries = uninstall_entries();
+    let elevated = crate::elevated_pipe::is_elevated(std::process::id());
+    let mut out = registry_leftovers::vmware(&entries, elevated);
+    out.extend(registry_leftovers::brave(&entries));
     tick(0.1);
     let (mut running, warning) = match live() {
         Ok(live) => {
@@ -629,12 +664,20 @@ fn leftovers(tick: Tick) -> Scan {
         }
         Err(warning) => (Vec::new(), Some(warning)),
     };
-    out.extend(registry_leftovers::brave_settings(&tokens));
     if warning.is_some() {
         return Scan { items: out, warning };
     }
 
     let active_paths: Vec<_> = active.iter().flat_map(registered_paths).collect();
+    // Folders a known app's finding already covers, with its evidence.
+    let known: HashSet<String> = out
+        .iter()
+        .flat_map(|(_, target)| match target {
+            Target::AppLeftover { folders, .. } => folders.clone(),
+            _ => Vec::new(),
+        })
+        .map(|folder| folder.to_string_lossy().to_lowercase())
+        .collect();
     tokens.extend(path_tokens());
     tokens.extend(ran_tokens(&ran_programs()));
     let save_roots = game_save_roots();
@@ -676,6 +719,7 @@ fn leftovers(tick: Tick) -> Scan {
             let list = &list;
             let active_paths = &active_paths;
             let save_roots = &save_roots;
+            let known = &known;
             let progress_counter = &progress_counter;
             let handle = s.spawn(move || {
                 let mut findings = Vec::new();
@@ -690,6 +734,7 @@ fn leftovers(tick: Tick) -> Scan {
                     if folder.len() < 2
                         || sys::protected_name(&name)
                         || sys::system_path(&path.to_string_lossy())
+                        || known.contains(&path.to_string_lossy().to_lowercase())
                     {
                         continue;
                     }
@@ -1578,6 +1623,13 @@ fn directory_is_empty(path: &Path) -> bool {
 
 /// Recheck the live path at the point Windows is about to recycle it.
 pub(super) fn safe_to_recycle(module: &str, path: &Path) -> bool {
+    recycle_check(module, path).is_ok()
+}
+
+/// Whether Scan & clean may move `path` now, and if not, why it stays. Run
+/// before the move and again inside it, right before Windows moves the item.
+/// `owned` is a known app's folder whose proof was just checked.
+pub(super) fn recycle_check(module: &str, path: &Path) -> Result<(), String> {
     use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM};
     let local_drive = matches!(path.components().next(), Some(Component::Prefix(prefix))
         if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
@@ -1586,38 +1638,72 @@ pub(super) fn safe_to_recycle(module: &str, path: &Path) -> bool {
         || sys::system_path(&path.to_string_lossy())
         || path.components().any(|part| part == Component::ParentDir)
     {
-        return false;
+        return Err("It is not a plain folder or file on this PC's drives, so it stays.".into());
     }
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
+    let meta = fs::symlink_metadata(path).map_err(|_| crate::disk_analyzer::delete::GONE.to_string())?;
     if meta.file_attributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SYSTEM) != 0
         || !path.ancestors().skip(1).all(|parent| {
             fs::symlink_metadata(parent)
                 .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
         })
     {
-        return false;
+        return Err("It is a link, a system item or behind a link, so it stays.".into());
     }
     match module {
-        "leftovers" => meta.is_dir() && directory_is_empty(path),
-        "installers" => {
-            temp_folders().any(|parent| path.parent() == Some(parent.as_path()))
-                && old_installer(path, &meta)
-        }
+        "leftovers" if meta.is_dir() && directory_is_empty(path) => Ok(()),
+        "leftovers" => Err("It is no longer empty: something wrote to it after the scan, so it stays.".into()),
+        "installers" if temp_folders().any(|parent| path.parent() == Some(parent.as_path())) && old_installer(path, &meta) => Ok(()),
+        "installers" => Err("It changed after the scan, so it stays.".into()),
         "redundant" => {
             let local = sys::env_dir("LOCALAPPDATA");
             let roaming = sys::env_dir("APPDATA");
-            meta.is_dir()
-                && REDUNDANT.iter().any(|rule| {
-                    rule.path(local.as_deref(), roaming.as_deref()).as_deref() == Some(path)
-                        && rule.exe.is_none_or(|image| {
-                            sys::running_status(image).is_ok_and(|running| !running)
-                        })
-                })
+            let rule = REDUNDANT
+                .iter()
+                .find(|rule| meta.is_dir() && rule.path(local.as_deref(), roaming.as_deref()).as_deref() == Some(path))
+                .ok_or("It is not one of the known cache folders, so it stays.")?;
+            match rule.exe.map(sys::running_status) {
+                None | Some(Ok(false)) => Ok(()),
+                Some(Ok(true)) => Err(format!("{} is running and uses this {}. Close it, then clean again.", rule.app, rule.what)),
+                Some(Err(_)) => Err(format!("MYLE could not check whether {} is running, so its {} stays.", rule.app, rule.what)),
+            }
         }
-        _ => false,
+        "owned" => Ok(()),
+        _ => Err("Not offered for automatic cleanup.".into()),
     }
+}
+
+/// An Uninstall entry right before it is removed.
+pub(super) enum EntryNow {
+    /// Still broken: what the scan found.
+    Broken,
+    Gone,
+    /// Its program, folder or icon is back: kept, with the reason.
+    Back(String),
+}
+
+pub(super) fn entry_now(hive: &str, path: &str) -> Result<EntryNow, String> {
+    use winreg::enums::{KEY_READ, KEY_WOW64_64KEY};
+    let key = match sys::root(hive).open_subkey_with_flags(path, KEY_READ | KEY_WOW64_64KEY) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(EntryNow::Gone),
+        Err(error) => return Err(format!("MYLE could not read {hive}\\{path} again: {error}")),
+    };
+    let app = Installed {
+        name: sys::string(&key, "DisplayName").unwrap_or_default(),
+        install_location: sys::string(&key, "InstallLocation"),
+        uninstall: sys::string(&key, "UninstallString").or_else(|| sys::string(&key, "QuietUninstallString")),
+        publisher: sys::string(&key, "Publisher").unwrap_or_default(),
+        display_icon: sys::string(&key, "DisplayIcon"),
+    };
+    let (location, uninstaller, icon) = installation_status(&app);
+    Ok(if [location, uninstaller, icon].contains(&sys::Presence::Present) {
+        EntryNow::Back(format!(
+            "{} has its uninstaller, folder or icon on disk again: it was reinstalled or repaired after the scan. The entry stays.",
+            if app.name.is_empty() { "The app" } else { app.name.as_str() }
+        ))
+    } else {
+        EntryNow::Broken
+    })
 }
 
 fn installers() -> Vec<(Finding, Target)> {

@@ -96,7 +96,10 @@ test("Scan and clean uses fresh verified results while the popup owns the operat
     assert.equal(state.cleanupRun.phase, "cleaning");
     assert.equal(automatic, true);
     calls.push(items);
-    return items.map(({ id }) => ({ id, ok: true, message: null }));
+    // The backend decides: the cache goes, the installer in Downloads stays.
+    return items.map(({ id }) => id === "setup"
+      ? { id, ok: false, status: "kept", message: "Installers in your Downloads folder stay.", title: id, app: null }
+      : { id, ok: true, status: "cleaned", message: null, title: id, app: null });
   };
   const run = state.scanAndClean();
   assert.equal(state.cleanupRun.phase, "scanning");
@@ -112,9 +115,15 @@ test("Scan and clean uses fresh verified results while the popup owns the operat
   await run;
   assert.equal(state.busy, false);
   assert.equal(confirmState.current, null);
-  assert.deepEqual(calls, [[{ id: "freshCache", action: "recycle" }]]);
-  assert.deepEqual(state.cleanupRun.counts.map(({ label, value }) => [label, value]), [["Cleaned", 1], ["Kept", 2]]);
+  // Every finding of a complete scan goes to the backend; the one whose scan failed does not.
+  assert.deepEqual(calls, [[{ id: "freshCache", action: "auto" }, { id: "setup", action: "auto" }]]);
+  assert.deepEqual(state.cleanupRun.counts.map(({ label, value }) => [label, value]), [["Cleaned", 1], ["Kept", 1]]);
   assert.match(state.cleanupRun.issues[0], /Cannot check installation paths/);
+  assert.deepEqual(state.cleanupRun.details.map(({ item, status, reason }) => [item, status, reason]), [
+    ["setup", "kept", "Installers in your Downloads folder stay."], ["freshCache", "cleaned", null],
+  ]);
+  assert.equal(state.kept.setup, "Installers in your Downloads folder stay.");
+  assert.equal(state.failures.setup, undefined);
   state.closeCleanup();
   assert.equal(state.cleanupRun, null);
 });
@@ -127,4 +136,44 @@ test("a failed fresh scan finishes the pop-up without cleaning from cached resul
   assert.equal(state.busy, false);
   assert.equal(state.cleanupRun.phase, "finished");
   assert.match(state.cleanupRun.issues[0], /Scanner unavailable/);
+});
+
+const allModules = (findings) => ["redundant", "leftovers", "broken", "installers"].map((module) => ({
+  module, error: null, findings: findings.filter((f) => f.module === module),
+}));
+
+test("already gone, kept and failed items are counted apart, each with its app and reason", async () => {
+  const vmware = { ...row("vm"), module: "leftovers", title: "VMware Workstation: COM interface registrations", app: "VMware Workstation" };
+  let present = [row("gone"), vmware, row("locked")];
+  healthApi.scan = async () => allModules(present);
+  healthApi.batch = async (items) => { calls.push(items); present = present.filter((f) => f.id !== "gone"); return [
+    { id: "gone", ok: true, status: "alreadyGone", message: null, title: "gone", app: null },
+    { id: "vm", ok: false, status: "kept", message: "Needs administrator: restart MYLE as administrator.", title: vmware.title, app: "VMware Workstation" },
+    { id: "locked", ok: false, status: "failed", message: "Open in another program.", title: "locked", app: null },
+  ]; };
+  await state.scanAndClean();
+  assert.deepEqual(state.cleanupRun.counts.map(({ label, value }) => [label, value]), [["Already gone", 1], ["Kept", 1], ["Couldn't clean", 1]]);
+  assert.equal(state.cleanupRun.message, "Cleanup finished with items to check.");
+  assert.deepEqual(state.cleanupRun.issues, ["Open in another program."]);
+  assert.deepEqual(state.cleanupRun.details.map(({ app, status }) => [app, status]), [[null, "failed"], ["VMware Workstation", "kept"], [null, "alreadyGone"]]);
+  // The gone item leaves the list, the kept one stays with its reason, the failed one stays selected.
+  assert.equal(state.findings.some((f) => f.id === "gone"), false);
+  assert.match(state.kept.vm, /Needs administrator/);
+  assert.equal(state.failures.locked, "Open in another program.");
+  assert.equal(state.selected.has("locked"), true);
+});
+
+test("an empty scan and an all-kept cleanup each say what happened", async () => {
+  healthApi.scan = async () => allModules([]);
+  await state.scanAndClean();
+  assert.equal(calls.length, 0);
+  assert.deepEqual(state.cleanupRun.counts, []);
+  assert.equal(state.cleanupRun.message, "No leftovers or temporary files found.");
+  state.closeCleanup();
+  healthApi.scan = async () => allModules([{ ...row("folder"), module: "leftovers", recommended: false }]);
+  healthApi.batch = async (items) => items.map(({ id }) => ({ id, ok: false, status: "kept", message: "Found by its name only.", title: id, app: null }));
+  await state.scanAndClean();
+  assert.deepEqual(state.cleanupRun.counts.map(({ label, value }) => [label, value]), [["Kept", 1]]);
+  assert.match(state.cleanupRun.message, /Nothing could be cleaned automatically/);
+  assert.deepEqual(state.cleanupRun.issues, []);
 });

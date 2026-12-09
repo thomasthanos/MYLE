@@ -44,8 +44,12 @@ export interface Job { id: string; name: string; version: string; at: number; st
 export interface BatchResult { results: Job[]; error: string | null }
 export interface Change {
   id: string; jobId: string; label: string; status: string; message: string | null; canRestore: boolean;
+  /** The app the change belongs to (cleanup results only). */
+  app?: string;
 }
-export interface AppliedCleanup { changes: Change[]; remaining: number; message: string | null }
+/** A finding the automatic cleanup left in place, with the reason. */
+export interface KeptItem { app: string; label: string; reason: string }
+export interface AppliedCleanup { changes: Change[]; remaining: number; message: string | null; kept?: KeptItem[] }
 export interface History { jobs: Job[]; changes: Change[] }
 export type FindingGroup = "files" | "cache" | "appData" | "registry" | "services" | "tasks" | "firewall";
 export type FindingLevel = "veryGood" | "good" | "questionable" | "bad";

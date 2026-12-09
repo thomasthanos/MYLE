@@ -42,9 +42,26 @@ $packages = @(Get-AppxPackage -PackageTypeFilter Main | Where-Object {
     $publisherName = $null
     $installedOn = $null
     $storePackageRedirect = $false
+    # A real $null: an empty `$(if …)` is no value at all, which PowerShell 5.1
+    # writes as {} and the package list then fails to read.
+    $installLocation = $null
+    if ($presentation) { $installLocation = $_.InstallLocation }
     if ($presentation -and $_.SignatureKind -eq 'Store' -and -not $_.IsDevelopmentMode -and $_.InstallLocation) {
         $parent = [IO.Path]::GetDirectoryName($_.InstallLocation)
         $storePackageRedirect = $parent -and $storeRoots -contains $parent
+    }
+    # A package with external content gives a desktop app its identity (VS Code's
+    # context menu, OneDrive Photos): name its programs so MYLE can tie it to that app.
+    $externalContent = $false
+    $executables = @()
+    if ($presentation -and $_.InstallLocation) {
+        try {
+            $text = [IO.File]::ReadAllText((Join-Path $_.InstallLocation 'AppxManifest.xml'))
+            if ($text -match '<(\w+:)?AllowExternalContent>\s*true\s*</') {
+                $externalContent = $true
+                $executables = @([regex]::Matches($text, '<Application\s[^>]*?\bExecutable=\x22([^\x22]+)\x22') | ForEach-Object { $_.Groups[1].Value })
+            }
+        } catch {}
     }
     if ($metadata) {
         try { $publisherName = $metadata.PublisherDisplayName } catch {}
@@ -54,8 +71,8 @@ $packages = @(Get-AppxPackage -PackageTypeFilter Main | Where-Object {
     }
     [pscustomobject]@{ fullName=$_.PackageFullName; name=$_.Name; publisher=$_.Publisher;
         displayName=$app.Name; appId=$app.AppID; publisherName=$publisherName; installedOn=$installedOn;
-        installLocation=$(if ($presentation) { $_.InstallLocation });
-        storePackageRedirect=$storePackageRedirect;
+        installLocation=$installLocation;
+        storePackageRedirect=$storePackageRedirect; externalContent=$externalContent; executables=$executables;
         version=$_.Version.ToString(); protected=($_.IsFramework -or $_.IsResourcePackage -or
         $_.IsBundle -or $_.NonRemovable -ne $false -or $_.SignatureKind -eq 'System' -or
         $_.IsPartiallyStaged -or $_.Status.ToString() -ne 'Ok') }
@@ -92,6 +109,10 @@ struct Package {
     install_location: Option<String>,
     #[serde(default)]
     store_package_redirect: bool,
+    #[serde(default)]
+    external_content: bool,
+    #[serde(default)]
+    executables: Vec<String>,
 }
 
 impl Package {
@@ -134,6 +155,7 @@ impl Package {
                     .as_deref()
                     .and_then(|path| super::inventory::local_path(Path::new(path))),
                 store_package_redirect: self.store_package_redirect,
+                external_executables: if self.external_content { self.executables } else { Vec::new() },
                 ..DisplayDetails::default()
             },
         }
@@ -176,6 +198,33 @@ fn command(script: &str) -> tokio::process::Command {
         &process::encode_command(script),
     ]);
     child
+}
+
+/// The per-user package repository: every package installed for this user,
+/// by full name. Reading it takes milliseconds, where listing packages takes
+/// PowerShell a second or more.
+const REPOSITORY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+
+/// Whether any version of the package `full_name` names (its name and
+/// publisher) is installed for this user now.
+pub fn registered_family(full_name: &str) -> Result<bool, String> {
+    let parts: Vec<&str> = full_name.split('_').collect();
+    let (Some(name), Some(publisher)) = (parts.first(), parts.last()) else {
+        return Err("This is not a package name.".into());
+    };
+    if parts.len() < 5 {
+        return Err("This is not a package name.".into());
+    }
+    let repository = match winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey_with_flags(REPOSITORY, winreg::enums::KEY_READ) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("Windows' package list could not be read: {error}")),
+    };
+    let (prefix, suffix) = (format!("{name}_").to_lowercase(), format!("_{publisher}").to_lowercase());
+    Ok(repository.enum_keys().flatten().any(|key| {
+        let key = key.to_lowercase();
+        key.starts_with(&prefix) && key.ends_with(&suffix) && key.matches('_').count() == parts.len() - 1
+    }))
 }
 
 pub async fn list() -> Result<Vec<Record>, String> {
@@ -291,6 +340,14 @@ mod tests {
         let row = super::super::row(&protected_package.record(true));
         assert!(row.component);
         assert!(!row.can_uninstall);
+    }
+
+    /// The listing the uninstall and leftover checks use (no presentation):
+    /// it once wrote an empty install location as `{}` and never parsed.
+    #[tokio::test]
+    async fn the_verification_listing_of_store_packages_parses() {
+        let packages = list().await.expect("the package list parses");
+        assert!(packages.iter().all(|record| record.display.package_folder.is_none()));
     }
 
     #[tokio::test]

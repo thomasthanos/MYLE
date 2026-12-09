@@ -39,6 +39,8 @@ enum Step {
     Done,
     Cancelled,
     Failed(String),
+    /// An account/token failure that cannot be recovered by moving to another quest.
+    Fatal(String),
 }
 /// Everything a step of a run needs, gathered once so each step is about the
 /// quest rather than about passing six things along.
@@ -116,6 +118,8 @@ async fn prepare_pilot(app: &AppHandle, state: &DiscordQuestsState) -> Option<Pl
             return None;
         }
     };
+    let mut game_list = GameList::default();
+    super::commands::fill_details_with(&api, &mut game_list, &mut page.quests, now).await;
     if settings.auto_enrol {
         let available: Vec<String> = page
             .quests
@@ -126,6 +130,7 @@ async fn prepare_pilot(app: &AppHandle, state: &DiscordQuestsState) -> Option<Pl
                     && !quest.is_expired(now)
                     && quest.task.is_supported()
                     && quest.task != QuestTask::AchievementInActivity
+                    && quest.has_program()
             })
             .map(|quest| quest.id.clone())
             .take(8)
@@ -138,8 +143,9 @@ async fn prepare_pilot(app: &AppHandle, state: &DiscordQuestsState) -> Option<Pl
             tokio::time::sleep(Duration::from_millis(1200)).await;
         }
         if !available.is_empty()
-            && let Ok(fresh) = api.quests(now).await
+            && let Ok(mut fresh) = api.quests(now).await
         {
+            super::commands::fill_details_with(&api, &mut game_list, &mut fresh.quests, now).await;
             page = fresh;
         }
     }
@@ -152,17 +158,36 @@ async fn prepare_pilot(app: &AppHandle, state: &DiscordQuestsState) -> Option<Pl
                 .as_ref()
                 .is_some_and(|folder| settings::was_notified(folder, &quest.id))
     };
+    for quest in page
+        .quests
+        .iter()
+        .filter(|quest| quest.is_runnable(now) && !should_skip_done(quest) && !quest.has_program())
+    {
+        state.log(
+            app,
+            LogLevel::Warn,
+            format!(
+                "Skipped \"{}\" — Discord does not publish which program it uses.",
+                quest.game_name
+            ),
+        );
+    }
     let mut queue: Vec<Quest> = page
         .quests
         .iter()
-        .filter(|quest| quest.is_runnable(now) && quest.task != QuestTask::AchievementInActivity && !should_skip_done(quest))
+        .filter(|quest| {
+            quest.is_runnable(now)
+                && quest.task != QuestTask::AchievementInActivity
+                && !should_skip_done(quest)
+                && quest.has_program()
+        })
         .filter(|quest| quest.task.is_video())
         .cloned()
         .collect();
     let rest: Vec<Quest> = page
         .quests
         .iter()
-        .filter(|quest| quest.is_runnable(now) && !should_skip_done(quest))
+        .filter(|quest| quest.is_runnable(now) && !should_skip_done(quest) && quest.has_program())
         .filter(|quest| !quest.task.is_video())
         .cloned()
         .collect();
@@ -199,7 +224,7 @@ async fn drive(
     if run.cancelled() {
         return (QuestOutcome::Cancelled, Some("Stopped.".into()));
     }
-    let (mut queue, access) = queue_for(&api, plan, now).await;
+    let (mut queue, access) = queue_for(&api, &mut game_list, plan, now).await;
     if run.cancelled() {
         return (QuestOutcome::Cancelled, Some("Stopped.".into()));
     }
@@ -226,8 +251,30 @@ async fn drive(
         let step = run.run_quest(&current, &mut game_list).await;
         match step {
             Step::Cancelled => return (QuestOutcome::Cancelled, Some("Stopped.".to_string())),
+            Step::Fatal(error) => {
+                state.with_session(|session| session.fail(error.clone()));
+                let note = format!("\"{}\" did not finish. {}", current.game_name, error);
+                return (QuestOutcome::Failed, Some(note));
+            }
             Step::Failed(error) => {
                 state.with_session(|session| session.fail(error.clone()));
+                if plan.auto_pilot && !queue.is_empty() {
+                    run.log(
+                        LogLevel::Error,
+                        format!("\"{}\" did not finish: {} Moving on to the next quest.", current.game_name, error),
+                    );
+                    let next = queue.remove(0);
+                    state.with_session(|session| {
+                        session.skip_to_next(next.clone(), queue.iter().map(QueueItem::of).collect(), unix_seconds());
+                    });
+                    state.emit_status(app);
+                    run.log(LogLevel::Info, format!("Next: \"{}\".", next.game_name));
+                    if run.wait(BETWEEN_QUESTS_SECONDS).await.is_err() {
+                        return (QuestOutcome::Cancelled, Some("Stopped.".into()));
+                    }
+                    current = next;
+                    continue;
+                }
                 let note = format!("\"{}\" did not finish. {}", current.game_name, error);
                 return (QuestOutcome::Failed, Some(note));
             }
@@ -452,10 +499,12 @@ impl Run<'_> {
         // Discord has been counting nothing, and how long the quest has run.
         let mut since_counted = std::time::Instant::now();
         let mut since_started = std::time::Instant::now();
+        let mut last_uncounted_log: Option<std::time::Instant> = None;
         let mut last_counted = quest.progress_seconds;
+        let mut target = quest.target_seconds.max(0);
         // A target of zero means Discord said nothing: the cap alone decides.
         let hard_limit = std::time::Duration::from_secs(
-            u64::try_from(quest.target_seconds.max(0)).unwrap_or(0) + OVERTIME_SECONDS,
+            u64::try_from(target).unwrap_or(0) + OVERTIME_SECONDS,
         );
         loop {
             if self.cancelled() {
@@ -487,8 +536,14 @@ impl Run<'_> {
                     "Discord is no longer running, so nothing is counting this quest. Open it again to carry on.",
                 );
             }
+            if !there {
+                since_counted = std::time::Instant::now();
+            }
             discord_was_there = there;
             if let Some(fresh) = refresh(self.api, &quest.id).await {
+                if fresh.target_seconds > 0 {
+                    target = fresh.target_seconds;
+                }
                 self.state.with_session(|session| session.progress(fresh.progress_seconds, fresh.target_seconds));
                 self.emit_progress(&quest.id);
                 let reached = fresh.target_seconds > 0 && fresh.progress_seconds >= fresh.target_seconds;
@@ -501,7 +556,12 @@ impl Run<'_> {
                 }
                 if fresh.progress_seconds > 0 {
                     counted_something = true;
-                } else if !counted_something {
+                } else if !counted_something
+                    && there
+                    && since_started.elapsed() >= std::time::Duration::from_secs(45)
+                    && last_uncounted_log.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60))
+                {
+                    last_uncounted_log = Some(std::time::Instant::now());
                     self.log(
                         LogLevel::Warn,
                         "Discord has counted none of it yet. It has to see the process: keep Discord open and in the foreground for a moment.",
@@ -524,8 +584,8 @@ impl Run<'_> {
                 return Step::Failed(format!(
                     "This quest has run for {} minutes and Discord still counts {} of {}. Stopping here instead of running all day: check that the game it looks for is the one playing.",
                     hard_limit.as_secs() / 60,
-                    human_duration(quest.progress_seconds),
-                    human_duration(quest.target_seconds)
+                    human_duration(last_counted),
+                    human_duration(target)
                 ));
             }
             if self.wait(interval).await.is_err() {
@@ -564,7 +624,7 @@ impl Run<'_> {
                 format!("{} Paste a fresh token in the Discord Quests page.", error.message)
             };
             self.log(LogLevel::Error, reason.clone());
-            return Some(Step::Failed(reason));
+            return Some(if alive { Step::Failed(reason) } else { Step::Fatal(reason) });
         }
         let seconds = retry_after(error);
         self.log(LogLevel::Warn, format!("{} Trying again in {seconds}s.", error.message));
@@ -609,23 +669,34 @@ enum Confirm {
 }
 /// What waits behind the chosen quest, when Auto-Pilot is on: the runnable
 /// quests in the order the engine takes them, without the one that is running.
-async fn queue_for(api: &DiscordApi, plan: &Plan, now: i64) -> (Vec<Quest>, QuestAccess) {
+async fn queue_for(
+    api: &DiscordApi,
+    game_list: &mut GameList,
+    plan: &Plan,
+    now: i64,
+) -> (Vec<Quest>, QuestAccess) {
     if !plan.auto_pilot {
         return (Vec::new(), QuestAccess::default());
     }
     let Ok(page) = api.quests(now).await else {
         return (Vec::new(), QuestAccess::default());
     };
-    let quests = page.quests;
+    let mut quests = page.quests;
+    super::commands::fill_details_with(api, game_list, &mut quests, now).await;
+    quests.retain(|quest| quest.has_program());
     let queue = queue_after(&quests, &plan.quest.id, now)
         .iter()
         .filter_map(|item| quests.iter().find(|quest| quest.id == item.quest_id).cloned())
         .collect();
     (queue, page.access)
 }
-/// The executable Discord watches for, from the quest's game, then from the
-/// application endpoint, then — as the C# app did — a name made from the title.
+/// The executable Discord watches for, from the quest's own resolved details,
+/// Discord's detectable list, or the application endpoint. Returns `None` when
+/// Discord publishes no executable for this game (never guesses from its title).
 async fn resolve_executable(api: &DiscordApi, game_list: &mut GameList, quest: &Quest) -> Option<String> {
+    if let Some(executable) = quest.executable.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+        return Some(executable.to_string());
+    }
     game_list.ensure(api, unix_seconds() as u64).await;
     if let Some(game) = game_list.find(&quest.application_id, &quest.game_name)
         && let Some(executable) = games::pick_executable(game)
@@ -644,8 +715,7 @@ async fn resolve_executable(api: &DiscordApi, game_list: &mut GameList, quest: &
             }
         }
     }
-    let fallback: String = quest.game_name.chars().filter(|character| character.is_alphanumeric()).collect();
-    (!fallback.is_empty()).then(|| format!("{fallback}.exe"))
+    None
 }
 async fn refresh(api: &DiscordApi, quest_id: &str) -> Option<Quest> {
     api.quests(unix_seconds())

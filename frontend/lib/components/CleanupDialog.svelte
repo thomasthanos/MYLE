@@ -1,4 +1,11 @@
 <script module lang="ts">
+  /** What happened to one item, as the backend reported it. */
+  export interface CleanupDetail {
+    app: string | null;
+    item: string;
+    status: "cleaned" | "alreadyGone" | "kept" | "failed" | "scheduled" | "waiting";
+    reason: string | null;
+  }
   export interface CleanupRun {
     title: string;
     phase: "scanning" | "cleaning" | "finished";
@@ -6,7 +13,13 @@
     progress?: number | null;
     counts?: { label: string; value: number; tone?: "success" | "warning" }[];
     issues?: string[];
+    /** Per-item outcomes, shown on request. */
+    details?: CleanupDetail[];
   }
+  export const DETAIL_LABELS: Record<CleanupDetail["status"], string> = {
+    cleaned: "Cleaned", alreadyGone: "Already gone", kept: "Kept", failed: "Couldn't clean",
+    scheduled: "Pending restart", waiting: "Waiting for files",
+  };
 </script>
 
 <script lang="ts">
@@ -21,11 +34,18 @@
   import { dialogFocus } from "../dialog-focus";
   import ProgressBar from "./ProgressBar.svelte";
 
-  let { run, onClose, actions }: { run: CleanupRun; onClose: () => void; actions?: Snippet } = $props();
+  let { run, onClose, actions, returnFocus }: {
+    run: CleanupRun;
+    onClose: () => void;
+    actions?: Snippet;
+    /** Where the keyboard goes when the pop-up closes, if what opened it is gone. */
+    returnFocus?: () => HTMLElement | null | undefined;
+  } = $props();
   const titleId = $props.id();
   const finished = $derived(run.phase === "finished");
   const needsAttention = $derived(!!run.issues?.length || !!run.counts?.some((count) => count.tone === "warning" && count.value));
   const Icon = $derived(finished ? (needsAttention ? CircleAlert : Check) : run.phase === "scanning" ? Radar : BrushCleaning);
+  const details = $derived(run.details ?? []);
   let dialog = $state<HTMLDivElement>();
   let doneButton = $state<HTMLButtonElement>();
 
@@ -35,6 +55,22 @@
     const frame = requestAnimationFrame(() => target.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   });
+
+  // `dialogFocus` returns focus to what opened the pop-up while it is still
+  // there; a menu item that closed meanwhile falls back to `returnFocus`.
+  function restoreFocus(_: HTMLElement) {
+    const opener = document.activeElement;
+    return () => {
+      const fallback = returnFocus?.();
+      requestAnimationFrame(() => {
+        const current = document.activeElement;
+        const lost = !current || current === document.body;
+        if (!lost) return;
+        if (opener instanceof HTMLElement && opener.isConnected && !opener.matches(":disabled")) opener.focus({ preventScroll: true });
+        else fallback?.focus({ preventScroll: true });
+      });
+    };
+  }
 </script>
 
 <svelte:window onkeydown={(event) => {
@@ -43,7 +79,7 @@
   if (finished) onClose();
 }} />
 
-<div class="backdrop" role="presentation" {@attach portal} in:fade={{ duration: 140 }}>
+<div class="backdrop" role="presentation" {@attach portal} {@attach restoreFocus} in:fade={{ duration: 140 }}>
   <div class="dialog glass glass--3" role="dialog" aria-modal="true" aria-labelledby={titleId} tabindex="-1"
     bind:this={dialog} {@attach dialogFocus} in:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
     <header>
@@ -69,9 +105,26 @@
         </dl>
       {/if}
       {#if run.issues?.length}
-        <ul class="issues" aria-label="Cleanup details">
+        <ul class="issues" aria-label="Cleanup issues">
           {#each run.issues as issue}<li>{issue}</li>{/each}
         </ul>
+      {/if}
+      {#if details.length}
+        <details class="details">
+          <summary>Details ({details.length.toLocaleString()})</summary>
+          <ul aria-label="Cleanup details">
+            {#each details as detail, index (index)}
+              <li data-status={detail.status}>
+                <span class="detail-head">
+                  <strong>{detail.item}</strong>
+                  <span class="status">{DETAIL_LABELS[detail.status]}</span>
+                </span>
+                {#if detail.app}<span class="app">{detail.app}</span>{/if}
+                {#if detail.reason}<span class="reason">{detail.reason}</span>{/if}
+              </li>
+            {/each}
+          </ul>
+        </details>
       {/if}
       <footer>
         {@render actions?.()}
@@ -86,7 +139,7 @@
   .dialog {
     display: grid;
     gap: 16px;
-    width: min(460px, 100%);
+    width: min(500px, 100%);
     max-height: calc(var(--modal-viewport-height, 100vh) - 40px);
     padding: 20px;
     border-radius: 18px;
@@ -115,5 +168,17 @@
   [data-tone="success"] dd { color: var(--ok); }
   [data-tone="warning"] dd { color: var(--warn); }
   .issues { display: grid; gap: 6px; margin: 0; padding: 0 0 0 19px; overflow-wrap: anywhere; }
+  .details summary { cursor: pointer; color: var(--text-1); font-size: .86rem; font-weight: 600; }
+  .details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  .details ul { display: grid; gap: 0; max-height: 15rem; overflow-y: auto; margin: 8px 0 0; padding: 0 4px 0 0; list-style: none; }
+  .details li { display: grid; gap: 2px; padding: 7px 0; font-size: .8rem; min-width: 0; overflow-wrap: anywhere; }
+  .details li + li { border-top: 1px solid var(--glass-border); }
+  .detail-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .detail-head strong { min-width: 0; font-weight: 600; }
+  .status { flex: none; color: var(--text-2); font-size: .74rem; }
+  [data-status="cleaned"] .status { color: var(--ok); }
+  [data-status="failed"] .status { color: var(--warn); }
+  .app, .reason { color: var(--text-2); }
+  .app { font-size: .74rem; }
   footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 </style>
