@@ -72,19 +72,24 @@ function Wait-UninstallExit($Process, $WindowProcess, [int]$ExpectedCode) {
   Assert ($WindowProcess.WaitForExit(30000)) "the temporary uninstaller exited"
 }
 
-function Select-UninstallChoice($Control) {
+function Select-UninstallChoice($Control, $Confirm) {
   $pattern = $null
   if ($Control.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
     $pattern.Select()
-    return
-  }
-  if ($Control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+  } elseif ($Control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
     $pattern.Invoke()
-    return
   }
 
-  # A WebView radio button may expose the element without an action pattern.
-  # Focus that exact control and use its native keyboard activation.
+  # WebView may expose an action pattern without updating the page's choice.
+  # Let the page respond before activating the same radio with the keyboard.
+  if ($pattern) {
+    $deadline = (Get-Date).AddSeconds(2)
+    do {
+      if ($Confirm.Current.IsEnabled) { return }
+      Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+  }
+
   Add-Type -AssemblyName System.Windows.Forms
   $Control.SetFocus()
   $deadline = (Get-Date).AddSeconds(3)
@@ -257,7 +262,9 @@ $uninstallProcesses += $confirmed
 $window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children $windowType
 $copy = [Diagnostics.Process]::GetProcessById($window.Current.ProcessId)
 $uninstallProcesses += $copy
-Select-UninstallChoice (Wait-UninstallControl $window "Keep my settings and data" $descendants $radioButtonType)
+$choice = Wait-UninstallControl $window "Keep my settings and data" $descendants $radioButtonType
+$confirm = Wait-UninstallControl $window "Uninstall" $descendants $buttonType
+Select-UninstallChoice $choice $confirm
 (Wait-UninstallControl $window "Uninstall" $descendants $buttonType -Enabled).GetCurrentPattern($invoke).Invoke()
 (Wait-UninstallControl $window "Finish" $descendants $buttonType).GetCurrentPattern($invoke).Invoke()
 Wait-UninstallExit $confirmed $copy 0
