@@ -889,7 +889,9 @@ mod tests {
         assert_eq!(only_32[0].bits(), 32);
         assert!(only_32[0].path.eq_ignore_ascii_case(&format!(r"Software\Classes\WOW6432Node\Interface\{iid}")), "{}", only_32[0].path);
         assert_eq!(both.len(), 2);
-        assert_eq!(once, vec![KeyRef { hive: "HKCU", path: shared }]);
+        assert_eq!(once.len(), 1);
+        assert_eq!(once[0].hive, "HKCU");
+        assert!(once[0].path.eq_ignore_ascii_case(&shared), "{}", once[0].path);
     }
 
     #[test]
