@@ -72,26 +72,18 @@ function Wait-UninstallExit($Process, $WindowProcess, [int]$ExpectedCode) {
   Assert ($WindowProcess.WaitForExit(30000)) "the temporary uninstaller exited"
 }
 
-function Select-UninstallChoice($Control) {
-  $pattern = $null
-  if ($Control.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
-    $pattern.Select()
-    return
-  }
-  if ($Control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-    $pattern.Invoke()
-    return
-  }
-
-  # A WebView radio button may expose the element without an action pattern.
-  # Focus that exact control and use its native keyboard activation.
-  Add-Type -AssemblyName System.Windows.Forms
-  $Control.SetFocus()
+function Press-UninstallControl($Window, [string]$Name, $ControlType) {
+  $scope = [System.Windows.Automation.TreeScope]::Descendants
+  $control = Wait-UninstallControl $Window $Name $scope $ControlType -Enabled
+  # WebView's action patterns may return without activating an HTML control.
+  # Bring this uninstaller forward and send the native key to the focused control.
+  [Microsoft.VisualBasic.Interaction]::AppActivate($Window.Current.ProcessId)
+  $control.SetFocus()
   $deadline = (Get-Date).AddSeconds(3)
-  while (-not $Control.Current.HasKeyboardFocus -and (Get-Date) -lt $deadline) {
+  while (-not $control.Current.HasKeyboardFocus -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 100
   }
-  Assert $Control.Current.HasKeyboardFocus "the requested data choice has keyboard focus"
+  Assert $control.Current.HasKeyboardFocus "the '$Name' control has keyboard focus"
   [System.Windows.Forms.SendKeys]::SendWait(" ")
 }
 
@@ -227,11 +219,10 @@ Assert ((Get-ItemProperty -LiteralPath $productKey).TaskbarShortcut -eq 0) "the 
 Assert ((Get-ItemProperty -LiteralPath $productKey).TaskbarPinPending -eq 0) "the update does not queue a declined taskbar choice"
 
 # Exercise external callers with legacy flags, then confirm a normal uninstall.
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 $rootElement = [System.Windows.Automation.AutomationElement]::RootElement
 $children = [System.Windows.Automation.TreeScope]::Children
 $descendants = [System.Windows.Automation.TreeScope]::Descendants
-$invoke = [System.Windows.Automation.InvokePattern]::Pattern
 $windowType = [System.Windows.Automation.ControlType]::Window
 $buttonType = [System.Windows.Automation.ControlType]::Button
 $radioButtonType = [System.Windows.Automation.ControlType]::RadioButton
@@ -247,7 +238,7 @@ $copy = [Diagnostics.Process]::GetProcessById($window.Current.ProcessId)
 $uninstallProcesses += $copy
 $confirm = Wait-UninstallControl $window "Uninstall" $descendants $buttonType
 Assert (-not $confirm.Current.IsEnabled) "legacy flags still require a data choice"
-(Wait-UninstallControl $window "Cancel" $descendants $buttonType).GetCurrentPattern($invoke).Invoke()
+Press-UninstallControl $window "Cancel" $buttonType
 Wait-UninstallExit $cancelled $copy 2
 Assert (Test-Path -LiteralPath $expectedExe) "cancelling leaves the application installed"
 Assert (Test-Path -LiteralPath $uninstallKey) "cancelling leaves the Installed apps entry"
@@ -257,9 +248,9 @@ $uninstallProcesses += $confirmed
 $window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children $windowType
 $copy = [Diagnostics.Process]::GetProcessById($window.Current.ProcessId)
 $uninstallProcesses += $copy
-Select-UninstallChoice (Wait-UninstallControl $window "Keep my settings and data" $descendants $radioButtonType)
-(Wait-UninstallControl $window "Uninstall" $descendants $buttonType -Enabled).GetCurrentPattern($invoke).Invoke()
-(Wait-UninstallControl $window "Finish" $descendants $buttonType).GetCurrentPattern($invoke).Invoke()
+Press-UninstallControl $window "Keep my settings and data" $radioButtonType
+Press-UninstallControl $window "Uninstall" $buttonType
+Press-UninstallControl $window "Finish" $buttonType
 Wait-UninstallExit $confirmed $copy 0
 Assert (-not (Test-Path $uninstallKey)) "Installed apps entry removed"
 foreach ($name in $shortcutPaths.Keys) {
