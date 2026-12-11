@@ -12,27 +12,27 @@
   const info = $derived(appsState.statusInfo(app));
   const job = $derived(appsState.jobs[app.id.toLowerCase()]);
   const selected = $derived(appsState.isSelected(app));
-  const showActivate = $derived(!!app.activateLabel && status !== "missing" && status !== "unknown" && !info?.activated && !job);
-  const supportsPtb = $derived(app.id === "Custom.BetterDiscord" || app.id === "Custom.Vencord");
-  /**
-   * Show whether the mod is active in either detected Discord channel.
-   * The separate PTB segment shows and controls the PTB patch.
-   */
-  const modState = $derived.by(() => {
-    if (!supportsPtb) return null;
-    if (!info || info.activated === undefined) return { label: "Checking…", tone: "unknown" as const };
-    if (info.activated || info.ptbPatched) return { label: "Patched", tone: "ok" as const };
-    if (info.installed !== false) return { label: "Needs a patch", tone: "warn" as const };
-    return { label: "Not installed", tone: "idle" as const };
+  const betterDiscord = $derived(app.id === "Custom.BetterDiscord");
+  const discordMod = $derived(betterDiscord || app.id === "Custom.Vencord");
+  const showActivate = $derived(
+    !!app.activateLabel && status !== "missing" && status !== "unknown" && !info?.activated && !job &&
+      (!discordMod || info?.stableAvailable === true),
+  );
+  const stable = $derived.by(() => {
+    if (!discordMod) return null;
+    if (info?.activated === undefined) return { label: "Checking…", tone: "idle" };
+    if (!info.installed) return { label: "Not installed", tone: "idle" };
+    if (info.stableAvailable === undefined) return { label: "Checking Stable…", tone: "idle" };
+    if (!info.stableAvailable) {
+      return { label: "Stable unavailable", tone: "idle", title: "MYLE checks for a classic Discord Stable installation." };
+    }
+    if (info.activated) return { label: "Stable ✓", tone: "ok", title: "Patch files detected in classic Discord Stable." };
+    return { label: "Stable unpatched", tone: "warn", title: "Classic Discord Stable is available to patch." };
   });
-  const ptb = $derived(
+  const showPtb = $derived(
     // PTB only means something once the mod is actually here: on a card that
     // says "Not installed", a PTB segment offers something that cannot work.
-    supportsPtb && status !== "missing" && status !== "unknown" && info?.ptbAvailable === true
-      ? info.ptbPatched
-        ? "patched"
-        : "plain"
-      : null,
+    discordMod && status !== "missing" && status !== "unknown" && info?.ptbAvailable === true,
   );
   const installedVersion = $derived.by(() => {
     const version = info?.version?.trim();
@@ -67,31 +67,31 @@
     <div class="foot">
       {#if job}
         <JobProgress {job} />
-      {:else if modState}
-        {#if ptb}
-          <!-- Clicking the badge changes only the PTB patch. -->
-          <button
-            type="button"
-            class="status {status} mod-state clickable"
-            class:ok={modState.tone === "ok"}
-            class:warn={modState.tone === "warn"}
-            title={ptb === "patched"
-              ? "Discord PTB is patched. Click to undo the PTB patch."
-              : "Click to patch Discord PTB."}
-            disabled={appsState.externallyLocked}
-            onclick={() => (ptb === "patched" ? appsState.unpatchDiscordPtb(app) : appsState.patchDiscordPtb(app))}
-          >
-            {modState.label}<span class="ptb-part">PTB{ptb === "patched" ? " ✓" : ""}</span>
-          </button>
-        {:else}
-          <span class="status {status} mod-state" class:ok={modState.tone === "ok"} class:warn={modState.tone === "warn"}>{modState.label}</span>
-        {/if}
+      {:else if stable}
+        <div class="mod-states">
+          <span class="status {status} mod-state" class:ok={stable.tone === "ok"} class:warn={stable.tone === "warn"} title={stable.title}>{stable.label}</span>
+          {#if showPtb && info?.ptbPatched === true}
+            <span class="status {status} mod-state ok" title="Discord PTB is patched.">PTB ✓</span>
+          {:else if showPtb && info?.ptbPatched === false}
+            <button
+              type="button"
+              class="status {status} mod-state warn clickable"
+              disabled={appsState.externallyLocked}
+              onclick={() => appsState.patchDiscordPtb(app)}
+            >
+              Patch PTB
+            </button>
+          {/if}
+          {#if betterDiscord}
+            <span class="status phoenix-note" title="BetterDiscord support for Discord Phoenix is pending.">Phoenix is coming</span>
+          {/if}
+        </div>
       {:else}
         <span class="status {status}" title={statusTitle}><span class="status-text">{statusText}</span></span>
       {/if}
     </div>
     <div class="actions">
-      {#if showActivate}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.activate(app)}>{app.activateLabel}</button>{/if}
+      {#if showActivate}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.activate(app)}>{discordMod ? "Patch Stable" : app.activateLabel}</button>{/if}
       {#if job}
         <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => appsState.cancel(app)}><X size={16} /></button>
       {:else}
@@ -124,16 +124,14 @@
   .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; }
   .bottom { grid-area: bottom; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
   .foot { display: flex; flex: 1 1 128px; align-items: center; min-width: 0; }
+  .mod-states { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
   .status { max-width: 100%; min-height: 20px; padding: 2px 7px; border: 1px solid rgb(255 255 255 / 0.035); border-radius: 10px; background: rgb(255 255 255 / 0.015); color: var(--text-3); font-size: 11.25px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .mod-state.ok { color: rgb(62 207 142 / 0.92); }
 
   .mod-state.warn { color: #ffd9a8; }
+  .phoenix-note { color: var(--text-2); }
 
-  /* The badge is also the PTB control when PTB is present: same pill, clickable. */
   .mod-state.clickable {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
     text-align: left;
     cursor: pointer;
     transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
@@ -149,26 +147,14 @@
     cursor: default;
   }
 
-  .mod-state .ptb-part {
-    flex: none;
-    padding-left: 7px;
-    border-left: 1px solid rgb(255 255 255 / 0.16);
-    color: var(--danger);
-    opacity: 0.85;
-  }
-
-  .mod-state.clickable:hover:not(:disabled) .ptb-part {
-    opacity: 1;
-  }
-
-  .status.installed { border-color: rgb(62 207 142 / 0.1); background: rgb(62 207 142 / 0.035); color: rgb(80 220 158 / 0.78); }
+  .status.installed { border-color: rgb(62 207 142 / 0.1); background: rgb(62 207 142 / 0.035); }
+  .status.installed:not(.mod-state) { color: rgb(80 220 158 / 0.78); }
   .status.update:not(.mod-state) {
     border-color: var(--glass-border);
     background: color-mix(in srgb, var(--text-1) 4%, transparent);
     color: var(--text-2);
   }
   .status.missing, .status.unknown { color: var(--text-3); }
-  .status.mod-state.clickable { color: var(--ok); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; margin-left: auto; }
   .actions .btn { max-width: 100%; min-height: 26px; height: auto; white-space: normal; overflow-wrap: anywhere; }
 </style>

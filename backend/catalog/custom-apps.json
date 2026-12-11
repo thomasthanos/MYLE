@@ -117,11 +117,7 @@
           "--channel",
           "stable"
         ]
-      },
-      "done": [
-        "%LOCALAPPDATA%\\Discord\\app-*\\resources\\app\\index.js",
-        "%LOCALAPPDATA%\\Discord\\app-*\\resources\\betterdiscord.app.asar"
-      ]
+      }
     },
     "icon": "/icons/installapps/BetterDiscord.svg"
   }

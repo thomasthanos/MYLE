@@ -279,7 +279,7 @@ An app store on top of **winget**: `frontend/app/pages/install-apps/` and `backe
 - **A hash mismatch** asks first; agreeing briefly opens a UAC prompt to set `InstallerHashOverride`, installs, and closes it again.
 - **Special apps:** the resolver finds the latest link (6-hour cache). A malformed SHA-256 is always rejected. An executable installer needs either a valid SHA-256 or a valid Authenticode signature from a publisher pinned in the catalog (e.g. NVIDIA Corporation).
 - **Safety:** the UI sends ids only. URLs and command lines exist only in the JSON baked into the binary.
-- **Vencord / BetterDiscord:** installing downloads the official tool (`VencordInstallerCli.exe` / `bdcli.exe`) and immediately patches Discord Stable. Status comes from the newest `app-*` folder in `%LOCALAPPDATA%\Discord\app-*\resources`; if a Discord update wipes the patch, "Patch Discord" reappears. When Discord PTB is installed, the cards report its patch status and allow patching or unpatching PTB through the matching official CLI. The two declare `conflicts` with each other, so installing one asks for confirmation while the other is active.
+- **Vencord / BetterDiscord:** installing downloads the official tool (`VencordInstallerCli.exe` / `bdcli.exe`) and patches classic Discord Stable. The cards show the status of each channel and offer **Patch Stable** or **Patch PTB** when the respective client is available and unpatched. The two declare `conflicts` with each other, so installing one asks for confirmation while the other is active.
 
 ### Creative Suite
 

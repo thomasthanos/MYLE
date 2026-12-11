@@ -46,7 +46,7 @@ function harness(initial = report(), shown = Promise.resolve()) {
   const current = { report: initial, checks: 0 };
   const installs = [];
   const successes = [];
-  const ptbActions = [];
+  const ptbPatches = [];
   const context = vm.createContext({
     message: (error) => (error instanceof Error ? error.message : String(error)),
     require, exports: {}, console,
@@ -86,21 +86,16 @@ function harness(initial = report(), shown = Promise.resolve()) {
       cancel: async () => {},
       activate: async () => {},
       patchDiscordPtb: async (id) => {
-        ptbActions.push(["patch", id]);
+        ptbPatches.push(id);
         const status = current.report.custom.find((item) => item.id === id);
         if (status) status.ptbPatched = true;
-      },
-      unpatchDiscordPtb: async (id) => {
-        ptbActions.push(["unpatch", id]);
-        const status = current.report.custom.find((item) => item.id === id);
-        if (status) status.ptbPatched = false;
       },
       exportList: async () => true,
       importList: async () => null,
     },
   });
   vm.runInContext(code, context);
-  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, successes, ptbActions, report: () => current.report, dropUpdate(id) {
+  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, successes, ptbPatches, report: () => current.report, dropUpdate(id) {
     current.report.updates = current.report.updates.filter((u) => u.id !== id);
     current.report.winget = current.report.winget.filter((p) => p.id !== id);
   } };
@@ -118,7 +113,7 @@ test("leaving Install Apps before startup completes skips the automatic WinGet c
   await h.state.init();
   assert.equal(h.checks(), 1);
 });
-test("Discord PTB patch and unpatch actions work for Vencord", async () => {
+test("repeated Discord PTB requests apply the patch only once", async () => {
   const h = harness(report(20, [{
     id: "Custom.Vencord",
     installed: true,
@@ -130,12 +125,10 @@ test("Discord PTB patch and unpatch actions work for Vencord", async () => {
   }]));
   const app = { id: "Custom.Vencord", name: "Vencord", source: "custom", category: "Communication" };
   await h.state.checkInstalled();
+  await Promise.all([h.state.patchDiscordPtb(app), h.state.patchDiscordPtb(app)]);
   await h.state.patchDiscordPtb(app);
-  assert.deepEqual(h.ptbActions, [["patch", "Custom.Vencord"]]);
+  assert.deepEqual(h.ptbPatches, ["Custom.Vencord"]);
   assert.equal(h.state.statuses["custom.vencord"].ptbPatched, true);
-  await h.state.unpatchDiscordPtb(app);
-  assert.deepEqual(h.ptbActions, [["patch", "Custom.Vencord"], ["unpatch", "Custom.Vencord"]]);
-  assert.equal(h.state.statuses["custom.vencord"].ptbPatched, false);
 });
 test("WinGet update cards are grouped by package family or recognizable product name", async () => {
   const cases = [

@@ -609,7 +609,6 @@ pub fn run() {
             apps::custom::apps_install_custom,
             apps::custom::apps_activate,
             apps::custom::apps_patch_discord_ptb,
-            apps::custom::apps_unpatch_discord_ptb,
             apps::io::apps_export_list,
             apps::io::apps_import_list,
             apps::creative::creative_catalog,

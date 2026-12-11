@@ -21,6 +21,7 @@
     expiryLabel,
     formatClock,
     liveProgress,
+    opensInDiscord,
     progressLabel,
     taskGroup,
     taskLabel,
@@ -57,7 +58,7 @@
   const disabled = $derived(
     !actionEnabled(action) ||
       busy ||
-      (discordQuests.running && action !== "running" && action !== "paused" && action !== "claim"),
+      (discordQuests.running && action !== "claim" && action !== "unresolved"),
   );
   /** How long this quest has been running, which is the only clock MYLE owns. */
   const elapsed = $derived(
@@ -72,12 +73,8 @@
   );
 
   function run() {
-    // An activity quest can only be launched by Discord itself; the button takes
-    // the user to the quest there and the page keeps watching its progress.
-    // Discord keeps the reward behind a captcha: only a person can answer it,
-    // so the card sends the user straight to its Quests page instead.
-    if (action === "activity" || action === "achievement" || action === "claim") {
-      discordQuests.openDiscord(quest);
+    if (opensInDiscord(action)) {
+      void discordQuests.openDiscord(quest);
       return;
     }
     void discordQuests.runAction(quest);

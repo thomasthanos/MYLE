@@ -11,6 +11,7 @@ import {
   formatEta,
   isAutomatable,
   liveProgress,
+  opensInDiscord,
   unsupportedCount,
   withoutUnsupported,
   looksLikeToken,
@@ -203,10 +204,14 @@ test("the one button a card shows follows its status and what is running", () =>
   assert.match(actionNote("console"), /Xbox or a PlayStation/);
   assert.match(actionNote("activity"), /Only Discord can run this activity/);
   assert.equal(actionNote("start"), null);
-  // A game quest with no program Discord publishes cannot be started here.
-  assert.equal(primaryAction(quest({ executable: null, task: "playOnDesktop" }), session()), "unresolved");
-  assert.equal(actionLabel("unresolved"), "No program to look for");
-  assert.match(actionNote("unresolved"), /does not publish which program/);
+  for (const task of ["playOnDesktop", "streamOnDesktop"]) {
+    const action = primaryAction(quest({ executable: null, task }), session());
+    assert.equal(action, "unresolved");
+    assert.equal(actionEnabled(action), true);
+    assert.equal(opensInDiscord(action), true);
+    assert.equal(actionLabel(action), "Open in Discord");
+    assert.match(actionNote(action), /missing the game executable/);
+  }
   assert.equal(primaryAction(quest({ executable: null, task: "watchVideo" }), session()), "start");
 });
 

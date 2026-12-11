@@ -22,6 +22,7 @@ export interface CustomStatus {
   version: string | null;
   available: string | null;
   activated: boolean;
+  stableAvailable: boolean;
   ptbAvailable: boolean;
   ptbPatched: boolean;
 }
@@ -78,7 +79,6 @@ export const api = {
   cancel: (id: string) => invoke<void>("apps_cancel", { id }),
   activate: (id: string) => invoke<void>("apps_activate", { id }),
   patchDiscordPtb: (id: string) => invoke<void>("apps_patch_discord_ptb", { id }),
-  unpatchDiscordPtb: (id: string) => invoke<void>("apps_unpatch_discord_ptb", { id }),
   exportList: (json: string) => invoke<boolean>("apps_export_list", { json }),
   importList: () => invoke<string | null>("apps_import_list"),
 };

@@ -309,17 +309,19 @@ export function actionLabel(action: QuestAction): string {
     case "achievement":
       return "Launch in Discord";
     case "unresolved":
-      return "No program to look for";
+      return "Open in Discord";
     case "unsupported":
       return "Not supported";
   }
 }
 
+export function opensInDiscord(action: QuestAction): boolean {
+  return action === "claim" || action === "activity" || action === "achievement" || action === "unresolved";
+}
+
 /** Whether the button can be pressed. */
 export function actionEnabled(action: QuestAction): boolean {
-  return (
-    action === "enroll" || action === "start" || action === "claim" || action === "activity" || action === "achievement"
-  );
+  return action === "enroll" || action === "start" || opensInDiscord(action);
 }
 
 /** Why a card cannot act on its own, in one line, or nothing. */
@@ -332,7 +334,7 @@ export function actionNote(action: QuestAction): string | null {
     case "achievement":
       return "An achievement inside a Discord activity, played for real. The button opens Discord at the quest; the progress then shows here.";
     case "unresolved":
-      return "Discord does not publish which program this game uses, so there is nothing to look for. Playing it for real, or accepting it, is up to you.";
+      return "The quest details are missing the game executable. Open Discord for the official play instructions.";
     case "claim":
       return "Discord wants a captcha for this reward, and only a person can answer one. The button opens Discord at its Quests page; the reward is claimed there.";
     case "unsupported":
