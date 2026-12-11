@@ -43,9 +43,11 @@ pub struct Notice {
     /// What became free, for a Steam Game Helper notice.
     #[serde(default)]
     pub offer: Option<FreeNews>,
-    /// What a Discord quest notice is about: the game whose quest finished.
+    /// The game whose quest finished when the notice is about one quest.
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub quest_count: usize,
 }
 impl Notice {
     /// From a scheduled run's outcome: games backed up and games that failed,
@@ -66,6 +68,7 @@ impl Notice {
                 at,
                 offer: None,
                 title: None,
+                quest_count: 0,
             },
             Err(error) => Notice {
                 kind: NoticeKind::Failed,
@@ -75,16 +78,36 @@ impl Notice {
                 at,
                 offer: None,
                 title: None,
+                quest_count: 0,
             },
         }
     }
     /// A game has just become free on Steam.
     pub fn free_on_steam(news: FreeNews, at: u64) -> Self {
-        Notice { kind: NoticeKind::FreeOnSteam, games: 0, failed: Vec::new(), error: None, at, offer: Some(news), title: None }
+        Self {
+            kind: NoticeKind::FreeOnSteam,
+            games: 0,
+            failed: Vec::new(),
+            error: None,
+            at,
+            offer: Some(news),
+            title: None,
+            quest_count: 0,
+        }
     }
-    /// A Discord quest has just finished, and its reward waits for a claim.
-    pub fn quest_done(game: String, at: u64) -> Self {
-        Notice { kind: NoticeKind::QuestDone, games: 0, failed: Vec::new(), error: None, at, offer: None, title: Some(game) }
+    /// One notice for the quests that finished during a Discord Quests session.
+    pub fn quests_done(games: &[String], at: u64) -> Option<Self> {
+        let first = games.first()?;
+        Some(Self {
+            kind: NoticeKind::QuestDone,
+            games: 0,
+            failed: Vec::new(),
+            error: None,
+            at,
+            offer: None,
+            title: (games.len() == 1).then(|| first.clone()),
+            quest_count: games.len(),
+        })
     }
     fn encode(&self) -> Option<String> {
         serde_json::to_vec(self).ok().map(|json| URL_SAFE_NO_PAD.encode(json))
@@ -197,14 +220,29 @@ mod tests {
     }
     #[test]
     fn a_finished_discord_quest_notice_names_the_game_and_survives_the_command_line() {
-        let notice = Notice::quest_done("Hades \"II\"".into(), 1_790_000_000);
+        let notice = Notice::quests_done(&["Hades \"II\"".into()], 1_790_000_000).unwrap();
         assert_eq!(notice.kind, NoticeKind::QuestDone);
         assert_eq!(notice.title.as_deref(), Some("Hades \"II\""));
+        assert_eq!(notice.quest_count, 1);
         let data = notice.encode().unwrap();
         assert_eq!(Notice::decode(&data), Some(notice));
-        // Notices written before the field existed still read.
+        // Notices written before these fields existed still read.
         let older = r#"{"kind":"freeOnSteam","games":0,"failed":[],"error":null,"at":5,"offer":null}"#;
-        assert_eq!(serde_json::from_str::<Notice>(older).unwrap().title, None);
+        let older = serde_json::from_str::<Notice>(older).unwrap();
+        assert_eq!((older.title, older.quest_count), (None, 0));
+        let legacy_quest = r#"{"kind":"questDone","games":0,"failed":[],"error":null,"at":5,"title":"Hades II"}"#;
+        let legacy_quest = serde_json::from_str::<Notice>(legacy_quest).unwrap();
+        assert_eq!((legacy_quest.title.as_deref(), legacy_quest.quest_count), (Some("Hades II"), 0));
+    }
+    #[test]
+    fn a_session_can_send_one_notice_for_multiple_finished_quests() {
+        let at = 1_790_000_000;
+        assert!(Notice::quests_done(&[], at).is_none());
+        let notice = Notice::quests_done(&["First game".into(), "Second game".into(), "Third game".into()], at).unwrap();
+        assert_eq!(notice.kind, NoticeKind::QuestDone);
+        assert_eq!(notice.quest_count, 3);
+        assert!(notice.title.is_none());
+        assert_eq!(Notice::decode(&notice.encode().unwrap()), Some(notice));
     }
     #[test]
     fn what_a_scheduled_run_says() {

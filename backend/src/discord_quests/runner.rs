@@ -11,6 +11,7 @@ use super::session::{queue_after, runnable_order};
 use super::settings;
 use super::spoof::{self, DummyProcess};
 use super::{DiscordQuestsState, RunPermit, unix_seconds, with_artwork};
+use crate::game_saves::notice::{self, Notice};
 /// The whole session, sent whenever it changes.
 pub const STATUS_EVENT: &str = "discord-quests://status";
 /// The bar's own event, sent as the number moves.
@@ -65,7 +66,8 @@ async fn run_permitted(app: &AppHandle, state: &DiscordQuestsState, plan: &Plan,
         return;
     }
     let (cancel, paused) = permit.flags();
-    let (outcome, note) = drive(app, state, plan, cancel, paused).await;
+    let mut finished_games = Vec::new();
+    let (outcome, note) = drive(app, state, plan, cancel, paused, &mut finished_games).await;
     state.with_session(|session| {
         session.note_outcome(outcome, note.clone());
         // A finished session stopped nothing; only a stop has a reason to keep.
@@ -78,6 +80,9 @@ async fn run_permitted(app: &AppHandle, state: &DiscordQuestsState, plan: &Plan,
         QuestOutcome::Failed => {
             state.log(app, LogLevel::Error, note.unwrap_or_else(|| "Session stopped after a failure.".into()))
         }
+    }
+    if let Some(summary) = Notice::quests_done(&finished_games, unix_seconds() as u64) {
+        notice::show(&summary);
     }
 }
 /// Auto-Pilot on its own: accepts what it may, then runs every quest the account
@@ -209,6 +214,7 @@ async fn drive(
     plan: &Plan,
     cancel: &Arc<AtomicBool>,
     paused: &Arc<AtomicBool>,
+    finished_games: &mut Vec<String>,
 ) -> (QuestOutcome, Option<String>) {
     let Some(token) = settings::token() else {
         return (QuestOutcome::Failed, Some("No Discord token is set. Open Set up token first.".into()));
@@ -283,7 +289,7 @@ async fn drive(
                     LogLevel::Info,
                     format!("\"{}\" finished — claim the reward from its card, or in Discord.", current.game_name),
                 );
-                notify(plan, &current);
+                record_completion_notice(plan, &current, finished_games);
                 if queue.is_empty() {
                     let note = Some(format!("\"{}\" was the last quest.", current.game_name));
                     return (QuestOutcome::Completed, note);
@@ -732,8 +738,8 @@ fn retry_after(error: &ApiError) -> u64 {
         _ => 10,
     }
 }
-/// MYLE's own corner notice, when the user asked to be told.
-fn notify(plan: &Plan, quest: &Quest) {
+/// Adds a quest to the session's corner notice when the user asked to be told.
+fn record_completion_notice(plan: &Plan, quest: &Quest, finished_games: &mut Vec<String>) {
     if !plan.settings.notify_on_complete {
         return;
     }
@@ -743,10 +749,7 @@ fn notify(plan: &Plan, quest: &Quest) {
         }
         settings::mark_notified(&folder, &quest.id);
     }
-    crate::game_saves::notice::show(&crate::game_saves::notice::Notice::quest_done(
-        quest.game_name.clone(),
-        unix_seconds() as u64,
-    ));
+    finished_games.push(quest.game_name.clone());
 }
 /// "6 minutes", "1 hour 20 minutes", for a log line rather than a bar.
 fn human_duration(seconds: i64) -> String {

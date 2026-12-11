@@ -70,8 +70,8 @@
 
       <label class="row">
         <span class="copy">
-          <strong>Tell me when a quest finishes</strong>
-          <span>A corner notice, also while MYLE sits in the tray.</span>
+          <strong>Notify me about completed quests</strong>
+          <span>One corner notice when the session ends, even while MYLE is in the tray.</span>
         </span>
         <input
           type="checkbox"

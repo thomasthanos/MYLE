@@ -19,6 +19,7 @@
     at: number;
     offer: { game: string; endsAt: number | null; more: number } | null;
     title?: string | null;
+    questCount?: number;
   }
 
   /** How long it stays; longer when something went wrong. */
@@ -34,11 +35,14 @@
   const view = $derived.by(() => {
     if (!notice) return null;
     if (notice.kind === "questDone") {
+      const count = notice.questCount ?? 1;
       return {
         tone: "ok",
         icon: Sparkles,
-        title: "Discord quest finished",
-        text: `${notice.title ?? "A quest"} is done. Claim its reward from the Discord Quests page, or in Discord.`,
+        title: count > 1 ? `${count} Discord quests finished` : "Discord quest finished",
+        text: count > 1
+          ? "Claim their rewards from the Discord Quests page or in Discord."
+          : `${notice.title ?? "A quest"} is done. Claim its reward from the Discord Quests page or in Discord.`,
       };
     }
     if (notice.kind === "freeOnSteam") {
@@ -211,10 +215,8 @@
     background:
       radial-gradient(120% 140% at 0% 0%, rgb(var(--tone) / 0.16), transparent 55%),
       linear-gradient(180deg, rgb(26 31 46 / 0.97), rgb(15 18 28 / 0.97));
-    box-shadow:
-      0 12px 32px -8px rgb(0 0 0 / 0.65),
-      0 2px 6px rgb(0 0 0 / 0.35),
-      inset 0 1px 0 rgb(255 255 255 / 0.07);
+    /* Keep the shading inside the card so the WebView does not clip it. */
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), inset 0 -8px 18px rgb(0 0 0 / 0.16);
     color: var(--text-1);
     font-family: var(--font-sans);
     cursor: pointer;
@@ -230,7 +232,7 @@
   }
 
   .card.leaving {
-    transform: translateX(28px);
+    transform: translateX(8px);
     opacity: 0;
   }
 
@@ -244,7 +246,7 @@
 
   @keyframes enter {
     from {
-      transform: translateX(40px) scale(0.98);
+      transform: translateX(8px);
       opacity: 0;
     }
   }
