@@ -9,7 +9,7 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 use crate::apps::Jobs;
 use crate::download;
-pub use models::{AutoLogonOutcome, FirmwareRestartOutcome, WindowsOptimizationSnapshot};
+pub use models::{AutoLogonOutcome, AutoLogonPasswordCheck, FirmwareRestartOutcome, WindowsOptimizationSnapshot};
 pub use state::WindowsOptimizationState;
 /// What the removed WinUtil/Sparkle launchers downloaded, deleted once.
 fn remove_old_tool_cache() {
@@ -65,6 +65,7 @@ pub async fn windows_optimization_set_auto_logon(
     state: State<'_, WindowsOptimizationState>,
     jobs: State<'_, Jobs>,
     enabled: bool,
+    password_check: Option<AutoLogonPasswordCheck>,
 ) -> Result<AutoLogonOutcome, String> {
     let job_id = format!("windows-auto-logon-{}", Uuid::new_v4().simple());
     let _exclusive = jobs.start_exclusive(&job_id)?;
@@ -74,7 +75,7 @@ pub async fn windows_optimization_set_auto_logon(
         models::AutoLogonOperation::Disable
     };
     let _running = state.begin_auto_logon(operation)?;
-    Ok(autologon::set_auto_logon(&app, enabled).await)
+    Ok(autologon::set_auto_logon(&app, enabled, password_check.unwrap_or_default()).await)
 }
 pub(crate) fn run_auto_logon_helper_from_args() -> Option<i32> {
     autologon::run_helper_from_args()

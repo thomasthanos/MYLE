@@ -13,6 +13,7 @@ export type AutoLogonAccountType =
   | "entra"
   | "unknown";
 export type AutoLogonOperation = "enable" | "disable";
+export type AutoLogonPasswordCheck = "now" | "atStartup";
 export type AutoLogonResult =
   | "enabled"
   | "disabled"
@@ -47,6 +48,7 @@ export interface AutoLogonState {
   displayName: string;
   accountName: string;
   accountType: AutoLogonAccountType;
+  helloOnly: boolean | null;
   configuredUser: string | null;
   ownedByApp: boolean;
   activeOperation: AutoLogonOperation | null;
@@ -61,6 +63,7 @@ export interface AutoLogonDiagnostics {
   accountType: AutoLogonAccountType | null;
   initialStatus: AutoLogonStatus | null;
   credentialFormat: string | null;
+  passwordCheck: AutoLogonPasswordCheck | null;
   helloOnly: boolean | null;
   checkpoints: { stage: AutoLogonStage; elapsedMs: number }[];
   helperExitCode: number | null;

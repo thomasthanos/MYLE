@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Copy from "@lucide/svelte/icons/copy";
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import type { AutoLogonResult, AutoLogonStage } from "./api";
   import { windowsOptimizationState as tools } from "./state.svelte";
@@ -24,7 +23,7 @@
     saveConfiguration: "Save the Auto-Logon configuration",
   };
   const resultTitles: Record<AutoLogonResult, string> = {
-    enabled: "Auto-Logon enabled",
+    enabled: "Auto-Logon settings saved",
     disabled: "Auto-Logon disabled",
     cancelled: "Auto-Logon cancelled",
     needsAdmin: "Administrator approval required",
@@ -40,7 +39,9 @@
   const diagnostics = $derived(report?.diagnostics);
   const isReport = $derived(tools.autoLogonDialog === "report");
   const isEnable = $derived(tools.autoLogonDialog === "enable");
-  const busy = $derived(tools.autoLogonRequest !== null);
+  const successful = $derived(
+    report?.result === "enabled" || report?.result === "disabled",
+  );
   const title = $derived(isReport
     ? report ? resultTitles[report.result] : "Updating Auto-Logon"
     : isEnable ? "Enable Windows Auto-Logon" : "Disable Windows Auto-Logon");
@@ -77,16 +78,9 @@
       </div>
     </header>
 
-    {#if busy}
-      <div class="notice" role="status">
-        <LoaderCircle size={17} class="spin" />
-        <p>{tools.autoLogonRequest === "enable"
-          ? "Approve the Windows administrator request, then continue in the MYLE password window."
-          : "Approve the Windows administrator request to remove automatic sign-in."}</p>
-      </div>
-    {:else if isReport && report}
-      <div class="notice" class:success={report.result === "enabled" || report.result === "disabled"} role="status">
-        {#if report.result === "enabled" || report.result === "disabled"}<ShieldCheck size={17} />{:else}<CircleAlert size={17} />{/if}
+    {#if isReport && report}
+      <div class="notice" class:success={successful} role="status">
+        {#if successful}<ShieldCheck size={17} />{:else}<CircleAlert size={17} />{/if}
         <p>{report.note}</p>
       </div>
       {#if diagnostics}
@@ -100,6 +94,9 @@
             <div><dt>Starting status</dt><dd>{diagnostics.initialStatus ?? "Unknown"}</dd></div>
             <div><dt>Account type</dt><dd>{diagnostics.accountType ?? "Unknown"}</dd></div>
             {#if diagnostics.credentialFormat}<div><dt>Sign-in name type</dt><dd>{diagnostics.credentialFormat}</dd></div>{/if}
+            {#if diagnostics.passwordCheck}
+              <div><dt>Password check</dt><dd>{diagnostics.passwordCheck === "atStartup" ? "At Windows startup" : "During setup"}</dd></div>
+            {/if}
             {#if diagnostics.accountType === "microsoft"}
               <div><dt>Windows Hello-only</dt><dd>{diagnostics.helloOnly === null ? "Unknown" : diagnostics.helloOnly ? "On" : "Off"}</dd></div>
             {/if}
@@ -125,7 +122,7 @@
         <CircleAlert size={17} />
         <p>Windows will sign in to this account automatically after startup. Anyone with physical access to this PC may be able to access the account.</p>
       </div>
-    {:else}
+    {:else if !isReport}
       <div class="notice">
         <CircleAlert size={17} />
         <p>{account?.status === "conflict"
@@ -134,20 +131,18 @@
       </div>
     {/if}
 
-    {#if !busy}
-      <footer>
+    <footer>
         {#if isReport}
           <span class="copy-status" aria-live="polite">{copyStatus}</span>
           {#if diagnostics}<button class="btn" onclick={copyDiagnostics}><Copy size={14} /> Copy diagnostics</button>{/if}
-          <button class="btn primary" onclick={() => tools.dismissAutoLogonDialog()}>Close</button>
+          <button class="btn primary" disabled={tools.autoLogonBusy} onclick={() => tools.dismissAutoLogonDialog()}>Close</button>
         {:else}
           <button class="btn" onclick={() => tools.dismissAutoLogonDialog()}>Cancel</button>
           <button class="btn primary" disabled={tools.locked} onclick={() => tools.confirmAutoLogon()}>
             {isEnable ? "Continue" : "Disable Auto-Logon"}
           </button>
         {/if}
-      </footer>
-    {/if}
+    </footer>
   </div>
 </dialog>
 

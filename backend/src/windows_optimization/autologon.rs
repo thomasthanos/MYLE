@@ -1,4 +1,8 @@
-// ! Built-in Windows Auto-Logon support. ! ! The webview never supplies an account, registry path, command, or secret. ! The non-elevated process identifies its own token SID and launches this ! executable in a narrowly-scoped helper mode. The helper re-derives the SID ! from the original parent process, validates a password with `LogonUserW`, ! and writes the password only to the documented LSA `DefaultPassword` ! private-data slot.
+//! Built-in Windows Auto-Logon support.
+//!
+//! The elevated helper identifies the account from the requesting process token.
+//! `LogonUserW` must accept the password for that same SID before the helper
+//! stores it in the LSA secret and enables Auto-Logon.
 use std::borrow::Cow;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -6,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 use winreg::enums::{
     HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, KEY_WRITE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ,
@@ -15,9 +19,11 @@ use winreg::enums::{
 use winreg::{RegKey, RegValue};
 use super::models::{
     AutoLogonAccountType, AutoLogonCheckpoint, AutoLogonDiagnostics, AutoLogonOperation,
-    AutoLogonOutcome, AutoLogonSetResult, AutoLogonSnapshot, AutoLogonStage, AutoLogonStatus,
+    AutoLogonOutcome, AutoLogonPasswordCheck, AutoLogonSetResult, AutoLogonSnapshot, AutoLogonStage,
+    AutoLogonStatus,
 };
 const WINLOGON_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
+const LOGON_UI_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI";
 const SYSTEM_POLICY_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 const OWNERSHIP_KEY: &str = r"SOFTWARE\MakeYourLifeEasier\AutoLogon";
 const OWNERSHIP_VALUE: &str = "Ownership";
@@ -66,6 +72,7 @@ enum LogonNameKind {
     MicrosoftEmail,
     EntraPrincipal,
     DomainPrincipal,
+    LastWindowsSignIn,
 }
 impl LogonNameKind {
     fn from_exit_code(value: u8) -> Option<Self> {
@@ -74,6 +81,7 @@ impl LogonNameKind {
             2 => Some(Self::MicrosoftEmail),
             3 => Some(Self::EntraPrincipal),
             4 => Some(Self::DomainPrincipal),
+            5 => Some(Self::LastWindowsSignIn),
             _ => None,
         }
     }
@@ -84,6 +92,7 @@ impl LogonNameKind {
             Self::MicrosoftEmail => "Microsoft account email",
             Self::EntraPrincipal => "Microsoft Entra sign-in name",
             Self::DomainPrincipal => "Domain sign-in name",
+            Self::LastWindowsSignIn => "Last Windows sign-in name",
         }
     }
 }
@@ -99,8 +108,12 @@ struct LogonName<'a> {
 struct HelperRequest {
     version: u32,
     action: AutoLogonOperation,
+    #[serde(default)]
+    password_check: AutoLogonPasswordCheck,
     parent_pid: u32,
     parent_started: u64,
+    #[serde(default)]
+    owner_window: isize,
     target_sid: String,
     state_fingerprint: String,
 }
@@ -162,24 +175,51 @@ impl Identity {
             _ => qualified_name(&self.domain, &self.name),
         }
     }
+    fn microsoft_logon_name(&self) -> Option<LogonName<'_>> {
+        if self.account_type != AutoLogonAccountType::Microsoft {
+            return None;
+        }
+        let user = self
+            .upn
+            .as_deref()
+            .filter(|value| value.contains('@'))
+            .or_else(|| {
+                (same_text(&self.domain, "MicrosoftAccount") && self.name.contains('@'))
+                    .then_some(self.name.as_str())
+            })?;
+        Some(LogonName {
+            user,
+            domain: "MicrosoftAccount",
+            kind: LogonNameKind::MicrosoftEmail,
+        })
+    }
+
     fn logon_names(&self) -> Vec<LogonName<'_>> {
-        // Start with the Windows name resolved from the requester's SID.
-        let mut names = vec![LogonName {
+        let windows_name = LogonName {
             user: &self.name,
             domain: &self.domain,
             kind: LogonNameKind::WindowsAccount,
-        }];
-        let Some(upn) = self.upn.as_deref() else { return names };
+        };
+        if self.account_type == AutoLogonAccountType::Microsoft {
+            return match self.microsoft_logon_name() {
+                Some(principal) if same_text(windows_name.user, principal.user)
+                    && same_text(windows_name.domain, principal.domain) => vec![principal],
+                Some(principal) => vec![principal, windows_name],
+                None => vec![windows_name],
+            };
+        }
+        let Some(upn) = self.upn.as_deref() else { return vec![windows_name] };
         let (domain, kind) = match self.account_type {
-            AutoLogonAccountType::Microsoft => ("MicrosoftAccount", LogonNameKind::MicrosoftEmail),
             AutoLogonAccountType::Entra => ("AzureAD", LogonNameKind::EntraPrincipal),
             AutoLogonAccountType::Domain => ("", LogonNameKind::DomainPrincipal),
-            _ => return names,
+            _ => return vec![windows_name],
         };
-        if !same_text(&self.name, upn) || !same_text(&self.domain, domain) {
-            names.push(LogonName { user: upn, domain, kind });
+        let principal = LogonName { user: upn, domain, kind };
+        if same_text(&self.name, upn) && same_text(&self.domain, domain) {
+            vec![windows_name]
+        } else {
+            vec![windows_name, principal]
         }
-        names
     }
 }
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -378,6 +418,7 @@ fn derive_snapshot(
         display_name: identity.display_name.clone(),
         account_name: identity.account_name(),
         account_type: identity.account_type,
+        hello_only: None,
         configured_user: registry.configured_user(),
         blocked_reason,
         // Also true for a pending recovery marker whose identity writes were only partially completed. The frontend uses this to offer cleanup.
@@ -391,6 +432,7 @@ fn unavailable_snapshot(reason: impl Into<String>) -> AutoLogonSnapshot {
         display_name: "Current Windows user".into(),
         account_name: String::new(),
         account_type: AutoLogonAccountType::Unknown,
+        hello_only: None,
         configured_user: None,
         blocked_reason: Some(reason.into()),
         owned_by_app: false,
@@ -399,12 +441,18 @@ fn unavailable_snapshot(reason: impl Into<String>) -> AutoLogonSnapshot {
 }
 pub fn snapshot(app: &AppHandle, operation: Option<AutoLogonOperation>) -> AutoLogonSnapshot {
     match inspect(app) {
-        Ok(inspected) => derive_snapshot(
-            &inspected.identity,
-            &inspected.registry,
-            inspected.ownership.as_ref(),
-            operation,
-        ),
+        Ok(inspected) => {
+            let mut snapshot = derive_snapshot(
+                &inspected.identity,
+                &inspected.registry,
+                inspected.ownership.as_ref(),
+                operation,
+            );
+            if snapshot.account_type == AutoLogonAccountType::Microsoft {
+                snapshot.hello_only = hello_only_setting();
+            }
+            snapshot
+        }
         Err(error) => {
             let mut unavailable = unavailable_snapshot(error);
             unavailable.active_operation = operation;
@@ -431,9 +479,16 @@ fn inspect(_app: &AppHandle) -> Result<Inspected, String> {
         ownership,
     })
 }
-pub async fn set_auto_logon(app: &AppHandle, enabled: bool) -> AutoLogonOutcome {
+pub async fn set_auto_logon(
+    app: &AppHandle,
+    enabled: bool,
+    password_check: AutoLogonPasswordCheck,
+) -> AutoLogonOutcome {
     let started = Instant::now();
-    let mut diagnostics = AutoLogonDiagnostics::default();
+    let mut diagnostics = AutoLogonDiagnostics {
+        password_check: enabled.then_some(password_check),
+        ..Default::default()
+    };
     let (result, note) = match change_auto_logon(app, enabled, started, &mut diagnostics).await {
         Ok(outcome) => outcome,
         Err(note) => (AutoLogonSetResult::Failed, note),
@@ -492,11 +547,17 @@ async fn change_auto_logon(
     diagnostics.initial_status = Some(current.status);
     diagnostics.hello_only = hello_only_setting();
     if enabled {
+        if diagnostics.password_check == Some(AutoLogonPasswordCheck::AtStartup) {
+            return Ok(outcome(
+                AutoLogonSetResult::Unsupported,
+                "Auto-Logon requires Windows to verify the current account password during setup.",
+            ));
+        }
         match current.status {
             AutoLogonStatus::Enabled => {
                 return Ok(outcome(
                     AutoLogonSetResult::Enabled,
-                    "Auto-Logon is already enabled for this Windows account.",
+                    "Auto-Logon is already configured for this Windows account.",
                 ));
             }
             AutoLogonStatus::Conflict => {
@@ -533,8 +594,13 @@ async fn change_auto_logon(
     let request = HelperRequest {
         version: FORMAT_VERSION,
         action,
+        password_check: AutoLogonPasswordCheck::Now,
         parent_pid: std::process::id(),
         parent_started: current_process_creation_time()?,
+        owner_window: app
+            .get_webview_window("main")
+            .and_then(|window| window.hwnd().ok())
+            .map_or(0, |hwnd| hwnd.0 as isize),
         target_sid: inspected.identity.sid.clone(),
         state_fingerprint: state_fingerprint(&inspected.identity.sid, &inspected.registry)?,
     };
@@ -550,7 +616,8 @@ async fn change_auto_logon(
     record_checkpoint(diagnostics, AutoLogonStage::AdministratorApproval, started, Instant::now());
     let (result, approved_at) = tauri::async_runtime::spawn_blocking(move || {
         let mut approved_at = None;
-        let result = super::elevated::run_with_prompt(&executable, &args, enabled, None, || {
+        // Hide the console of debug builds. The helper displays its own password popup.
+        let result = super::elevated::run_with_prompt(&executable, &args, false, None, || {
             approved_at = Some(Instant::now());
         });
         (result, approved_at)
@@ -582,7 +649,7 @@ async fn change_auto_logon(
     match result {
         HELPER_OK if enabled => Ok(outcome(
             AutoLogonSetResult::Enabled,
-            "Auto-Logon was enabled for the verified Windows account.",
+            "Windows verified the password for the current account. The automatic sign-in settings were saved.",
         )),
         HELPER_OK => Ok(outcome(
             AutoLogonSetResult::Disabled,
@@ -604,14 +671,11 @@ async fn change_auto_logon(
             AutoLogonSetResult::Unsupported,
             "Auto-Logon is unavailable on this system.",
         )),
-        HELPER_INVALID_CREDENTIALS => {
-            use windows_sys::Win32::Foundation::ERROR_LOGON_FAILURE;
-            let detail = match win32_error {
-                Some(ERROR_LOGON_FAILURE) | None => "Windows rejected the account name or password. Use the password for the Windows account shown in the dialog.".to_owned(),
-                Some(error) => format!("Windows could not verify the sign-in: {}", std::io::Error::from_raw_os_error(error as i32)),
-            };
-            Err(detail)
-        }
+        HELPER_INVALID_CREDENTIALS => Err(logon_rejection_message(
+            win32_error,
+            &inspected.identity,
+            progress.name_kind,
+        )),
         HELPER_SID_MISMATCH => Err(
             "The verified password belongs to a different Windows account.".into(),
         ),
@@ -628,6 +692,29 @@ async fn change_auto_logon(
         other => Err(format!("The administrator helper returned an unknown result ({other}).")),
     }
 }
+
+fn logon_rejection_message(
+    error: Option<u32>,
+    identity: &Identity,
+    attempted: Option<LogonNameKind>,
+) -> String {
+    use windows_sys::Win32::Foundation::ERROR_LOGON_FAILURE;
+    if let Some(error) = error.filter(|code| *code != ERROR_LOGON_FAILURE) {
+        return format!("Windows could not verify the sign-in: {}", std::io::Error::from_raw_os_error(error as i32));
+    }
+    if identity.account_type != AutoLogonAccountType::Microsoft {
+        return "Windows rejected the account name or password. Use the password for the Windows account shown in the dialog.".into();
+    }
+    let next_step = if matches!(attempted, Some(LogonNameKind::WindowsAccount | LogonNameKind::LastWindowsSignIn))
+        && identity.microsoft_logon_name().is_some()
+    {
+        "Choose Microsoft account email under Sign-in name and enter your Microsoft account password."
+    } else {
+        "Check the password for the Microsoft account shown in the dialog."
+    };
+    format!("Windows rejected the account name or password during setup. {next_step}")
+}
+
 fn outcome(result: AutoLogonSetResult, note: impl Into<String>) -> (AutoLogonSetResult, String) {
     (result, note.into())
 }
@@ -675,7 +762,10 @@ fn run_helper(request_path: &Path) -> i32 {
     helper_exit_code(&progress, result, error)
 }
 
-fn run_helper_operation(request_path: &Path, progress: &mut HelperProgress) -> Result<(), HelperError> {
+fn run_helper_operation(
+    request_path: &Path,
+    progress: &mut HelperProgress,
+) -> Result<(), HelperError> {
     let _helper_lock = match HelperMutex::acquire() {
         Ok(Some(lock)) => lock,
         Ok(None) => return Err(HelperError::Conflict("Another Auto-Logon request is active.".into())),
@@ -698,6 +788,13 @@ fn run_helper_operation(request_path: &Path, progress: &mut HelperProgress) -> R
         return Err(HelperError::Conflict("The requesting Windows account changed.".into()));
     }
     progress.stage = AutoLogonStage::CheckConfiguration;
+    if request.action == AutoLogonOperation::Enable
+        && request.password_check == AutoLogonPasswordCheck::AtStartup
+    {
+        return Err(HelperError::Unsupported(
+            "Verify the Windows account password before enabling Auto-Logon.".into(),
+        ));
+    }
     let registry = read_registry().map_err(HelperError::Failed)?;
     let fingerprint = state_fingerprint(&parent_identity.sid, &registry).map_err(HelperError::Failed)?;
     if fingerprint != request.state_fingerprint {
@@ -705,8 +802,7 @@ fn run_helper_operation(request_path: &Path, progress: &mut HelperProgress) -> R
     }
     match request.action {
         AutoLogonOperation::Enable => helper_enable(
-            request.parent_pid,
-            request.parent_started,
+            &request,
             &parent_identity,
             &registry,
             progress,
@@ -765,8 +861,7 @@ enum HelperError {
     Failed(String),
 }
 fn helper_enable(
-    parent_pid: u32,
-    parent_started: u64,
+    request: &HelperRequest,
     identity: &Identity,
     registry: &RegistrySnapshot,
     progress: &mut HelperProgress,
@@ -810,7 +905,8 @@ fn helper_enable(
             "Auto-Logon is configured for another Windows account.".into(),
         ));
     }
-    let credential = match prompt_for_password(identity, progress) {
+    let owner = super::credential_dialog::verified_owner(request.owner_window, request.parent_pid);
+    let credential = match prompt_for_password(identity, owner, progress) {
         Ok(credential) => credential,
         Err(PromptError::Cancelled) => {
             return Err(HelperError::Cancelled(
@@ -824,7 +920,7 @@ fn helper_enable(
     };
     progress.stage = AutoLogonStage::RecheckConfiguration;
     // The prompt may remain open while the app exits or external software changes Winlogon. Re-check both facts immediately before the first write.
-    if !parent_process_matches(parent_pid, parent_started, &identity.sid) {
+    if !parent_process_matches(request.parent_pid, request.parent_started, &identity.sid) {
         return Err(HelperError::Cancelled(
             "The requesting application was closed.".into(),
         ));
@@ -911,36 +1007,96 @@ enum PromptError {
 }
 fn prompt_for_password(
     identity: &Identity,
+    owner: windows_sys::Win32::Foundation::HWND,
     progress: &mut HelperProgress,
 ) -> Result<VerifiedCredential, PromptError> {
     use super::credential_dialog::{PASSWORD_CAPACITY, request_password};
     progress.stage = AutoLogonStage::PasswordDialog;
-    let names = identity.logon_names();
-    let labels: Vec<_> = names.iter().map(|name| qualified_name(name.domain, name.user)).collect();
+    let remembered = if identity.account_type == AutoLogonAccountType::Microsoft {
+        last_windows_sign_in(&identity.sid)
+    } else {
+        None
+    };
+    let names = prefer_windows_sign_in(identity.logon_names(), remembered.as_deref());
+    let labels: Vec<_> = names.iter().map(|name| match name.kind {
+        LogonNameKind::MicrosoftEmail => format!("Microsoft account email ({})", name.user),
+        LogonNameKind::LastWindowsSignIn => {
+            format!("Last Windows sign-in ({})", qualified_name(name.domain, name.user))
+        }
+        _ => qualified_name(name.domain, name.user),
+    }).collect();
+    let password_hint = if identity.account_type == AutoLogonAccountType::Microsoft {
+        "Use your Microsoft account password. Windows Hello uses a separate PIN."
+    } else {
+        "Use your Windows account password. Windows Hello uses a separate PIN."
+    };
     let mut password = SecretWide::with_capacity(PASSWORD_CAPACITY);
     let buffer = password.0.as_mut_slice().try_into().map_err(|_| {
         PromptError::Failed("Could not allocate the MYLE password buffer.".into())
     })?;
-    let Some(choice) = request_password(&identity.account_name(), &labels, buffer)
+    let Some(choice) = request_password(owner, &labels, password_hint, buffer)
         .map_err(PromptError::PasswordDialog)? else {
         return Err(PromptError::Cancelled);
     };
-    let name = names.get(choice).ok_or_else(|| {
+    let name = names.into_iter().nth(choice).ok_or_else(|| {
         PromptError::Failed("The selected sign-in name is unavailable.".into())
     })?;
     progress.name_kind = Some(name.kind);
-    let windows_password = password.nul_terminated().ok_or_else(|| {
-        PromptError::Failed("The password buffer has no terminator.".into())
+    let windows_password = password.nul_terminated().filter(|value| value.len() > 1).ok_or_else(|| {
+        PromptError::Failed("The password buffer is empty or has no terminator.".into())
     })?;
-    validate_credential_sid(name, windows_password, &identity.sid, progress)?;
-    // LSA stores a counted string. Trim the terminator only after LogonUserW has read it.
+    validate_credential_sid(&name, windows_password, &identity.sid, progress)?;
+    // LSA stores a counted string without the NUL required by LogonUserW.
     password.commit_from_nul();
-    // Keep the exact sign-in name that Windows accepted for the requester's SID.
     Ok(VerifiedCredential {
         user: name.user.to_owned(),
         domain: name.domain.to_owned(),
         password,
     })
+}
+
+fn last_windows_sign_in(expected_sid: &str) -> Option<String> {
+    let logon_ui = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(LOGON_UI_KEY, KEY_READ | KEY_WOW64_64KEY)
+        .ok()?;
+    let sid: String = logon_ui.get_value("LastLoggedOnUserSID").ok()?;
+    if !same_text(&sid, expected_sid) {
+        return None;
+    }
+    logon_ui.get_value("LastLoggedOnUser").ok()
+}
+
+fn prefer_windows_sign_in<'a>(
+    mut names: Vec<LogonName<'a>>,
+    remembered: Option<&'a str>,
+) -> Vec<LogonName<'a>> {
+    let Some(remembered) = remembered else {
+        return names;
+    };
+    let remembered = remembered.trim();
+    let (domain, user) = remembered.split_once('\\').unwrap_or(("", remembered));
+    if user.is_empty()
+        || user.contains('\\')
+        || (domain.is_empty() && !user.contains('@'))
+        || remembered.contains('\0')
+    {
+        return names;
+    }
+    if let Some(index) = names.iter().position(|name| {
+        same_text(name.user, user) && same_text(name.domain, domain)
+    }) {
+        names[..=index].rotate_right(1);
+    } else {
+        names.insert(
+            0,
+            LogonName {
+                user,
+                domain,
+                kind: LogonNameKind::LastWindowsSignIn,
+            },
+        );
+    }
+    names
 }
 fn validate_credential_sid(
     name: &LogonName<'_>,
@@ -2067,15 +2223,52 @@ mod tests {
         assert_eq!(helper_exit_details(0xC000_0005), None);
     }
     #[test]
-    fn microsoft_accounts_default_to_the_windows_name_and_offer_the_verified_email() {
+    fn microsoft_accounts_default_to_the_connected_email_and_offer_the_windows_name() {
         let mut current = identity();
         current.account_type = AutoLogonAccountType::Microsoft;
         current.upn = Some("user@example.test".into());
         let names = current.logon_names();
         assert_eq!(names, [
-            LogonName { user: "Thomas", domain: "WORKSTATION", kind: LogonNameKind::WindowsAccount },
             LogonName { user: "user@example.test", domain: "MicrosoftAccount", kind: LogonNameKind::MicrosoftEmail },
+            LogonName { user: "Thomas", domain: "WORKSTATION", kind: LogonNameKind::WindowsAccount },
         ]);
+        current.name = "User@example.test".into();
+        current.domain = "MicrosoftAccount".into();
+        assert_eq!(current.logon_names(), [LogonName {
+            user: "user@example.test",
+            domain: "MicrosoftAccount",
+            kind: LogonNameKind::MicrosoftEmail,
+        }]);
+    }
+    #[test]
+    fn a_rejected_local_name_guides_microsoft_accounts_to_the_email() {
+        use windows_sys::Win32::Foundation::ERROR_LOGON_FAILURE;
+        let mut current = identity();
+        current.account_type = AutoLogonAccountType::Microsoft;
+        current.upn = Some("user@example.test".into());
+        let detail = logon_rejection_message(
+            Some(ERROR_LOGON_FAILURE), &current, Some(LogonNameKind::WindowsAccount),
+        );
+        assert!(detail.contains("Choose Microsoft account email under Sign-in name"));
+        let detail = logon_rejection_message(
+            Some(ERROR_LOGON_FAILURE), &current, Some(LogonNameKind::MicrosoftEmail),
+        );
+        assert!(detail.contains("Check the password for the Microsoft account"));
+        assert!(!detail.contains("Windows Hello-only"));
+    }
+    #[test]
+    fn remembered_windows_sign_in_prioritizes_the_existing_account_format() {
+        let mut current = identity();
+        current.account_type = AutoLogonAccountType::Microsoft;
+        current.upn = Some("user@example.test".into());
+        let names = prefer_windows_sign_in(current.logon_names(), Some(r"WORKSTATION\Thomas"));
+        assert_eq!(names.len(), 2);
+        assert_eq!(names[0].kind, LogonNameKind::WindowsAccount);
+        let names = prefer_windows_sign_in(current.logon_names(), Some("user@example.test"));
+        assert_eq!(names[0].kind, LogonNameKind::LastWindowsSignIn);
+        assert_eq!(names[0].domain, "");
+        let names = prefer_windows_sign_in(current.logon_names(), Some("Display Name"));
+        assert_eq!(names, current.logon_names());
     }
     fn identity() -> Identity {
         Identity {
@@ -2448,8 +2641,10 @@ mod tests {
                 &HelperRequest {
                     version: FORMAT_VERSION,
                     action: AutoLogonOperation::Disable,
+                    password_check: AutoLogonPasswordCheck::Now,
                     parent_pid: 1,
                     parent_started: 1,
+                    owner_window: 0,
                     target_sid: "S-1-0-0".into(),
                     state_fingerprint: "test".into(),
                 },

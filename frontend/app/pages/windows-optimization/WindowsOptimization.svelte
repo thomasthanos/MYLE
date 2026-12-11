@@ -162,8 +162,13 @@
         <div class="info-box auto-message secure">
           <KeyRound size={15} />
           <div>
-            <strong>MYLE password dialog</strong>
-            <p>Enter your Windows account password in a separate MYLE window.</p>
+            {#if autoLogon?.status === "enabled"}
+              <strong>Saved automatic sign-in</strong>
+              <p>If startup sign-in fails, use Disable Auto-Logon to clear the saved sign-in settings.</p>
+            {:else}
+              <strong>Account verification</strong>
+              <p>Windows checks the password for your current account before MYLE saves the automatic sign-in settings.</p>
+            {/if}
           </div>
         </div>
       {/if}
@@ -180,7 +185,7 @@
           disabled={tools.locked || !autoLogon?.accountName || autoLogon?.status === "disabled"}
           onclick={() => tools.openAutoLogonDialog("disable")}
         >
-          {#if autoLogonAction === "disable"}<LoaderCircle size={14} class="spin" /> Disabling…{:else}<Power size={14} /> Disable{/if}
+          {#if autoLogonAction === "disable"}<LoaderCircle size={14} class="spin" /> Disabling…{:else}<Power size={14} /> Disable Auto-Logon{/if}
         </button>
         {#if tools.autoLogonReport}
           <button class="btn" onclick={() => tools.openAutoLogonReport()}><ListChecks size={14} /> Diagnostics</button>
@@ -229,7 +234,7 @@
   {#if choosing}<ReviewBar />{/if}
 </div>
 {#if tools.biosDialogOpen}<BiosRestartDialog />{/if}
-{#if tools.autoLogonDialog}<AutoLogonDialog />{/if}
+{#if tools.autoLogonDialog && !tools.autoLogonRequest}<AutoLogonDialog />{/if}
 {#if debloat.reviewing}<ReviewPanel />{/if}
 <style>
   .page { min-width: 0; }

@@ -63,6 +63,7 @@ class WindowsOptimizationState {
     if (!state) return this.loading ? "Checking" : "Unavailable";
     if (state.activeOperation === "enable") return "Enabling";
     if (state.activeOperation === "disable") return "Disabling";
+    if (state.status === "enabled") return "Saved in Windows";
     return state.status.charAt(0).toUpperCase() + state.status.slice(1);
   }
   firmwareRestartStatus(): "Ready" | "Unavailable" | "Processing" {

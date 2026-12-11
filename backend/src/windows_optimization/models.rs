@@ -58,6 +58,14 @@ pub enum AutoLogonOperation {
     Enable,
     Disable,
 }
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoLogonPasswordCheck {
+    #[default]
+    Now,
+    // Kept to reject deferred verification requests from older versions.
+    AtStartup,
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoLogonSnapshot {
@@ -65,6 +73,7 @@ pub struct AutoLogonSnapshot {
     pub display_name: String,
     pub account_name: String,
     pub account_type: AutoLogonAccountType,
+    pub hello_only: Option<bool>,
     pub configured_user: Option<String>,
     pub blocked_reason: Option<String>,
     pub owned_by_app: bool,
@@ -134,6 +143,7 @@ pub struct AutoLogonDiagnostics {
     pub account_type: Option<AutoLogonAccountType>,
     pub initial_status: Option<AutoLogonStatus>,
     pub credential_format: Option<&'static str>,
+    pub password_check: Option<AutoLogonPasswordCheck>,
     pub hello_only: Option<bool>,
     pub checkpoints: Vec<AutoLogonCheckpoint>,
     pub helper_exit_code: Option<u32>,
