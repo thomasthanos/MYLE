@@ -1,5 +1,6 @@
 // ! The Windows Optimization page's Tools: Auto-Logon and the restart to the ! BIOS/UEFI. (Debloating is `crate::debloat`.)
 mod autologon;
+mod credential_dialog;
 pub(crate) mod elevated;
 mod firmware_restart;
 mod models;
@@ -73,7 +74,7 @@ pub async fn windows_optimization_set_auto_logon(
         models::AutoLogonOperation::Disable
     };
     let _running = state.begin_auto_logon(operation)?;
-    autologon::set_auto_logon(&app, enabled).await
+    Ok(autologon::set_auto_logon(&app, enabled).await)
 }
 pub(crate) fn run_auto_logon_helper_from_args() -> Option<i32> {
     autologon::run_helper_from_args()

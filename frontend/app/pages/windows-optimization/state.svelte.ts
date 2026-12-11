@@ -1,13 +1,13 @@
 // The Tools tab's state: Auto-Logon and the restart to BIOS / UEFI.
 import { isTauri } from "@tauri-apps/api/core";
 import { tick } from "svelte";
-import { confirm } from "../../../lib/confirm.svelte";
 import { operationGate } from "../../../lib/operation-gate.svelte";
 import { toast } from "../../../lib/toast.svelte";
 import {
   windowsOptimizationApi,
-  type AutoLogonOutcome,
+  type AutoLogonDiagnostics,
   type AutoLogonOperation,
+  type AutoLogonResult,
   type AutoLogonState,
   type FirmwareRestartOutcome,
   type WindowsOptimizationSnapshot,
@@ -16,11 +16,20 @@ import { errorMessage as message } from "../../../lib/errors";
 const POLL_MS = 1500;
 /** The gate keys of this tab (Auto-Logon, the firmware restart, an operation the backend reports). */
 export const TOOLS_KEYS = ["autologon", "firmware", "backend"] as const;
+type AutoLogonReport = {
+  operation: AutoLogonOperation;
+  startedAt: string;
+  result: AutoLogonResult;
+  note: string;
+  diagnostics: AutoLogonDiagnostics | null;
+};
 class WindowsOptimizationState {
   snapshot = $state<WindowsOptimizationSnapshot | null>(null);
   loading = $state(false);
   error = $state<string | null>(null);
   autoLogonRequest = $state<AutoLogonOperation | null>(null);
+  autoLogonDialog = $state<AutoLogonOperation | "report" | null>(null);
+  autoLogonReport = $state<AutoLogonReport | null>(null);
   firmwareRestartRequest = $state(false);
   biosDialogOpen = $state(false);
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -90,49 +99,39 @@ class WindowsOptimizationState {
       await this.load();
     }
   }
-  async setAutoLogon(enabled: boolean) {
-    if (this.locked) return;
+  openAutoLogonDialog(operation: AutoLogonOperation) {
+    if (this.canChangeAutoLogon(operation)) this.autoLogonDialog = operation;
+  }
+  openAutoLogonReport() {
+    if (this.autoLogonReport) this.autoLogonDialog = "report";
+  }
+  dismissAutoLogonDialog() {
+    if (!this.autoLogonRequest) this.autoLogonDialog = null;
+  }
+  private canChangeAutoLogon(operation: AutoLogonOperation): boolean {
     const state = this.snapshot?.autoLogon;
-    if (!state) return;
-    const approved = await confirm(
-      enabled
-        ? {
-            title: "Enable automatic Windows sign-in?",
-            message:
-              "Windows will sign in to this account automatically after startup. Anyone with physical access to this PC may be able to access the account. Windows will request the account password securely; a PIN or Windows Hello cannot be used.",
-            confirmLabel: "Enable Auto-Logon",
-            cancelLabel: "Cancel",
-            danger: true,
-          }
-        : state.status === "conflict"
-          ? {
-              title: "Disable another Auto-Logon configuration?",
-              message:
-                `Auto-Logon is configured for ${state.configuredUser ?? "another Windows account"}. Disable that configuration and remove its stored sign-in secret?`,
-              confirmLabel: "Disable Auto-Logon",
-              cancelLabel: "Keep enabled",
-              danger: true,
-            }
-          : {
-              title: "Disable automatic Windows sign-in?",
-              message:
-                "Windows will require a normal sign-in again after startup. The stored Auto-Logon secret will be removed.",
-              confirmLabel: "Disable Auto-Logon",
-              cancelLabel: "Keep enabled",
-            },
-    );
-    if (!approved || this.locked) return;
+    if (this.locked || !state) return false;
+    return operation === "enable" ? state.status === "disabled" : !!state.accountName && state.status !== "disabled";
+  }
+  async confirmAutoLogon() {
+    const operation = this.autoLogonDialog;
+    if (operation !== "enable" && operation !== "disable") return;
+    if (!this.canChangeAutoLogon(operation)) return;
     if (!operationGate.begin("windows-optimization", "autologon")) {
       toast.info("Finish the current app task before changing Auto-Logon.");
       return;
     }
-    this.autoLogonRequest = enabled ? "enable" : "disable";
+    const startedAt = new Date().toISOString();
+    this.autoLogonRequest = operation;
+    this.autoLogonReport = null;
+    this.autoLogonDialog = "report";
     this.error = null;
     try {
-      const outcome = await windowsOptimizationApi.setAutoLogon(enabled);
-      this.reportAutoLogonOutcome(outcome);
+      await tick();
+      const outcome = await windowsOptimizationApi.setAutoLogon(operation === "enable");
+      this.autoLogonReport = { ...outcome, operation, startedAt };
     } catch (error) {
-      toast.error(`Windows Auto-Logon: ${message(error)}`);
+      this.autoLogonReport = { operation, startedAt, result: "failed", note: message(error), diagnostics: null };
     } finally {
       this.autoLogonRequest = null;
       operationGate.end("windows-optimization", "autologon");
@@ -171,22 +170,6 @@ class WindowsOptimizationState {
       }
     };
     this.#pollTimer = setTimeout(poll, POLL_MS);
-  }
-  private reportAutoLogonOutcome(outcome: AutoLogonOutcome) {
-    const suffix = outcome.note ? ` ${outcome.note}` : "";
-    if (outcome.result === "enabled") {
-      toast.success(`Windows Auto-Logon is enabled.${suffix}`);
-    } else if (outcome.result === "disabled") {
-      toast.success(`Windows Auto-Logon is disabled.${suffix}`);
-    } else if (outcome.result === "cancelled") {
-      toast.info("The Auto-Logon change was cancelled.");
-    } else if (outcome.result === "needsAdmin") {
-      toast.info("Administrator approval is required to change Auto-Logon.");
-    } else if (outcome.result === "conflict") {
-      toast.error(`A different Auto-Logon configuration is active.${suffix}`);
-    } else {
-      toast.error(`Auto-Logon is not available for this account or Windows configuration.${suffix}`);
-    }
   }
   private reportFirmwareRestartOutcome(outcome: FirmwareRestartOutcome) {
     const suffix = outcome.note ? ` ${outcome.note}` : "";

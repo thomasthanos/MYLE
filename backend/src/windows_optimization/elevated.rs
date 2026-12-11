@@ -1,6 +1,6 @@
 // ! Narrow wrapper around `ShellExecuteExW("runas")` for backend-owned ! executables and arguments. Nothing from the webview is passed here.
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ElevatedProcessOutcome {
     Exited(u32),
@@ -11,14 +11,6 @@ pub(crate) enum PromptOutcome {
     Started(OwnedHandle),
     Cancelled,
     NeedsAdmin,
-}
-pub(crate) async fn run(
-    executable: PathBuf,
-    arguments: Vec<String>,
-) -> Result<ElevatedProcessOutcome, String> {
-    tauri::async_runtime::spawn_blocking(move || run_sync(&executable, &arguments))
-        .await
-        .map_err(|error| format!("The administrator process task failed: {error}"))?
 }
 pub(crate) fn run_sync(
     executable: &Path,

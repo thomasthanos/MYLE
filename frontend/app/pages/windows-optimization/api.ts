@@ -19,7 +19,23 @@ export type AutoLogonResult =
   | "cancelled"
   | "needsAdmin"
   | "conflict"
-  | "unsupported";
+  | "unsupported"
+  | "failed";
+export type AutoLogonStage =
+  | "inspectAccount"
+  | "prepareRequest"
+  | "administratorApproval"
+  | "administratorApproved"
+  | "helperLock"
+  | "readRequest"
+  | "verifyCaller"
+  | "checkConfiguration"
+  | "passwordDialog"
+  | "verifyPassword"
+  | "verifyAccount"
+  | "recheckConfiguration"
+  | "openSignInSettings"
+  | "saveConfiguration";
 export type FirmwareType = "uefi" | "legacyBios" | "unknown";
 export type FirmwareRestartResult =
   | "scheduled"
@@ -38,7 +54,18 @@ export interface AutoLogonState {
 }
 export interface AutoLogonOutcome {
   result: AutoLogonResult;
-  note: string | null;
+  note: string;
+  diagnostics: AutoLogonDiagnostics;
+}
+export interface AutoLogonDiagnostics {
+  accountType: AutoLogonAccountType | null;
+  initialStatus: AutoLogonStatus | null;
+  credentialFormat: string | null;
+  helloOnly: boolean | null;
+  checkpoints: { stage: AutoLogonStage; elapsedMs: number }[];
+  helperExitCode: number | null;
+  win32Error: number | null;
+  elapsedMs: number;
 }
 export interface FirmwareRestartState {
   firmwareType: FirmwareType;

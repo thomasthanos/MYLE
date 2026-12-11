@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import ListChecks from "@lucide/svelte/icons/list-checks";
   import Gauge from "@lucide/svelte/icons/gauge";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
@@ -15,6 +16,7 @@
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
   import Wrench from "@lucide/svelte/icons/wrench";
   import BiosRestartDialog from "./BiosRestartDialog.svelte";
+  import AutoLogonDialog from "./AutoLogonDialog.svelte";
   import AppsTab from "./debloat/AppsTab.svelte";
   import Progress from "./debloat/Progress.svelte";
   import QuickSetupTab from "./debloat/QuickSetupTab.svelte";
@@ -140,22 +142,6 @@
         </div>
         <span class="badge account-type">{accountTypeLabel(autoLogon?.accountType)}</span>
       </div>
-      <div class="auto-details">
-        <div>
-          <ShieldCheck size={13} />
-          <div>
-            <strong>SID Verified</strong>
-            <span>No extra account created</span>
-          </div>
-        </div>
-        <div>
-          <KeyRound size={13} />
-          <div>
-            <strong>Native Control</strong>
-            <span>Built directly into app</span>
-          </div>
-        </div>
-      </div>
       {#if autoLogon?.status === "conflict"}
         <div class="info-box auto-message conflict" role="alert">
           <CircleAlert size={15} />
@@ -176,8 +162,8 @@
         <div class="info-box auto-message secure">
           <KeyRound size={15} />
           <div>
-            <strong>Zero-knowledge credential prompt</strong>
-            <p>Windows asks for your password directly; credentials never pass through IPC.</p>
+            <strong>MYLE password dialog</strong>
+            <p>Enter your Windows account password in a separate MYLE window.</p>
           </div>
         </div>
       {/if}
@@ -185,17 +171,20 @@
         <button
           class="btn primary launch"
           disabled={tools.locked || autoLogon?.status !== "disabled"}
-          onclick={() => tools.setAutoLogon(true)}
+          onclick={() => tools.openAutoLogonDialog("enable")}
         >
           {#if autoLogonAction === "enable"}<LoaderCircle size={14} class="spin" /> Enabling…{:else}<LogIn size={14} /> Enable Auto-Logon{/if}
         </button>
         <button
           class="btn disable"
           disabled={tools.locked || !autoLogon?.accountName || autoLogon?.status === "disabled"}
-          onclick={() => tools.setAutoLogon(false)}
+          onclick={() => tools.openAutoLogonDialog("disable")}
         >
           {#if autoLogonAction === "disable"}<LoaderCircle size={14} class="spin" /> Disabling…{:else}<Power size={14} /> Disable{/if}
         </button>
+        {#if tools.autoLogonReport}
+          <button class="btn" onclick={() => tools.openAutoLogonReport()}><ListChecks size={14} /> Diagnostics</button>
+        {/if}
       </div>
     </article>
     <section
@@ -240,6 +229,7 @@
   {#if choosing}<ReviewBar />{/if}
 </div>
 {#if tools.biosDialogOpen}<BiosRestartDialog />{/if}
+{#if tools.autoLogonDialog}<AutoLogonDialog />{/if}
 {#if debloat.reviewing}<ReviewPanel />{/if}
 <style>
   .page { min-width: 0; }
@@ -299,12 +289,6 @@
   .account-copy strong { overflow: hidden; margin-top: 1px; color: rgb(235 241 248 / 0.9); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
   .account-copy code { overflow: hidden; margin-top: 1px; color: var(--text-3); font-family: var(--font-mono); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
   .badge.account-type { justify-self: end; border-color: rgb(77 209 159 / 0.12); color: rgb(117 218 181 / 0.7); white-space: nowrap; }
-  .auto-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
-  .auto-details > div { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid rgb(255 255 255 / 0.045); border-radius: 9px; background: linear-gradient(145deg, rgb(63 203 151 / 0.035), rgb(255 255 255 / 0.012)); color: rgb(93 211 167 / 0.72); }
-  .auto-details :global(svg) { flex: none; }
-  .auto-details > div > div { display: grid; min-width: 0; }
-  .auto-details strong { color: var(--text-1); font-size: 10.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .auto-details span { color: var(--text-3); font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .auto-message { border: 1px solid rgb(255 255 255 / 0.05); background: rgb(255 255 255 / 0.018); }
   .auto-message :global(svg) { flex: none; }
   .auto-message.secure { border-color: rgb(63 203 151 / 0.11); background: rgb(63 203 151 / 0.03); }
@@ -336,7 +320,6 @@
     .card-head .status { position: static; grid-column: 2; justify-self: start; }
   }
   @container optimization-page (max-width: 520px) {
-    .auto-details { grid-template-columns: 1fr; }
     .account { grid-template-columns: auto minmax(0, 1fr); }
     .account .account-type { grid-column: 2; justify-self: start; }
     .actions { align-items: stretch; flex-direction: column; }

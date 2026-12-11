@@ -79,10 +79,71 @@ pub enum AutoLogonSetResult {
     NeedsAdmin,
     Conflict,
     Unsupported,
+    Failed,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[repr(u8)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoLogonStage {
+    InspectAccount,
+    PrepareRequest,
+    AdministratorApproval,
+    AdministratorApproved,
+    HelperLock,
+    ReadRequest,
+    VerifyCaller,
+    CheckConfiguration,
+    PasswordDialog,
+    VerifyPassword,
+    VerifyAccount,
+    RecheckConfiguration,
+    OpenSignInSettings,
+    SaveConfiguration,
+}
+impl AutoLogonStage {
+    pub(super) fn from_exit_code(value: u8) -> Option<Self> {
+        [
+            Self::InspectAccount,
+            Self::PrepareRequest,
+            Self::AdministratorApproval,
+            Self::AdministratorApproved,
+            Self::HelperLock,
+            Self::ReadRequest,
+            Self::VerifyCaller,
+            Self::CheckConfiguration,
+            Self::PasswordDialog,
+            Self::VerifyPassword,
+            Self::VerifyAccount,
+            Self::RecheckConfiguration,
+            Self::OpenSignInSettings,
+            Self::SaveConfiguration,
+        ]
+        .get(usize::from(value))
+        .copied()
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoLogonCheckpoint {
+    pub stage: AutoLogonStage,
+    pub elapsed_ms: u64,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoLogonDiagnostics {
+    pub account_type: Option<AutoLogonAccountType>,
+    pub initial_status: Option<AutoLogonStatus>,
+    pub credential_format: Option<&'static str>,
+    pub hello_only: Option<bool>,
+    pub checkpoints: Vec<AutoLogonCheckpoint>,
+    pub helper_exit_code: Option<u32>,
+    pub win32_error: Option<u32>,
+    pub elapsed_ms: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoLogonOutcome {
     pub result: AutoLogonSetResult,
-    pub note: Option<String>,
+    pub note: String,
+    pub diagnostics: AutoLogonDiagnostics,
 }
