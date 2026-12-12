@@ -150,6 +150,36 @@ pub(super) fn locate(name: &str, paths: &[PathBuf]) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// The source's pixel format (`yuv420p10le`, say), read from its first video
+/// stream. `Err` when FFprobe cannot say; the CPU path is used then.
+pub(super) async fn pixel_format(path: &Path, stop: &mut watch::Receiver<bool>) -> Result<String, String> {
+    let ffprobe = ffmpeg_tool("ffprobe.exe").ok_or("FFprobe is unavailable.")?;
+    let mut command = command(ffprobe);
+    command
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "V:0",
+            "-show_entries",
+            "stream=pix_fmt",
+            "-of",
+            "default=nw=1:nk=1",
+        ])
+        .arg(path);
+    let bytes = tokio::select! {
+        biased;
+        _ = stop.wait_for(|cancel| *cancel) => return Err("Canceled.".into()),
+        result = capture(command, 64 * 1024, "Reading the video's pixel format") => result?,
+    };
+    Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
+}
+
+/// The program `path`, with the console kept hidden on Windows.
+fn command(path: PathBuf) -> tokio::process::Command {
+    crate::apps::process::hidden(path)
+}
+
 pub(super) fn ffmpeg_tool(name: &str) -> Option<PathBuf> {
     let candidates: Vec<_> = [
         ("LOCALAPPDATA", r"Microsoft\WinGet\Links"),
@@ -171,8 +201,7 @@ pub(super) fn ffmpeg_tool(name: &str) -> Option<PathBuf> {
 
 pub(super) fn ffmpeg() -> Result<PathBuf, String> {
     ffmpeg_tool("ffmpeg.exe").ok_or_else(|| {
-        "FFmpeg was not found. Install FFmpeg from Install & Update Apps, then import again.".into()
-    })
+        "FFmpeg was not found. Install FFmpeg from Install & Update Apps, then import again.".into()    })
 }
 
 pub(super) fn vlc() -> Option<PathBuf> {

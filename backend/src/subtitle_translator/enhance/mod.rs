@@ -1,6 +1,7 @@
 mod engine;
 
 use std::path::{Path, PathBuf};
+use tokio::process::Command;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -172,8 +173,18 @@ pub(crate) struct Options {
     low_denoise: bool,
     protect_details: bool,
     preview_start: Option<f64>,
+    /// Deliver with the GPU's own encoder (NVENC) by filtering on CUDA.
+    /// `None` asks the engine's GPU: NVIDIA, whose NVENC is the one encoder
+    /// Video2X builds for on Windows.
+    #[serde(default)]
+    nvenc: Option<bool>,
 }
 
+/// Whether this render offloads the hardware that can do it: decoding,
+/// filtering and the final encode go to the NVIDIA GPU instead of the CPU.
+pub(super) fn gpu_pipeline(nvenc: Option<bool>, device: &str) -> bool {
+    nvenc.unwrap_or_else(|| device.to_ascii_lowercase().contains("nvidia"))
+}
 #[tauri::command]
 pub(crate) fn subtitle_translator_enhance(
     state: State<'_, SubtitleTranslator>,
@@ -367,12 +378,16 @@ async fn render(
     };
     let input = preview_start.map_or(video.path.as_path(), |_| preview.as_path());
     let source = probe_stream(input, stop).await?;
+    // The GPU path, when this render was asked for it and Windows' FFmpeg can
+    // take it. Everything it cannot do stays on the CPU, as before.
+    let hardware = gpu_pipeline(settings.nvenc, &engine.name);
+    let hardware = if hardware { Nvenc::for_source(&ffmpeg, input, stop).await } else { None };
     let prepared = scratch.path.join("model-input.mkv");
     let model_input = if source.reorder_depth > 0 {
         // Video2X 6.4.0 can drop the decoder's delayed frames on reordered inputs.
         // Use a lossless, video-only input with no B-frames in that case.
         progress("Preparing source frames…", 0.0);
-        normalize_for_engine(&ffmpeg, input, &prepared, stop).await?;
+        normalize_for_engine(&ffmpeg, input, &prepared, hardware.as_ref(), stop).await?;
         let prepared_info = probe_stream(&prepared, stop).await?;
         if prepared_info.pts != source.pts || prepared_info.reorder_depth > 0 {
             return Err(
@@ -426,6 +441,7 @@ async fn render(
             protect: settings.protect_details,
             output: &finished,
             timestamps: (upscaled.pts != source.pts).then_some(source.pts.as_slice()),
+            hardware: hardware.as_ref(),
         },
         stop,
         |time| {
@@ -521,9 +537,13 @@ async fn normalize_for_engine(
     ffmpeg: &Path,
     input: &Path,
     output: &Path,
+    hardware: Option<&Nvenc>,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
     let mut command = hidden(ffmpeg);
+    if let Some(hardware) = hardware {
+        hardware.decoder(&mut command);
+    }
     command
         .args([
             "-hide_banner",
@@ -533,7 +553,11 @@ async fn normalize_for_engine(
             "-copyts",
             "-i",
         ])
-        .arg(input)
+        .arg(input);
+    if let Some(hardware) = hardware {
+        hardware.intermediate(&mut command);
+    }
+    command
         .args([
             "-map",
             "0:V:0",
@@ -742,6 +766,109 @@ fn protection_graph(size: ImageSize) -> String {
     )
 }
 
+// --------------------------------------------------------------------------- The GPU path
+/// How much of the render the GPU takes on. What this FFmpeg build offers
+/// decides each part, and what it cannot take stays on the CPU path exactly
+/// as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Nvenc {
+    /// The NVDEC decoder (`-hwaccel cuda`), which reads the GPU's own surfaces.
+    decode: bool,
+    /// `hwupload_cuda` + `scale_cuda`: the rescale runs on the GPU.
+    upload: bool,
+    /// `-c:v h264_nvenc` / `hevc_nvenc` for the saved file.
+    encode: bool,
+    /// A 10-bit source stays 10-bit, in HEVC; 8-bit stays H.264.
+    ten_bit: bool,
+}
+
+impl Nvenc {
+    /// The parts this FFmpeg has, read from its own lists. `None` when it has
+    /// none of them.
+    async fn detect(ffmpeg: &Path) -> Option<Nvenc> {
+        let listing = async |args: &[&str], limit: usize| {
+            let mut command = hidden(ffmpeg);
+            command.args(["-hide_banner"]).args(args);
+            media::capture(command, limit, "Checking the GPU pipeline").await.ok()
+        };
+        let accelerators = listing(&["-hwaccels"], 64 * 1024).await?;
+        let accelerators = String::from_utf8_lossy(&accelerators).to_ascii_lowercase();
+        let encoders = listing(&["-encoders"], 256 * 1024).await?;
+        let encoders = String::from_utf8_lossy(&encoders).to_ascii_lowercase();
+        let filters = listing(&["-filters"], 512 * 1024).await?;
+        let filters = String::from_utf8_lossy(&filters).to_ascii_lowercase();
+        // A filter line is "<flags> <name> <in>-><out> <description>"; the
+        // flags say if it works on hardware surfaces ("H").
+        let has = |name: &str| filters.split('\n').any(|line| line.split_whitespace().any(|word| word == name));
+        let pipeline = Nvenc {
+            decode: accelerators.lines().any(|line| line.trim() == "cuda"),
+            upload: has("hwupload_cuda"),
+            encode: encoders.lines().any(|line| line.split_whitespace().any(|word| word == "h264_nvenc")),
+            ten_bit: false,
+        };
+        (pipeline.decode || pipeline.upload || pipeline.encode).then_some(pipeline)
+    }
+
+    /// `detect`, keeping the source's bit depth.
+    async fn for_source(ffmpeg: &Path, input: &Path, stop: &mut watch::Receiver<bool>) -> Option<Nvenc> {
+        let ten_bit = media::pixel_format(input, stop).await.ok().is_some_and(|format| bit_depth(&format) > 8);
+        Self::detect(ffmpeg).await.map(|pipeline| Nvenc { ten_bit, ..pipeline })
+    }
+
+    /// The hardware decoder, before `-i`.
+    fn decoder(&self, command: &mut Command) {
+        if self.decode {
+            command.args([
+                "-hwaccel",
+                "cuda",
+                "-hwaccel_output_format",
+                if self.ten_bit { "p010le" } else { "nv12" },
+            ]);
+        }
+    }
+
+    /// After `-i`: the GPU decoder brings its frames back to the CPU, where the
+    /// delivery pass works on ordinary surfaces; the CPU pipeline uploads every
+    /// frame for the GPU's own tests.
+    fn intermediate(&self, command: &mut Command) {
+        if self.decode {
+            if self.upload {
+                command.args(["-vf", "hwdownload,format=nv12+"]);
+            }
+        } else {
+            command.args(["-vf", "hwupload_cuda"]);
+        }
+    }
+
+    /// The graph that moves input `index` of the delivery filter back to the
+    /// CPU when its work runs there: `[label]`.
+    fn download(&self, label: usize) -> String {
+        if self.decode && !self.upload {
+            format!("[{label}]hwdownload,format=nv12+[{label}]")
+        } else {
+            String::new()
+        }
+    }
+
+    /// The video encoder for the delivery file.
+    fn encoder(&self) -> Vec<&'static str> {
+        if self.ten_bit {
+            vec!["-c:v", "hevc_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-profile:v", "main10"]
+        } else {
+            vec!["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-profile:v", "high"]
+        }
+    }
+}
+
+/// How many bits a pixel format keeps: `10` for 10-bit and deeper formats
+/// (`yuv420p10le`, `p010le`, `yuv444p12le`), `8` for 8-bit ones and for a
+/// format that cannot be read.
+pub(super) fn bit_depth(pixel_format: &str) -> u8 {
+    let format = pixel_format.trim().to_ascii_lowercase();
+    let deep = format.starts_with("p010") || format.starts_with("p012") || format.starts_with("p016") || format.ends_with("p10le") || format.ends_with("p12le") || format.ends_with("p16le") || format.ends_with("p10be") || format.ends_with("p12be") || format.ends_with("p16be");
+    if deep { 10 } else { 8 }
+}
+
 struct Delivery<'a> {
     ffmpeg: &'a Path,
     generated: &'a Path,
@@ -751,6 +878,8 @@ struct Delivery<'a> {
     protect: bool,
     output: &'a Path,
     timestamps: Option<&'a [i64]>,
+    /// The GPU pipeline, when this render can use it.
+    hardware: Option<&'a Nvenc>,
 }
 
 fn timestamp_expression(pts: &[i64], start: usize) -> String {
@@ -785,8 +914,12 @@ async fn save_video(
         protect,
         output,
         timestamps,
+        hardware,
     } = delivery;
     let mut command = hidden(ffmpeg);
+    if let Some(hardware) = hardware {
+        hardware.decoder(&mut command);
+    }
     command
         .args([
             "-hide_banner",
@@ -803,6 +936,9 @@ async fn save_video(
         .arg("-i")
         .arg(original);
     let recode = protect || native != output_size || timestamps.is_some();
+    // NVENC saves the file when this FFmpeg has it; otherwise the CPU encoder
+    // does, whatever else of the render runs on the GPU.
+    let nvenc = recode.then_some(hardware).flatten().filter(|pipeline| pipeline.encode);
     if recode {
         let clock = timestamps
             .map(|pts| format!("settb=1/1000,setpts='{}',", timestamp_expression(pts, 0)))
@@ -813,6 +949,14 @@ async fn save_video(
             format!("{resized}[ai];{}", protection_graph(output_size))
         } else {
             format!("{resized}[out]")
+        };
+        // GPU surfaces the graph cannot read come back to the CPU first.
+        let graph = match hardware {
+            Some(pipeline) if pipeline.decode => {
+                let (generated, original) = (pipeline.download(0), pipeline.download(1));
+                format!("{generated}{original}{graph}")
+            }
+            _ => graph,
         };
         // A variable-rate episode can require a timestamp expression longer than the
         // Windows command line. Keep it with the temporary video files instead.
@@ -842,13 +986,19 @@ async fn save_video(
         "disabled",
     ]);
     if recode {
+        if let Some(nvenc) = nvenc {
+            command.args(nvenc.encoder());
+        } else {
+            command.args([
+                "-c:v",
+                "libx264",
+                "-crf",
+                "17",
+                "-preset",
+                "fast",
+            ]);
+        }
         command.args([
-            "-c:v",
-            "libx264",
-            "-crf",
-            "17",
-            "-preset",
-            "fast",
             "-pix_fmt",
             "yuv420p",
             "-fps_mode",
@@ -913,6 +1063,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_an_nvidia_engine_offers_the_gpu_pipeline_by_default() {
+        assert!(gpu_pipeline(None, "NVIDIA GeForce RTX 5060 Ti"));
+        assert!(!gpu_pipeline(None, "Intel(R) UHD Graphics 770"));
+        // What the dialog remembers wins over the engine's name.
+        assert!(gpu_pipeline(Some(true), "Intel(R) UHD Graphics 770"));
+        assert!(!gpu_pipeline(Some(false), "NVIDIA GeForce RTX 5060 Ti"));
+    }
+
+    #[test]
+    fn a_ten_bit_source_stays_ten_bit_and_eight_bit_stays_eight() {
+        assert_eq!(bit_depth("yuv420p10le"), 10);
+        assert_eq!(bit_depth("p010"), 10);
+        assert_eq!(bit_depth("p010le"), 10);
+        assert_eq!(bit_depth("yuv444p12le"), 10);
+        assert_eq!(bit_depth("p012"), 10);
+        assert_eq!(bit_depth("yuv420p"), 8);
+        assert_eq!(bit_depth("nv12"), 8);
+        assert_eq!(bit_depth(""), 8);
+    }
+
     #[tokio::test]
     #[ignore = "uses the local MKV, Video2X and a Vulkan GPU"]
     async fn local_video2x_preview_and_export_with_protection() {
@@ -944,6 +1115,7 @@ mod tests {
             low_denoise: true,
             protect_details: true,
             preview_start: Some(0.0),
+            nvenc: Some(false),
         };
         let preview = render(&video, size, &options, engine.clone(), &mut stop, |_, _| {})
             .await

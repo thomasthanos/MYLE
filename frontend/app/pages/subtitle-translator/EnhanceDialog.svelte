@@ -4,6 +4,8 @@
     lowDenoise: boolean;
     protectDetails: boolean;
     previewStart: number | null;
+    /** Save with the NVIDIA GPU's encoder (NVENC) and filter on the GPU. */
+    nvenc: boolean;
   };
   export type EnhancementFiles = { preview: string | null; video: string | null };
   export type EnhancementKind = keyof EnhancementFiles;
@@ -49,6 +51,11 @@
   let start = $state<number | undefined>(0);
   let lowDenoise = $state(true);
   let protectDetails = $state(true);
+  const gpuDefault = typeof localStorage === "undefined" || localStorage.getItem("myle.enhance.gpu") !== "off";
+  let gpu = $state(gpuDefault);
+  $effect(() => {
+    if (typeof localStorage !== "undefined") localStorage.setItem("myle.enhance.gpu", gpu ? "on" : "off");
+  });
   let started = $state(false);
   let live = false;
 
@@ -104,7 +111,7 @@
     if (!resolution || !canRun || (preview && !previewValid)) return;
     started = true;
     localError = "";
-    onrun({ height: resolution.height, lowDenoise, protectDetails, previewStart: preview ? start ?? 0 : null });
+    onrun({ height: resolution.height, lowDenoise, protectDetails, previewStart: preview ? start ?? 0 : null, nvenc: gpu });
   }
 
   function getVideo2X() {
@@ -188,6 +195,16 @@
           <label class="option">
             <input type="checkbox" bind:checked={protectDetails} />
             <span><strong>Protect signs and lights</strong><small>Keep more source detail around green signs and bright highlights. Preview fast-moving scenes to check the automatic protection.</small></span>
+          </label>
+          <label class="option">
+            <input type="checkbox" bind:checked={gpu} />
+            <span>
+              <strong>Faster GPU pipeline <span class="tag">NVENC</span></strong>
+              <small>
+                Decode, both passes of detail work and the final save run on the NVIDIA GPU instead of the CPU, which shortens
+                every episode. If this FFmpeg build cannot take a step, that step stays on the CPU.
+              </small>
+            </span>
           </label>
         </fieldset>
 
@@ -289,6 +306,7 @@
   .option { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 14px; }
   .option input { flex-shrink: 0; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--btn-primary); }
   .option small { display: block; margin-top: 2px; }
+  .tag { display: inline-block; margin-left: 5px; padding: 0 5px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 5px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); font-size: 10px; font-weight: 650; vertical-align: 1px; }
   .preview-field input { width: 78px; flex-shrink: 0; }
   .feedback { overflow-wrap: anywhere; }
   .feedback[role="alert"] { background: var(--input-fill); }

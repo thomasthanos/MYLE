@@ -348,10 +348,9 @@ fn mask(format: Format, mut text: &str) -> (String, Vec<String>, bool) {
                 for tag in text[..length].split('\\').skip(1) {
                     if let Some(level) =
                         tag.strip_prefix('p').and_then(|tag| tag.as_bytes().first())
+                        && level.is_ascii_digit()
                     {
-                        if level.is_ascii_digit() {
-                            drawing = *level != b'0';
-                        }
+                        drawing = *level != b'0';
                     }
                 }
             }
