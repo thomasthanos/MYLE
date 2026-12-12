@@ -416,7 +416,7 @@ async fn render(
     // and the delivery pass puts it back under all of the frames that showed it.
     let prepared = scratch.path.join("model-input.mkv");
     progress("Preparing source frames…", 0.0);
-    prepare_for_engine(&ffmpeg, input, &prepared, stop).await?;
+    prepare_for_engine(&ffmpeg, input, &prepared, source.matrix, stop).await?;
     let unique = probe_stream(&prepared, stop).await?;
     if unique.reorder_depth > 0
         || unique.pts.first() != source.pts.first()
@@ -469,6 +469,7 @@ async fn render(
             output: &finished,
             timestamps: (upscaled.pts != unique.pts).then_some(unique.pts.as_slice()),
             repeats: unique.pts.len() < source.pts.len(),
+            matrix: source.matrix,
         },
         stop,
         |time| {
@@ -567,6 +568,7 @@ async fn prepare_for_engine(
     ffmpeg: &Path,
     input: &Path,
     output: &Path,
+    matrix: &str,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
     let mut command = hidden(ffmpeg);
@@ -584,7 +586,7 @@ async fn prepare_for_engine(
             "-map",
             "0:V:0",
             "-vf",
-            REPEATED_FRAMES,
+            &format!("{REPEATED_FRAMES},setparams=colorspace={matrix}"),
             "-map_chapters",
             "-1",
             "-c:v",
@@ -618,7 +620,26 @@ struct Stream {
     width: u32,
     height: u32,
     reorder_depth: u32,
+    /// FFmpeg's name for how the colors are stored, see [`color_matrix`].
+    matrix: &'static str,
     pts: Vec<i64>,
+}
+
+/// The matrix a video declares, or the one players assume for its height. A 2× upscale
+/// can cross from SD to HD, so leaving it undeclared changes the colors: Anime4K's
+/// shaders convert to the HD matrix, and players read the export with it.
+fn color_matrix(declared: Option<&str>, height: u32) -> &'static str {
+    [
+        "bt709",
+        "smpte170m",
+        "bt470bg",
+        "smpte240m",
+        "fcc",
+        "bt2020nc",
+    ]
+    .into_iter()
+    .find(|known| declared == Some(*known))
+    .unwrap_or(if height > 576 { "bt709" } else { "smpte170m" })
 }
 
 async fn probe_stream(path: &Path, stop: &mut watch::Receiver<bool>) -> Result<Stream, String> {
@@ -632,7 +653,7 @@ async fn probe_stream(path: &Path, stop: &mut watch::Receiver<bool>) -> Result<S
             "V:0",
             "-show_packets",
             "-show_entries",
-            "stream=width,height,has_b_frames:packet=pts_time",
+            "stream=width,height,has_b_frames,color_space:packet=pts_time",
             "-of",
             "json",
             "-i",
@@ -654,6 +675,7 @@ async fn probe_stream(path: &Path, stop: &mut watch::Receiver<bool>) -> Result<S
         height: u32,
         #[serde(default)]
         has_b_frames: u32,
+        color_space: Option<String>,
     }
     #[derive(Deserialize)]
     struct Packet {
@@ -690,6 +712,7 @@ async fn probe_stream(path: &Path, stop: &mut watch::Receiver<bool>) -> Result<S
         width: v.width,
         height: v.height,
         reorder_depth: v.has_b_frames,
+        matrix: color_matrix(v.color_space.as_deref(), v.height),
         pts,
     })
 }
@@ -774,7 +797,7 @@ fn protection_graph(size: ImageSize) -> String {
             "[luma][u][v]mergeplanes=format=yuv420p:map0s=0:map1s=1:map2s=2[mask];",
             "[original]format=yuv420p,atadenoise=s=5:0a=0.010:0b=0.018:1a=0.009:1b=0.015:2a=0.009:2b=0.015,",
             "scale={width}:{height}:flags=lanczos[base];",
-            "[ai][base][mask]maskedmerge[out]"
+            "[ai][base][mask]maskedmerge"
         ),
         width = width,
         height = height,
@@ -794,6 +817,8 @@ struct Delivery<'a> {
     timestamps: Option<&'a [i64]>,
     /// Whether `generated` leaves out frames that repeat the one before them.
     repeats: bool,
+    /// The source's color matrix, declared in the export.
+    matrix: &'a str,
 }
 
 fn timestamp_expression(pts: &[i64], start: usize) -> String {
@@ -829,6 +854,7 @@ async fn save_video(
         output,
         timestamps,
         repeats,
+        matrix,
     } = delivery;
     let mut command = hidden(ffmpeg);
     command
@@ -855,14 +881,15 @@ async fn save_video(
         let resized = format!("[0:V:0]{clock}scale={width}:{height}:flags=lanczos,format=yuv420p");
         // Both merges run once per source frame and hold the last drawing between new ones.
         let graph = if protect {
-            format!("{resized}[ai];{}", protection_graph(output_size))
+            format!("{resized}[ai];{}[picture]", protection_graph(output_size))
         } else if repeats {
             format!(
-                "{resized}[ai];[1:V:0]scale={width}:{height}:flags=neighbor,format=yuv420p[clock];[clock][ai]overlay=format=yuv420[out]"
+                "{resized}[ai];[1:V:0]scale={width}:{height}:flags=neighbor,format=yuv420p[clock];[clock][ai]overlay=format=yuv420[picture]"
             )
         } else {
-            format!("{resized}[out]")
+            format!("{resized}[picture]")
         };
+        let graph = format!("{graph};[picture]setparams=colorspace={matrix}[out]");
         // A variable-rate episode can require a timestamp expression longer than the
         // Windows command line. Keep it with the temporary video files instead.
         let script = output.with_extension("ffgraph");
@@ -962,6 +989,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_undeclared_color_matrix_follows_the_source_resolution() {
+        assert_eq!(color_matrix(None, 480), "smpte170m");
+        assert_eq!(color_matrix(Some("unknown"), 576), "smpte170m");
+        assert_eq!(color_matrix(None, 720), "bt709");
+        // What the file says wins over its size.
+        assert_eq!(color_matrix(Some("bt709"), 480), "bt709");
+        assert_eq!(color_matrix(Some("bt470bg"), 1080), "bt470bg");
+    }
+
     async fn ffmpeg_makes(args: &[&str], output: &Path) {
         let mut command = hidden(media::ffmpeg().unwrap());
         command
@@ -971,6 +1008,18 @@ mod tests {
         media::capture(command, 4096, "Making a test video")
             .await
             .unwrap();
+    }
+
+    async fn declared_matrix(path: &Path) -> String {
+        let mut command = hidden(media::ffmpeg_tool("ffprobe.exe").unwrap());
+        command
+            .args(["-v", "error", "-select_streams", "V:0"])
+            .args(["-show_entries", "stream=color_space", "-of", "csv=p=0"])
+            .arg(path);
+        let bytes = media::capture(command, 4096, "Reading the color matrix")
+            .await
+            .unwrap();
+        String::from_utf8(bytes).unwrap().trim().to_owned()
     }
 
     #[tokio::test]
@@ -1004,10 +1053,11 @@ mod tests {
         assert_eq!(source.pts.len(), 36);
 
         let prepared = root.join("model-input.mkv");
-        prepare_for_engine(&ffmpeg, &clip, &prepared, &mut stop)
+        prepare_for_engine(&ffmpeg, &clip, &prepared, source.matrix, &mut stop)
             .await
             .unwrap();
         let unique = probe_stream(&prepared, &mut stop).await.unwrap();
+        assert_eq!(declared_matrix(&prepared).await, "smpte170m");
         assert_eq!(unique.reorder_depth, 0);
         let drawings: Vec<_> = source.pts.iter().copied().step_by(3).collect();
         assert_eq!(unique.pts, drawings);
@@ -1046,6 +1096,7 @@ mod tests {
                     output: &output,
                     timestamps: None,
                     repeats: true,
+                    matrix: source.matrix,
                 },
                 &mut stop,
                 |_| {},
@@ -1056,28 +1107,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(saved.pts, source.pts, "protect: {protect}");
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "TEMP measure"]
-    async fn temp_measure() {
-        let root = PathBuf::from(std::env::var_os("M_OUT").unwrap());
-        let tool = PathBuf::from(std::env::var_os("MYLE_TEST_VIDEO2X").unwrap());
-        let video = media::probe(std::env::var_os("M_IN").unwrap().into()).await.unwrap();
-        let (_s, mut stop) = watch::channel(false);
-        let size = ImageSize { width: 1704, height: 960 };
-        for (model, name) in [(Model::RealCugan, "cugan"), (Model::Anime4k, "a4k")] {
-            if std::env::var("M_ONLY").is_ok_and(|only| only != name) { continue; }
-            let options = Options { height: 960, low_denoise: true, protect_details: true, preview_start: None, model };
-            let start = std::time::Instant::now();
-            let last = std::cell::RefCell::new(String::new());
-            let out = render(&video, size, &options, tool.clone(), &mut stop, |label, _| {
-                let mut last = last.borrow_mut();
-                if *last != label { println!("{name} {:>7.1}s  {label}", start.elapsed().as_secs_f64()); *last = label.into(); }
-            }).await.unwrap();
-            println!("{name} {:>7.1}s  done", start.elapsed().as_secs_f64());
-            std::fs::rename(out, root.join(format!("m-{name}.mkv"))).unwrap();
+            assert_eq!(declared_matrix(&output).await, "smpte170m");
         }
     }
 
