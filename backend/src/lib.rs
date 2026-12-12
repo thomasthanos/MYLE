@@ -45,11 +45,6 @@ mod windows_optimization;
 pub fn run_passwords_native_host() -> Option<i32> {
     passwords::browser::run_native_host()
 }
-/// Handles the privileged Auto-Logon helper before Tauri and the
-/// single-instance plugin start. `None` means this is a normal app launch.
-pub fn run_windows_auto_logon_helper() -> Option<i32> {
-    windows_optimization::run_auto_logon_helper_from_args()
-}
 /// Handles the debloater's administrator helper before Tauri starts.
 pub fn run_debloat_helper() -> Option<i32> {
     debloat::run_elevated_helper_from_args()
@@ -690,7 +685,6 @@ pub fn run() {
             spotify_hub::spotify_hub_run,
             spotify_hub::spotify_hub_cancel,
             windows_optimization::windows_optimization_get_state,
-            windows_optimization::windows_optimization_set_auto_logon,
             windows_optimization::windows_optimization_restart_to_firmware,
             game_saves::commands::game_saves_get_state,
             game_saves::commands::game_saves_pick_backup_folder,

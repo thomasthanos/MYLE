@@ -1,6 +1,4 @@
-// ! The Windows Optimization page's Tools: Auto-Logon and the restart to the ! BIOS/UEFI. (Debloating is `crate::debloat`.)
-mod autologon;
-mod credential_dialog;
+//! Restart to BIOS / UEFI from the Windows Optimization page.
 pub(crate) mod elevated;
 mod firmware_restart;
 mod models;
@@ -9,7 +7,7 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 use crate::apps::Jobs;
 use crate::download;
-pub use models::{AutoLogonOutcome, AutoLogonPasswordCheck, FirmwareRestartOutcome, WindowsOptimizationSnapshot};
+pub use models::{FirmwareRestartOutcome, WindowsOptimizationSnapshot};
 pub use state::WindowsOptimizationState;
 /// What the removed WinUtil/Sparkle launchers downloaded, deleted once.
 fn remove_old_tool_cache() {
@@ -19,18 +17,12 @@ fn remove_old_tool_cache() {
 }
 #[tauri::command]
 pub async fn windows_optimization_get_state(
-    app: AppHandle,
     state: State<'_, WindowsOptimizationState>,
 ) -> Result<WindowsOptimizationSnapshot, String> {
-    let operation = state.active_auto_logon();
-    let auto_logon = tauri::async_runtime::spawn_blocking(move || {
-        remove_old_tool_cache();
-        autologon::snapshot(&app, operation)
-    })
-    .await
-    .map_err(download::err)?;
+    tauri::async_runtime::spawn_blocking(remove_old_tool_cache)
+        .await
+        .map_err(download::err)?;
     Ok(WindowsOptimizationSnapshot {
-        auto_logon,
         firmware_restart: firmware_restart::snapshot(state.firmware_restart_active()),
     })
 }
@@ -58,27 +50,6 @@ fn ensure_updater_idle(updater_active: bool) -> Result<(), String> {
         return Err("Wait for the application update to finish first.".into());
     }
     Ok(())
-}
-#[tauri::command]
-pub async fn windows_optimization_set_auto_logon(
-    app: AppHandle,
-    state: State<'_, WindowsOptimizationState>,
-    jobs: State<'_, Jobs>,
-    enabled: bool,
-    password_check: Option<AutoLogonPasswordCheck>,
-) -> Result<AutoLogonOutcome, String> {
-    let job_id = format!("windows-auto-logon-{}", Uuid::new_v4().simple());
-    let _exclusive = jobs.start_exclusive(&job_id)?;
-    let operation = if enabled {
-        models::AutoLogonOperation::Enable
-    } else {
-        models::AutoLogonOperation::Disable
-    };
-    let _running = state.begin_auto_logon(operation)?;
-    Ok(autologon::set_auto_logon(&app, enabled, password_check.unwrap_or_default()).await)
-}
-pub(crate) fn run_auto_logon_helper_from_args() -> Option<i32> {
-    autologon::run_helper_from_args()
 }
 #[cfg(test)]
 mod tests {

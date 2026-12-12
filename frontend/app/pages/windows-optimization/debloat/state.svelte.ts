@@ -74,7 +74,7 @@ class DebloatState {
   outcome = $state<DebloatOutcome | null>(null);
   /** The phase of a run: for the button and the progress header. */
   phase = $state<"idle" | "restorePoint" | "running" | "done">("idle");
-  /** Auto-Logon, a firmware restart or a backend operation of the Tools tab (the same page). */
+  /** A firmware restart in the Tools tab, including one reported by the backend. */
   readonly toolsRunning = $derived(operationGate.heldBesides("windows-optimization", ["debloat", "start-menu"]));
   readonly locked = $derived(this.busy || this.startMenuBusy || this.toolsRunning || operationGate.lockedFor("windows-optimization"));
   readonly tweaks = $derived(this.status?.tweaks ?? []);

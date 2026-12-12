@@ -40,7 +40,7 @@
 │   ├─ Steam webviews (remote https· IPC κλειστό μόνο λόγω `!is_local` του Tauri)        │
 │   ├─ Elevated helpers: PowerShell Start-Process -Verb RunAs → ίδιο exe               │
 │   │    --{cleaner|disk-analyzer|debloat}-elevated-helper · pipe \\.\pipe\myle-<uuid>  │
-│   │    JSON lines, ΧΩΡΙΣ version· Auto-Logon: ShellExecuteExW + locked request file   │
+│   │    JSON lines, ΧΩΡΙΣ version                                                     │
 │   └─ Browser bridge: \\.\pipe\myle-passwords-<hash>, reject_remote_clients,          │
 │        έλεγχος ίδιου exe path, rate limits 120/20 ανά λεπτό                           │
 └───────────────────────────────────────────────────────────────────────────────────────┘
@@ -79,7 +79,6 @@ Mobile app (myle-passwords, Android/iOS) ── ίδιο myle_vault::sync ──
 | Disk Analyzer (backend) | 7 | 8 | 7 | 8 | 8 |
 | Cleaner + Software Health | 6 | 5 | 6 | 6 | 6 |
 | Debloat | 8 | 6 | 7 | 7 | 7 |
-| Windows Optimization / Auto-Logon | 9 | 9 | 9 | 8 | 8 |
 | Maintenance | 6 | 4 | 8 | 7 | 6 |
 | Cloud / online-only | 9 | 8 | 5 | 8 | 8 |
 | Steam Automation | 8 | 7 | 7 | 8 | 8 |
@@ -117,7 +116,6 @@ Mobile app (myle-passwords, Android/iOS) ── ίδιο myle_vault::sync ──
 **Συνολική εικόνα.** Ο κώδικας είναι αισθητά πάνω από τον μέσο όρο. Πολλά από τα πιο δύσκολα κομμάτια είναι υποδειγματικά:
 
 - ο elevated cleaner διαγράφει μέσω file ID και handle·
-- το Auto-Logon αποθηκεύει τον κωδικό ως LSA secret·
 - το Project Backups ελέγχει κάθε backup διπλά·
 - το extension αμύνεται σε clickjacking·
 - το IPC contract συμφωνεί σε όλα τα arguments και events.
@@ -775,7 +773,7 @@ Ok(String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned())
 
 **WIN-09 [LOW] Τα πρωτόκολλα των elevated helpers δεν έχουν version, και μετά από live update μπορεί να μιλά παλιό app με νέο helper** (S8-06) · P
 - **Location:**
-  - τέσσερα διαφορετικά σχήματα: `cleaner/elevated.rs:65-75`, `disk_analyzer/elevated.rs:12-25` (binary snapshot χωρίς version), `debloat/helper.rs:19-34`, `windows_optimization/autologon.rs:408-415` (το μόνο με `FORMAT_VERSION`)
+  - τρία διαφορετικά σχήματα: `cleaner/elevated.rs:65-75`, `disk_analyzer/elevated.rs:12-25` (binary snapshot χωρίς version), `debloat/helper.rs:19-34`
   - transport: `elevated_pipe.rs:81-91`· identity: `:184-189`
   - το `apps/process.rs:68-91` αντιστοιχίζει **κάθε** exception του `Start-Process` σε `ERROR_CANCELLED`, άρα σε `DECLINED`
 - **Root cause:** το UI δείχνει «Administrator approval was declined» (`debloat/state.svelte.ts:210`) ακόμη και για αποτυχίες που δεν σχετίζονται με το UAC.
@@ -1211,11 +1209,11 @@ class OperationGate {
 #backendHold: symbol | null = null;
 private applySnapshot(s: WindowsOptimizationSnapshot) {
   this.snapshot = s;
-  if (isAutoLogonActive(s.autoLogon) || s.firmwareRestart.active) {
+  if (s.firmwareRestart.active) {
     this.#backendHold ??= operationGate.begin("windows-optimization"); this.watchBackendOperation();
   } else { operationGate.end(this.#backendHold); this.#backendHold = null; }
 }
-readonly locked = $derived(this.ownBusy || debloat.busy || debloat.startMenuBusy || this.externallyLocked);
+readonly locked = $derived(this.firmwareRestartBusy || debloat.busy || debloat.startMenuBusy || this.externallyLocked);
 ```
 Το ίδιο pattern χρειάζεται και το Spotify Hub (`spotify-hub/state.svelte.ts:125`, `:129`, `:155`). Στο backend: exclusive lock και στο `debloat_restore_point` και στις εντολές του Start Menu.
 
@@ -1784,7 +1782,6 @@ opt-level = 3
   - το Ludusavi skip στο `sign.ps1`.
 - **Πολύ μεγάλα αρχεία:**
   - `github_releases/commands.rs` (2.338 γραμμές), `release.rs` (2.224)·
-  - `windows_optimization/autologon.rs` (2.279)·
   - `passwords/browser.rs` (2.196)·
   - `game_saves/commands.rs` (2.171)·
   - `cleaner/health/scans.rs` (2.088).

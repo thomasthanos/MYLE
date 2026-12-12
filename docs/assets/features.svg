@@ -143,16 +143,16 @@
       <path d="m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0" />
     </g>
     <text class="title" x="24" y="112">Windows Optimization</text>
-    <text class="desc" x="24" y="140">Sparkle, restart to</text>
-    <text class="desc" x="24" y="161">BIOS/UEFI, and automatic</text>
-    <text class="desc" x="24" y="182">sign-in (AutoLogon).</text>
+    <text class="desc" x="24" y="140">Review Windows settings</text>
+    <text class="desc" x="24" y="161">and built-in apps. Restart</text>
+    <text class="desc" x="24" y="182">directly into BIOS / UEFI.</text>
     <path d="M26 226a24 24 0 0 1 48 0" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="5" stroke-linecap="round" />
     <path d="M26 226a24 24 0 0 1 48 0" fill="none" stroke="#54d6ef" stroke-width="5" stroke-linecap="round" stroke-dasharray="76" stroke-dashoffset="76">
       <animate attributeName="stroke-dashoffset" values="76;8;76" dur="6.4s" repeatCount="indefinite" />
     </path>
     <g class="needle"><path d="M50 226v-19" stroke="#e8fbff" stroke-width="2.5" stroke-linecap="round" /></g>
     <circle cx="50" cy="226" r="3.5" fill="#e8fbff" />
-    <text class="mono" x="90" y="221.5" fill="#86e4f5">sparkle · uefi · autologon</text>
+    <text class="mono" x="90" y="221.5" fill="#86e4f5">settings · apps · uefi</text>
   </g></g>
 
   <!-- 6 · System Cleaner -->

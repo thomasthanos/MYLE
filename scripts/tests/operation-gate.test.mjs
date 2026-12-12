@@ -19,16 +19,15 @@ const W = "windows-optimization";
 
 test("one workflow ending does not free the gate under another of the same page", () => {
   assert.equal(gate.begin(W, "debloat"), true);
-  // The page reloads and sees no Auto-Logon or firmware job of its own: it
-  // drops only its own hold, the debloat run keeps the gate.
+  // The page reloads and drops its backend hold. The debloat run keeps the gate.
   gate.end(W, "backend");
   assert.equal(gate.owner, W);
   assert.equal(gate.lockedFor("install-apps"), true);
   assert.equal(gate.begin("install-apps"), false, "another page cannot start meanwhile");
-  assert.equal(gate.begin(W, "autologon"), true);
+  assert.equal(gate.begin(W, "firmware"), true);
   gate.end(W, "debloat");
-  assert.equal(gate.owner, W, "still held by Auto-Logon");
-  gate.end(W, "autologon");
+  assert.equal(gate.owner, W, "still held by the firmware restart");
+  gate.end(W, "firmware");
   assert.equal(gate.owner, null);
   assert.equal(gate.lockedFor("install-apps"), false);
 });
@@ -48,11 +47,11 @@ test("holding twice under one key needs one release, and a stranger's release is
 
 test("a tab sees another workflow of its own page", () => {
   gate.begin(W, "debloat");
-  assert.equal(gate.heldBesides(W, ["autologon", "firmware", "backend"]), true, "the Tools tab waits for the debloat run");
+  assert.equal(gate.heldBesides(W, ["firmware", "backend"]), true, "the Tools tab waits for the debloat run");
   assert.equal(gate.heldBesides(W, ["debloat", "start-menu"]), false);
   gate.end(W, "debloat");
   gate.begin(W, "backend");
-  assert.equal(gate.heldBesides(W, ["debloat", "start-menu"]), true, "debloat waits for a running Auto-Logon change");
+  assert.equal(gate.heldBesides(W, ["debloat", "start-menu"]), true, "debloat waits for a firmware restart reported by the backend");
   gate.end(W, "backend");
   assert.equal(gate.heldBesides(W, []), false);
 });

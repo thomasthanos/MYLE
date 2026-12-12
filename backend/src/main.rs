@@ -10,9 +10,6 @@ fn main() {
     if let Some(exit_code) = myle_lib::cleaner::run_elevated_helper_from_args() {
         std::process::exit(exit_code);
     }
-    if let Some(exit_code) = myle_lib::run_windows_auto_logon_helper() {
-        std::process::exit(exit_code);
-    }
     if let Some(exit_code) = myle_lib::run_debloat_helper() {
         std::process::exit(exit_code);
     }

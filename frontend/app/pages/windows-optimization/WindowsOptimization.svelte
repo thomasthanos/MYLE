@@ -1,22 +1,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
-  import ListChecks from "@lucide/svelte/icons/list-checks";
   import Gauge from "@lucide/svelte/icons/gauge";
-  import KeyRound from "@lucide/svelte/icons/key-round";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import LogIn from "@lucide/svelte/icons/log-in";
-  import Power from "@lucide/svelte/icons/power";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
-  import UserRound from "@lucide/svelte/icons/user-round";
   import Package from "@lucide/svelte/icons/package";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
   import Wrench from "@lucide/svelte/icons/wrench";
   import BiosRestartDialog from "./BiosRestartDialog.svelte";
-  import AutoLogonDialog from "./AutoLogonDialog.svelte";
   import AppsTab from "./debloat/AppsTab.svelte";
   import Progress from "./debloat/Progress.svelte";
   import QuickSetupTab from "./debloat/QuickSetupTab.svelte";
@@ -43,7 +37,7 @@
     settings: "Every setting MYLE can change, by topic, with what each one does.",
     apps: "Preinstalled apps you may not need. Pick them, then review and remove them together.",
     startMenu: "How the Start menu looks: alignment, layout, folders and pins.",
-    tools: "Sign in to Windows by itself, or restart straight into the BIOS.",
+    tools: "Restart directly into your PC’s BIOS or UEFI settings.",
   };
   /** Choices waiting on a tab, shown next to its name. */
   const waiting = $derived<Partial<Record<Tab, number>>>({
@@ -52,28 +46,8 @@
   });
   /** The tabs whose choices the bar below applies. */
   const choosing = $derived(debloat.tab === "quick" || debloat.tab === "settings" || debloat.tab === "apps");
-  const state = $derived(tools.snapshot);
-  const autoLogon = $derived(state?.autoLogon);
-  const autoLogonActive = $derived(tools.autoLogonBusy);
-  const autoLogonAction = $derived(
-    tools.autoLogonRequest ?? autoLogon?.activeOperation ?? null,
-  );
-  const firmwareRestart = $derived(state?.firmwareRestart);
+  const firmwareRestart = $derived(tools.snapshot?.firmwareRestart);
   const firmwareStatus = $derived(tools.firmwareRestartStatus());
-  function statusTone(status: string) {
-    if (status === "Completed" || status === "Enabled") return "ok";
-    if (["Cancelled", "Waiting for UAC", "Conflict", "Unavailable"].includes(status)) return "warn";
-    if (status === "Error") return "error";
-    if (["Preparing", "Running", "Launching", "Downloading", "Verifying", "Extracting", "Resolving release", "Working", "Processing", "Enabling", "Disabling", "Checking"].includes(status)) return "active";
-    return "idle";
-  }
-  function accountTypeLabel(value: string | undefined) {
-    if (value === "microsoft") return "Microsoft account";
-    if (value === "domain") return "Domain account";
-    if (value === "entra") return "Microsoft Entra";
-    if (value === "local") return "Local account";
-    return "Windows account";
-  }
 </script>
 <div class="page">
   <div class="top">
@@ -105,7 +79,7 @@
   {#if debloat.error}
     <div class="error-banner surface" role="alert"><CircleAlert size={16} /><span>{debloat.error}</span></div>
   {/if}
-  {#if tools.externallyLocked && !tools.ownBusy && !debloat.busy && !debloat.startMenuBusy}
+  {#if tools.externallyLocked && !tools.firmwareRestartBusy && !debloat.busy && !debloat.startMenuBusy}
     <div class="lock-banner surface"><LoaderCircle size={14} class="spin" /><span>Another app task is running. Optimization tools are temporarily locked.</span></div>
   {/if}
   <Progress />
@@ -119,79 +93,6 @@
   {:else if debloat.tab === "apps"}
     <AppsTab />
   {:else}
-  <div class="cards">
-    <article class="tool-card surface autologon" class:active={autoLogonActive}>
-      <span class="rim"></span>
-      <div class="card-head">
-        <span class="tool-icon"><img src="/icons/Windows-AutoLogon.svg" alt="" width="42" height="42" /></span>
-        <div class="identity">
-          <div class="name-row">
-            <h2>Windows Auto-Logon</h2>
-            <span class="badge admin"><ShieldCheck size={11} /> Admin required</span>
-          </div>
-          <p>Sign in to the current Windows account automatically after startup.</p>
-        </div>
-        <span class="status {statusTone(tools.autoLogonStatus())}"><i></i>{tools.autoLogonStatus()}</span>
-      </div>
-      <div class="account surface" class:account-conflict={autoLogon?.status === "conflict"}>
-        <span class="account-icon"><UserRound size={18} /></span>
-        <div class="account-copy">
-          <span>Current Windows user</span>
-          <strong>{autoLogon?.displayName || "Detecting current user…"}</strong>
-          <code>{autoLogon?.accountName || "Waiting for Windows account details"}</code>
-        </div>
-        <span class="badge account-type">{accountTypeLabel(autoLogon?.accountType)}</span>
-      </div>
-      {#if autoLogon?.status === "conflict"}
-        <div class="info-box auto-message conflict" role="alert">
-          <CircleAlert size={15} />
-          <div>
-            <strong>Account conflict detected</strong>
-            <p>Configured for <strong>{autoLogon.configuredUser ?? "another account"}</strong>. You can safely disable it below.</p>
-          </div>
-        </div>
-      {:else if autoLogon?.blockedReason}
-        <div class="info-box auto-message unavailable" role="note">
-          <CircleAlert size={15} />
-          <div>
-            <strong>Auto-Logon unavailable</strong>
-            <p>{autoLogon.blockedReason}</p>
-          </div>
-        </div>
-      {:else}
-        <div class="info-box auto-message secure">
-          <KeyRound size={15} />
-          <div>
-            {#if autoLogon?.status === "enabled"}
-              <strong>Saved automatic sign-in</strong>
-              <p>If startup sign-in fails, use Disable Auto-Logon to clear the saved sign-in settings.</p>
-            {:else}
-              <strong>Account verification</strong>
-              <p>Windows checks the password for your current account before MYLE saves the automatic sign-in settings.</p>
-            {/if}
-          </div>
-        </div>
-      {/if}
-      <div class="actions auto-actions">
-        <button
-          class="btn primary launch"
-          disabled={tools.locked || autoLogon?.status !== "disabled"}
-          onclick={() => tools.openAutoLogonDialog("enable")}
-        >
-          {#if autoLogonAction === "enable"}<LoaderCircle size={14} class="spin" /> Enabling…{:else}<LogIn size={14} /> Enable Auto-Logon{/if}
-        </button>
-        <button
-          class="btn disable"
-          disabled={tools.locked || !autoLogon?.accountName || autoLogon?.status === "disabled"}
-          onclick={() => tools.openAutoLogonDialog("disable")}
-        >
-          {#if autoLogonAction === "disable"}<LoaderCircle size={14} class="spin" /> Disabling…{:else}<Power size={14} /> Disable Auto-Logon{/if}
-        </button>
-        {#if tools.autoLogonReport}
-          <button class="btn" onclick={() => tools.openAutoLogonReport()}><ListChecks size={14} /> Diagnostics</button>
-        {/if}
-      </div>
-    </article>
     <section
       class="firmware-action surface"
       class:active={tools.firmwareRestartBusy}
@@ -215,7 +116,7 @@
           {/if}
         </p>
       </div>
-      <span class="firmware-status status {statusTone(firmwareStatus)}"><i></i>{firmwareStatus}</span>
+      <span class="firmware-status" class:active={firmwareStatus === "Processing"} class:warn={firmwareStatus === "Unavailable"}><i></i>{firmwareStatus}</span>
       <button
         class="btn firmware-button"
         disabled={tools.locked || !firmwareRestart?.available}
@@ -228,13 +129,11 @@
         {/if}
       </button>
     </section>
-  </div>
   {/if}
   </div>
   {#if choosing}<ReviewBar />{/if}
 </div>
 {#if tools.biosDialogOpen}<BiosRestartDialog />{/if}
-{#if tools.autoLogonDialog && !tools.autoLogonRequest}<AutoLogonDialog />{/if}
 {#if debloat.reviewing}<ReviewPanel />{/if}
 <style>
   .page { min-width: 0; }
@@ -251,62 +150,19 @@
   .title-text p { color: var(--text-2); font-size: 12px; }
   .title-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid rgb(var(--accent-rgb) / 0.22); border-radius: 11px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08); }
   h1 { font-family: var(--font-handwritten); font-size: 22px; font-weight: 700; font-synthesis: none; line-height: 1.25; letter-spacing: 0; background: linear-gradient(180deg, var(--text-1) 15%, var(--text-2) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); margin: 0; }
-  .warning, .error-banner, .lock-banner { display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 10px 12px; color: rgb(229 218 176 / 0.78); font-size: 11.5px; }
-  .warning :global(svg) { color: rgb(241 187 84 / 0.9); flex: none; }
+  .error-banner, .lock-banner { display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 10px 12px; color: rgb(229 218 176 / 0.78); font-size: 11.5px; }
   .error-banner { color: rgb(255 170 170 / 0.9); }
   .lock-banner { color: var(--text-2); }
-  .cards { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; max-inline-size: 1320px; }
-  @container optimization-page (min-width: 1080px) {
-    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
-  .tool-card { position: relative; display: flex; flex-direction: column; overflow: hidden; min-width: 0; padding: 14px; box-shadow: var(--elev-1); transition: transform var(--dur-med) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-med); }
-  .tool-card:hover:not(.active) { transform: translateY(-2px); border-color: rgb(255 255 255 / 0.095); box-shadow: var(--elev-2); }
-  .tool-card.active { border-color: rgb(var(--accent-rgb) / 0.22); }
-  .rim { position: absolute; inset: 0 14% auto; height: 1px; pointer-events: none; }
-  .autologon .rim { background: linear-gradient(90deg, transparent, rgb(71 217 166 / 0.62), transparent); box-shadow: 0 0 15px rgb(48 199 148 / 0.22); }
-  .card-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 11px; position: relative; padding-right: 82px; }
   .tool-icon { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 10px; overflow: hidden; box-shadow: 0 8px 18px -11px rgb(0 0 0 / 0.8); }
   .tool-icon img { width: 100%; height: 100%; display: block; object-fit: cover; }
-  .identity { min-width: 0; }
-  .identity h2 { font-size: 16px; }
-  .identity > p { margin-top: 3px; color: var(--text-2); font-size: 11.5px; line-height: 1.45; }
-  .name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 999px; color: var(--text-3); background: rgb(255 255 255 / 0.035); font-size: 9px; font-weight: 600; letter-spacing: 0.02em; }
   .badge.admin { border-color: rgb(var(--accent-rgb) / 0.14); color: rgb(var(--accent-soft-rgb) / 0.8); }
-  .badge.portable { border-color: rgb(149 119 255 / 0.18); color: rgb(190 171 255 / 0.76); }
-  .badge.beta { border-color: rgb(240 177 73 / 0.16); color: rgb(239 191 111 / 0.72); }
-  .status { position: absolute; top: 1px; right: 0; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 10px; }
-  .status i { width: 6px; height: 6px; border-radius: 50%; background: var(--idle); }
-  .status.ok i { background: var(--ok); box-shadow: 0 0 7px var(--ok-glow); }
-  .status.active i { background: var(--update); box-shadow: 0 0 7px var(--update-glow); }
-  .status.warn i { background: #e8ad55; }
-  .status.error i { background: var(--danger); }
-  /* Info strip */
-  .info-box { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; }
-  .info-box strong { display: block; font-size: 10.8px; font-weight: 600; color: var(--text-1); }
-  .info-box p { margin-top: 2px; font-size: 9.6px; line-height: 1.4; color: var(--text-3); }
-  /* Auto-Logon Specifics */
-  .account { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px; }
-  .account.account-conflict { border-color: rgb(237 170 73 / 0.16); }
-  .account-icon { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid rgb(81 215 166 / 0.12); border-radius: 10px; background: rgb(66 204 153 / 0.07); color: rgb(99 224 177 / 0.86); }
-  .account-copy { display: grid; min-width: 0; }
-  .account-copy > span { color: var(--text-3); font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.06em; }
-  .account-copy strong { overflow: hidden; margin-top: 1px; color: rgb(235 241 248 / 0.9); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
-  .account-copy code { overflow: hidden; margin-top: 1px; color: var(--text-3); font-family: var(--font-mono); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-  .badge.account-type { justify-self: end; border-color: rgb(77 209 159 / 0.12); color: rgb(117 218 181 / 0.7); white-space: nowrap; }
-  .auto-message { border: 1px solid rgb(255 255 255 / 0.05); background: rgb(255 255 255 / 0.018); }
-  .auto-message :global(svg) { flex: none; }
-  .auto-message.secure { border-color: rgb(63 203 151 / 0.11); background: rgb(63 203 151 / 0.03); }
-  .auto-message.secure :global(svg) { color: rgb(81 216 165 / 0.8); }
-  .auto-message.conflict, .auto-message.unavailable { border-color: rgb(237 170 73 / 0.12); background: rgb(237 170 73 / 0.035); }
-  .auto-message.conflict :global(svg), .auto-message.unavailable :global(svg) { color: rgb(236 174 78 / 0.85); }
-  /* Card Actions Pinned to Bottom */
-  .actions { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 12px; }
-  .launch { flex: 1; min-width: 126px; justify-content: center; }
-  .github { color: var(--text-2); }
-  .disable { color: var(--text-2); }
+  .firmware-status { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 10px; white-space: nowrap; }
+  .firmware-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--idle); }
+  .firmware-status.active i { background: var(--update); box-shadow: 0 0 7px var(--update-glow); }
+  .firmware-status.warn i { background: #e8ad55; }
   /* Restart to BIOS / UEFI Card */
-  .firmware-action { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 14px; overflow: hidden; box-shadow: var(--elev-1); transition: border-color var(--dur-fast), box-shadow var(--dur-med); }
+  .firmware-action { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; max-inline-size: 653px; padding: 14px; overflow: hidden; box-shadow: var(--elev-1); transition: border-color var(--dur-fast), box-shadow var(--dur-med); }
   .firmware-action.active { border-color: rgb(var(--accent-rgb) / 0.22); }
   .firmware-rim { position: absolute; inset: 0 22% auto; height: 1px; background: linear-gradient(90deg, transparent, rgb(var(--accent-rgb) / 0.58), transparent); box-shadow: 0 0 14px rgb(var(--accent-rgb) / 0.2); pointer-events: none; }
   .firmware-copy { min-width: 0; }
@@ -314,28 +170,12 @@
   .firmware-title h2 { font-size: 14.5px; }
   .badge.firmware-badge { border-color: rgb(var(--accent-rgb) / 0.15); color: rgb(var(--accent-soft-rgb) / 0.8); }
   .firmware-copy p { margin-top: 3px; color: var(--text-3); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-  .firmware-status.status { position: static; white-space: nowrap; }
   .firmware-button { grid-column: 1 / -1; justify-self: end; min-width: 146px; white-space: nowrap; }
-  :global(:root.solid) .tool-card, :global(:root.solid) .tool-card:hover:not(.active) { transform: none; box-shadow: none; }
-  :global(:root.solid) .rim { box-shadow: none; }
   :global(:root.solid) .firmware-action { box-shadow: none; }
   :global(:root.solid) .firmware-rim { box-shadow: none; }
-  @container optimization-page (max-width: 720px) {
-    .card-head { padding-right: 0; }
-    .card-head .status { position: static; grid-column: 2; justify-self: start; }
-  }
   @container optimization-page (max-width: 520px) {
-    .account { grid-template-columns: auto minmax(0, 1fr); }
-    .account .account-type { grid-column: 2; justify-self: start; }
-    .actions { align-items: stretch; flex-direction: column; }
-    .auto-actions { display: flex; }
-    .actions .btn { width: 100%; }
     .firmware-action { grid-template-columns: auto minmax(0, 1fr); }
-    .firmware-status.status { grid-column: 2; }
+    .firmware-status { grid-column: 2; }
     .firmware-button { width: 100%; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .tool-card { transition: none; }
-    .tool-card:hover:not(.active) { transform: none; }
   }
 </style>
