@@ -399,6 +399,7 @@ pub fn run() {
         .manage(project_backups::ProjectBackupsState::default())
         .manage(github_releases_state.clone())
         .manage(subtitle_translator::SubtitleTranslator::default())
+        .manage(subtitle_translator::player::PlayerState::default())
         .manage(spotify_hub_state.clone())
         .manage(windows_optimization_state.clone())
         .manage(passwords_state.clone())
@@ -520,6 +521,14 @@ pub fn run() {
             subtitle_translator::subtitle_translator_play,
             subtitle_translator::subtitle_translator_show_file,
             subtitle_translator::subtitle_translator_open_output,
+            subtitle_translator::player::subtitle_translator_player_open,
+            subtitle_translator::player::subtitle_translator_player_layout,
+            subtitle_translator::player::subtitle_translator_player_fullscreen,
+            subtitle_translator::player::subtitle_translator_player_load,
+            subtitle_translator::player::subtitle_translator_player_status,
+            subtitle_translator::player::subtitle_translator_player_control,
+            subtitle_translator::player::subtitle_translator_player_import_subtitles,
+            subtitle_translator::player::subtitle_translator_player_close,
             subtitle_translator::enhance::subtitle_translator_enhance_plan,
             subtitle_translator::enhance::subtitle_translator_locate_video2x,
             subtitle_translator::enhance::subtitle_translator_enhance,

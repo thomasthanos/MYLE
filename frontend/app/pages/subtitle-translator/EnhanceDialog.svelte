@@ -27,9 +27,11 @@
     source: Size; duration: number; options: Size[]; recommendedHeight: number | null;
     enginePath: string | null; device: string | null; engineError: string | null;
   };
-  let { name, folder, progress, pending, error, files, onrun, oncancel, onopen, onclose }: {
+  let { name, folder, progress, pending, error, files, onrun, oncancel, onopen, onclose, selected, notice }: {
     name: string;
     folder: string | null;
+    selected: number[] | null;
+    notice: string | null;
     progress: { label: string; done: number; total: number | null; cancelling: boolean } | null;
     pending: boolean;
     error: string;
@@ -51,10 +53,17 @@
   let live = false;
 
   const maxStart = $derived(Math.floor(Math.max(0, (plan?.duration ?? 0) - 15)));
-  const selected = $derived(plan?.options.find((size) => size.height === height));
+  const resolution = $derived(plan?.options.find((size) => size.height === height));
   const previewValid = $derived(start !== undefined && start >= 0 && start <= maxStart);
   const locked = $derived(loading || pending || !!progress);
-  const canRun = $derived(!locked && !!plan?.device && !!selected);
+  const canRun = $derived(!locked && !!plan?.device && !!resolution);
+  const total = $derived(progress?.total ?? 0);
+  const batch = $derived(total > 1);
+  const done = $derived(Math.min(total, Math.max(0, progress?.done ?? 0)));
+  const processed = $derived(Math.floor(done));
+  const folderProgress = $derived(total > 0 ? done / total : null);
+  const episodeProgress = $derived(batch ? (processed === total ? 1 : done - processed) : folderProgress);
+  const folderPercent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
   /** The heights as the custom menu lists them, "source" when nothing is upscaled. */
   const heightOptions = $derived<SelectOption<string>[]>(resolutionOptions(plan));
 
@@ -77,7 +86,7 @@
     loading = true;
     localError = "";
     try {
-      const current = await invoke<Plan>(`subtitle_translator_${command}`);
+      const current = await invoke<Plan>(`subtitle_translator_${command}`, { selected: selected ? [...selected] : null });
       if (!live) return;
       plan = current;
       if (initialize) {
@@ -92,10 +101,10 @@
   }
 
   function run(preview: boolean) {
-    if (!selected || !canRun || (preview && !previewValid)) return;
+    if (!resolution || !canRun || (preview && !previewValid)) return;
     started = true;
     localError = "";
-    onrun({ height: selected.height, lowDenoise, protectDetails, previewStart: preview ? start ?? 0 : null });
+    onrun({ height: resolution.height, lowDenoise, protectDetails, previewStart: preview ? start ?? 0 : null });
   }
 
   function getVideo2X() {
@@ -182,6 +191,9 @@
           </label>
         </fieldset>
 
+        {#if selected}
+          <p class="muted">Resolution options come from the first checked episode. Each episode uses the largest supported size up to this height.</p>
+        {:else}
         <div class="preview-field">
           <div>
             <label class="field-name" for="enhance-start">Preview start (seconds)</label>
@@ -190,6 +202,7 @@
           <input type="number" id="enhance-start" min="0" max={maxStart} step="1" bind:value={start}
             disabled={locked || maxStart === 0} aria-invalid={!previewValid} aria-describedby="enhance-start-info" />
         </div>
+        {/if}
         {#if folder}<p class="muted save-path" title={folder}>Saves to {folder}</p>{/if}
       </div>
     {:else if loading}
@@ -197,10 +210,26 @@
     {/if}
 
     {#if localError || (started && error)}<p class="feedback" role="alert">{localError || error}</p>{/if}
+    {#if started && !progress && notice}<p class="feedback" role="status">{notice}</p>{/if}
     {#if progress}
-      <div class="feedback progress" role="status">
-        <p>{progress.cancelling ? "Canceling…" : progress.label}</p>
-        <ProgressBar value={progress.total ? progress.done / progress.total : null} label={progress.label} />
+      <div class="feedback progress">
+        <p role="status">{progress.cancelling ? "Canceling…" : progress.label}</p>
+        <div class="meter">
+          <div class="meter-heading">
+            <span>{batch ? "Current episode" : "Progress"}</span>
+            <span class="meter-value">{episodeProgress === null ? "Starting…" : `${Math.round(episodeProgress * 100)}%`}</span>
+          </div>
+          <ProgressBar value={episodeProgress} label={batch ? "Current episode progress" : "Enhancement progress"} />
+        </div>
+        {#if batch && folderProgress !== null}
+          <div class="meter folder-meter">
+            <div class="meter-heading">
+              <span>Folder · {processed} of {total} episodes processed</span>
+              <span class="meter-value">{folderPercent.format(folderProgress)}</span>
+            </div>
+            <ProgressBar value={folderProgress} label="Folder enhancement progress" />
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -208,10 +237,12 @@
       {#if progress}
         <button type="button" class="btn danger" disabled={pending || progress.cancelling} onclick={oncancel}>Cancel job</button>
       {:else}
-        {#if files.preview}<button type="button" class="btn" disabled={pending} onclick={() => onopen("preview")}><Play size={16} /> Play last preview</button>{/if}
-        {#if files.video}<button type="button" class="btn" disabled={pending} onclick={() => onopen("video")}><Play size={16} /> Play export</button>{/if}
-        <button type="button" class="btn" disabled={!canRun || !previewValid} onclick={() => run(true)}>Render preview</button>
-        <button type="button" class="btn primary" disabled={!canRun} onclick={() => run(false)}>Enhance episode</button>
+        {#if !selected}
+          {#if files.preview}<button type="button" class="btn" disabled={pending} onclick={() => onopen("preview")}><Play size={16} /> Play last preview</button>{/if}
+          {#if files.video}<button type="button" class="btn" disabled={pending} onclick={() => onopen("video")}><Play size={16} /> Play export</button>{/if}
+          <button type="button" class="btn" disabled={!canRun || !previewValid} onclick={() => run(true)}>Render preview</button>
+        {/if}
+        <button type="button" class="btn primary" disabled={!canRun} onclick={() => run(false)}>{selected ? "Enhance checked episodes" : "Enhance episode"}</button>
       {/if}
     </footer>
   </div>
@@ -261,7 +292,12 @@
   .preview-field input { width: 78px; flex-shrink: 0; }
   .feedback { overflow-wrap: anywhere; }
   .feedback[role="alert"] { background: var(--input-fill); }
-  .progress { display: grid; gap: 8px; }
+  .progress { display: grid; gap: 12px; }
+  .meter { display: grid; gap: 5px; }
+  .meter-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; color: var(--text-2); }
+  .meter-value { white-space: nowrap; color: var(--text-1); font-variant-numeric: tabular-nums; }
+  .meter :global(.fill) { min-width: 0; }
+  .folder-meter :global(.track) { height: 5px; }
   .actions { justify-content: flex-end; border-top: 1px solid var(--glass-border); }
   .actions .btn, .buttons .btn { width: auto; min-height: 35px; height: auto; white-space: normal; }
   .save-path { overflow-wrap: anywhere; }

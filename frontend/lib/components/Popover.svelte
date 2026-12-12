@@ -9,10 +9,11 @@
     children: Snippet<[{ close: () => void }]>;
     align?: "start" | "end";
     placement?: "bottom" | "top";
+    animate?: boolean;
     open?: boolean;
   }
 
-  let { trigger, children, align = "start", placement = "bottom", open = $bindable(false) }: Props = $props();
+  let { trigger, children, align = "start", placement = "bottom", animate = true, open = $bindable(false) }: Props = $props();
   let root = $state<HTMLElement>();
 
   const close = () => (open = false);
@@ -42,6 +43,7 @@
       const top = preferredSpace >= needed || preferredSpace >= alternateSpace ? preferTop : !preferTop;
       const space = top ? above : below;
       panel.style.maxHeight = `${space}px`;
+      panel.style.setProperty("--popover-space", `${space}px`);
       panel.classList.toggle("scrollable", needed > space || panel.scrollWidth > panel.offsetWidth);
 
       const left = align === "end" ? bounds.right - panel.offsetWidth : bounds.left;
@@ -90,7 +92,7 @@
       class="panel {placement}"
       class:end={align === "end"}
       {@attach positionPanel}
-      transition:fly={{ y: placement === "top" ? 6 : -6, duration: 150, easing: cubicOut }}
+      transition:fly={{ y: placement === "top" ? 6 : -6, duration: animate ? 150 : 0, easing: cubicOut }}
     >
       {@render children({ close })}
     </div>

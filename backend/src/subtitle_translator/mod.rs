@@ -2,6 +2,7 @@ mod document;
 pub(crate) mod enhance;
 mod episodes;
 mod media;
+pub(crate) mod player;
 pub(crate) mod queue;
 mod translate;
 

@@ -17,10 +17,17 @@ const PREVIEW_SECONDS: f64 = 15.0;
 #[derive(Clone, Default, Serialize)]
 pub(super) struct Exports {
     preview: Option<PathBuf>,
-    video: Option<PathBuf>,
+    pub(super) video: Option<PathBuf>,
 }
 
 impl Exports {
+    pub(super) fn path(&self, kind: ExportKind) -> Option<&Path> {
+        match kind {
+            ExportKind::Preview => self.preview.as_deref(),
+            ExportKind::Video => self.video.as_deref(),
+        }
+    }
+
     pub fn rename(&mut self, moves: &[(PathBuf, PathBuf)]) {
         for path in [&mut self.preview, &mut self.video].into_iter().flatten() {
             if let Some((_, renamed)) = moves.iter().find(|(old, _)| old == path) {
@@ -109,25 +116,39 @@ async fn plan(video: &Video, root: &Path) -> Result<Plan, String> {
 #[tauri::command]
 pub(crate) async fn subtitle_translator_enhance_plan(
     state: State<'_, SubtitleTranslator>,
+    selected: Option<Vec<usize>>,
 ) -> Result<Plan, String> {
-    let video = state
-        .lock()
-        .video
-        .clone()
-        .ok_or("Choose an episode first.")?;
+    let video = plan_video(&state, selected.as_deref()).await?;
     plan(&video, &root()?).await
+}
+
+async fn plan_video(
+    state: &SubtitleTranslator,
+    selected: Option<&[usize]>,
+) -> Result<Video, String> {
+    let path = {
+        let session = state.lock();
+        if let Some(selected) = selected {
+            let folder = session.folder.as_ref().ok_or("Import a folder first.")?;
+            let indices = folder.choose_indices(Some(selected))?;
+            folder.playback().0[indices[0]].clone()
+        } else {
+            return session
+                .video
+                .clone()
+                .ok_or("Choose an episode first.".into());
+        }
+    };
+    media::probe(path).await
 }
 
 #[tauri::command]
 pub(crate) async fn subtitle_translator_locate_video2x(
     app: AppHandle,
     state: State<'_, SubtitleTranslator>,
+    selected: Option<Vec<usize>>,
 ) -> Result<Plan, String> {
-    let video = state
-        .lock()
-        .video
-        .clone()
-        .ok_or("Choose an episode first.")?;
+    let video = plan_video(&state, selected.as_deref()).await?;
     let root = root()?;
     let path = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
@@ -157,8 +178,27 @@ pub(crate) struct Options {
 pub(crate) fn subtitle_translator_enhance(
     state: State<'_, SubtitleTranslator>,
     options: Options,
+    selected: Option<Vec<usize>>,
 ) -> Result<View, String> {
     let engine_path = engine::find(&root()?).ok_or("Locate Video2X to enable enhancement.")?;
+    if let Some(selected) = selected {
+        if options.preview_start.is_some() {
+            return Err("Choose one episode to render a preview.".into());
+        }
+        let (indices, stop) = {
+            let mut session = state.lock();
+            let folder = session.folder.as_ref().ok_or("Import a folder first.")?;
+            let indices = folder.choose_indices(Some(&selected))?;
+            let stop = session.begin("Preparing video enhancement…")?;
+            (indices, stop)
+        };
+        let job = state.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            let result = enhance_episodes(&job, indices, &options, engine_path, stop).await;
+            job.finish(result.err());
+        });
+        return Ok(state.view());
+    }
     let (video, size, mut stop) = {
         let mut session = state.lock();
         let video = session.video.clone().ok_or("Choose an episode first.")?;
@@ -197,7 +237,7 @@ pub(crate) fn subtitle_translator_enhance(
                     session.enhancements.preview = Some(path);
                     session.notice = Some("Enhancement preview ready.".into());
                 } else {
-                    session.enhancements.video = Some(path);
+                    session.finish_enhancement(&Ok(path));
                     session.notice = Some("Enhanced video ready.".into());
                 }
                 None
@@ -209,21 +249,90 @@ pub(crate) fn subtitle_translator_enhance(
     Ok(state.view())
 }
 
+async fn enhance_episodes(
+    job: &SubtitleTranslator,
+    indices: Vec<usize>,
+    options: &Options,
+    engine_path: PathBuf,
+    mut stop: watch::Receiver<bool>,
+) -> Result<(), String> {
+    let count = indices.len();
+    let mut complete = 0;
+    for (number, index) in indices.into_iter().enumerate() {
+        if *stop.borrow() {
+            return Err("Video enhancement canceled.".into());
+        }
+        let path = {
+            let mut session = job.lock();
+            session.remember_episode();
+            session.select_episode(index)?
+        };
+        let progress = |label: &str, value: f64| {
+            job.progress(
+                Progress {
+                    done: number as f64 + value,
+                    total: Some(count as f64),
+                    ..Progress::new(format!("{label} · {} of {count}", number + 1))
+                },
+                None,
+            );
+        };
+        progress("Inspecting episode", 0.0);
+        let run = async {
+            let video = tokio::select! {
+                biased;
+                _ = stop.wait_for(|cancel| *cancel) => return Err("Video enhancement canceled.".into()),
+                result = media::probe(path) => result?,
+            };
+            job.lock().video = Some(video.clone());
+            let size = video
+                .size
+                .and_then(|source| {
+                    resolutions(source)
+                        .into_iter()
+                        .rev()
+                        .find(|size| size.height <= options.height)
+                })
+                .ok_or("No compatible upscale at the chosen resolution.")?;
+            render(
+                &video,
+                size,
+                options,
+                engine_path.clone(),
+                &mut stop,
+                progress,
+            )
+            .await
+        }
+        .await;
+        let cancelled = *stop.borrow();
+        if run.is_ok() || !cancelled {
+            complete += usize::from(run.is_ok());
+            job.lock().finish_enhancement(&run);
+        }
+        if cancelled {
+            return Err("Video enhancement canceled.".into());
+        }
+    }
+    job.lock().notice = Some(format!(
+        "Enhanced {complete} of {count} selected episodes. See the episode list for results."
+    ));
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn subtitle_translator_open_enhancement(
     state: State<'_, SubtitleTranslator>,
     kind: ExportKind,
     reveal: Option<bool>,
 ) -> Result<(), String> {
-    let path = {
-        let session = state.lock();
-        match kind {
-            ExportKind::Preview => session.enhancements.preview.clone(),
-            ExportKind::Video => session.enhancements.video.clone(),
-        }
-    }
-    .filter(|path| path.is_file())
-    .ok_or("This enhancement file is unavailable.")?;
+    let path = state
+        .lock()
+        .enhancements
+        .path(kind)
+        .map(Path::to_owned)
+        .filter(|path| path.is_file())
+        .ok_or("This enhancement file is unavailable.")?;
     if reveal == Some(true) {
         tauri_plugin_opener::reveal_item_in_dir(path).map_err(message)
     } else {

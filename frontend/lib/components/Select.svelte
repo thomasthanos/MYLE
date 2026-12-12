@@ -8,7 +8,7 @@
 </script>
 
 <script lang="ts" generics="T extends string = string">
-  import { tick } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Popover from "./Popover.svelte";
@@ -23,6 +23,9 @@
     minWidth?: string;
     align?: "start" | "end";
     placement?: "bottom" | "top";
+    animate?: boolean;
+    icon?: Snippet;
+    tip?: string;
     onchange?: (value: T) => void;
   }
 
@@ -36,6 +39,9 @@
     minWidth,
     align = "start",
     placement = "bottom",
+    animate = true,
+    icon,
+    tip,
     onchange,
   }: Props = $props();
 
@@ -99,25 +105,31 @@
   }
 </script>
 
-<div class="select" class:full={fullWidth} style:min-width={minWidth} onfocusout={onFocusOut}>
-  <Popover {align} {placement} bind:open>
+<div class="select" class:full={fullWidth} class:icon-select={!!icon} style:min-width={minWidth} onfocusout={onFocusOut}>
+  <Popover {align} {placement} {animate} bind:open>
     {#snippet trigger({ toggle })}
       <button
         type="button"
         bind:this={triggerButton}
         class="btn select-btn"
         class:small={size === "sm"}
+        class:icon-trigger={!!icon}
         class:open
         {disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}
+        data-tip={tip}
         onkeydown={navigate}
         onclick={(event) => !open && event.detail === 0 ? void openWithFocus() : toggle()}
       >
-        <span class="label">{selectedLabel}</span>
-        <ChevronDown size={14} class="chevron" />
+        {#if icon}
+          {@render icon()}
+        {:else}
+          <span class="label">{selectedLabel}</span>
+          <ChevronDown size={14} class="chevron" />
+        {/if}
       </button>
     {/snippet}
     {#snippet children({ close })}
@@ -157,6 +169,11 @@
   .select-btn:hover:not(:disabled) { border-color: rgb(var(--accent-rgb) / 0.45); background: var(--hover); }
 
   .select-btn.open { border-color: rgb(var(--accent-rgb) / 0.65); background: var(--selected); box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.15); }
+
+  .select.icon-select { min-width: 0; }
+  .select-btn.icon-trigger { justify-content: center; width: 34px; height: 34px; padding: 0; border-color: transparent; background: transparent; box-shadow: none; color: var(--text-2); }
+  .select-btn.icon-trigger.open { border-color: var(--glass-border); background: var(--selected); color: var(--text-1); }
+  .icon-select .select-menu { min-width: var(--select-menu-width, 9rem); }
 
   .label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 

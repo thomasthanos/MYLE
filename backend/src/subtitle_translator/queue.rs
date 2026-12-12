@@ -29,6 +29,7 @@ struct Episode {
     video: Option<Video>,
     output: Option<Output>,
     enhancements: super::enhance::Exports,
+    enhancement_status: Option<String>,
     spent: f64,
     translation: Option<PassUsage>,
     recheck: Option<PassUsage>,
@@ -44,6 +45,7 @@ impl Episode {
             video: None,
             output: None,
             enhancements: super::enhance::Exports::default(),
+            enhancement_status: None,
             spent: 0.0,
             translation: None,
             recheck: None,
@@ -95,6 +97,7 @@ struct EpisodeView {
     stage: Stage,
     detail: Option<String>,
     rename_error: Option<String>,
+    enhancement_status: Option<String>,
 }
 
 fn display_name(path: &Path) -> String {
@@ -124,6 +127,7 @@ impl Folder {
                     stage: episode.stage,
                     detail: episode.detail.clone(),
                     rename_error: episode.rename_error.clone(),
+                    enhancement_status: episode.enhancement_status.clone(),
                 })
                 .collect(),
         }
@@ -131,6 +135,32 @@ impl Folder {
 
     fn focused(&mut self) -> Option<&mut Episode> {
         self.selected.and_then(|index| self.episodes.get_mut(index))
+    }
+
+    pub(super) fn playback(&self) -> (Vec<PathBuf>, usize) {
+        (
+            self.episodes
+                .iter()
+                .map(|episode| episode.path.clone())
+                .collect(),
+            self.selected.unwrap_or(0),
+        )
+    }
+
+    pub(super) fn choose_indices(&self, selected: Option<&[usize]>) -> Result<Vec<usize>, String> {
+        let Some(selected) = selected else {
+            return Ok((0..self.episodes.len()).collect());
+        };
+        let mut indices = selected.to_vec();
+        indices.sort_unstable();
+        indices.dedup();
+        if indices
+            .last()
+            .is_none_or(|&index| index >= self.episodes.len())
+        {
+            return Err("Select at least one valid episode.".into());
+        }
+        Ok(indices)
     }
 }
 
@@ -151,7 +181,7 @@ impl Session {
         }
     }
 
-    fn select_episode(&mut self, index: usize) -> Result<PathBuf, String> {
+    pub(super) fn select_episode(&mut self, index: usize) -> Result<PathBuf, String> {
         let folder = self.folder.as_mut().ok_or("Import a folder first.")?;
         let episode = folder
             .episodes
@@ -165,6 +195,19 @@ impl Session {
         self.last_translation = episode.translation;
         self.last_recheck = episode.recheck;
         Ok(episode.path.clone())
+    }
+
+    pub(super) fn finish_enhancement(&mut self, result: &Result<PathBuf, String>) {
+        if let Ok(path) = result {
+            self.enhancements.video = Some(path.clone());
+        }
+        self.remember_episode();
+        if let Some(episode) = self.folder.as_mut().and_then(Folder::focused) {
+            episode.enhancement_status = Some(match result {
+                Ok(_) => "Enhanced video ready".into(),
+                Err(error) => error.clone(),
+            });
+        }
     }
 }
 
@@ -260,6 +303,7 @@ pub(crate) fn subtitle_translator_run_folder(
     budget_cents: u32,
     off_peak_only: Option<bool>,
     russian_fallback: Option<bool>,
+    selected: Option<Vec<usize>>,
 ) -> Result<View, String> {
     check_budget(budget_cents)?;
     let root = root()?;
@@ -272,14 +316,12 @@ pub(crate) fn subtitle_translator_run_folder(
         session.remember_episode();
         let folder = session.folder.as_ref().ok_or("Import a folder first.")?;
         let indices: Vec<_> = folder
-            .episodes
-            .iter()
-            .enumerate()
-            .filter(|(_, episode)| episode.stage != Stage::Done)
-            .map(|(index, _)| index)
+            .choose_indices(selected.as_deref())?
+            .into_iter()
+            .filter(|&index| folder.episodes[index].stage != Stage::Done)
             .collect();
         if indices.is_empty() {
-            return Err("All episodes in this folder are already complete.".into());
+            return Err("The selected episodes already have a translation.".into());
         }
         let stop = session.begin("Inspecting MKV…")?;
         session.budget_cents = budget_cents;
@@ -499,6 +541,22 @@ mod tests {
     use super::*;
     use crate::subtitle_translator::{SourceLanguage, document::Document, translate};
 
+    #[test]
+    fn selected_episodes_use_folder_order_and_reject_invalid_indices() {
+        let folder = Folder {
+            path: PathBuf::from("Season"),
+            selected: None,
+            episodes: ["01.mkv", "02.mkv", "03.mkv"]
+                .into_iter()
+                .map(|name| Episode::new(PathBuf::from(name)))
+                .collect(),
+        };
+        assert_eq!(folder.choose_indices(Some(&[2, 0, 2])).unwrap(), [0, 2]);
+        assert!(folder.choose_indices(Some(&[])).is_err());
+        assert!(folder.choose_indices(Some(&[3])).is_err());
+        assert_eq!(folder.choose_indices(None).unwrap(), [0, 1, 2]);
+    }
+
     #[tokio::test]
     #[ignore = "uses a local MKV and the installed FFmpeg tools"]
     async fn runs_numbered_episodes_in_order_and_keeps_each_result() {
@@ -597,7 +655,13 @@ mod tests {
                 assert!(video.preferred_track(false).is_none());
                 assert_eq!(track.index, 4);
                 assert!(document.cues.len() >= 270);
-                assert!(!existing.is_file());
+                if existing.is_file() {
+                    assert!(
+                        translate::restore_published(&document, &existing).is_some(),
+                        "Could not reuse {}",
+                        existing.display()
+                    );
+                }
                 russian_episodes.push(
                     video
                         .path
