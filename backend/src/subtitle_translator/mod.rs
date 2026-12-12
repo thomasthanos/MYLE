@@ -1,4 +1,5 @@
 mod document;
+pub(crate) mod enhance;
 mod episodes;
 mod media;
 pub(crate) mod queue;
@@ -19,12 +20,36 @@ use translate::{Ledger, Translation};
 
 const DEFAULT_BUDGET: u32 = 5;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SourceLanguage {
+    English,
+    Russian,
+}
+
+impl SourceLanguage {
+    fn label(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::Russian => "Russian",
+        }
+    }
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::English => "english",
+            Self::Russian => "russian",
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct SubtitleTranslator(Arc<Mutex<Session>>);
 
 struct Session {
     video: Option<Video>,
     output: Option<Output>,
+    enhancements: enhance::Exports,
     active: Option<watch::Sender<bool>>,
     progress: Option<Progress>,
     error: Option<String>,
@@ -32,6 +57,7 @@ struct Session {
     spent_usd: f64,
     budget_cents: u32,
     off_peak_only: bool,
+    russian_fallback: bool,
     last_translation: Option<PassUsage>,
     last_recheck: Option<PassUsage>,
     folder: Option<queue::Folder>,
@@ -42,6 +68,7 @@ impl Default for Session {
         Self {
             video: None,
             output: None,
+            enhancements: enhance::Exports::default(),
             active: None,
             progress: None,
             error: None,
@@ -49,6 +76,7 @@ impl Default for Session {
             spent_usd: 0.0,
             budget_cents: DEFAULT_BUDGET,
             off_peak_only: false,
+            russian_fallback: true,
             last_translation: None,
             last_recheck: None,
             folder: None,
@@ -59,6 +87,7 @@ impl Default for Session {
 #[derive(Clone)]
 struct Output {
     track: u32,
+    source_language: SourceLanguage,
     document: Arc<Document>,
     original: Version,
     reviewed: Option<Version>,
@@ -155,12 +184,14 @@ pub(crate) struct View {
     budget_cents: u32,
     spent_usd: f64,
     off_peak_only: bool,
+    russian_fallback: bool,
     last_translation: Option<PassUsage>,
     last_recheck: Option<PassUsage>,
     has_key: bool,
     has_vlc: bool,
     folder: Option<queue::FolderView>,
     output_folder: Option<PathBuf>,
+    enhancements: enhance::Exports,
 }
 
 #[derive(Serialize)]
@@ -175,6 +206,7 @@ struct VideoView {
 #[serde(rename_all = "camelCase")]
 struct OutputView {
     track: u32,
+    source_language: SourceLanguage,
     original: PathBuf,
     reviewed: Option<PathBuf>,
     burned: Option<PathBuf>,
@@ -186,7 +218,7 @@ struct OutputView {
 pub(crate) struct CueView {
     id: usize,
     time: String,
-    english: String,
+    source: String,
     greek: String,
     flag: Option<&'static str>,
 }
@@ -204,10 +236,11 @@ impl SubtitleTranslator {
             video: session.video.as_ref().map(|video| VideoView {
                 path: video.path.clone(),
                 tracks: video.tracks.clone(),
-                selected: video.selected,
+                selected: video.preferred_track(true).map(|track| track.index),
             }),
             output: session.output.as_ref().map(|output| OutputView {
                 track: output.track,
+                source_language: output.source_language,
                 original: output.original.path.clone(),
                 reviewed: output.reviewed.as_ref().map(|version| version.path.clone()),
                 burned: output.burned.clone(),
@@ -219,12 +252,14 @@ impl SubtitleTranslator {
             budget_cents: session.budget_cents,
             spent_usd: session.spent_usd,
             off_peak_only: session.off_peak_only,
+            russian_fallback: session.russian_fallback,
             last_translation: session.last_translation,
             last_recheck: session.last_recheck,
             has_key: secrets::ai_key(ProviderId::DeepSeek).is_some(),
             has_vlc: media::vlc().is_some(),
             folder: session.folder.as_ref().map(queue::Folder::view),
             output_folder: session.output_folder(),
+            enhancements: session.enhancements.clone(),
         }
     }
 
@@ -324,6 +359,7 @@ pub(crate) async fn subtitle_translator_import(
             session.folder = None;
             session.video = Some(video);
             session.output = None;
+            session.enhancements = enhance::Exports::default();
             session.last_translation = None;
             session.last_recheck = None;
             session.spent_usd = spent.as_ref().copied().unwrap_or(0.0);
@@ -345,24 +381,24 @@ pub(crate) fn subtitle_translator_translate(
     check_budget(budget_cents)?;
     let off_peak_only = off_peak_only.unwrap_or(false);
     let root = root()?;
-    let (video, format, previous, mut stop) = {
+    let (video, track, previous, mut stop) = {
         let mut session = state.lock();
         let video = session.video.clone().ok_or("Import a video first.")?;
-        let format = video
+        let track = video
             .tracks
             .iter()
-            .find(|item| item.index == track)
-            .and_then(|item| item.format)
+            .find(|item| item.index == track && item.format.is_some())
+            .cloned()
             .ok_or("Select an ASS or SubRip subtitle track.")?;
         let previous = session
             .output
             .as_ref()
-            .filter(|output| output.track == track)
+            .filter(|output| output.track == track.index)
             .cloned();
         let stop = session.begin("Extracting subtitles…")?;
         session.budget_cents = budget_cents;
         session.off_peak_only = off_peak_only;
-        (video, format, previous, stop)
+        (video, track, previous, stop)
     };
     let job = state.inner().clone();
     tauri::async_runtime::spawn(async move {
@@ -370,8 +406,9 @@ pub(crate) fn subtitle_translator_translate(
             root: &root,
             budget: budget_cents,
             off_peak_only,
+            resume: false,
         };
-        let run = job.translate_episode(&video, track, format, previous, &options);
+        let run = job.translate_episode(&video, &track, previous, &options);
         let translated = tokio::select! {
             biased;
             _ = stop.wait_for(|cancel| *cancel) => Err("Translation cancelled. Completed batches are available in the cache.".into()),
@@ -389,23 +426,54 @@ struct JobOptions<'a> {
     root: &'a Path,
     budget: u32,
     off_peak_only: bool,
+    resume: bool,
 }
 
 impl SubtitleTranslator {
     async fn translate_episode(
         &self,
         video: &Video,
-        track: u32,
-        format: document::Format,
+        track: &Track,
         previous: Option<Output>,
         options: &JobOptions<'_>,
     ) -> Result<Output, String> {
-        let source = media::extract(video, track, format).await?;
+        let format = track
+            .format
+            .ok_or("Select an ASS or SubRip subtitle track.")?;
+        let source_language = track.source_language().unwrap_or(SourceLanguage::English);
+        let source = media::extract(video, track.index, format).await?;
         let document = Arc::new(Document::parse(format, source)?);
         let mut ledger = Ledger::load(options.root, &video.fingerprint, options.budget)?;
+        if options.resume
+            && let Some(path) = media::primary_subtitle_path(&video.path, format)
+            && let Some(translation) = translate::restore_published(&document, &path)
+        {
+            let total = document.cues.len();
+            self.update_translation(
+                false,
+                translate::Progress {
+                    done: total,
+                    total,
+                    cached: total,
+                    requests: 0,
+                    spent: ledger.usd(),
+                    pass_start: ledger.usd(),
+                    waiting_until: None,
+                },
+            );
+            return Ok(Output {
+                track: track.index,
+                source_language,
+                document,
+                original: Version { translation, path },
+                reviewed: None,
+                burned: None,
+            });
+        }
         let translation = translate::run(
             translate::Request {
                 document: &document,
+                language: source_language,
                 previous: None,
                 selected: &[],
                 root: options.root,
@@ -424,7 +492,8 @@ impl SubtitleTranslator {
         }
         let path = media::save_subtitles(&video.path, format, false, &rendered)?;
         Ok(Output {
-            track,
+            track: track.index,
+            source_language,
             document,
             original: Version { translation, path },
             reviewed: None,
@@ -493,13 +562,16 @@ pub(crate) fn subtitle_translator_cues(
         .iter()
         .enumerate()
         .map(|(id, cue)| {
-            let english = cue.original(document.format);
+            let source = cue.original(document.format);
             let greek = cue.plain(document.format, &latest.translation.texts[id]);
-            let flag = latest.translation.flag(&english, &greek, cue.seconds);
+            let flag =
+                latest
+                    .translation
+                    .flag(output.source_language, &source, &greek, cue.seconds);
             CueView {
                 id,
                 time: cue.time.clone(),
-                english,
+                source,
                 greek,
                 flag,
             }
@@ -548,6 +620,7 @@ pub(crate) fn subtitle_translator_recheck(
             translate::run(
                 translate::Request {
                     document: &output.document,
+                    language: output.source_language,
                     previous: Some(&output.original.translation),
                     selected: &selected,
                     root: &root,

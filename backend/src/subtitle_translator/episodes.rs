@@ -103,14 +103,23 @@ fn natural(left: &str, right: &str) -> Ordering {
 }
 
 fn generated_video(stem: &str) -> bool {
-    stem.to_ascii_lowercase()
-        .rsplit_once(".el.burned")
-        .is_some_and(|(_, tail)| {
-            tail.is_empty()
-                || tail.strip_prefix('.').is_some_and(|number| {
-                    !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
-                })
-        })
+    let stem = stem.to_ascii_lowercase();
+    stem.rsplit_once(".el.burned").is_some_and(|(_, tail)| {
+        tail.is_empty()
+            || tail.strip_prefix('.').is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
+            })
+    }) || stem.rsplit_once(".enhanced.").is_some_and(|(_, tail)| {
+        let mut fields = tail.split('.');
+        fields
+            .next()
+            .and_then(|height| height.strip_suffix('p'))
+            .is_some_and(|height| !height.is_empty() && height.bytes().all(|c| c.is_ascii_digit()))
+            && fields.next().is_none_or(|number| {
+                !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
+            })
+            && fields.next().is_none()
+    })
 }
 
 pub(super) fn scan(folder: &Path) -> Result<Vec<PathBuf>, String> {
@@ -163,6 +172,7 @@ pub(super) fn rename_episode(from: &Path, to: &Path) -> Result<Vec<(PathBuf, Pat
         folder.to_path_buf(),
         media::output_folder(folder),
         media::subtitles_folder(folder),
+        media::output_folder(folder).join("Previews"),
     ] {
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,

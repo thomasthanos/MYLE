@@ -28,6 +28,7 @@ struct Episode {
     rename_error: Option<String>,
     video: Option<Video>,
     output: Option<Output>,
+    enhancements: super::enhance::Exports,
     spent: f64,
     translation: Option<PassUsage>,
     recheck: Option<PassUsage>,
@@ -42,6 +43,7 @@ impl Episode {
             rename_error: None,
             video: None,
             output: None,
+            enhancements: super::enhance::Exports::default(),
             spent: 0.0,
             translation: None,
             recheck: None,
@@ -67,6 +69,7 @@ impl Episode {
                 remap(burned);
             }
         }
+        self.enhancements.rename(moves);
     }
 }
 
@@ -138,6 +141,7 @@ impl Session {
         };
         episode.video.clone_from(&self.video);
         episode.output.clone_from(&self.output);
+        episode.enhancements.clone_from(&self.enhancements);
         episode.spent = self.spent_usd;
         episode.translation = self.last_translation;
         episode.recheck = self.last_recheck;
@@ -156,6 +160,7 @@ impl Session {
         folder.selected = Some(index);
         self.video.clone_from(&episode.video);
         self.output.clone_from(&episode.output);
+        self.enhancements.clone_from(&episode.enhancements);
         self.spent_usd = episode.spent;
         self.last_translation = episode.translation;
         self.last_recheck = episode.recheck;
@@ -199,6 +204,7 @@ pub(crate) async fn subtitle_translator_import_folder(
         });
         session.video = None;
         session.output = None;
+        session.enhancements = super::enhance::Exports::default();
         session.last_translation = None;
         session.last_recheck = None;
         session.spent_usd = 0.0;
@@ -253,11 +259,12 @@ pub(crate) fn subtitle_translator_run_folder(
     state: State<'_, SubtitleTranslator>,
     budget_cents: u32,
     off_peak_only: Option<bool>,
+    russian_fallback: Option<bool>,
 ) -> Result<View, String> {
     check_budget(budget_cents)?;
     let root = root()?;
     let off_peak_only = off_peak_only.unwrap_or(false);
-    let (indices, stop) = {
+    let (indices, stop, russian_fallback) = {
         let mut session = state.lock();
         if session.active.is_some() {
             return Err("A subtitle task is already running.".into());
@@ -277,7 +284,8 @@ pub(crate) fn subtitle_translator_run_folder(
         let stop = session.begin("Inspecting MKV…")?;
         session.budget_cents = budget_cents;
         session.off_peak_only = off_peak_only;
-        (indices, stop)
+        session.russian_fallback = russian_fallback.unwrap_or(session.russian_fallback);
+        (indices, stop, session.russian_fallback)
     };
     let job = state.inner().clone();
     tauri::async_runtime::spawn(async move {
@@ -285,8 +293,11 @@ pub(crate) fn subtitle_translator_run_folder(
             root: &root,
             budget: budget_cents,
             off_peak_only,
+            resume: true,
         };
-        let result = job.run_folder(indices, stop, &options).await;
+        let result = job
+            .run_folder(indices, stop, &options, russian_fallback)
+            .await;
         if result.is_ok() {
             job.lock().notice = Some(
                 "Folder processing finished. Check the episode list for individual results.".into(),
@@ -303,6 +314,7 @@ impl SubtitleTranslator {
         indices: Vec<usize>,
         mut stop: watch::Receiver<bool>,
         options: &JobOptions<'_>,
+        russian_fallback: bool,
     ) -> Result<(), String> {
         for index in indices {
             let path = {
@@ -328,18 +340,19 @@ impl SubtitleTranslator {
                 }
             };
             self.lock().video = Some(video.clone());
-            let selected = video.selected.and_then(|id| {
-                video
-                    .tracks
-                    .iter()
-                    .find(|track| track.index == id)
-                    .and_then(|track| Some((id, track.format?)))
-            });
-            let Some((track, format)) = selected else {
-                self.finish_episode(Stage::Skipped, Some("No full English ASS or SRT track was detected. Select this episode to check its tracks.".into()));
+            let Some(track) = video.preferred_track(russian_fallback) else {
+                let languages = if russian_fallback {
+                    "English or Russian"
+                } else {
+                    "English"
+                };
+                let detail = format!(
+                    "No full {languages} ASS or SRT track was detected. Select this episode to check its tracks."
+                );
+                self.finish_episode(Stage::Skipped, Some(detail));
                 continue;
             };
-            let run = self.translate_episode(&video, track, format, None, options);
+            let run = self.translate_episode(&video, track, None, options);
             let result = tokio::select! {
                 biased;
                 _ = stop.wait_for(|cancel| *cancel) => {
@@ -484,7 +497,7 @@ pub(crate) async fn subtitle_translator_rename_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::subtitle_translator::{document::Document, translate};
+    use crate::subtitle_translator::{SourceLanguage, document::Document, translate};
 
     #[tokio::test]
     #[ignore = "uses a local MKV and the installed FFmpeg tools"]
@@ -505,17 +518,11 @@ mod tests {
                 .unwrap();
         }
         let video = media::probe(sample).await.unwrap();
-        let index = video.selected.unwrap();
-        let format = video
-            .tracks
-            .iter()
-            .find(|track| track.index == index)
-            .unwrap()
-            .format
-            .unwrap();
-        let source = media::extract(&video, index, format).await.unwrap();
+        let track = video.preferred_track(false).unwrap();
+        let format = track.format.unwrap();
+        let source = media::extract(&video, track.index, format).await.unwrap();
         let document = Document::parse(format, source).unwrap();
-        translate::seed_test_cues(&work, &document);
+        translate::seed_test_cues(&work, &document, SourceLanguage::English);
 
         let job = SubtitleTranslator::default();
         let stop = {
@@ -535,8 +542,11 @@ mod tests {
             root: &work,
             budget: 0,
             off_peak_only: true,
+            resume: true,
         };
-        job.run_folder(vec![0, 1], stop, &options).await.unwrap();
+        job.run_folder(vec![0, 1], stop, &options, true)
+            .await
+            .unwrap();
         let mut session = job.lock();
         assert_eq!(session.output_folder(), Some(folder.join("MYLE Output")));
         let queue = session.folder.as_ref().unwrap();
@@ -565,6 +575,55 @@ mod tests {
                 .original
                 .path
                 .ends_with("Wangan Midnight - 02 - Blackbird.el.ass")
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "reads a local folder with the four Russian tracks and existing Greek exports"]
+    async fn uses_full_russian_dialogue_and_recovers_existing_greek_exports() {
+        let folder = PathBuf::from(
+            std::env::var_os("MYLE_TEST_RUSSIAN_DIR").expect("path to the sample season"),
+        );
+        let mut russian_episodes = Vec::new();
+        let mut restored = 0;
+        for path in episodes::scan(&folder).unwrap() {
+            let video = media::probe(path).await.unwrap();
+            let track = video.preferred_track(true).unwrap();
+            let format = track.format.unwrap();
+            let source = media::extract(&video, track.index, format).await.unwrap();
+            let document = Document::parse(format, source).unwrap();
+            let existing = media::primary_subtitle_path(&video.path, format).unwrap();
+            if track.source_language() == Some(SourceLanguage::Russian) {
+                assert!(video.preferred_track(false).is_none());
+                assert_eq!(track.index, 4);
+                assert!(document.cues.len() >= 270);
+                assert!(!existing.is_file());
+                russian_episodes.push(
+                    video
+                        .path
+                        .file_stem()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            } else {
+                assert!(
+                    translate::restore_published(&document, &existing).is_some(),
+                    "Could not reuse {}",
+                    existing.display()
+                );
+                restored += 1;
+            }
+        }
+        assert_eq!(restored, 22);
+        assert_eq!(
+            russian_episodes,
+            [
+                "Wangan Midnight - 07",
+                "Wangan Midnight - 08",
+                "Wangan Midnight - 11",
+                "Wangan Midnight - 12",
+            ]
         );
     }
 }

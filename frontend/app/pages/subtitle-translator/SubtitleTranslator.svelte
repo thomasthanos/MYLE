@@ -12,16 +12,18 @@
   import ScanText from "@lucide/svelte/icons/scan-text";
   import X from "@lucide/svelte/icons/x";
   import ProgressBar from "../../../lib/components/ProgressBar.svelte";
+  import Select, { type SelectOption } from "../../../lib/components/Select.svelte";
   import { confirm } from "../../../lib/confirm.svelte";
   import SettingsDialog from "../github-releases/SettingsDialog.svelte";
   import type { AiView } from "../github-releases/api";
+  import EnhanceDialog, { type EnhancementFiles, type EnhancementKind, type EnhancementOptions } from "./EnhanceDialog.svelte";
 
   type Track = {
     index: number; title: string; language: string; codec: string;
     format: "ass" | "srt" | null; forced: boolean;
   };
   type Version = "original" | "reviewed" | "burned";
-  type Output = { track: number; original: string; reviewed: string | null; burned: string | null; cues: number };
+  type Output = { track: number; sourceLanguage: "english" | "russian"; original: string; reviewed: string | null; burned: string | null; cues: number };
   type PassUsage = { recheck: boolean; cached: number; requests: number; costUsd: number };
   type Episode = {
     name: string; shortName: string | null; stage: "pending" | "running" | "done" | "skipped" | "failed";
@@ -32,17 +34,19 @@
     output: Output | null;
     progress: { label: string; done: number; total: number | null; cancelling: boolean; waitingUntil: number | null; api: PassUsage | null } | null;
     error: string | null; notice: string | null; budgetCents: number; spentUsd: number; hasKey: boolean; hasVlc: boolean;
-    offPeakOnly: boolean; lastTranslation: PassUsage | null; lastRecheck: PassUsage | null;
+    offPeakOnly: boolean; russianFallback: boolean; lastTranslation: PassUsage | null; lastRecheck: PassUsage | null;
     folder?: { path: string; selected: number | null; episodes: Episode[] } | null;
     outputFolder: string | null;
+    enhancements: EnhancementFiles;
   };
-  type Cue = { id: number; time: string; english: string; greek: string; flag: string | null };
+  type Cue = { id: number; time: string; source: string; greek: string; flag: string | null };
 
   let view = $state<View>();
   let track = $state<number | null>(null);
   let budget = $state<number | undefined>(0.05);
   let useGpu = $state(true);
   let offPeakOnly = $state(false);
+  let russianFallback = $state(true);
   let version = $state<"original" | "reviewed">("original");
   let pending = $state(false);
   let importing = $state<"file" | "folder" | null>(null);
@@ -56,6 +60,7 @@
   let chosen = $state(new Set<number>());
   let renamePreview = $state(false);
   let aiSettingsOpen = $state(false);
+  let enhanceOpen = $state(false);
 
   const active = $derived(view?.progress);
   const locked = $derived(!view || pending || !!active);
@@ -89,6 +94,7 @@
     if (importing) return importing === "folder" ? "Choosing a folder…" : "Choosing a video…";
     if (problem) return "Action needed";
     if (!view) return "Loading translator…";
+    if (view.notice === "Enhanced video ready." || view.notice === "Enhancement preview ready.") return view.notice.replace(/\.$/, "");
     if (folder && doneCount === folder.episodes.length) return "Folder complete";
     if (folder) return canRetry ? "Ready to retry" : "Ready to translate folder";
     if (result?.burned) return "Video export ready";
@@ -101,9 +107,9 @@
       return `Next request from ${localTime.format(active.waitingUntil * 1000)}. Keep MYLE open to resume.`;
     }
     if (active) return "";
-    if (view?.notice) return view.notice;
+    if (view?.notice && view.notice !== `${statusHeading}.`) return view.notice;
     if (source && !supported) return "Choose a video with embedded ASS or SRT subtitles.";
-    if (source && track === null) return "Select the English subtitle track.";
+    if (source && track === null) return "Select an English or Russian subtitle track.";
     return "";
   });
 
@@ -144,6 +150,7 @@
         if (initial) {
           budget = next.budgetCents / 100;
           offPeakOnly = next.offPeakOnly;
+          russianFallback = next.russianFallback;
         }
         const finished = view?.progress && !next.progress;
         apply(next);
@@ -192,7 +199,7 @@
   function runFolder() {
     reviewing = false;
     reviewOnCompletion = false;
-    return command("run_folder", { budgetCents: cents, offPeakOnly });
+    return command("run_folder", { budgetCents: cents, offPeakOnly, russianFallback });
   }
 
   async function renameFolder() {
@@ -261,11 +268,25 @@
     }));
   }
 
+  function openEnhancement(kind: EnhancementKind) {
+    return action(() => invoke<void>("subtitle_translator_open_enhancement", { kind }));
+  }
+
   function filename(file: string) { return file.split(/[\\/]/).at(-1) ?? file; }
   function trackName(item: Track) {
     const name = item.title || (item.language ? item.language.toUpperCase() : `Track ${item.index}`);
     return `${name} (${item.codec.toUpperCase()})${item.forced ? ", forced" : ""}${item.format ? "" : ", unsupported"}`;
   }
+
+  /** The tracks as the custom menu lists them; "" is "none chosen yet". */
+  const trackOptions = $derived<SelectOption<string>[]>([
+    { value: "", label: supported ? "Choose a subtitle track" : "No ASS or SRT track" },
+    ...(source?.tracks ?? []).map((item) => ({ value: String(item.index), label: trackName(item), disabled: !item.format })),
+  ]);
+  const versionOptions: SelectOption<Version>[] = [
+    { value: "original", label: "Original translation" },
+    { value: "reviewed", label: "Reviewed translation" },
+  ];
 
   const episodeStages: Record<Episode["stage"], string> = {
     pending: "Queued",
@@ -281,7 +302,7 @@
     <span class="heading-icon" aria-hidden="true"><Languages size={24} strokeWidth={1.7} /></span>
     <div>
       <h1>AI Subtitle Translator</h1>
-      <p class="language-pair">English <ArrowRight size={13} aria-hidden="true" /> Greek</p>
+      <p class="language-pair">English or Russian <ArrowRight size={13} aria-hidden="true" /> Greek</p>
     </div>
   </header>
 
@@ -310,7 +331,7 @@
           </div>
         </div>
       {:else}
-        <p class="empty-source">Choose an MKV with English subtitles, or a folder of episodes to translate in order.</p>
+        <p class="empty-source">Choose an MKV with English or Russian subtitles, or a folder of episodes to translate in order.</p>
       {/if}
 
       {#if source}
@@ -320,13 +341,14 @@
             {#if selectedEpisode}<span class="meta one-line" title={selectedEpisode.name}>{selectedEpisode.name}</span>{/if}
           </div>
           <span class="select-field">
-            <select id="subtitle-track" value={track ?? ""} onchange={(event) => selectTrack(event.currentTarget.value === "" ? null : Number(event.currentTarget.value))} disabled={locked || !supported}>
-              <option value="">{supported ? "Choose an English track" : "No ASS or SRT track"}</option>
-              {#each source.tracks as item (item.index)}
-                <option value={item.index} disabled={!item.format}>{trackName(item)}</option>
-              {/each}
-            </select>
-            <ChevronDown size={16} aria-hidden="true" />
+            <Select
+              value={track === null ? "" : String(track)}
+              options={trackOptions}
+              disabled={locked || !supported}
+              fullWidth
+              ariaLabel="Source subtitle track"
+              onchange={(next) => selectTrack(next === "" ? null : Number(next))}
+            />
           </span>
         </div>
       {/if}
@@ -383,7 +405,20 @@
             {#if folder && source && supported && !result}
               <button type="button" class="btn pill" disabled={locked || !validBudget || track === null} onclick={translate}>Translate selected episode</button>
             {/if}
+            {#if source}
+              <button type="button" class="btn pill" disabled={locked} aria-haspopup="dialog" onclick={() => enhanceOpen = true}>
+                <Film size={16} /> Enhance video
+              </button>
+            {/if}
           {/if}
+        </div>
+      {/if}
+
+      {#if view?.enhancements?.video}
+        <div class="result-file video-result">
+          <Film size={18} aria-hidden="true" />
+          <span class="one-line" title={view.enhancements.video}>{filename(view.enhancements.video)}</span>
+          <button type="button" class="btn pill" disabled={pending} onclick={() => openEnhancement("video")}><Play size={15} /> Play enhanced video</button>
         </div>
       {/if}
     </section>
@@ -392,18 +427,14 @@
       <section class="panel results-panel" aria-labelledby="subtitle-results">
         <div class="section-head">
           <h2 id="subtitle-results">Greek subtitles</h2>
-          <span class="meta">{result.cues} lines</span>
+          <span class="meta">{result.cues} lines · From {result.sourceLanguage === "russian" ? "Russian" : "English"}</span>
         </div>
         <div class="result-file">
           <ScanText size={18} aria-hidden="true" />
           <span class="one-line" title={path ?? undefined}>{path ? filename(path) : ""}</span>
           {#if result.reviewed}
             <span class="select-field result-version">
-              <select aria-label="Subtitle version" bind:value={version} disabled={locked}>
-                <option value="original">Original translation</option>
-                <option value="reviewed">Reviewed translation</option>
-              </select>
-              <ChevronDown size={15} aria-hidden="true" />
+              <Select bind:value={version} options={versionOptions} disabled={locked} ariaLabel="Subtitle version" size="sm" align="end" />
             </span>
           {/if}
         </div>
@@ -461,6 +492,10 @@
       <details class="settings-group advanced">
         <summary><span>More options</span><ChevronDown size={16} aria-hidden="true" /></summary>
         <div class="option-list">
+          <label class="option">
+            <input type="checkbox" class="check" bind:checked={russianFallback} disabled={locked} />
+            <span><strong>Use Russian if English is missing</strong><small>For folder translation. Prefers full dialogue tracks.</small></span>
+          </label>
           <label class="option">
             <input type="checkbox" class="check" bind:checked={offPeakOnly} disabled={locked} />
             <span><strong>Wait for off-peak rates</strong><small>Reuse cached lines at any time.</small></span>
@@ -549,7 +584,7 @@
             <input type="checkbox" class="check" checked={chosen.has(cue.id)} disabled={locked} onchange={(event) => toggleCue(cue.id, event.currentTarget.checked)} />
             <span class="cue-text">
               <span class="cue-meta"><span class="metric">{cue.time}</span>{#if cue.flag}<span class="flag">{cue.flag}</span>{/if}</span>
-              <span class="source-line">{cue.english}</span>
+              <span class="source-line" lang={result.sourceLanguage === "russian" ? "ru" : "en"}>{cue.source}</span>
               <span lang="el">{cue.greek}</span>
             </span>
           </label>
@@ -563,6 +598,13 @@
 
 {#if aiSettingsOpen}
   <SettingsDialog section="ai" aiOnly onAiChange={updateKeyStatus} onclose={closeAiSettings} />
+{/if}
+
+{#if enhanceOpen && source}
+  <EnhanceDialog name={filename(source.path)} folder={view?.outputFolder ?? null}
+    progress={active ?? null} {pending} error={problem} files={view?.enhancements ?? { preview: null, video: null }}
+    onrun={(options: EnhancementOptions) => command("enhance", { options })} oncancel={() => command("cancel")}
+    onopen={openEnhancement} onclose={() => enhanceOpen = false} />
 {/if}
 
 <style>
@@ -623,7 +665,9 @@
   .track-row { display: grid; grid-template-columns: minmax(130px, 0.75fr) minmax(0, 1fr); align-items: center; gap: 10px; }
   .track-row label, .budget-block label { font-weight: 700; }
   .select-field { display: grid; position: relative; min-width: 0; }
-  .select-field select, .budget {
+  .select-field :global(.select) { min-width: 0; width: 100%; }
+  .select-field :global(.select-btn) { min-height: 38px; font-size: 14px; }
+  .budget {
     min-width: 0;
     min-height: 38px;
     border: 1px solid var(--glass-border);
@@ -632,8 +676,7 @@
     color: var(--text-1);
     font-size: 14px;
   }
-  .select-field select { appearance: none; width: 100%; padding: 7px 32px 7px 10px; font-family: inherit; text-overflow: ellipsis; }
-  .select-field :global(svg) { position: absolute; top: 50%; right: 10px; transform: translateY(-50%); pointer-events: none; color: var(--text-2); }
+  .result-version :global(.select-btn) { min-height: 32px; font-size: 13px; }
 
   .output-location {
     display: grid;
@@ -715,7 +758,7 @@
   .source-line { color: var(--text-2); }
   .empty-review { padding: 12px; }
 
-  .btn:focus-visible, .episode-row:focus-visible, .check:focus-visible, select:focus-visible,
+  .btn:focus-visible, .episode-row:focus-visible, .check:focus-visible,
   summary:focus-visible, .budget input:focus-visible {
     outline: 2px solid var(--accent-2);
     outline-offset: 3px;

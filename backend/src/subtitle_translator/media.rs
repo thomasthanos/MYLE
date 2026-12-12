@@ -13,10 +13,10 @@ use tokio::sync::watch;
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
 
-use super::{Encoding, document::Format};
+use super::{Encoding, SourceLanguage, document::Format};
 use crate::apps::process::hidden;
 
-const PROBE_FIELDS: &str = "format=duration:stream=index,codec_type,codec_name,extradata_size:stream_tags=language,title:stream_disposition=default,forced,attached_pic";
+const PROBE_FIELDS: &str = "format=duration:stream=index,codec_type,codec_name,extradata_size,width,height:stream_tags=language,title:stream_disposition=default,forced,attached_pic";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,23 +31,52 @@ pub(super) struct Track {
 }
 
 impl Track {
-    fn english(&self) -> bool {
-        let language = self.language.to_ascii_lowercase();
-        let title = self.title.to_ascii_lowercase();
-        matches!(language.as_str(), "en" | "eng")
-            || language.starts_with("en-")
-            || (matches!(language.as_str(), "" | "und") && title.contains("english"))
+    pub fn source_language(&self) -> Option<SourceLanguage> {
+        let tag = self.language.trim().to_ascii_lowercase();
+        match tag.split(['-', '_']).next()? {
+            "en" | "eng" => Some(SourceLanguage::English),
+            "ru" | "rus" => Some(SourceLanguage::Russian),
+            "" | "und" => {
+                let title = self.title.to_lowercase();
+                if title.contains("english") {
+                    Some(SourceLanguage::English)
+                } else {
+                    title
+                        .split(|c: char| !c.is_alphabetic())
+                        .any(|word| {
+                            matches!(word, "ru" | "rus" | "russian") || word.starts_with("русск")
+                        })
+                        .then_some(SourceLanguage::Russian)
+                }
+            }
+            _ => None,
+        }
     }
 
-    fn preference(&self) -> Option<(bool, bool, u32)> {
-        let title = self.title.to_ascii_lowercase();
+    fn preference(&self) -> Option<(SourceLanguage, bool, bool, u32)> {
+        let language = self.source_language()?;
+        let title = self.title.to_lowercase();
         (self.format.is_some()
-            && self.english()
             && !self.forced
-            && !["signs", "songs", "commentary", "forced"]
-                .iter()
-                .any(|label| title.contains(label)))
-        .then_some((title.contains("sdh"), !self.default, self.index))
+            && ![
+                "signs",
+                "songs",
+                "commentary",
+                "forced",
+                "opening",
+                "ending",
+                "karaoke",
+                "караоке",
+                "опенинг",
+                "эндинг",
+                "заставка",
+                "песни",
+                "надписи",
+                "комментарии",
+            ]
+            .iter()
+            .any(|label| title.contains(label)))
+        .then_some((language, title.contains("sdh"), !self.default, self.index))
     }
 }
 
@@ -56,9 +85,15 @@ pub(super) struct Video {
     pub path: PathBuf,
     pub fingerprint: String,
     pub duration: f64,
+    pub size: Option<ImageSize>,
     pub tracks: Vec<Track>,
-    pub selected: Option<u32>,
     fonts: Vec<(u32, &'static str)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct ImageSize {
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +113,8 @@ struct Stream {
     codec_type: String,
     #[serde(default)]
     codec_name: String,
+    width: Option<u32>,
+    height: Option<u32>,
     extradata_size: Option<usize>,
     #[serde(default)]
     tags: Tags,
@@ -103,7 +140,7 @@ struct Disposition {
     attached_pic: u8,
 }
 
-fn locate(name: &str, paths: &[PathBuf]) -> Option<PathBuf> {
+pub(super) fn locate(name: &str, paths: &[PathBuf]) -> Option<PathBuf> {
     // Resolve only absolute executables. The import directory is never a search location.
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
@@ -113,7 +150,7 @@ fn locate(name: &str, paths: &[PathBuf]) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-fn ffmpeg_tool(name: &str) -> Option<PathBuf> {
+pub(super) fn ffmpeg_tool(name: &str) -> Option<PathBuf> {
     let candidates: Vec<_> = [
         ("LOCALAPPDATA", r"Microsoft\WinGet\Links"),
         ("LOCALAPPDATA", r"Microsoft\WindowsApps"),
@@ -132,7 +169,7 @@ fn ffmpeg_tool(name: &str) -> Option<PathBuf> {
     locate(name, &candidates)
 }
 
-fn ffmpeg() -> Result<PathBuf, String> {
+pub(super) fn ffmpeg() -> Result<PathBuf, String> {
     ffmpeg_tool("ffmpeg.exe").ok_or_else(|| {
         "FFmpeg was not found. Install FFmpeg from Install & Update Apps, then import again.".into()
     })
@@ -194,13 +231,16 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
         .arg(&path);
     let bytes = capture(command, 1024 * 1024, "Inspecting this MKV").await?;
     let probe: Probe = serde_json::from_slice(&bytes).map_err(error)?;
-    if !probe
+    let stream = probe
         .streams
         .iter()
-        .any(|stream| stream.codec_type == "video" && stream.disposition.attached_pic == 0)
-    {
-        return Err("This MKV has no video stream.".into());
-    }
+        .find(|stream| stream.codec_type == "video" && stream.disposition.attached_pic == 0)
+        .ok_or("This MKV has no video stream.")?;
+    let size = stream
+        .width
+        .zip(stream.height)
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .map(|(width, height)| ImageSize { width, height });
     let duration = probe
         .format
         .and_then(|format| format.duration)
@@ -236,22 +276,26 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
             }
         }
     }
-    let selected = tracks
-        .iter()
-        .filter_map(Track::preference)
-        .min()
-        .map(|(_, _, i)| i);
     Ok(Video {
         path,
         fingerprint,
         duration,
+        size,
         tracks,
-        selected,
         fonts,
     })
 }
 
 impl Video {
+    pub fn preferred_track(&self, allow_russian: bool) -> Option<&Track> {
+        self.tracks
+            .iter()
+            .filter_map(|track| Some((track.preference()?, track)))
+            .filter(|(rank, _)| allow_russian || rank.0 == SourceLanguage::English)
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, track)| track)
+    }
+
     pub async fn verify(&self) -> Result<(), String> {
         if fingerprint(&self.path).await? != self.fingerprint {
             return Err("The video has changed since import. Import it again.".into());
@@ -302,7 +346,11 @@ async fn limited(mut read: impl AsyncRead + Unpin, limit: usize) -> io::Result<V
     Ok(buffer)
 }
 
-async fn capture(mut command: Command, limit: usize, operation: &str) -> Result<Vec<u8>, String> {
+pub(super) async fn capture(
+    mut command: Command,
+    limit: usize,
+    operation: &str,
+) -> Result<Vec<u8>, String> {
     let mut child = command
         .kill_on_drop(true)
         .stdin(Stdio::null())
@@ -338,15 +386,15 @@ fn error(value: impl std::fmt::Display) -> String {
     value.to_string()
 }
 
-struct Scratch {
-    path: PathBuf,
+pub(super) struct Scratch {
+    pub path: PathBuf,
     directory: bool,
 }
 
 impl Scratch {
-    fn directory(root: &Path) -> io::Result<Self> {
+    pub fn directory(root: &Path) -> io::Result<Self> {
         std::fs::create_dir_all(root)?;
-        let path = root.join(format!("burn-{}", Uuid::new_v4()));
+        let path = root.join(format!(".myle-video-{}", Uuid::new_v4()));
         std::fs::create_dir(&path)?;
         Ok(Self {
             path,
@@ -410,13 +458,13 @@ pub(super) fn subtitles_folder(source: &Path) -> PathBuf {
     output_folder(source).join("Subtitles")
 }
 
-fn video_folder(video: &Path) -> Result<&Path, String> {
+pub(super) fn video_folder(video: &Path) -> Result<&Path, String> {
     video
         .parent()
         .ok_or_else(|| "The video has no parent folder.".into())
 }
 
-fn publish(
+pub(super) fn publish(
     from: &Path,
     folder: &Path,
     video: &Path,
@@ -463,6 +511,13 @@ pub(super) fn save_subtitles(
         if reviewed { ".el.reviewed" } else { ".el" },
         format.extension(),
     )
+}
+
+pub(super) fn primary_subtitle_path(video: &Path, format: Format) -> Option<PathBuf> {
+    let mut name = video.file_stem()?.to_os_string();
+    name.push(".el.");
+    name.push(format.extension());
+    Some(subtitles_folder(video.parent()?).join(name))
 }
 
 #[derive(Clone, Copy)]
@@ -783,7 +838,7 @@ mod tests {
                 .iter()
                 .filter_map(Track::preference)
                 .min()
-                .map(|rank| rank.2),
+                .map(|rank| rank.3),
             Some(2)
         );
     }

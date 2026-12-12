@@ -150,6 +150,18 @@ impl Document {
         output.push_str(&self.source[offset..]);
         Ok(output)
     }
+
+    pub fn recover_translations(&self, existing: String) -> Option<Vec<String>> {
+        let existing = Self::parse(self.format, existing).ok()?;
+        let texts: Vec<_> = existing.cues.into_iter().map(|cue| cue.masked).collect();
+        let has_greek = texts.iter().any(|text| {
+            text.chars().any(|c| {
+                matches!(c, '\u{0370}'..='\u{03ff}' | '\u{1f00}'..='\u{1fff}') && c.is_alphabetic()
+            })
+        });
+        // A MYLE export must match every timestamp, style and formatting tag of the source.
+        (has_greek && self.render(&texts).ok()? == existing.source).then_some(texts)
+    }
 }
 
 impl Cue {

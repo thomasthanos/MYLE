@@ -2,6 +2,8 @@
   export interface SelectOption<V extends string = string> {
     value: V;
     label: string;
+    /** Shown, but cannot be picked. */
+    disabled?: boolean;
   }
 </script>
 
@@ -72,7 +74,7 @@
       if (key !== "Home" && key !== "End") return;
     }
     if (!open || !listbox) return;
-    const items = [...listbox.querySelectorAll<HTMLButtonElement>("[role='option']")];
+    const items = [...listbox.querySelectorAll<HTMLButtonElement>("[role='option']:not(:disabled)")];
     const current = items.findIndex((item) => item === document.activeElement);
     if (key === "Home") items[0]?.focus();
     else if (key === "End") items.at(-1)?.focus();
@@ -129,6 +131,8 @@
             role="option"
             tabindex="-1"
             aria-selected={active}
+            aria-disabled={option.disabled ? "true" : undefined}
+            disabled={option.disabled}
             onclick={() => pick(option.value, close)}
           >
             <span class="label">{option.label}</span>
@@ -164,4 +168,11 @@
 
   .select-menu :global(.menu-item) { min-height: 38px; padding: 8px 12px; }
   .select-menu .label { white-space: normal; overflow-wrap: anywhere; }
+
+  /* Shown, but cannot be picked (a track MYLE cannot read, say). */
+  .select-menu :global(.menu-item:disabled) { color: var(--text-3); cursor: not-allowed; }
+
+  .select-menu :global(.menu-item:disabled:hover) { background: transparent; }
+
+  .select-menu :global(.menu-item.active:disabled) { color: var(--text-2); }
 </style>
