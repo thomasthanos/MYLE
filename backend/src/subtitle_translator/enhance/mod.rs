@@ -1,7 +1,6 @@
 mod engine;
 
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -14,6 +13,10 @@ use super::media::{self, ImageSize, Video};
 use super::{Progress, SubtitleTranslator, View, root};
 
 const PREVIEW_SECONDS: f64 = 15.0;
+/// Drops a frame only when it matches the last one kept, block by block, apart from
+/// compression noise. These limits are a third of FFmpeg's own, so that a blink or a
+/// mouth movement in a still shot stays a new drawing.
+const REPEATED_FRAMES: &str = "mpdecimate=hi=256:lo=128:frac=0.02";
 
 #[derive(Clone, Default, Serialize)]
 pub(super) struct Exports {
@@ -173,18 +176,49 @@ pub(crate) struct Options {
     low_denoise: bool,
     protect_details: bool,
     preview_start: Option<f64>,
-    /// Deliver with the GPU's own encoder (NVENC) by filtering on CUDA.
-    /// `None` asks the engine's GPU: NVIDIA, whose NVENC is the one encoder
-    /// Video2X builds for on Windows.
-    #[serde(default)]
-    nvenc: Option<bool>,
+    model: Model,
 }
 
-/// Whether this render offloads the hardware that can do it: decoding,
-/// filtering and the final encode go to the NVIDIA GPU instead of the CPU.
-pub(super) fn gpu_pipeline(nvenc: Option<bool>, device: &str) -> bool {
-    nvenc.unwrap_or_else(|| device.to_ascii_lowercase().contains("nvidia"))
+/// What Video2X upscales with.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum Model {
+    /// The neural model: the most detail, and the slowest.
+    RealCugan,
+    /// Anime4K's line and edge shaders: several times faster, simpler backgrounds.
+    Anime4k,
 }
+
+impl Model {
+    /// Video2X's own options for a 2× upscale to `native`.
+    fn arguments(self, native: ImageSize, denoise: bool) -> Vec<String> {
+        match self {
+            Model::RealCugan => [
+                "-p",
+                "realcugan",
+                "-s",
+                "2",
+                "-n",
+                if denoise { "1" } else { "0" },
+                "--realcugan-model",
+                "models-se",
+            ]
+            .map(str::to_owned)
+            .into(),
+            Model::Anime4k => vec![
+                "-p".into(),
+                "libplacebo".into(),
+                "-w".into(),
+                native.width.to_string(),
+                "-h".into(),
+                native.height.to_string(),
+                "--libplacebo-shader".into(),
+                "anime4k-v4-a+a".into(),
+            ],
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) fn subtitle_translator_enhance(
     state: State<'_, SubtitleTranslator>,
@@ -378,26 +412,21 @@ async fn render(
     };
     let input = preview_start.map_or(video.path.as_path(), |_| preview.as_path());
     let source = probe_stream(input, stop).await?;
-    // The GPU path, when this render was asked for it and Windows' FFmpeg can
-    // take it. Everything it cannot do stays on the CPU, as before.
-    let hardware = gpu_pipeline(settings.nvenc, &engine.name);
-    let hardware = if hardware { Nvenc::for_source(&ffmpeg, input, stop).await } else { None };
+    // Anime holds each drawing for several frames. The model sees every drawing once,
+    // and the delivery pass puts it back under all of the frames that showed it.
     let prepared = scratch.path.join("model-input.mkv");
-    let model_input = if source.reorder_depth > 0 {
-        // Video2X 6.4.0 can drop the decoder's delayed frames on reordered inputs.
-        // Use a lossless, video-only input with no B-frames in that case.
-        progress("Preparing source frames…", 0.0);
-        normalize_for_engine(&ffmpeg, input, &prepared, hardware.as_ref(), stop).await?;
-        let prepared_info = probe_stream(&prepared, stop).await?;
-        if prepared_info.pts != source.pts || prepared_info.reorder_depth > 0 {
-            return Err(
-                "The video could not be prepared with all original frame timestamps.".into(),
-            );
-        }
-        prepared.as_path()
-    } else {
-        input
-    };
+    progress("Preparing source frames…", 0.0);
+    prepare_for_engine(&ffmpeg, input, &prepared, stop).await?;
+    let unique = probe_stream(&prepared, stop).await?;
+    if unique.reorder_depth > 0
+        || unique.pts.first() != source.pts.first()
+        || unique
+            .pts
+            .iter()
+            .any(|time| source.pts.binary_search(time).is_err())
+    {
+        return Err("The video could not be prepared with its original frame timestamps.".into());
+    }
     let native = ImageSize {
         width: source.width * 2,
         height: source.height * 2,
@@ -407,10 +436,10 @@ async fn render(
     progress(&label, 0.0);
     let status = infer(
         &engine,
-        model_input,
+        &prepared,
         &generated,
-        settings.low_denoise,
-        source.pts.len() as u64,
+        &settings.model.arguments(native, settings.low_denoise),
+        unique.pts.len() as u64,
         stop,
         |fraction| {
             progress(&label, 0.88 * fraction);
@@ -425,10 +454,8 @@ async fn render(
             status.reason
         ));
     }
-    let upscaled = validate_stream(&generated, native, source.pts.len(), stop).await?;
-    if model_input == prepared {
-        let _ = tokio::fs::remove_file(&prepared).await;
-    }
+    let upscaled = validate_stream(&generated, native, unique.pts.len(), stop).await?;
+    let _ = tokio::fs::remove_file(&prepared).await;
     progress("Saving enhanced video…", 0.88);
     let finished = scratch.path.join("finished.mkv");
     save_video(
@@ -440,8 +467,8 @@ async fn render(
             output_size,
             protect: settings.protect_details,
             output: &finished,
-            timestamps: (upscaled.pts != source.pts).then_some(source.pts.as_slice()),
-            hardware: hardware.as_ref(),
+            timestamps: (upscaled.pts != unique.pts).then_some(unique.pts.as_slice()),
+            repeats: unique.pts.len() < source.pts.len(),
         },
         stop,
         |time| {
@@ -533,17 +560,16 @@ async fn create_preview(
     Ok(())
 }
 
-async fn normalize_for_engine(
+/// A lossless, video-only copy for Video2X, without the frames that repeat the one
+/// before them. It has no B-frames: Video2X 6.4.0 can drop the decoder's delayed frames
+/// on reordered inputs.
+async fn prepare_for_engine(
     ffmpeg: &Path,
     input: &Path,
     output: &Path,
-    hardware: Option<&Nvenc>,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
     let mut command = hidden(ffmpeg);
-    if let Some(hardware) = hardware {
-        hardware.decoder(&mut command);
-    }
     command
         .args([
             "-hide_banner",
@@ -553,14 +579,12 @@ async fn normalize_for_engine(
             "-copyts",
             "-i",
         ])
-        .arg(input);
-    if let Some(hardware) = hardware {
-        hardware.intermediate(&mut command);
-    }
-    command
+        .arg(input)
         .args([
             "-map",
             "0:V:0",
+            "-vf",
+            REPEATED_FRAMES,
             "-map_chapters",
             "-1",
             "-c:v",
@@ -693,7 +717,7 @@ async fn infer(
     engine: &engine::Engine,
     input: &Path,
     output: &Path,
-    denoise: bool,
+    model: &[String],
     frames: u64,
     stop: &mut watch::Receiver<bool>,
     progress: impl Fn(f64),
@@ -705,15 +729,8 @@ async fn infer(
         .arg(input)
         .arg("-o")
         .arg(output)
+        .args(model)
         .args([
-            "-p",
-            "realcugan",
-            "-s",
-            "2",
-            "-n",
-            if denoise { "1" } else { "0" },
-            "--realcugan-model",
-            "models-se",
             "-d",
             &engine.device.to_string(),
             "--no-copy-streams",
@@ -766,109 +783,6 @@ fn protection_graph(size: ImageSize) -> String {
     )
 }
 
-// --------------------------------------------------------------------------- The GPU path
-/// How much of the render the GPU takes on. What this FFmpeg build offers
-/// decides each part, and what it cannot take stays on the CPU path exactly
-/// as before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Nvenc {
-    /// The NVDEC decoder (`-hwaccel cuda`), which reads the GPU's own surfaces.
-    decode: bool,
-    /// `hwupload_cuda` + `scale_cuda`: the rescale runs on the GPU.
-    upload: bool,
-    /// `-c:v h264_nvenc` / `hevc_nvenc` for the saved file.
-    encode: bool,
-    /// A 10-bit source stays 10-bit, in HEVC; 8-bit stays H.264.
-    ten_bit: bool,
-}
-
-impl Nvenc {
-    /// The parts this FFmpeg has, read from its own lists. `None` when it has
-    /// none of them.
-    async fn detect(ffmpeg: &Path) -> Option<Nvenc> {
-        let listing = async |args: &[&str], limit: usize| {
-            let mut command = hidden(ffmpeg);
-            command.args(["-hide_banner"]).args(args);
-            media::capture(command, limit, "Checking the GPU pipeline").await.ok()
-        };
-        let accelerators = listing(&["-hwaccels"], 64 * 1024).await?;
-        let accelerators = String::from_utf8_lossy(&accelerators).to_ascii_lowercase();
-        let encoders = listing(&["-encoders"], 256 * 1024).await?;
-        let encoders = String::from_utf8_lossy(&encoders).to_ascii_lowercase();
-        let filters = listing(&["-filters"], 512 * 1024).await?;
-        let filters = String::from_utf8_lossy(&filters).to_ascii_lowercase();
-        // A filter line is "<flags> <name> <in>-><out> <description>"; the
-        // flags say if it works on hardware surfaces ("H").
-        let has = |name: &str| filters.split('\n').any(|line| line.split_whitespace().any(|word| word == name));
-        let pipeline = Nvenc {
-            decode: accelerators.lines().any(|line| line.trim() == "cuda"),
-            upload: has("hwupload_cuda"),
-            encode: encoders.lines().any(|line| line.split_whitespace().any(|word| word == "h264_nvenc")),
-            ten_bit: false,
-        };
-        (pipeline.decode || pipeline.upload || pipeline.encode).then_some(pipeline)
-    }
-
-    /// `detect`, keeping the source's bit depth.
-    async fn for_source(ffmpeg: &Path, input: &Path, stop: &mut watch::Receiver<bool>) -> Option<Nvenc> {
-        let ten_bit = media::pixel_format(input, stop).await.ok().is_some_and(|format| bit_depth(&format) > 8);
-        Self::detect(ffmpeg).await.map(|pipeline| Nvenc { ten_bit, ..pipeline })
-    }
-
-    /// The hardware decoder, before `-i`.
-    fn decoder(&self, command: &mut Command) {
-        if self.decode {
-            command.args([
-                "-hwaccel",
-                "cuda",
-                "-hwaccel_output_format",
-                if self.ten_bit { "p010le" } else { "nv12" },
-            ]);
-        }
-    }
-
-    /// After `-i`: the GPU decoder brings its frames back to the CPU, where the
-    /// delivery pass works on ordinary surfaces; the CPU pipeline uploads every
-    /// frame for the GPU's own tests.
-    fn intermediate(&self, command: &mut Command) {
-        if self.decode {
-            if self.upload {
-                command.args(["-vf", "hwdownload,format=nv12+"]);
-            }
-        } else {
-            command.args(["-vf", "hwupload_cuda"]);
-        }
-    }
-
-    /// The graph that moves input `index` of the delivery filter back to the
-    /// CPU when its work runs there: `[label]`.
-    fn download(&self, label: usize) -> String {
-        if self.decode && !self.upload {
-            format!("[{label}]hwdownload,format=nv12+[{label}]")
-        } else {
-            String::new()
-        }
-    }
-
-    /// The video encoder for the delivery file.
-    fn encoder(&self) -> Vec<&'static str> {
-        if self.ten_bit {
-            vec!["-c:v", "hevc_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-profile:v", "main10"]
-        } else {
-            vec!["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-profile:v", "high"]
-        }
-    }
-}
-
-/// How many bits a pixel format keeps: `10` for 10-bit and deeper formats
-/// (`yuv420p10le`, `p010le`, `yuv444p12le`), `8` for 8-bit ones and for a
-/// format that cannot be read.
-pub(super) fn bit_depth(pixel_format: &str) -> u8 {
-    let format = pixel_format.trim().to_ascii_lowercase();
-    let deep = format.starts_with("p010") || format.starts_with("p012") || format.starts_with("p016") || format.ends_with("p10le") || format.ends_with("p12le") || format.ends_with("p16le") || format.ends_with("p10be") || format.ends_with("p12be") || format.ends_with("p16be");
-    if deep { 10 } else { 8 }
-}
-
 struct Delivery<'a> {
     ffmpeg: &'a Path,
     generated: &'a Path,
@@ -878,8 +792,8 @@ struct Delivery<'a> {
     protect: bool,
     output: &'a Path,
     timestamps: Option<&'a [i64]>,
-    /// The GPU pipeline, when this render can use it.
-    hardware: Option<&'a Nvenc>,
+    /// Whether `generated` leaves out frames that repeat the one before them.
+    repeats: bool,
 }
 
 fn timestamp_expression(pts: &[i64], start: usize) -> String {
@@ -914,12 +828,9 @@ async fn save_video(
         protect,
         output,
         timestamps,
-        hardware,
+        repeats,
     } = delivery;
     let mut command = hidden(ffmpeg);
-    if let Some(hardware) = hardware {
-        hardware.decoder(&mut command);
-    }
     command
         .args([
             "-hide_banner",
@@ -935,35 +846,29 @@ async fn save_video(
         .arg(generated)
         .arg("-i")
         .arg(original);
-    let recode = protect || native != output_size || timestamps.is_some();
-    // NVENC saves the file when this FFmpeg has it; otherwise the CPU encoder
-    // does, whatever else of the render runs on the GPU.
-    let nvenc = recode.then_some(hardware).flatten().filter(|pipeline| pipeline.encode);
+    let recode = protect || repeats || native != output_size || timestamps.is_some();
     if recode {
         let clock = timestamps
             .map(|pts| format!("settb=1/1000,setpts='{}',", timestamp_expression(pts, 0)))
             .unwrap_or_default();
         let ImageSize { width, height } = output_size;
         let resized = format!("[0:V:0]{clock}scale={width}:{height}:flags=lanczos,format=yuv420p");
+        // Both merges run once per source frame and hold the last drawing between new ones.
         let graph = if protect {
             format!("{resized}[ai];{}", protection_graph(output_size))
+        } else if repeats {
+            format!(
+                "{resized}[ai];[1:V:0]scale={width}:{height}:flags=neighbor,format=yuv420p[clock];[clock][ai]overlay=format=yuv420[out]"
+            )
         } else {
             format!("{resized}[out]")
-        };
-        // GPU surfaces the graph cannot read come back to the CPU first.
-        let graph = match hardware {
-            Some(pipeline) if pipeline.decode => {
-                let (generated, original) = (pipeline.download(0), pipeline.download(1));
-                format!("{generated}{original}{graph}")
-            }
-            _ => graph,
         };
         // A variable-rate episode can require a timestamp expression longer than the
         // Windows command line. Keep it with the temporary video files instead.
         let script = output.with_extension("ffgraph");
         tokio::fs::write(&script, graph).await.map_err(message)?;
         command
-            .args(["-filter_complex_threads", "3", "-/filter_complex"])
+            .arg("-/filter_complex")
             .arg(script)
             .args(["-map", "[out]"]);
     } else {
@@ -986,19 +891,13 @@ async fn save_video(
         "disabled",
     ]);
     if recode {
-        if let Some(nvenc) = nvenc {
-            command.args(nvenc.encoder());
-        } else {
-            command.args([
-                "-c:v",
-                "libx264",
-                "-crf",
-                "17",
-                "-preset",
-                "fast",
-            ]);
-        }
         command.args([
+            "-c:v",
+            "libx264",
+            "-crf",
+            "17",
+            "-preset",
+            "fast",
             "-pix_fmt",
             "yuv420p",
             "-fps_mode",
@@ -1063,25 +962,123 @@ mod tests {
         );
     }
 
-    #[test]
-    fn only_an_nvidia_engine_offers_the_gpu_pipeline_by_default() {
-        assert!(gpu_pipeline(None, "NVIDIA GeForce RTX 5060 Ti"));
-        assert!(!gpu_pipeline(None, "Intel(R) UHD Graphics 770"));
-        // What the dialog remembers wins over the engine's name.
-        assert!(gpu_pipeline(Some(true), "Intel(R) UHD Graphics 770"));
-        assert!(!gpu_pipeline(Some(false), "NVIDIA GeForce RTX 5060 Ti"));
+    async fn ffmpeg_makes(args: &[&str], output: &Path) {
+        let mut command = hidden(media::ffmpeg().unwrap());
+        command
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+            .args(args)
+            .arg(output);
+        media::capture(command, 4096, "Making a test video")
+            .await
+            .unwrap();
     }
 
-    #[test]
-    fn a_ten_bit_source_stays_ten_bit_and_eight_bit_stays_eight() {
-        assert_eq!(bit_depth("yuv420p10le"), 10);
-        assert_eq!(bit_depth("p010"), 10);
-        assert_eq!(bit_depth("p010le"), 10);
-        assert_eq!(bit_depth("yuv444p12le"), 10);
-        assert_eq!(bit_depth("p012"), 10);
-        assert_eq!(bit_depth("yuv420p"), 8);
-        assert_eq!(bit_depth("nv12"), 8);
-        assert_eq!(bit_depth(""), 8);
+    #[tokio::test]
+    #[ignore = "uses the local FFmpeg"]
+    async fn the_model_sees_each_drawing_once_and_the_export_keeps_every_frame() {
+        let root = crate::test_dirs::temp_dir("video-enhancement-repeats");
+        // Twelve drawings held for three frames each, as anime is animated, with
+        // the B-frames the episodes have.
+        let clip = root.join("held.mkv");
+        ffmpeg_makes(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=10:duration=1.2,fps=30",
+                "-c:v",
+                "libx264",
+                "-crf",
+                "10",
+                "-bf",
+                "2",
+                "-pix_fmt",
+                "yuv420p",
+            ],
+            &clip,
+        )
+        .await;
+        let ffmpeg = media::ffmpeg().unwrap();
+        let (_sender, mut stop) = watch::channel(false);
+        let source = probe_stream(&clip, &mut stop).await.unwrap();
+        assert_eq!(source.pts.len(), 36);
+
+        let prepared = root.join("model-input.mkv");
+        prepare_for_engine(&ffmpeg, &clip, &prepared, &mut stop)
+            .await
+            .unwrap();
+        let unique = probe_stream(&prepared, &mut stop).await.unwrap();
+        assert_eq!(unique.reorder_depth, 0);
+        let drawings: Vec<_> = source.pts.iter().copied().step_by(3).collect();
+        assert_eq!(unique.pts, drawings);
+
+        // Stands in for the engine: the same frames at twice the size.
+        let generated = root.join("upscaled.mkv");
+        ffmpeg_makes(
+            &[
+                "-copyts",
+                "-i",
+                prepared.to_str().unwrap(),
+                "-vf",
+                "scale=640:360",
+                "-fps_mode",
+                "passthrough",
+                "-enc_time_base",
+                "1/1000",
+            ],
+            &generated,
+        )
+        .await;
+        let native = ImageSize {
+            width: 640,
+            height: 360,
+        };
+        for protect in [true, false] {
+            let output = root.join(format!("finished-{protect}.mkv"));
+            save_video(
+                Delivery {
+                    ffmpeg: &ffmpeg,
+                    generated: &generated,
+                    original: &clip,
+                    native,
+                    output_size: native,
+                    protect,
+                    output: &output,
+                    timestamps: None,
+                    repeats: true,
+                },
+                &mut stop,
+                |_| {},
+            )
+            .await
+            .unwrap();
+            let saved = validate_stream(&output, native, 36, &mut stop)
+                .await
+                .unwrap();
+            assert_eq!(saved.pts, source.pts, "protect: {protect}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "TEMP measure"]
+    async fn temp_measure() {
+        let root = PathBuf::from(std::env::var_os("M_OUT").unwrap());
+        let tool = PathBuf::from(std::env::var_os("MYLE_TEST_VIDEO2X").unwrap());
+        let video = media::probe(std::env::var_os("M_IN").unwrap().into()).await.unwrap();
+        let (_s, mut stop) = watch::channel(false);
+        let size = ImageSize { width: 1704, height: 960 };
+        for (model, name) in [(Model::RealCugan, "cugan"), (Model::Anime4k, "a4k")] {
+            if std::env::var("M_ONLY").is_ok_and(|only| only != name) { continue; }
+            let options = Options { height: 960, low_denoise: true, protect_details: true, preview_start: None, model };
+            let start = std::time::Instant::now();
+            let last = std::cell::RefCell::new(String::new());
+            let out = render(&video, size, &options, tool.clone(), &mut stop, |label, _| {
+                let mut last = last.borrow_mut();
+                if *last != label { println!("{name} {:>7.1}s  {label}", start.elapsed().as_secs_f64()); *last = label.into(); }
+            }).await.unwrap();
+            println!("{name} {:>7.1}s  done", start.elapsed().as_secs_f64());
+            std::fs::rename(out, root.join(format!("m-{name}.mkv"))).unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1115,7 +1112,7 @@ mod tests {
             low_denoise: true,
             protect_details: true,
             preview_start: Some(0.0),
-            nvenc: Some(false),
+            model: Model::RealCugan,
         };
         let preview = render(&video, size, &options, engine.clone(), &mut stop, |_, _| {})
             .await

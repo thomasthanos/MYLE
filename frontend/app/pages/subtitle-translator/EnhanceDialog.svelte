@@ -1,11 +1,11 @@
 <script module lang="ts">
+  export type EnhancementModel = "realCugan" | "anime4k";
   export type EnhancementOptions = {
     height: number;
     lowDenoise: boolean;
     protectDetails: boolean;
     previewStart: number | null;
-    /** Save with the NVIDIA GPU's encoder (NVENC) and filter on the GPU. */
-    nvenc: boolean;
+    model: EnhancementModel;
   };
   export type EnhancementFiles = { preview: string | null; video: string | null };
   export type EnhancementKind = keyof EnhancementFiles;
@@ -51,11 +51,13 @@
   let start = $state<number | undefined>(0);
   let lowDenoise = $state(true);
   let protectDetails = $state(true);
-  const gpuDefault = typeof localStorage === "undefined" || localStorage.getItem("myle.enhance.gpu") !== "off";
-  let gpu = $state(gpuDefault);
-  $effect(() => {
-    if (typeof localStorage !== "undefined") localStorage.setItem("myle.enhance.gpu", gpu ? "on" : "off");
-  });
+  const MODEL_KEY = "myle.enhance.model";
+  const models: { value: EnhancementModel; name: string; detail: string }[] = [
+    { value: "realCugan", name: "Real-CUGAN", detail: "Neural model with the most detail, in faces and backgrounds. The slowest choice." },
+    { value: "anime4k", name: "Anime4K", detail: "Several times faster. Clean, sharp lines with simpler backgrounds." },
+  ];
+  let model = $state<EnhancementModel>(localStorage.getItem(MODEL_KEY) === "anime4k" ? "anime4k" : "realCugan");
+  $effect(() => localStorage.setItem(MODEL_KEY, model));
   let started = $state(false);
   let live = false;
 
@@ -111,7 +113,7 @@
     if (!resolution || !canRun || (preview && !previewValid)) return;
     started = true;
     localError = "";
-    onrun({ height: resolution.height, lowDenoise, protectDetails, previewStart: preview ? start ?? 0 : null, nvenc: gpu });
+    onrun({ height: resolution.height, lowDenoise, protectDetails, previewStart: preview ? start ?? 0 : null, model });
   }
 
   function getVideo2X() {
@@ -169,7 +171,7 @@
           {#if plan.options.length === 0}
             The source is already at the highest resolution this workflow exports.
           {:else if plan.source.height <= 720}
-            Enhancement is recommended for this source. Real-CUGAN runs locally on your GPU.
+            Enhancement is recommended for this source. It runs locally on your GPU.
           {:else}
             Enhancement is optional at this resolution. Compare a preview before exporting.
           {/if}
@@ -177,7 +179,7 @@
 
         <div class="engine" aria-label="Enhancement engine">
           <div>
-            <strong>Real-CUGAN 2×</strong>
+            <strong>Video2X 2×</strong>
             <p class="muted" title={plan.enginePath ?? undefined}>{plan.device || "Video2X portable required"}</p>
           </div>
           <div class="buttons">
@@ -187,24 +189,26 @@
         </div>
         {#if plan.engineError}<p class="muted">{plan.engineError}</p>{/if}
 
+        <fieldset class="options models" disabled={locked || plan.options.length === 0}>
+          <legend class="field-name">Model</legend>
+          {#each models as choice (choice.value)}
+            <label class="option">
+              <input type="radio" name="enhance-model" value={choice.value} bind:group={model} />
+              <span><strong>{choice.name}</strong><small>{choice.detail}</small></span>
+            </label>
+          {/each}
+        </fieldset>
+
         <fieldset class="options" disabled={locked || plan.options.length === 0}>
-          <label class="option">
-            <input type="checkbox" bind:checked={lowDenoise} />
-            <span><strong>Low grain reduction</strong><small>Reduce fine grain during the Real-CUGAN pass.</small></span>
-          </label>
+          {#if model === "realCugan"}
+            <label class="option">
+              <input type="checkbox" bind:checked={lowDenoise} />
+              <span><strong>Low grain reduction</strong><small>Reduce fine grain during the Real-CUGAN pass.</small></span>
+            </label>
+          {/if}
           <label class="option">
             <input type="checkbox" bind:checked={protectDetails} />
             <span><strong>Protect signs and lights</strong><small>Keep more source detail around green signs and bright highlights. Preview fast-moving scenes to check the automatic protection.</small></span>
-          </label>
-          <label class="option">
-            <input type="checkbox" bind:checked={gpu} />
-            <span>
-              <strong>Faster GPU pipeline <span class="tag">NVENC</span></strong>
-              <small>
-                Decode, both passes of detail work and the final save run on the NVIDIA GPU instead of the CPU, which shortens
-                every episode. If this FFmpeg build cannot take a step, that step stays on the CPU.
-              </small>
-            </span>
           </label>
         </fieldset>
 
@@ -306,7 +310,8 @@
   .option { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 14px; }
   .option input { flex-shrink: 0; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--btn-primary); }
   .option small { display: block; margin-top: 2px; }
-  .tag { display: inline-block; margin-left: 5px; padding: 0 5px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 5px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); font-size: 10px; font-weight: 650; vertical-align: 1px; }
+  .models { padding-bottom: 12px; border-bottom: 1px solid var(--glass-border); }
+  .models legend { padding: 0; margin-bottom: 8px; }
   .preview-field input { width: 78px; flex-shrink: 0; }
   .feedback { overflow-wrap: anywhere; }
   .feedback[role="alert"] { background: var(--input-fill); }
