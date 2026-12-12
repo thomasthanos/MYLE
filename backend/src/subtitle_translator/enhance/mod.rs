@@ -1149,12 +1149,16 @@ mod tests {
             .unwrap();
         assert!(preview.starts_with(root.join("MYLE Output/Previews")));
         options.preview_start = None;
-        let export = render(&video, size, &options, engine, &mut stop, |_, _| {})
-            .await
-            .unwrap();
-        assert!(export.ends_with("Wangan Midnight.enhanced.960p.mkv"));
-        let rendered = media::probe(export).await.unwrap();
-        assert!(rendered.size == Some(size));
-        assert_eq!(rendered.tracks.len(), video.tracks.len());
+        for model in [Model::RealCugan, Model::Anime4k] {
+            options.model = model;
+            let export = render(&video, size, &options, engine.clone(), &mut stop, |_, _| {})
+                .await
+                .unwrap();
+            assert!(export.starts_with(root.join("MYLE Output")), "{model:?}");
+            assert_eq!(declared_matrix(&export).await, "smpte170m", "{model:?}");
+            let rendered = media::probe(export).await.unwrap();
+            assert!(rendered.size == Some(size), "{model:?}");
+            assert_eq!(rendered.tracks.len(), video.tracks.len(), "{model:?}");
+        }
     }
 }
