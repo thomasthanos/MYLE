@@ -550,6 +550,7 @@ export const githubReleasesApi = {
   disconnect: () => invoke<PageState>("github_releases_disconnect"),
   ghLogin: () => invoke<void>("github_releases_gh_login"),
   installTool: (tool: "gh" | "git") => invoke<void>("github_releases_install_tool", { tool }),
+  aiGetSettings: () => invoke<AiView>("github_releases_ai_get_settings"),
   aiSetKey: (provider: ProviderId, key: string) => invoke<AiView>("github_releases_ai_set_key", { provider, key }),
   aiRemoveKey: (provider: ProviderId) => invoke<AiView>("github_releases_ai_remove_key", { provider }),
   aiSetSettings: (changes: AiChanges) => invoke<AiView>("github_releases_ai_set_settings", { changes }),

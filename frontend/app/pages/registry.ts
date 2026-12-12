@@ -7,6 +7,7 @@ import IconSpotifyHub from "../../lib/icons/IconSpotifyHub.svelte";
 import IconGameSaves from "../../lib/icons/IconGameSaves.svelte";
 import IconProjectBackups from "../../lib/icons/IconProjectBackups.svelte";
 import IconGithubReleases from "../../lib/icons/IconGithubReleases.svelte";
+import IconLanguages from "@lucide/svelte/icons/languages";
 import IconSteamHelper from "../../lib/icons/IconSteamHelper.svelte";
 import IconSteamAutomation from "../../lib/icons/IconSteamAutomation.svelte";
 import IconCreativeHub from "../../lib/icons/IconCreativeHub.svelte";
@@ -82,6 +83,9 @@ const defs = [
   { id: "steam-automation", label: "Steam Automation", group: "owner", icon: IconSteamAutomation, ownerOnly: true, fill: true,
     load: () => import("./steam-automation/SteamAutomation.svelte"),
     description: "Your Steam library, card farming, idling, achievements and inventory, in one place." },
+  { id: "subtitle-translator", label: "AI Subtitle Translator", group: "owner", icon: IconLanguages, ownerOnly: true, numbered: false,
+    load: () => import("./subtitle-translator/SubtitleTranslator.svelte"),
+    description: "Translate English MKV subtitles to Greek with DeepSeek." },
   { id: "settings", label: "Settings", group: "bottom", icon: IconSettings,
     load: () => import("./settings/Settings.svelte"),
     description: "Your account, sync, appearance and updates." },

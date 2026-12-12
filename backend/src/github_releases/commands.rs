@@ -2116,6 +2116,13 @@ pub async fn github_releases_install_tool(tool: String) -> Result<(), String> {
         .map_err(|error| format!("Can't start winget: {error}"))
 }
 // ─── AI settings ───────────────────────────────────────────────────────────
+/// Loads the shared AI settings without loading repositories or GitHub credentials.
+#[tauri::command]
+pub async fn github_releases_ai_get_settings(app: AppHandle) -> Result<AiView, String> {
+    crate::account::pull_ai_keys_from_cloud(&app).await;
+    blocking(|| store::load().map(|settings| ai_view(&settings))).await?
+}
+
 /// Checks a key with its provider and keeps it sealed.
 #[tauri::command]
 pub async fn github_releases_ai_set_key(

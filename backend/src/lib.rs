@@ -26,6 +26,7 @@ mod shortcut_preferences;
 mod spotify_hub;
 mod steam_automation;
 mod steam_helper;
+mod subtitle_translator;
 mod startup;
 mod taskbar;
 mod storage;
@@ -397,6 +398,7 @@ pub fn run() {
         .manage(game_saves_state.clone())
         .manage(project_backups::ProjectBackupsState::default())
         .manage(github_releases_state.clone())
+        .manage(subtitle_translator::SubtitleTranslator::default())
         .manage(spotify_hub_state.clone())
         .manage(windows_optimization_state.clone())
         .manage(passwords_state.clone())
@@ -504,6 +506,20 @@ pub fn run() {
             taskbar::taskbar_pin_dismiss,
             taskbar::taskbar_open_notification_settings,
             start_page,
+            subtitle_translator::subtitle_translator_status,
+            subtitle_translator::subtitle_translator_import,
+            subtitle_translator::queue::subtitle_translator_import_folder,
+            subtitle_translator::queue::subtitle_translator_pick_episode,
+            subtitle_translator::queue::subtitle_translator_run_folder,
+            subtitle_translator::queue::subtitle_translator_rename_folder,
+            subtitle_translator::subtitle_translator_translate,
+            subtitle_translator::subtitle_translator_cues,
+            subtitle_translator::subtitle_translator_recheck,
+            subtitle_translator::subtitle_translator_burn,
+            subtitle_translator::subtitle_translator_cancel,
+            subtitle_translator::subtitle_translator_play,
+            subtitle_translator::subtitle_translator_show_file,
+            subtitle_translator::subtitle_translator_open_output,
             passwords::passwords_browser_get,
             passwords::passwords_browser_set,
             passwords::passwords_browser_repair,
@@ -800,6 +816,7 @@ pub fn run() {
             github_releases::commands::github_releases_disconnect,
             github_releases::commands::github_releases_gh_login,
             github_releases::commands::github_releases_install_tool,
+            github_releases::commands::github_releases_ai_get_settings,
             github_releases::commands::github_releases_ai_set_key,
             github_releases::commands::github_releases_ai_remove_key,
             github_releases::commands::github_releases_ai_set_settings,

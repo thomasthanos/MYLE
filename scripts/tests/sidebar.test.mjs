@@ -14,7 +14,7 @@ for (const page of all) {
 const everyone = all.filter((page) => !page.ownerOnly);
 const keys = (key, extra = {}) => ({ key, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, ...extra });
 test("the registry lists every page once, grouped", () => {
-  assert.equal(all.length, 16);
+  assert.equal(all.length, 17);
   assert.equal(new Set(all.map((page) => page.id)).size, all.length);
   assert.equal(all[0].id, "install-apps", "the page the app opens on comes first");
   assert.ok(all.every((page) => page.lazy), "only the selected launch destination should load its page module");
@@ -24,7 +24,7 @@ test("the registry lists every page once, grouped", () => {
       ["apps", ["install-apps", "uninstall-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper", "discord-quests"]],
       ["data", ["password-manager", "game-saves"]],
       ["system", ["windows-optimization", "system-cleaner", "system-maintenance"]],
-      ["owner", ["project-backups", "github-releases", "steam-automation"]],
+      ["owner", ["project-backups", "github-releases", "steam-automation", "subtitle-translator"]],
     ],
   );
   assert.deepEqual(all.filter((page) => page.group === "bottom").map((page) => page.id), ["settings"]);
@@ -47,14 +47,14 @@ test("Discord Quests follows the local setting for owners and other users", () =
 });
 test("the owner-only pages are their own group, loaded only when opened", () => {
   const owner = all.filter((page) => page.ownerOnly);
-  assert.deepEqual(owner.map((page) => page.id).sort(), ["github-releases", "project-backups", "steam-automation"]);
+  assert.deepEqual(owner.map((page) => page.id).sort(), ["github-releases", "project-backups", "steam-automation", "subtitle-translator"]);
   for (const page of owner) {
     assert.equal(page.group, "owner", page.id);
     assert.ok(page.lazy, `${page.id} is not loaded lazily`);
   }
   assert.ok(all.filter((page) => page.group === "owner").every((page) => page.ownerOnly));
   // Nothing imports them eagerly.
-  assert.ok(!/^import (GithubReleases|ProjectBackups|SteamHelper|SteamAutomation) from/m.test(registry));
+  assert.ok(!/^import (GithubReleases|ProjectBackups|SteamHelper|SteamAutomation|SubtitleTranslator) from/m.test(registry));
   // Everyone else never sees the group.
   assert.ok(!sections(everyone).some((section) => section.group === "owner"));
 });
@@ -91,6 +91,7 @@ test("Ctrl+Shift+1..3 open the owner pages only when available", () => {
   assert.equal(shortcutOf(all, "github-releases"), "Ctrl+Shift+2");
   assert.equal(pageForShortcut(all, keys("3", { code: "Digit3", shiftKey: true }))?.id, "steam-automation");
   assert.equal(shortcutOf(all, "steam-automation"), "Ctrl+Shift+3");
+  assert.equal(shortcutOf(all, "subtitle-translator"), null);
 
   assert.equal(pageForShortcut(everyone, keys("1", { code: "Digit1", shiftKey: true })), undefined);
   assert.equal(pageForShortcut(everyone, keys("2", { code: "Digit2", shiftKey: true })), undefined);

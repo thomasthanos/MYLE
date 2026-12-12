@@ -22,13 +22,21 @@
   import { portal } from "../../../lib/portal";
   import { dialogFocus } from "../../../lib/dialog-focus";
   import { toast } from "../../../lib/toast.svelte";
-  import { githubReleasesApi as api, messageOf, problemOf, type GhStatus, type ProviderId, type ProviderView } from "./api";
+  import { githubReleasesApi as api, messageOf, problemOf, type AiView, type GhStatus, type ProviderId, type ProviderView } from "./api";
   import GithubMark from "./GithubMark.svelte";
   import { githubReleases as gr, installTool } from "./state.svelte";
-  let { section, onclose }: { section: "account" | "ai"; onclose: () => void } = $props();
-  let current = $state<"account" | "ai">(untrack(() => section));
+  let { section, aiOnly = false, onAiChange, onclose }: {
+    section: "account" | "ai";
+    aiOnly?: boolean;
+    onAiChange?: (view: AiView) => void;
+    onclose: () => void;
+  } = $props();
+  let current = $state<"account" | "ai">(untrack(() => aiOnly ? "ai" : section));
   const account = $derived(gr.page?.account ?? null);
-  const ai = $derived(gr.page?.ai ?? null);
+  let standaloneAi = $state<AiView | null>(null);
+  let aiLoading = $state(false);
+  let aiError = $state("");
+  const ai = $derived(aiOnly ? standaloneAi : gr.page?.ai ?? null);
   // ─── Account ───
   let gh = $state<GhStatus | null>(null);
   let connecting = $state(false);
@@ -36,7 +44,8 @@
   let waitingForLogin = $state(false);
   let poll: ReturnType<typeof setInterval> | undefined;
   onMount(() => {
-    void loadGh();
+    if (aiOnly) void loadAi();
+    else void loadGh();
   });
   onDestroy(() => clearInterval(poll));
   async function loadGh() {
@@ -139,7 +148,10 @@
   /** The provider AI features use first: the first one set up. */
   const active = $derived(ordered.find((p) => p.ready)?.id ?? null);
   /** One row open at a time; with nothing set up, the first one. */
-  let expanded = $state<ProviderId | null>(untrack(() => (gr.page?.ai.providers.some((p) => p.ready) ? null : (gr.page?.ai.order[0] ?? null))));
+  let expanded = $state<ProviderId | null>(untrack(() => aiOnly ? null : firstUnconfigured(gr.page?.ai)));
+  function firstUnconfigured(view: AiView | null | undefined): ProviderId | null {
+    return view?.providers.some((p) => p.ready) ? null : (view?.order[0] ?? null);
+  }
   function toggle(id: ProviderId) {
     expanded = expanded === id ? null : id;
   }
@@ -194,8 +206,24 @@
       void move(id, event.key === "ArrowUp" ? -1 : 1);
     }
   }
-  function setAi(view: typeof ai) {
-    if (gr.page && view) gr.page.ai = view;
+  async function loadAi() {
+    aiLoading = true;
+    aiError = "";
+    try {
+      const settings = await api.aiGetSettings();
+      ollamaUrl = settings.ollamaUrl ?? "";
+      expanded = firstUnconfigured(settings);
+      setAi(settings);
+    } catch (error) {
+      aiError = messageOf(error);
+    } finally {
+      aiLoading = false;
+    }
+  }
+  function setAi(view: AiView) {
+    if (aiOnly) standaloneAi = view;
+    if (gr.page) gr.page.ai = view;
+    onAiChange?.(view);
   }
   async function saveKey(p: ProviderView) {
     const key = keys[p.id]?.trim();
@@ -279,24 +307,26 @@
 </script>
 <svelte:window onkeydown={(e) => e.key === "Escape" && !connecting && onclose()} />
 <div class="backdrop" role="presentation" transition:fade={{ duration: 140 }} {@attach portal}>
-  <div class="dialog glass glass--3" role="dialog" aria-modal="true" aria-labelledby="gr-settings-title" tabindex="-1" {@attach dialogFocus} transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
+  <div class="dialog glass glass--3" class:ai-only={aiOnly} role="dialog" aria-modal="true" aria-labelledby="gr-settings-title" tabindex="-1" {@attach dialogFocus} transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
     <header>
       <div>
-        <h2 id="gr-settings-title">GitHub Releases settings</h2>
-        <p>{current === "account" ? "The GitHub account releases are published with." : "Who writes commit messages and release notes."}</p>
+        <h2 id="gr-settings-title">{aiOnly ? "AI provider settings" : "GitHub Releases settings"}</h2>
+        <p>{aiOnly ? "Shared provider settings for MYLE." : current === "account" ? "The GitHub account releases are published with." : "Who writes commit messages and release notes."}</p>
       </div>
       <button class="icon-btn" aria-label="Close" onclick={onclose}><X size={16} /></button>
     </header>
-    <nav class="seg" aria-label="Settings sections">
-      <button class:active={current === "account"} aria-pressed={current === "account"} onclick={() => (current = "account")}>
-        <GithubMark size={13} /> GitHub account
-        {#if account}<i class="tick ok" aria-hidden="true"></i>{:else}<i class="tick" aria-hidden="true"></i>{/if}
-      </button>
-      <button class:active={current === "ai"} aria-pressed={current === "ai"} onclick={() => (current = "ai")}>
-        <Sparkles size={13} /> AI
-        {#if active}<i class="tick ok" aria-hidden="true"></i>{:else}<i class="tick" aria-hidden="true"></i>{/if}
-      </button>
-    </nav>
+    {#if !aiOnly}
+      <nav class="seg" aria-label="Settings sections">
+        <button class:active={current === "account"} aria-pressed={current === "account"} onclick={() => (current = "account")}>
+          <GithubMark size={13} /> GitHub account
+          {#if account}<i class="tick ok" aria-hidden="true"></i>{:else}<i class="tick" aria-hidden="true"></i>{/if}
+        </button>
+        <button class:active={current === "ai"} aria-pressed={current === "ai"} onclick={() => (current = "ai")}>
+          <Sparkles size={13} /> AI
+          {#if active}<i class="tick ok" aria-hidden="true"></i>{:else}<i class="tick" aria-hidden="true"></i>{/if}
+        </button>
+      </nav>
+    {/if}
     <div class="body">
       {#if current === "account"}
         {#if account}
@@ -366,7 +396,11 @@
           <p class="note"><ShieldCheck size={13} /> The token is kept encrypted for your Windows account, never on a command line or in .git/config.</p>
         {/if}
       {:else if ai}
-        <p class="lead">Used from the top. If one fails or hits its limit, MYLE offers the next one; it never switches by itself. Drag <GripVertical size={12} /> to reorder.</p>
+        {#if aiOnly}
+          <p class="lead">Subtitle Translator uses DeepSeek Flash with thinking disabled. Provider order and model settings apply to GitHub Releases. Drag <GripVertical size={12} /> to reorder.</p>
+        {:else}
+          <p class="lead">Used from the top. If one fails or hits its limit, MYLE offers the next one; it never switches by itself. Drag <GripVertical size={12} /> to reorder.</p>
+        {/if}
         <ol class="providers" class:dragging={!!dragging}>
           {#each ordered as p, i (p.id)}
             {@const st = statusOf(p)}
@@ -464,7 +498,12 @@
             </li>
           {/each}
         </ol>
-        <p class="note"><ShieldCheck size={13} /> Keys are checked with the provider, sealed with DPAPI on this PC and securely synced to your Supabase account. Your diffs go only to the provider that writes.</p>
+        <p class="note"><ShieldCheck size={13} /> Keys are checked with the provider, sealed with DPAPI on this PC and securely synced to your Supabase account.{#if !aiOnly} Your diffs go only to the provider that writes.{/if}</p>
+      {:else if aiLoading}
+        <p class="note" role="status"><LoaderCircle size={14} class="spin" /> Loading AI providers…</p>
+      {:else if aiError}
+        <p class="warn" role="alert"><CircleAlert size={14} /> {aiError}</p>
+        <button type="button" class="btn small" onclick={() => void loadAi()}>Try again</button>
       {/if}
     </div>
   </div>
@@ -472,6 +511,7 @@
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 91; display: grid; place-items: center; padding: 24px; background: var(--scrim); }
   .dialog { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 14px; width: min(600px, 100%); max-height: min(720px, 100%); padding: 20px; border-radius: var(--radius-xl); }
+  .dialog.ai-only { grid-template-rows: auto minmax(0, 1fr); }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   h2 { margin: 0 0 3px; font-size: 17px; }
   header p { margin: 0; color: var(--text-3); font-size: 12px; }
