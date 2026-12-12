@@ -1711,7 +1711,7 @@ mod apply_tests {
                 Undo::RegImport { file } => read_reg_file(Path::new(file)).ok().filter(|text| text.to_lowercase().contains(&wanted)).map(|text| (entry.clone(), text)),
                 _ => None,
             })
-            .expect("the backup is on the restore list");
+            .unwrap_or_else(|| panic!("the backup is not on the restore list; the change ended as {outcome:?}"));
         // Pressing clean again: nothing is left to change.
         let again = apply_one(&finding, &target, "deleteKey", true, true).await;
         undo(&entry.undo).await.unwrap();

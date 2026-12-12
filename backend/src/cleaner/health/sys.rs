@@ -36,7 +36,12 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
 /// A command with no window; its stdout as text (empty on failure).
 pub fn run(program: &str, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new(program);
-    command.args(args).creation_flags(CREATE_NO_WINDOW);
+    command.args(args);
+    run_command(command)
+}
+fn run_command(mut command: Command) -> Result<String, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    command.creation_flags(CREATE_NO_WINDOW);
     let out = crate::apps::process::output_within(command, TOOL_TIMEOUT).map_err(|e| format!("{program}: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -471,12 +476,25 @@ impl WideCompat for std::ffi::OsStr {
 }
 /// `reg export` of a key to `file` (a backup before it is changed).
 pub fn export_key(hive: &str, path: &str, file: &Path) -> Result<(), String> {
-    let full = format!("{hive}\\{path}");
-    run(
-        &crate::apps::process::system32_str("reg.exe"),
-        &["export", &full, &file.to_string_lossy(), "/y", "/reg:64"],
-    )
-    .map(|_| ())
+    let (command, temp) = export_command(hive, path, file)?;
+    let exported = run_command(command);
+    let _ = std::fs::remove_dir_all(&temp);
+    exported.map(|_| ())
+}
+/// The `reg export` of a key, and the new temporary folder only it uses.
+/// reg.exe writes to `%TEMP%\REGxxxx.tmp` first: it asks Windows for an unused
+/// name (numbered by the clock), deletes that file and makes it again. Two
+/// exports started at the same moment, MYLE's or any other program's, could
+/// get the same file there: one failed, or held the other's key.
+fn export_command(hive: &str, path: &str, file: &Path) -> Result<(Command, PathBuf), String> {
+    let temp = std::env::temp_dir().join(format!("myle-reg-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&temp).map_err(|e| format!("{}: {e}", temp.display()))?;
+    let mut command = Command::new(crate::apps::process::system32("reg.exe"));
+    command
+        .args(["export", &format!("{hive}\\{path}"), &file.to_string_lossy(), "/y", "/reg:64"])
+        .env("TEMP", &temp)
+        .env("TMP", &temp);
+    Ok((command, temp))
 }
 /// Whether Windows' Service Control Manager has a service or driver of this
 /// name: `Some(state)` (`SERVICE_RUNNING` is 4), `None` when it reports none.
@@ -549,5 +567,24 @@ mod executable_tests {
         assert_eq!(path_status(&dir, false), Presence::Unknown);
         std::fs::remove_file(dir.join("uninstall.exe")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+}
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    #[test]
+    fn every_export_has_a_temporary_folder_of_its_own() {
+        let exports = [(); 2].map(|()| export_command("HKCU", "Software", Path::new("never-run.reg")).unwrap());
+        for (_, temp) in &exports {
+            // Only an existing, empty folder can be removed this way.
+            std::fs::remove_dir(temp).unwrap();
+        }
+        assert_ne!(exports[0].1, exports[1].1);
+        for (command, temp) in &exports {
+            for variable in ["TEMP", "TMP"] {
+                let given = command.get_envs().find(|(name, _)| *name == variable).and_then(|(_, value)| value);
+                assert_eq!(given, Some(temp.as_os_str()), "{variable}");
+            }
+        }
     }
 }
