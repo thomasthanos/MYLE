@@ -538,6 +538,8 @@ pub fn run() {
             subtitle_translator::enhance::subtitle_translator_locate_video2x,
             subtitle_translator::enhance::subtitle_translator_enhance,
             subtitle_translator::enhance::subtitle_translator_open_enhancement,
+            subtitle_translator::resume::subtitle_translator_resume_enhancement,
+            subtitle_translator::resume::subtitle_translator_forget_enhancement,
             passwords::passwords_browser_get,
             passwords::passwords_browser_set,
             passwords::passwords_browser_repair,

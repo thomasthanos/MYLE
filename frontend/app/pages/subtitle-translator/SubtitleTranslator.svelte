@@ -42,6 +42,8 @@
     folder?: { path: string; selected: number | null; episodes: Episode[] } | null;
     outputFolder: string | null;
     enhancements: EnhancementFiles;
+    /** Episodes left of an enhancement that ended because MYLE closed. */
+    interrupted: number | null;
   };
   type Cue = { id: number; time: string; source: string; greek: string; flag: string | null };
 
@@ -442,6 +444,16 @@
         </div>
       {/if}
 
+      {#if view?.interrupted}
+        <div class="interrupted" role="status">
+          <p><strong>Enhancement stopped when MYLE closed.</strong> {view.interrupted} {view.interrupted === 1 ? "episode is" : "episodes are"} left.</p>
+          <div class="actions">
+            <button type="button" class="btn primary pill" disabled={locked} onclick={() => command("resume_enhancement")}><Play size={16} /> Continue</button>
+            <button type="button" class="btn pill" disabled={locked} onclick={() => command("forget_enhancement")}>Dismiss</button>
+          </div>
+        </div>
+      {/if}
+
       {#if sourcePath || active}
         <div class="actions primary-actions">
           {#if active}
@@ -787,6 +799,8 @@
   .task-status.working { background: var(--input-fill); border-radius: var(--radius-md); padding: 10px 12px; }
   .status-line strong { font-size: 14px; }
   .problem { color: var(--text-1); font-size: 14px; padding-left: 9px; border-left: 2px solid var(--accent-2); }
+  .interrupted { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 14px; border: 1px solid rgb(var(--accent-rgb) / 0.35); border-radius: var(--radius-md); background: var(--input-fill); }
+  .interrupted p { margin: 0; font-size: 14px; }
   .primary-actions:not(:empty) .btn { min-height: 42px; }
   .btn.pill { width: auto; min-height: 35px; height: auto; padding: 6px 12px; border-radius: 999px; line-height: 1.25; white-space: normal; }
   .btn.pill :global(svg) { flex-shrink: 0; }

@@ -1,21 +1,23 @@
 mod engine;
+mod pointer;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GA_ROOT, GetAncestor, GetClientRect, GetCursorPos,
-    GetForegroundWindow, HWND_TOP, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
-    ShowWindow, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WindowFromPoint,
+    CreateWindowExW, DestroyWindow, GetClientRect, HWND_TOP, SW_HIDE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_NOACTIVATE,
 };
 
 use super::{ResultKind, SubtitleTranslator, enhance::ExportKind, episodes, media};
@@ -67,7 +69,7 @@ struct Surface {
     parent: usize,
     window: WebviewWindow,
     previous_fullscreen: Option<bool>,
-    cursor: Option<(i32, i32)>,
+    hide_cursor: Arc<AtomicBool>,
 }
 
 impl Surface {
@@ -100,12 +102,14 @@ impl Surface {
                     if handle.is_null() {
                         return Err("Couldn't create the video surface.".into());
                     }
+                    let hide_cursor = Arc::new(AtomicBool::new(false));
+                    pointer::follow(handle, owner.clone(), hide_cursor.clone());
                     Ok(Self {
                         handle: handle as usize,
                         parent: parent as usize,
                         window: owner,
                         previous_fullscreen: None,
-                        cursor: None,
+                        hide_cursor,
                     })
                 })();
                 let _ = send.send(result);
@@ -117,9 +121,14 @@ impl Surface {
     fn place(&self, rect: Bounds) -> Result<(), String> {
         let handle = self.handle;
         let parent = self.parent;
+        let cursor_changed =
+            self.hide_cursor.swap(rect.hide_cursor, Ordering::Relaxed) != rect.hide_cursor;
         self.window
             .run_on_main_thread(move || unsafe {
                 let handle = handle as HWND;
+                if cursor_changed {
+                    pointer::show_cursor(handle, !rect.hide_cursor);
+                }
                 let mut client = RECT::default();
                 if GetClientRect(parent as HWND, &mut client) == 0 {
                     return;
@@ -163,32 +172,8 @@ impl Surface {
                 .set_fullscreen(previous)
                 .map_err(|error| error.to_string())?;
             self.previous_fullscreen = None;
-            self.cursor = None;
         }
         Ok(())
-    }
-
-    fn pointer_moved(&mut self) -> bool {
-        if self.previous_fullscreen.is_none() {
-            return false;
-        }
-        let parent = self.parent as HWND;
-        let mut point = POINT::default();
-        // The native video receives pointer input instead of the webview. Sample only
-        // while the pointer is over this foreground window, with the playback poll.
-        let cursor = unsafe {
-            if GetForegroundWindow() == parent
-                && GetCursorPos(&mut point) != 0
-                && GetAncestor(WindowFromPoint(point), GA_ROOT) == parent
-            {
-                Some((point.x, point.y))
-            } else {
-                None
-            }
-        };
-        let moved = cursor.is_some() && self.cursor != cursor;
-        self.cursor = cursor;
-        moved
     }
 }
 
@@ -196,7 +181,7 @@ impl Surface {
 unsafe fn clip_video(handle: HWND, left: i32, top: i32, width: i32, height: i32, bounds: &Bounds) {
     unsafe {
         let mut region: HRGN = null_mut();
-        for overlay in bounds.overlays.iter().take(3) {
+        for overlay in bounds.overlays.iter().take(4) {
             let x1 = overlay.left.saturating_sub(left);
             let y1 = overlay.top.saturating_sub(top);
             let x2 = overlay.right.saturating_sub(left);
@@ -249,6 +234,9 @@ pub(crate) struct Bounds {
     bottom: i32,
     #[serde(default)]
     overlays: Vec<OverlayBounds>,
+    /// Over the video, while it plays and nothing else is on it.
+    #[serde(default)]
+    hide_cursor: bool,
 }
 
 #[derive(Deserialize)]
@@ -310,7 +298,6 @@ pub(crate) struct PlayerView {
     subtitles: Vec<Track>,
     subtitle_file: Option<String>,
     notice: Option<String>,
-    pointer_moved: bool,
 }
 
 fn name(path: &Path) -> String {
@@ -498,7 +485,7 @@ pub(crate) async fn subtitle_translator_player_open(
         volume: 75,
         starting: false,
     });
-    drop(old);
+    close(old);
     Ok(Playlist {
         token,
         paths,
@@ -622,7 +609,6 @@ pub(crate) async fn subtitle_translator_player_status(
             subtitles: engine.tracks(false),
             subtitle_file: player.subtitle_file.clone(),
             notice: player.notice.clone(),
-            pointer_moved: player.surface.pointer_moved(),
         })
     })
 }
@@ -718,11 +704,17 @@ pub(crate) async fn subtitle_translator_player_close(
             None
         }
     };
+    close(player);
+    Ok(())
+}
+
+/// Takes the video off the page at once. Ending the playback can wait for the
+/// decoder, and nobody has to wait for that.
+fn close(player: Option<Player>) {
     if let Some(player) = player {
         let _ = player.surface.place(Bounds::default());
-        drop(player);
+        std::thread::spawn(move || drop(player));
     }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use crate::apps::process::hidden;
 
 use super::media::{self, ImageSize, Video};
+use super::resume::Enhancing;
 use super::{Progress, SubtitleTranslator, View, root};
 
 const PREVIEW_SECONDS: f64 = 15.0;
@@ -170,7 +171,7 @@ pub(crate) async fn subtitle_translator_locate_video2x(
     plan(&video, &root).await
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Options {
     height: u32,
@@ -181,7 +182,7 @@ pub(crate) struct Options {
 }
 
 /// What Video2X upscales with.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum Model {
     /// The neural model: the most detail, and the slowest.
@@ -226,25 +227,10 @@ pub(crate) fn subtitle_translator_enhance(
     options: Options,
     selected: Option<Vec<usize>>,
 ) -> Result<View, String> {
-    let engine_path = engine::find(&root()?).ok_or("Locate Video2X to enable enhancement.")?;
     if let Some(selected) = selected {
-        if options.preview_start.is_some() {
-            return Err("Choose one episode to render a preview.".into());
-        }
-        let (indices, stop) = {
-            let mut session = state.lock();
-            let folder = session.folder.as_ref().ok_or("Import a folder first.")?;
-            let indices = folder.choose_indices(Some(&selected))?;
-            let stop = session.begin("Preparing video enhancement…")?;
-            (indices, stop)
-        };
-        let job = state.inner().clone();
-        tauri::async_runtime::spawn(async move {
-            let result = enhance_episodes(&job, indices, &options, engine_path, stop).await;
-            job.finish(result.err());
-        });
-        return Ok(state.view());
+        return enhance_folder(&state, options, &selected);
     }
+    let engine_path = engine::find(&root()?).ok_or("Locate Video2X to enable enhancement.")?;
     let (video, size, mut stop) = {
         let mut session = state.lock();
         let video = session.video.clone().ok_or("Choose an episode first.")?;
@@ -291,6 +277,43 @@ pub(crate) fn subtitle_translator_enhance(
             Err(error) => Some(error),
         };
         job.finish(error);
+    });
+    Ok(state.view())
+}
+
+/// Enhances the `selected` episodes of the open folder, one after the other.
+pub(super) fn enhance_folder(
+    state: &SubtitleTranslator,
+    options: Options,
+    selected: &[usize],
+) -> Result<View, String> {
+    let root = root()?;
+    let engine_path = engine::find(&root).ok_or("Locate Video2X to enable enhancement.")?;
+    if options.preview_start.is_some() {
+        return Err("Choose one episode to render a preview.".into());
+    }
+    let (indices, stop) = {
+        let mut session = state.lock();
+        let folder = session.folder.as_ref().ok_or("Import a folder first.")?;
+        let indices = folder.choose_indices(Some(selected))?;
+        let episodes = folder.names(&indices);
+        let stop = session.begin("Preparing video enhancement…")?;
+        session.interrupted = Some(Enhancing {
+            options: options.clone(),
+            episodes,
+        });
+        (indices, stop)
+    };
+    // It stays there until the run ends, so it is found after one that could not.
+    state.save_open_folder(&root);
+    let job = state.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = enhance_episodes(&job, indices, &options, engine_path, stop).await;
+        if !job.lock().closing {
+            job.lock().interrupted = None;
+            job.save_open_folder(&root);
+        }
+        job.finish(result.err());
     });
     Ok(state.view())
 }
@@ -438,6 +461,7 @@ async fn render(
     let delivery = Delivery {
         ffmpeg: &ffmpeg,
         generated: &generated,
+        in_parts: false,
         original: input,
         native,
         output_size,
@@ -457,6 +481,7 @@ async fn render(
             parallel::PreparedInput {
                 path: &prepared,
                 stream: &unique,
+                duration,
             },
             &model,
             &source.pts,
@@ -846,6 +871,8 @@ fn protection_graph(size: ImageSize) -> String {
 struct Delivery<'a> {
     ffmpeg: &'a Path,
     generated: &'a Path,
+    /// Whether `generated` lists the parts of the video, one after the other.
+    in_parts: bool,
     original: &'a Path,
     native: ImageSize,
     output_size: ImageSize,
@@ -900,19 +927,11 @@ async fn save_video(
     stop: &mut watch::Receiver<bool>,
     progress: impl Fn(f64),
 ) -> Result<(), String> {
-    save_with_input(delivery, None, stop, progress).await
-}
-
-async fn save_with_input(
-    delivery: Delivery<'_>,
-    pipe: Option<engine::VideoPipe>,
-    stop: &mut watch::Receiver<bool>,
-    progress: impl Fn(f64),
-) -> Result<(), String> {
     let recode = delivery.needs_encode();
     let Delivery {
         ffmpeg,
         generated,
+        in_parts,
         original,
         output_size,
         protect,
@@ -933,15 +952,8 @@ async fn save_with_input(
         "-nostats",
         "-copyts",
     ]);
-    if pipe.is_some() {
-        command.args([
-            "-protocol_whitelist",
-            "file,pipe",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-        ]);
+    if in_parts {
+        command.args(["-f", "concat", "-safe", "0"]);
     }
     command.arg("-i").arg(generated).arg("-i").arg(original);
     if recode {
@@ -1005,19 +1017,14 @@ async fn save_with_input(
         ]);
     }
     command.arg("-n").arg(output);
-    let status = engine::run_with_input(
-        command,
-        stop,
-        |line| {
-            if let Some(micros) = line
-                .strip_prefix("out_time_us=")
-                .and_then(|n| n.parse::<u64>().ok())
-            {
-                progress(micros as f64 / 1_000_000.0);
-            }
-        },
-        pipe,
-    )
+    let status = engine::run(command, stop, |line| {
+        if let Some(micros) = line
+            .strip_prefix("out_time_us=")
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            progress(micros as f64 / 1_000_000.0);
+        }
+    })
     .await?;
     if !status.exit.success() {
         return Err(format!(
@@ -1165,6 +1172,7 @@ mod tests {
                 Delivery {
                     ffmpeg: &ffmpeg,
                     generated: &generated,
+                    in_parts: false,
                     original: &clip,
                     native,
                     output_size: native,
@@ -1299,5 +1307,74 @@ mod tests {
             media::probe(export).await.unwrap().tracks.len(),
             video.tracks.len()
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "uses a full local episode and its finished enhancement"]
+    async fn saving_a_full_episode_in_parts_needs_little_memory() {
+        let original = PathBuf::from(std::env::var_os("MYLE_TEST_SUBTITLE_VIDEO").unwrap());
+        let enhanced = PathBuf::from(std::env::var_os("MYLE_TEST_ENHANCED_VIDEO").unwrap());
+        let root = crate::test_dirs::temp_dir("video-enhancement-memory");
+        let (stopper, mut stop) = watch::channel(false);
+        let source = probe_stream(&original, &mut stop).await.unwrap();
+        let whole = probe_stream(&enhanced, &mut stop).await.unwrap();
+        let half = whole.pts[whole.pts.len() / 2] as f64 / 1000.0;
+        let parts = root.join("part-%d.mkv");
+        ffmpeg_makes(
+            &[
+                "-i",
+                enhanced.to_str().unwrap(),
+                "-map",
+                "0:V:0",
+                "-c",
+                "copy",
+                "-f",
+                "segment",
+                "-segment_times",
+                &half.to_string(),
+                "-reset_timestamps",
+                "1",
+            ],
+            &parts,
+        )
+        .await;
+        let manifest = root.join("enhanced.ffconcat");
+        std::fs::write(
+            &manifest,
+            "ffconcat version 1.0\nfile 'part-0.mkv'\nfile 'part-1.mkv'\n",
+        )
+        .unwrap();
+        let size = ImageSize {
+            width: whole.width,
+            height: whole.height,
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(75)).await;
+            let _ = stopper.send(true);
+        });
+        let ffmpeg = media::ffmpeg().unwrap();
+        let reached = std::cell::Cell::new(0.0);
+        let result = save_video(
+            Delivery {
+                ffmpeg: &ffmpeg,
+                generated: &manifest,
+                in_parts: true,
+                original: &original,
+                native: size,
+                output_size: size,
+                protect: true,
+                output: &root.join("finished.mkv"),
+                timestamps: Some(&whole.pts),
+                repeats: true,
+                matrix: source.matrix,
+            },
+            &mut stop,
+            |time| reached.set(time),
+        )
+        .await;
+        let peak = super::super::worker::peak_memory() as f64 / (1u64 << 30) as f64;
+        println!("{result:?} after {:.0} s of video, at most {peak:.2} GB", reached.get());
+        assert!(reached.get() > 30.0, "nothing was saved");
+        assert!(peak < 4.0, "{peak:.1} GB");
     }
 }

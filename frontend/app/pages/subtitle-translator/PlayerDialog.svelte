@@ -6,6 +6,7 @@
 
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import AudioLines from "@lucide/svelte/icons/audio-lines";
   import Captions from "@lucide/svelte/icons/captions";
@@ -34,8 +35,10 @@
   type Playback = {
     mode: "idle" | "loading" | "playing" | "paused" | "ended" | "error";
     position: number; duration: number; audioId: number; subtitleId: number;
-    audio: Track[]; subtitles: Track[]; subtitleFile: string | null; notice: string | null; pointerMoved: boolean;
+    audio: Track[]; subtitles: Track[]; subtitleFile: string | null; notice: string | null;
   };
+  /** The mouse over the video, which is a window of its own in front of the page. */
+  type Pointer = "move" | "click" | "double";
   type Control = { type: "pause" | "play" } | { type: "seek" | "speed" | "volume" | "audio" | "subtitle"; value: number };
   type SavedPlayer = {
     speed: number; volume: number; autoNext: boolean; preferEnhanced: boolean;
@@ -44,6 +47,8 @@
 
   const savedKey = "myle.subtitle-player.v1";
   const controlsDelay = 3000;
+  /** How long the engine may still answer with the state from before Play or Pause. */
+  const toggleDelay = 900;
   /** How often the list looks for enhancements that finished since. */
   const enhancedEvery = 3000;
   const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -57,11 +62,13 @@
   let stage: HTMLElement;
   let sheet: HTMLElement;
   let transport: HTMLElement;
+  let center = $state<HTMLElement>();
   let episodeList = $state<HTMLOListElement>();
   let busy = $state(true);
   let fullscreen = $state(false);
   let switchingFullscreen = $state(false);
   let controlsVisible = $state(true);
+  let hovering = $state(false);
   let issue = $state("");
   let scrubbing = $state<number | null>(null);
   const saved = readSaved();
@@ -80,6 +87,8 @@
   let layoutFrame = 0;
   let movingControls = false;
   let hideControlsTimer = 0;
+  let hoverTimer = 0;
+  let toggled: { mode: "playing" | "paused"; until: number } | null = null;
   let lastLayout = "";
   let lastSave = 0;
   let handledEnd = false;
@@ -96,6 +105,8 @@
   const versionTip = $derived(playingEnhanced ? "Playing the enhanced version\nSwitch to the original" : "Enhanced version ready\nSwitch to it");
   const mode = $derived(playback?.mode);
   const playable = $derived(!busy && !!playback && ["playing", "paused", "ended"].includes(playback.mode));
+  /** Play or Pause in the middle of the video: always while paused, else with the pointer. */
+  const centerVisible = $derived(playable && (mode === "paused" || (mode === "playing" && (fullscreen ? controlsVisible : hovering))));
 
   function readSaved(): SavedPlayer {
     try {
@@ -156,6 +167,7 @@
     playback = undefined;
     scrubbing = null;
     handledEnd = false;
+    toggled = null;
     current = index;
     const resume = saved.positions[playlist.paths[index]];
     try {
@@ -203,8 +215,9 @@
     try {
       const status = await invoke<Playback>("subtitle_translator_player_status", { token: playlist.token });
       if (!live || generation !== episodeGeneration) return;
-      playback = status;
-      if (status.pointerMoved) revealControls();
+      const settled = status.mode !== "playing" && status.mode !== "paused";
+      if (toggled && (settled || status.mode === toggled.mode || Date.now() > toggled.until)) toggled = null;
+      playback = toggled ? { ...status, mode: toggled.mode } : status;
       if (Date.now() - lastSave >= 4000) record();
       if (status.mode === "ended" && !handledEnd) {
         handledEnd = true;
@@ -224,8 +237,28 @@
 
   function toggle() {
     if (!playable) return;
-    if (playback?.mode === "ended") void load(current, true);
-    else void control({ type: playback?.mode === "playing" ? "pause" : "play" });
+    if (!playback || playback.mode === "ended") return void load(current, true);
+    const next = playback.mode === "playing" ? "paused" : "playing";
+    toggled = { mode: next, until: Date.now() + toggleDelay };
+    playback = { ...playback, mode: next };
+    void control({ type: next === "paused" ? "pause" : "play" });
+  }
+
+  function pointer(what: Pointer) {
+    if (what === "move") return hover();
+    sheet.focus({ preventScroll: true });
+    // The first click of a double click has paused or resumed already: that is undone.
+    toggle();
+    if (what === "double") void changeFullscreen(!fullscreen);
+    else hover();
+  }
+
+  /** The pointer is on the video: its controls show until it rests for a while. */
+  function hover() {
+    revealControls();
+    hovering = true;
+    window.clearTimeout(hoverTimer);
+    hoverTimer = window.setTimeout(() => hovering = false, controlsDelay);
   }
 
   function seek(value: number) {
@@ -294,7 +327,7 @@
       const menu = menuId ? document.getElementById(menuId) : null;
       const tooltip = !fullscreen || controlsVisible ? document.querySelector<HTMLElement>('.tooltip.placed[role="tooltip"]') : null;
       // The Win32 video overlaps the webview. Cut out only the visible shapes in front of it.
-      const overlays = [fullscreen ? transport : null, menu, tooltip].flatMap((element) => {
+      const overlays = [centerVisible ? center : null, fullscreen ? transport : null, menu, tooltip].flatMap((element) => {
         if (!element) return [];
         const rect = element.getBoundingClientRect();
         if (rect.left >= video.right || rect.right <= video.left || rect.top >= video.bottom || rect.bottom <= video.top) return [];
@@ -312,6 +345,7 @@
         right: show ? Math.round(Math.min(video.right, frame.right) * ratio) : 0,
         bottom: show ? Math.round(Math.min(video.bottom, frame.bottom) * ratio) : 0,
         overlays,
+        hideCursor: fullscreen && !controlsVisible && mode === "playing",
       };
       if (movingControls) scheduleLayout();
       const key = JSON.stringify(bounds);
@@ -329,7 +363,7 @@
   }
 
   $effect(() => {
-    void playlist; void mode; void fullscreen; void controlsVisible;
+    void playlist; void mode; void fullscreen; void controlsVisible; void centerVisible; void center;
     scheduleLayout();
   });
 
@@ -346,14 +380,17 @@
       else onclose();
       return;
     }
-    if (event.key.toLowerCase() === "f" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    // The key's place, not its letter: it types φ with a Greek keyboard.
+    if (event.code === "KeyF" && !event.ctrlKey && !event.altKey && !event.metaKey) {
       event.preventDefault();
       if (!event.repeat) void changeFullscreen(!fullscreen);
       return;
     }
     revealControls();
-    if (event.target instanceof HTMLElement && event.target.closest("button, input, [role=listbox]")) return;
-    if (event.key === " " && playable) { event.preventDefault(); toggle(); }
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    // A slider and an open menu use the arrows themselves; a button that was just clicked does not.
+    if (target?.closest("input, [role=listbox], [aria-expanded=true]")) return;
+    if (event.key === " " && playable && !target?.closest("button")) { event.preventDefault(); toggle(); }
     if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && playable) {
       event.preventDefault();
       seek((playback?.position ?? 0) + (event.key === "ArrowRight" ? 10000 : -10000));
@@ -377,6 +414,7 @@
     const enhancedTimer = window.setInterval(findEnhanced, enhancedEvery);
     window.addEventListener("resize", scheduleLayout);
     window.addEventListener("pagehide", record);
+    const pointers = listen<Pointer>("subtitle-player-pointer", ({ payload }) => { if (live) pointer(payload); });
     void (async () => {
       try {
         const opened = await invoke<Playlist>("subtitle_translator_player_open", { selection, enhancement });
@@ -405,6 +443,8 @@
       window.clearInterval(timer);
       window.clearInterval(enhancedTimer);
       window.clearTimeout(hideControlsTimer);
+      window.clearTimeout(hoverTimer);
+      void pointers.then((stop) => stop()).catch(() => {});
       window.removeEventListener("resize", scheduleLayout);
       window.removeEventListener("pagehide", record);
       if (playlist) void invoke("subtitle_translator_player_close", { token: playlist.token }).catch(() => {});
@@ -471,6 +511,13 @@
           {:else if playback?.mode === "ended"}<p>Episode finished</p>
           {:else if playback?.mode === "error"}<p role="alert">This video could not be played.</p>
           {:else if !playback && issue}<p role="alert">{issue}</p>
+          {/if}
+          {#if centerVisible}
+            <!-- The keyboard has Space and the button below for this. -->
+            <button class="center-toggle" type="button" tabindex="-1" aria-hidden="true" bind:this={center}
+              onclick={() => { toggle(); hover(); }} onpointermove={hover}>
+              {#if mode === "playing"}<Pause size={38} />{:else}<Play size={38} />{/if}
+            </button>
           {/if}
         </div>
         <div class="transport" bind:this={transport} class:controls-hidden={fullscreen && !controlsVisible}
@@ -574,8 +621,11 @@
   .watch-fill { display: block; height: 100%; border-radius: inherit; background: rgb(var(--accent-soft-rgb)); }
   .next-option { display: flex; align-items: center; gap: 7px; padding: 10px; border-top: 1px solid var(--glass-border); color: var(--text-2); font-size: 12px; }
   .screen { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .stage { min-height: 130px; aspect-ratio: 16 / 9; max-height: min(64dvh, 680px); background: #07080b; color: #e8eaf1; display: grid; place-items: center; }
+  .stage { position: relative; min-height: 130px; aspect-ratio: 16 / 9; max-height: min(64dvh, 680px); background: #07080b; color: #e8eaf1; display: grid; place-items: center; }
   .stage p { max-width: 48ch; text-align: center; margin: 14px; }
+  /* The video is cut out to this exact circle, so it is solid and does not move. */
+  .center-toggle { position: absolute; inset: 0; width: 84px; height: 84px; margin: auto; display: grid; place-items: center; padding: 0; border: 1px solid rgb(var(--accent-rgb) / 0.45); border-radius: 42px; background: #12141c; color: #fff; cursor: pointer; }
+  .center-toggle:hover { background: #1d2130; }
   .transport { display: grid; flex: none; gap: 8px; padding: 10px 15px 13px; }
   .timeline, .transport-controls, .playback-buttons, .playback-options, .volume { display: flex; align-items: center; gap: 8px; }
   .timeline input { flex: 1; min-width: 0; }
@@ -596,6 +646,7 @@
     .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow: auto; }
     .episode-rail { grid-row: 2; contain: none; max-height: 220px; border-right: 0; border-top: 1px solid var(--glass-border); }
     .playback-options { margin-inline-start: 0; }
+    .playing-version { display: none; }
   }
   .backdrop.fullscreen { --modal-inset: 0px; --modal-radius: 0px; padding: 0; background: #000; }
   .player.fullscreen { width: 100%; height: 100%; max-height: none; overflow: hidden; border: 0; border-radius: 0; background: #000; box-shadow: none; }

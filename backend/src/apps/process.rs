@@ -296,8 +296,18 @@ unsafe impl Send for JobObject {}
 unsafe impl Sync for JobObject {}
 impl JobObject {
     pub(crate) fn new() -> Option<JobObject> {
+        Self::limited(None)
+    }
+
+    /// One whose programs can take `memory` bytes between them. Beyond that
+    /// Windows refuses to give them more.
+    pub(crate) fn within(memory: u64) -> Option<JobObject> {
+        Self::limited(Some(memory))
+    }
+
+    fn limited(memory: Option<u64>) -> Option<JobObject> {
         use windows_sys::Win32::System::JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject,
         };
@@ -310,6 +320,10 @@ impl JobObject {
             let job = JobObject(handle);
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if let Some(memory) = memory {
+                info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+                info.JobMemoryLimit = usize::try_from(memory).unwrap_or(usize::MAX);
+            }
             let ok = SetInformationJobObject(
                 handle,
                 JobObjectExtendedLimitInformation,
@@ -325,6 +339,11 @@ impl JobObject {
             windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(self.0, process) != 0
         }
     }
+    #[cfg(test)]
+    pub(crate) fn handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        self.0
+    }
+
     pub(crate) fn kill(&self) {
         // SAFETY: the job handle is valid until Drop.
         unsafe {

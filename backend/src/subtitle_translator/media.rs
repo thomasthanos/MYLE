@@ -13,7 +13,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
 
-use super::{Encoding, SourceLanguage, document::Format};
+use super::{Encoding, SourceLanguage, document::Format, worker};
 use crate::apps::process::hidden;
 
 const PROBE_FIELDS: &str = "format=duration:stream=index,codec_type,codec_name,extradata_size,width,height:stream_tags=language,title:stream_disposition=default,forced,attached_pic";
@@ -351,13 +351,11 @@ pub(super) async fn capture(
     limit: usize,
     operation: &str,
 ) -> Result<Vec<u8>, String> {
-    let mut child = command
-        .kill_on_drop(true)
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(error)?;
+        .stderr(Stdio::piped());
+    let mut child = worker::spawn(&mut command).map_err(error)?;
     let stdout = child.stdout.take().ok_or("FFmpeg output is unavailable.")?;
     let stderr = child
         .stderr
@@ -731,13 +729,11 @@ async fn encode(
         .args(encoder.args)
         .args(["-c:a", "copy", "-f", "matroska"])
         .arg(input.output);
-    let mut child = command
-        .kill_on_drop(true)
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(ordinary)?;
+        .stderr(Stdio::piped());
+    let mut child = worker::spawn_export(&mut command).map_err(ordinary)?;
     let mut lines = BufReader::new(child.stdout.take().expect("piped progress")).lines();
     let stderr = child.stderr.take().expect("piped diagnostics");
     let watch = async {

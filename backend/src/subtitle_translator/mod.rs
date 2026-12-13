@@ -4,7 +4,9 @@ mod episodes;
 mod media;
 pub(crate) mod player;
 pub(crate) mod queue;
+pub(crate) mod resume;
 mod translate;
+mod worker;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -69,6 +71,12 @@ struct Session {
     last_recheck: Option<PassUsage>,
     folder: Option<queue::Folder>,
     finished_at: Option<Instant>,
+    /// Whether the folder of the last time was looked for.
+    reopened: bool,
+    /// The enhancement that ended because MYLE did.
+    interrupted: Option<resume::Enhancing>,
+    /// MYLE is closing: what stops now was not stopped by the user.
+    closing: bool,
 }
 
 impl Default for Session {
@@ -89,6 +97,9 @@ impl Default for Session {
             last_recheck: None,
             folder: None,
             finished_at: None,
+            reopened: false,
+            interrupted: None,
+            closing: false,
         }
     }
 }
@@ -224,6 +235,8 @@ pub(crate) struct View {
     folder: Option<queue::FolderView>,
     output_folder: Option<PathBuf>,
     enhancements: enhance::Exports,
+    /// How many episodes an interrupted enhancement still has to do.
+    interrupted: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -292,6 +305,13 @@ impl SubtitleTranslator {
             folder: session.folder.as_ref().map(queue::Folder::view),
             output_folder: session.output_folder(),
             enhancements: session.enhancements.clone(),
+            interrupted: session
+                .interrupted
+                .as_ref()
+                .filter(|_| session.active.is_none())
+                .zip(session.folder.as_ref())
+                .map(|(run, folder)| folder.not_enhanced(&run.episodes).len())
+                .filter(|&left| left > 0),
         }
     }
 
@@ -336,7 +356,8 @@ impl SubtitleTranslator {
     /// FFmpeg or Video2X process and delete its working files.
     pub(crate) fn shutdown(&self) {
         {
-            let session = self.lock();
+            let mut session = self.lock();
+            session.closing = true;
             let Some(active) = &session.active else {
                 return;
             };
@@ -408,6 +429,7 @@ fn check_budget(cents: u32) -> Result<(), String> {
 pub(crate) async fn subtitle_translator_status(
     state: State<'_, SubtitleTranslator>,
 ) -> Result<View, String> {
+    state.reopen(&root()?).await;
     // The page asks once more when a task ends: that answer must be current.
     let idle = state.lock().active.is_none();
     state.find_finished(idle).await;
@@ -455,6 +477,7 @@ pub(crate) async fn subtitle_translator_import(
             let spent = Ledger::load(&root, &video.fingerprint, budget).map(|ledger| ledger.usd());
             let mut session = state.lock();
             session.folder = None;
+            session.interrupted = None;
             session.video = Some(video);
             session.output = None;
             session.enhancements = enhance::Exports::default();
@@ -467,6 +490,7 @@ pub(crate) async fn subtitle_translator_import(
     };
     state.finish(error);
     state.find_finished(true).await;
+    state.save_open_folder(&root);
     Ok(state.view())
 }
 

@@ -162,6 +162,24 @@ impl Folder {
         )
     }
 
+    /// Which of the episodes called `names` have no finished enhancement.
+    pub(super) fn not_enhanced(&self, names: &[String]) -> Vec<usize> {
+        self.episodes
+            .iter()
+            .enumerate()
+            .filter(|(_, episode)| episode.enhancements.video.is_none())
+            .filter(|(_, episode)| names.contains(&display_name(&episode.path)))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    pub(super) fn names(&self, indices: &[usize]) -> Vec<String> {
+        indices
+            .iter()
+            .filter_map(|&index| Some(display_name(&self.episodes.get(index)?.path)))
+            .collect()
+    }
+
     pub(super) fn choose_indices(&self, selected: Option<&[usize]>) -> Result<Vec<usize>, String> {
         let Some(selected) = selected else {
             return Ok((0..self.episodes.len()).collect());
@@ -269,39 +287,8 @@ pub(crate) async fn subtitle_translator_import_folder(
         return Ok(state.view());
     };
     let path = path.into_path().map_err(|error| error.to_string())?;
-    let scan_path = path.clone();
-    let idle = state.lock().active.is_none();
-    let files = tauri::async_runtime::spawn_blocking(move || {
-        if idle {
-            media::sweep_scratch(&media::output_folder(&scan_path));
-        }
-        episodes::scan(&scan_path)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
-    if files.is_empty() {
-        return Err("This folder contains no MKV videos.".into());
-    }
-    {
-        let mut session = state.lock();
-        if session.active.is_some() {
-            return Err("A subtitle task is already running.".into());
-        }
-        session.folder = Some(Folder {
-            path,
-            selected: None,
-            episodes: files.into_iter().map(Episode::new).collect(),
-        });
-        session.video = None;
-        session.output = None;
-        session.enhancements = super::enhance::Exports::default();
-        session.last_translation = None;
-        session.last_recheck = None;
-        session.spent_usd = 0.0;
-        session.error = None;
-        session.notice = None;
-    }
-    state.find_finished(true).await;
+    state.load_folder(path).await?;
+    state.save_open_folder(&root()?);
     Ok(state.view())
 }
 
@@ -417,6 +404,48 @@ pub(crate) fn subtitle_translator_run_folder(
 }
 
 impl SubtitleTranslator {
+    /// Opens the folder at `path` in place of what is open.
+    pub(super) async fn load_folder(&self, path: PathBuf) -> Result<(), String> {
+        let scan_path = path.clone();
+        let idle = self.lock().active.is_none();
+        let files = tauri::async_runtime::spawn_blocking(move || {
+            if idle {
+                media::sweep_scratch(&media::output_folder(&scan_path));
+            }
+            episodes::scan(&scan_path)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        if files.is_empty() {
+            return Err("This folder contains no MKV videos.".into());
+        }
+        {
+            let mut session = self.lock();
+            if session.active.is_some() {
+                return Err("A subtitle task is already running.".into());
+            }
+            // The same folder chosen again keeps the offer to go on with it.
+            if session.folder.as_ref().is_none_or(|open| open.path != path) {
+                session.interrupted = None;
+            }
+            session.folder = Some(Folder {
+                path,
+                selected: None,
+                episodes: files.into_iter().map(Episode::new).collect(),
+            });
+            session.video = None;
+            session.output = None;
+            session.enhancements = super::enhance::Exports::default();
+            session.last_translation = None;
+            session.last_recheck = None;
+            session.spent_usd = 0.0;
+            session.error = None;
+            session.notice = None;
+        }
+        self.find_finished(true).await;
+        Ok(())
+    }
+
     async fn run_folder(
         &self,
         indices: Vec<usize>,
@@ -605,7 +634,64 @@ pub(crate) async fn subtitle_translator_rename_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::subtitle_translator::{SourceLanguage, document::Document, translate};
+    use crate::subtitle_translator::{SourceLanguage, document::Document, resume, translate};
+
+    #[tokio::test]
+    async fn a_run_cut_off_by_closing_is_offered_again_and_a_cancelled_one_is_not() {
+        let data = crate::test_dirs::temp_dir("subtitle-resume-data");
+        let root = crate::test_dirs::temp_dir("subtitle-resume-season");
+        let output = media::output_folder(&root);
+        std::fs::create_dir_all(&output).unwrap();
+        for number in 1..=3 {
+            std::fs::write(root.join(format!("Show - {number:02}.mkv")), b"video").unwrap();
+        }
+        let options = serde_json::from_value(serde_json::json!({
+            "height": 960, "lowDenoise": true, "protectDetails": false,
+            "previewStart": null, "model": "anime4k"
+        }))
+        .unwrap();
+        let run = resume::Enhancing {
+            options,
+            episodes: vec!["Show - 01.mkv".into(), "Show - 03.mkv".into()],
+        };
+
+        // MYLE was killed while it enhanced 1 and 3, after 1 was done.
+        resume::save(
+            &data,
+            Some(&resume::Saved {
+                folder: root.clone(),
+                enhancing: Some(run),
+            }),
+        );
+        std::fs::write(output.join("Show - 01.enhanced.960p.mkv"), b"video").unwrap();
+        let job = SubtitleTranslator::default();
+        job.reopen(&data).await;
+        let view = job.view();
+        assert_eq!(view.interrupted, Some(1));
+        assert_eq!(view.folder.unwrap().path, root);
+        {
+            let session = job.lock();
+            let left = session.interrupted.as_ref().unwrap();
+            let folder = session.folder.as_ref().unwrap();
+            assert_eq!(folder.not_enhanced(&left.episodes), [2]);
+            assert_eq!(folder.names(&[2]), ["Show - 03.mkv"]);
+        }
+        // It looks once: a folder the user leaves does not come back by itself.
+        job.lock().folder = None;
+        job.reopen(&data).await;
+        assert!(job.lock().folder.is_none());
+
+        // The run ended, or the user cancelled it: only the folder is kept.
+        job.load_folder(root.clone()).await.unwrap();
+        job.lock().interrupted = None;
+        job.save_open_folder(&data);
+        let saved = resume::load(&data).unwrap();
+        assert!(saved.folder == root && saved.enhancing.is_none());
+        // Closing leaves what the run wrote when it started.
+        assert!(!job.lock().closing);
+        job.shutdown();
+        assert!(job.lock().closing);
+    }
 
     #[test]
     fn selected_episodes_use_folder_order_and_reject_invalid_indices() {

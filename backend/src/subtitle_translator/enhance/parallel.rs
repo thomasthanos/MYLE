@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
 use super::{
-    Delivery, Stream, engine, hidden, infer, media, message, probe_stream, save_with_input,
+    Delivery, Stream, engine, hidden, infer, media, message, probe_stream, save_video,
     validate_stream, verify_delivery,
 };
 
@@ -52,6 +52,8 @@ pub(super) async fn available(
 pub(super) struct PreparedInput<'a> {
     pub path: &'a Path,
     pub stream: &'a Stream,
+    /// Of the episode, in seconds.
+    pub duration: f64,
 }
 
 pub(super) async fn render(
@@ -66,6 +68,7 @@ pub(super) async fn render(
     let PreparedInput {
         path: prepared,
         stream: unique,
+        duration,
     } = input;
     let parent = delivery
         .output
@@ -94,19 +97,15 @@ pub(super) async fn render(
     tokio::fs::write(
         &manifest,
         format!(
-            "ffconcat version 1.0\nfile 'pipe:0'\nduration {}\nfile 'second.mkv'\n",
+            "ffconcat version 1.0\nfile 'first.mkv'\nduration {}\nfile 'second.mkv'\n",
             seconds(span)
         ),
     )
     .await
     .map_err(message)?;
 
-    let (ready, next_part) = oneshot::channel();
-    let (endpoint, pipe) =
-        engine::VideoPipe::create(first_video.clone(), next_part).map_err(message)?;
     let mut second_stop = stop.clone();
-    let mut save_stop = stop.clone();
-    let label = format!("Enhancing and saving on {} · 2 parallel parts", engine.name);
+    let label = format!("Enhancing video on {} · 2 parallel parts", engine.name);
     let done = [AtomicU64::new(0), AtomicU64::new(0)];
     let report = |slot: usize, fraction: f64| {
         done[slot].store(
@@ -114,10 +113,19 @@ pub(super) async fn render(
             Ordering::Relaxed,
         );
         let total_done = done[0].load(Ordering::Relaxed) + done[1].load(Ordering::Relaxed);
-        progress(&label, 0.96 * total_done as f64 / unique.pts.len() as f64);
+        progress(&label, 0.88 * total_done as f64 / unique.pts.len() as f64);
     };
     progress(&label, 0.0);
-    let upscale_second = async {
+    tokio::try_join!(
+        infer(
+            engine,
+            &first,
+            &first_video,
+            model,
+            counts[0] as u64,
+            stop,
+            |fraction| report(0, fraction),
+        ),
         infer(
             engine,
             &second,
@@ -126,34 +134,30 @@ pub(super) async fn render(
             counts[1] as u64,
             &mut second_stop,
             |fraction| report(1, fraction),
-        )
-        .await?;
-        validate_stream(&second_video, delivery.native, counts[1], &mut second_stop).await?;
-        let _ = ready.send(());
-        Ok(())
-    };
-    let fast_delivery = Delivery {
+        ),
+    )?;
+    validate_stream(&first_video, delivery.native, counts[0], stop).await?;
+    validate_stream(&second_video, delivery.native, counts[1], stop).await?;
+    // Only now that both parts are complete: FFmpeg reads the original alongside, and
+    // while it waited for new frames it kept the whole episode uncompressed in memory.
+    let delivery_of_parts = Delivery {
         generated: &manifest,
+        in_parts: true,
         output: &result_file,
         timestamps: Some(&unique.pts),
         ..delivery
     };
-    tokio::try_join!(
-        infer(
-            engine,
-            &first,
-            &endpoint,
-            model,
-            counts[0] as u64,
-            stop,
-            |fraction| { report(0, fraction) }
-        ),
-        upscale_second,
-        save_with_input(fast_delivery, Some(pipe), &mut save_stop, |_| {}),
-    )?;
-    progress("Checking enhanced video…", 0.97);
-    validate_stream(&first_video, delivery.native, counts[0], stop).await?;
-    verify_delivery(fast_delivery, source_pts, stop).await?;
+    progress("Saving enhanced video…", 0.88);
+    save_video(delivery_of_parts, stop, |time| {
+        if duration > 0.0 {
+            progress(
+                "Saving enhanced video…",
+                0.88 + 0.11 * (time / duration).clamp(0.0, 1.0),
+            );
+        }
+    })
+    .await?;
+    verify_delivery(delivery_of_parts, source_pts, stop).await?;
     tokio::fs::rename(&result_file, delivery.output)
         .await
         .map_err(message)
