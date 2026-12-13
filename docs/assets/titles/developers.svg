@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="84" viewBox="0 0 640 84" role="img" aria-labelledby="t">
+  <title id="t">For developers</title>
+  <style>
+    .spark{transform-box:fill-box;transform-origin:center;animation:spark 2.4s ease-in-out infinite}
+    .dash{animation:dash 3.2s ease-in-out infinite}
+    @keyframes spark{0%,100%{transform:scale(.35) rotate(0);opacity:.35}50%{transform:scale(1) rotate(90deg);opacity:1}}
+    @keyframes dash{0%,100%{transform:translateX(-90px)}50%{transform:translateX(90px)}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
+  <defs>
+    <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="320" y2="0" spreadMethod="repeat">
+      <stop offset="0.000" stop-color="#7c6cff"/><stop offset="0.200" stop-color="#e255c0"/><stop offset="0.400" stop-color="#ff8a3d"/><stop offset="0.600" stop-color="#12b3a8"/><stop offset="0.800" stop-color="#2f9bea"/><stop offset="1.000" stop-color="#7c6cff"/>
+      <animateTransform attributeName="gradientTransform" type="translate" from="0 0" to="320 0" dur="6s" repeatCount="indefinite"/>
+    </linearGradient>
+  </defs>
+  <text x="320" y="49" text-anchor="middle" font-family="'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif" font-size="42" font-weight="800" letter-spacing="-.5" fill="url(#flow)">For developers</text>
+  <rect x="200" y="68" width="240" height="4" rx="2" fill="url(#flow)" opacity=".28"/>
+  <g class="dash"><rect x="285" y="68" width="70" height="4" rx="2" fill="url(#flow)"/></g>
+  <g transform="translate(112 30)"><path class="spark" style="animation-delay:0s" d="M0 -13Q2.34 -2.34 13 0Q2.34 2.34 0 13Q-2.34 2.34 -13 0Q-2.34 -2.34 0 -13Z" fill="#e255c0"/></g>
+  <g transform="translate(528 36)"><path class="spark" style="animation-delay:0.8s" d="M0 -15Q2.6999999999999997 -2.6999999999999997 15 0Q2.6999999999999997 2.6999999999999997 0 15Q-2.6999999999999997 2.6999999999999997 -15 0Q-2.6999999999999997 -2.6999999999999997 0 -15Z" fill="#2f9bea"/></g>
+  <g transform="translate(552 15)"><path class="spark" style="animation-delay:1.5s" d="M0 -8Q1.44 -1.44 8 0Q1.44 1.44 0 8Q-1.44 1.44 -8 0Q-1.44 -1.44 0 -8Z" fill="#ff8a3d"/></g>
+</svg>

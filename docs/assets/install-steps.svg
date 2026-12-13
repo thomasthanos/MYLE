@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="200" viewBox="0 0 1200 200" role="img" aria-labelledby="t d">
   <title id="t">Install in three steps</title>
-  <desc id="d">Download MakeYourLifeEasier.exe, install it for your account without administrator rights, and it keeps itself up to date on every start.</desc>
+  <desc id="d">Download MYLE.exe, install it for your account without administrator rights, and it keeps itself up to date on every start.</desc>
   <style>
     text { font-family: 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, -apple-system, Helvetica, Arial, sans-serif; text-anchor: middle; }
     .title { font-size: 19px; font-weight: 700; fill: #eef0ff; }
@@ -41,7 +41,7 @@
     <path d="M200 54v17M193 64l7 7 7-7M191 78h18" />
   </g>
   <text class="title" x="200" y="134">Download</text>
-  <text class="desc" x="200" y="160">MakeYourLifeEasier.exe</text>
+  <text class="desc" x="200" y="160">MYLE.exe</text>
 
   <!-- 2 · Install -->
   <circle class="halo" cx="600" cy="66" r="34" fill="#58d39a" style="animation-delay:1.5s" />

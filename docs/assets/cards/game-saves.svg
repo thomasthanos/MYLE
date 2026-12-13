@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="190" viewBox="0 0 600 190" role="img" aria-labelledby="t">
+  <title id="t">Game Saves: Finds your saves, keeps three snapshots, restores with a safety copy and backs up daily or weekly by itself.</title>
+  <style>
+    text{font-family:'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif}
+    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 0.45s infinite}
+    .float{animation:float 3.6s ease-in-out 0.45s infinite}
+    .orb{animation:orb 8s ease-in-out 0.45s infinite alternate}
+    .comet{stroke-dasharray:13 87;animation:comet 6s linear -4.8999999999999995s infinite}
+    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 0.45s infinite both}
+    .arrow{animation:nudge 1.6s ease-in-out infinite}
+    @keyframes draw{0%{stroke-dashoffset:1;opacity:.2}22%,100%{stroke-dashoffset:0;opacity:1}}
+    @keyframes float{50%{transform:translateY(-5px)}}
+    @keyframes orb{to{transform:translate(-90px,44px) scale(1.15)}}
+    @keyframes comet{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+    @keyframes shine{0%{transform:translateX(-220px)}45%,100%{transform:translateX(760px)}}
+    @keyframes nudge{50%{transform:translateX(6px)}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#18203a"/><stop offset="1" stop-color="#0c1120"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#2ee6c5" stop-opacity=".42"/><stop offset="1" stop-color="#2ee6c5" stop-opacity="0"/></radialGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <clipPath id="clip"><rect x="5" y="5" width="590" height="180" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="600" height="190" fill="url(#bg)"/>
+    <circle class="orb" cx="545" cy="20" r="160" fill="url(#glow)"/>
+    <g class="shine"><rect width="130" height="260" y="-35" fill="url(#band)" transform="skewX(-18)"/></g>
+  </g>
+  <rect x="5" y="5" width="590" height="180" rx="24" fill="none" stroke="#2ee6c5" stroke-opacity=".3" stroke-width="2"/>
+  <rect class="comet" x="5" y="5" width="590" height="180" rx="24" fill="none" stroke="#2ee6c5" stroke-width="3" stroke-linecap="round" pathLength="100"/>
+  <g class="float">
+    <rect x="26" y="50" width="88" height="88" rx="24" fill="#2ee6c5" fill-opacity=".14" stroke="#2ee6c5" stroke-opacity=".55" stroke-width="2"/>
+    <g transform="translate(46 70) scale(2)" fill="none" stroke="#2ee6c5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="draw" pathLength="1" d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path class="draw" pathLength="1" d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path class="draw" pathLength="1" d="M7 3v4a1 1 0 0 0 1 1h7"/></g>
+  </g>
+  <text x="134" y="62" font-size="29" font-weight="750" fill="#f5f6ff">Game Saves</text>
+  <text x="134" y="99" font-size="20" fill="#b3bcdc">Finds your saves, keeps three snapshots,</text>
+  <text x="134" y="128" font-size="20" fill="#b3bcdc">restores with a safety copy and backs up</text>
+  <text x="134" y="157" font-size="20" fill="#b3bcdc">daily or weekly by itself.</text>
+  <path class="arrow" d="M552 42h18m-7-7 7 7-7 7" fill="none" stroke="#2ee6c5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

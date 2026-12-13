@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="118" height="44" viewBox="0 0 118 44" role="img" aria-labelledby="t">
+  <title id="t">License</title>
+  <style>
+    .dot{animation:dot 2.2s ease-in-out infinite}
+    .ring{stroke-dasharray:16 84;animation:ring 3.6s linear infinite}
+    @keyframes dot{50%{opacity:.3}}
+    @keyframes ring{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
+  <rect x="2" y="2" width="114" height="40" rx="20" fill="#141b30" stroke="#ffd84d" stroke-opacity=".45" stroke-width="2"/>
+  <rect class="ring" x="2" y="2" width="114" height="40" rx="20" fill="none" stroke="#ffd84d" stroke-width="2.5" pathLength="100"/>
+  <circle class="dot" cx="21" cy="22" r="5" fill="#ffd84d"/>
+  <text x="68" y="27" text-anchor="middle" font-family="'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif" font-size="15" font-weight="700" fill="#f3f5ff" textLength="66" lengthAdjust="spacingAndGlyphs">License</text>
+</svg>

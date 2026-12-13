@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="190" viewBox="0 0 600 190" role="img" aria-labelledby="t">
+  <title id="t">System Cleaner: Clears junk and software leftovers and maps what fills your drives, and says honestly what is in use.</title>
+  <style>
+    text{font-family:'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif}
+    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 1.35s infinite}
+    .float{animation:float 3.6s ease-in-out 1.35s infinite}
+    .orb{animation:orb 8s ease-in-out 1.35s infinite alternate}
+    .comet{stroke-dasharray:13 87;animation:comet 6s linear -6.3s infinite}
+    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 1.35s infinite both}
+    .arrow{animation:nudge 1.6s ease-in-out infinite}
+    @keyframes draw{0%{stroke-dashoffset:1;opacity:.2}22%,100%{stroke-dashoffset:0;opacity:1}}
+    @keyframes float{50%{transform:translateY(-5px)}}
+    @keyframes orb{to{transform:translate(-90px,44px) scale(1.15)}}
+    @keyframes comet{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+    @keyframes shine{0%{transform:translateX(-220px)}45%,100%{transform:translateX(760px)}}
+    @keyframes nudge{50%{transform:translateX(6px)}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#18203a"/><stop offset="1" stop-color="#0c1120"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#ff8a5c" stop-opacity=".42"/><stop offset="1" stop-color="#ff8a5c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <clipPath id="clip"><rect x="5" y="5" width="590" height="180" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="600" height="190" fill="url(#bg)"/>
+    <circle class="orb" cx="545" cy="20" r="160" fill="url(#glow)"/>
+    <g class="shine"><rect width="130" height="260" y="-35" fill="url(#band)" transform="skewX(-18)"/></g>
+  </g>
+  <rect x="5" y="5" width="590" height="180" rx="24" fill="none" stroke="#ff8a5c" stroke-opacity=".3" stroke-width="2"/>
+  <rect class="comet" x="5" y="5" width="590" height="180" rx="24" fill="none" stroke="#ff8a5c" stroke-width="3" stroke-linecap="round" pathLength="100"/>
+  <g class="float">
+    <rect x="26" y="50" width="88" height="88" rx="24" fill="#ff8a5c" fill-opacity=".14" stroke="#ff8a5c" stroke-opacity=".55" stroke-width="2"/>
+    <g transform="translate(46 70) scale(2)" fill="none" stroke="#ff8a5c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="draw" pathLength="1" d="m16 22-1-4"/><path class="draw" pathLength="1" d="M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1"/><path class="draw" pathLength="1" d="M19 14H5l-1.973 6.767A1 1 0 0 0 4 22h16a1 1 0 0 0 .973-1.233z"/><path class="draw" pathLength="1" d="m8 22 1-4"/></g>
+  </g>
+  <text x="134" y="62" font-size="29" font-weight="750" fill="#f5f6ff">System Cleaner</text>
+  <text x="134" y="99" font-size="20" fill="#b3bcdc">Clears junk and software leftovers and</text>
+  <text x="134" y="128" font-size="20" fill="#b3bcdc">maps what fills your drives, and says</text>
+  <text x="134" y="157" font-size="20" fill="#b3bcdc">honestly what is in use.</text>
+  <path class="arrow" d="M552 42h18m-7-7 7 7-7 7" fill="none" stroke="#ff8a5c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="40" viewBox="0 0 640 40" role="img" aria-labelledby="t">
+  <title id="t">Phone &amp; Browser</title>
+  <style>
+    .run{stroke-dasharray:18 10;animation:run 1.4s linear infinite}
+    .dot{animation:dot 2s ease-in-out infinite}
+    @keyframes run{to{stroke-dashoffset:-28}}
+    @keyframes dot{50%{opacity:.25}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
+  <path class="run" d="M164 20H60" stroke="#2f9bea" stroke-width="3" stroke-linecap="round" opacity=".55"/>
+  <path class="run" d="M476 20H580" stroke="#2f9bea" stroke-width="3" stroke-linecap="round" opacity=".55"/>
+  <circle class="dot" cx="180" cy="20" r="5" fill="#2f9bea"/>
+  <circle class="dot" cx="460" cy="20" r="5" fill="#2f9bea" style="animation-delay:1s"/>
+  <text x="320" y="26" text-anchor="middle" font-family="'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif" font-size="17" font-weight="800" letter-spacing="2.5" fill="#2f9bea">PHONE &amp; BROWSER</text>
+</svg>

@@ -61,9 +61,11 @@
     </pattern>
     <linearGradient id="title" x1="360" y1="0" x2="840" y2="0" gradientUnits="userSpaceOnUse" spreadMethod="reflect">
       <stop stop-color="#f5f6ff" />
-      <stop offset=".45" stop-color="#c9c3ff" />
-      <stop offset=".75" stop-color="#8fe6f6" />
+      <stop offset=".35" stop-color="#c9c3ff" />
+      <stop offset=".6" stop-color="#ff9ee0" />
+      <stop offset=".8" stop-color="#8fe6f6" />
       <stop offset="1" stop-color="#f5f6ff" />
+      <animateTransform attributeName="gradientTransform" type="translate" from="0 0" to="960 0" dur="8s" repeatCount="indefinite" />
     </linearGradient>
     <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
       <stop stop-color="#aab4ff" stop-opacity=".32" />
@@ -210,7 +212,7 @@
     </g>
 
     <g font-family="'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, -apple-system, Helvetica, Arial, sans-serif" text-anchor="middle">
-      <text x="608" y="296" font-size="58" font-weight="800" letter-spacing="-1.2" fill="#f5f6ff" text-rendering="geometricPrecision">Make Your Life Easier<tspan fill="#5ad8ee">.</tspan></text>
+      <text x="608" y="296" font-size="58" font-weight="800" letter-spacing="-1.2" fill="url(#title)" text-rendering="geometricPrecision">Make Your Life Easier<tspan fill="#5ad8ee">.</tspan></text>
       <text class="rise" x="612" y="336" font-size="19" fill="#aab3d4" style="animation-delay:.15s">Apps, game saves, cleanup and Windows tools — all in one quiet place.</text>
     </g>
 

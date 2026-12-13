@@ -1,19 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="12" viewBox="0 0 1200 12" role="presentation">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="40" viewBox="0 0 1200 40" role="presentation">
+  <style>
+    .a{animation:a 5s linear infinite}
+    .b{animation:b 8s linear infinite}
+    @keyframes a{to{transform:translateX(300px)}}
+    @keyframes b{from{transform:translateX(300px)}to{transform:translateX(0)}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
   <defs>
-    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
-      <stop stop-color="#8b83ff" stop-opacity="0" />
-      <stop offset=".5" stop-color="#8b83ff" stop-opacity=".55" />
-      <stop offset="1" stop-color="#45c8e6" stop-opacity="0" />
+    <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="600" y2="0" spreadMethod="repeat">
+      <stop offset="0.000" stop-color="#7c6cff"/><stop offset="0.200" stop-color="#e255c0"/><stop offset="0.400" stop-color="#ff8a3d"/><stop offset="0.600" stop-color="#12b3a8"/><stop offset="0.800" stop-color="#2f9bea"/><stop offset="1.000" stop-color="#7c6cff"/>
+      <animateTransform attributeName="gradientTransform" type="translate" from="0 0" to="600 0" dur="8s" repeatCount="indefinite"/>
     </linearGradient>
-    <radialGradient id="spark">
-      <stop stop-color="#e6f9ff" />
-      <stop offset=".35" stop-color="#5ad8ee" stop-opacity=".7" />
-      <stop offset="1" stop-color="#5ad8ee" stop-opacity="0" />
-    </radialGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#000"/><stop offset=".2" stop-color="#fff"/><stop offset=".8" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <mask id="edges" maskUnits="userSpaceOnUse" x="0" y="0" width="1200" height="40"><rect width="1200" height="40" fill="url(#fade)"/></mask>
   </defs>
-  <rect y="5.5" width="1200" height="1" fill="url(#line)" />
-  <ellipse cy="6" rx="60" ry="5" fill="url(#spark)">
-    <animate attributeName="cx" values="120;1080;120" dur="9s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" />
-    <animate attributeName="opacity" values="0;1;1;0;1;1;0" keyTimes="0;.08;.42;.5;.58;.92;1" dur="9s" repeatCount="indefinite" />
-  </ellipse>
+  <g mask="url(#edges)" fill="none" stroke="url(#flow)" stroke-linecap="round">
+    <path class="a" d="M-600 20q75 -22 150 0q75 22 150 0q75 -22 150 0q75 22 150 0q75 -22 150 0q75 22 150 0q75 -22 150 0q75 22 150 0q75 -22 150 0q75 22 150 0q75 -22 150 0q75 22 150 0q75 -22 150 0q75 22 150 0q75 -22 150 0q75 22 150 0" stroke-width="2.5"/>
+    <path class="b" d="M-600 20q75 15 150 0q75 -15 150 0q75 15 150 0q75 -15 150 0q75 15 150 0q75 -15 150 0q75 15 150 0q75 -15 150 0q75 15 150 0q75 -15 150 0q75 15 150 0q75 -15 150 0q75 15 150 0q75 -15 150 0q75 15 150 0q75 -15 150 0" stroke-width="1.5" opacity=".55"/>
+  </g>
 </svg>
