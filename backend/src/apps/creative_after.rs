@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::process::{ERROR_CANCELLED, ERROR_ELEVATION_REQUIRED, hidden, run_elevated};
+use super::process::{
+    ERROR_CANCELLED, ERROR_ELEVATION_REQUIRED, encode_command, hidden, powershell_str, ps_quote,
+    run_elevated, start_elevated,
+};
 
 /// A console of the program's own: the user watches what it does.
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -27,8 +30,8 @@ fn wide(text: &str) -> Vec<u16> {
 const FILES_APP: &str = "FL Studio 2026";
 
 /// `afterInstall` in the catalog, e.g.:
-/// `[{ "files": [...] }, { "run": "Thomas/Thomas.exe" },
-///  { "waitForProcess": "Thomas.exe", "reg": ["Thomas/ILRegKey.reg"] }]`.
+/// `[{ "files": [...] }, { "run": "Thomas/Thomas.exe", "waitForExit": true },
+///  { "reg": ["Thomas/ILRegKey.reg"] }]`.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Step {
@@ -92,12 +95,12 @@ pub(super) fn run_after_install(
                 args.extend(read_args(&work.join(file))?);
             }
             if step.wait_for_exit {
-                tell(&format!("Running {name}…"));
+                tell(&format!("Running {name} — close its window when you are done."));
                 let code = wait_for_exit(&program, &args)?;
                 done.push(format!("{name} finished ({code})"));
             } else {
                 tell(&format!("Starting {name}…"));
-                start_detached(&program, &args, work)?;
+                start_detached(&program, &args)?;
                 done.push(format!("{name} started"));
             }
             started = Some(program.file_name().unwrap_or_default().to_string_lossy().into_owned());
@@ -113,20 +116,37 @@ pub(super) fn run_after_install(
             tell(&format!("Waiting for {name} to finish. Close it when you are done."));
             wait_for_process(name, Duration::from_secs(120), true)?;
         }
-        // Replace the installed app's files with the package's own.
+        // Replace the installed app's files with the package's own. The install
+        // folder is under Program Files, so a direct copy only works when MYLE
+        // is elevated; the ones Windows refuses are copied together through a
+        // single administrator prompt rather than failing.
         if !step.files.is_empty() {
             let folder = install_folder(FILES_APP)?;
+            let mut need_admin: Vec<(PathBuf, PathBuf)> = Vec::new();
             for file in &step.files {
+                let (source, target) = (work.join(&file.from), folder.join(&file.to));
                 tell(&format!("Replacing {}…", file.to));
-                replace(&work.join(&file.from), &folder.join(&file.to))?;
+                match replace(&source, &target) {
+                    Ok(()) => {}
+                    Err(CopyError::Denied) => need_admin.push((source, target)),
+                    Err(CopyError::Other(error)) => return Err(error),
+                }
+            }
+            if !need_admin.is_empty() {
+                tell("Replacing files that need administrator rights…");
+                replace_elevated(&need_admin)?;
             }
             done.push(format!("{} files replaced", step.files.len()));
         }
         // Import the registry keys — a helper above may have only just written
-        // one, so give it a moment to appear before reading it.
+        // one (on its way out), so give it time to appear before reading it.
         for name in &step.reg {
             let file = work.join(name);
-            wait_for_file(&file, Duration::from_secs(30));
+            if !wait_for_file(&file, Duration::from_secs(120)) {
+                return Err(format!(
+                    "{name} was not created, so it was not imported: the helper did not leave it where it was expected."
+                ));
+            }
             tell(&format!("Adding {name} to the registry…"));
             import_registry(&file)?;
             done.push(format!("{name} added to the registry"));
@@ -138,11 +158,18 @@ pub(super) fn run_after_install(
     Ok(done.join(" · "))
 }
 
-/// Waits up to `grace` for `path` to appear: a helper that has just closed may
-/// finish writing its generated file (an `.reg`) a moment after it exits.
-fn wait_for_file(path: &Path, grace: Duration) {
+/// Waits up to `grace` for `path` to appear, returning whether it did: a helper
+/// that has just closed may finish writing its generated file (an `.reg`) a
+/// moment after it exits.
+fn wait_for_file(path: &Path, grace: Duration) -> bool {
     let deadline = Instant::now() + grace;
-    while !path.is_file() && Instant::now() < deadline {
+    loop {
+        if path.is_file() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -158,22 +185,29 @@ fn read_args(file: &Path) -> Result<Vec<String>, String> {
 /// prompt, as Download & Setup does for the installer itself.
 fn wait_for_exit(program: &Path, args: &[String]) -> Result<i32, String> {
     use std::os::windows::process::CommandExt;
-    let mut child = std::process::Command::new(program)
+    let spawn = std::process::Command::new(program)
         .args(args)
         .current_dir(program.parent().unwrap_or(program))
         .creation_flags(CREATE_NEW_CONSOLE)
         .stdin(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("Could not run {}: {error}", program.display()))?;
-    let status = child
-        .wait()
-        .map_err(|error| format!("Could not run {}: {error}", program.display()))?;
-    let code = status.code().unwrap_or(-1);
+        .spawn();
+    let code = match spawn {
+        Ok(mut child) => child
+            .wait()
+            .map_err(|error| format!("Could not run {}: {error}", program.display()))?
+            .code()
+            .unwrap_or(-1),
+        // A manifest that demands admin, from a MYLE that is not elevated: the
+        // spawn itself is refused (not a program that starts and exits with 740),
+        // so it is run through a prompt below, like the installer.
+        Err(error) if error.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) => ERROR_ELEVATION_REQUIRED,
+        Err(error) => return Err(format!("Could not run {}: {error}", program.display())),
+    };
     // ERROR_ELEVATION_REQUIRED: a manifest that asks for administrator rights.
     if code == ERROR_ELEVATION_REQUIRED {
         let elevated = tauri::async_runtime::block_on(run_elevated(&program.to_string_lossy(), args, false))?;
         if elevated == ERROR_CANCELLED {
-            return Err("Administrator approval was declined.".into());
+            return Err("Administrator approval was declined, so the helper did not run.".into());
         }
         return Ok(elevated);
     }
@@ -181,22 +215,26 @@ fn wait_for_exit(program: &Path, args: &[String]) -> Result<i32, String> {
 }
 
 /// Starts `program` in a console of its own, without waiting: the user sees
-/// it, and closes it when it has done what it has to. One that needs
-/// administrator rights is offered its prompt.
-fn start_detached(program: &Path, args: &[String], work: &Path) -> Result<(), String> {
+/// it, and closes it when it has done what it has to. It runs from its own
+/// folder, so a helper that reads a file beside it (its `main.c`) and writes
+/// one there (its `.reg`) finds and leaves them where the later steps look. One
+/// that needs administrator rights is started through a single prompt — still
+/// without waiting, so the step that waits for its window can do its job.
+fn start_detached(program: &Path, args: &[String]) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
+    let dir = program.parent().unwrap_or(program);
     match std::process::Command::new(program)
         .args(args)
-        .current_dir(work)
+        .current_dir(dir)
         .creation_flags(CREATE_NEW_CONSOLE)
         .stdin(Stdio::null())
         .spawn()
     {
         Ok(_) => Ok(()),
         Err(error) if error.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) => {
-            let elevated = tauri::async_runtime::block_on(run_elevated(&program.to_string_lossy(), args, false))?;
-            if elevated == ERROR_CANCELLED {
-                return Err("Administrator approval was declined.".into());
+            let started = tauri::async_runtime::block_on(start_elevated(&program.to_string_lossy(), args))?;
+            if started == ERROR_CANCELLED {
+                return Err("Administrator approval was declined, so the helper did not run.".into());
             }
             Ok(())
         }
@@ -308,39 +346,77 @@ fn usable_folder(text: &str) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// Why a copy did not happen: Windows refused it for want of rights (so it is
+/// worth retrying with an administrator prompt), or something else went wrong.
+enum CopyError {
+    Denied,
+    Other(String),
+}
+
 /// Copies `source` over `target` after closing what holds it, and checks the
-/// copy.
-fn replace(source: &Path, target: &Path) -> Result<(), String> {
+/// copy. A refusal for want of rights is reported as `Denied` at once — no
+/// retry helps — so the caller can copy it with an administrator prompt.
+fn replace(source: &Path, target: &Path) -> Result<(), CopyError> {
     if !source.is_file() {
-        return Err(format!("{} is not in the package.", source.display()));
+        return Err(CopyError::Other(format!("{} is not in the package.", source.display())));
     }
-    close_holders(target)?;
+    let _ = close_holders(target);
     for attempt in 0..20 {
-        let result = copy_checked(source, target);
-        match result {
+        match copy_checked(source, target) {
             Ok(()) => return Ok(()),
+            Err(CopyError::Denied) => return Err(CopyError::Denied),
             // A program that let the file go a moment ago may still write it.
-            Err(error) if attempt < 19 => {
-                std::thread::sleep(Duration::from_millis(250));
-                if attempt == 18 {
-                    return Err(error);
-                }
-            }
+            Err(_) if attempt < 18 => std::thread::sleep(Duration::from_millis(250)),
             Err(error) => return Err(error),
         }
     }
     Ok(())
 }
 
-fn copy_checked(source: &Path, target: &Path) -> Result<(), String> {
-    let bytes = std::fs::read(source).map_err(|error| format!("{}: {error}", source.display()))?;
+fn copy_checked(source: &Path, target: &Path) -> Result<(), CopyError> {
+    let bytes = std::fs::read(source)
+        .map_err(|error| CopyError::Other(format!("{}: {error}", source.display())))?;
     let expected = Sha256::digest(&bytes);
-    std::fs::write(target, &bytes).map_err(|error| format!("{}: {error}", target.display()))?;
-    let written = std::fs::read(target).map_err(|error| format!("{}: {error}", target.display()))?;
+    if let Err(error) = std::fs::write(target, &bytes) {
+        return Err(if error.kind() == std::io::ErrorKind::PermissionDenied {
+            CopyError::Denied
+        } else {
+            CopyError::Other(format!("{}: {error}", target.display()))
+        });
+    }
+    let written = std::fs::read(target)
+        .map_err(|error| CopyError::Other(format!("{}: {error}", target.display())))?;
     if Sha256::digest(&written) != expected {
-        return Err(format!("{} was not written as copied.", target.display()));
+        return Err(CopyError::Other(format!("{} was not written as copied.", target.display())));
     }
     Ok(())
+}
+
+/// Copies every `(source, target)` pair with administrator rights, through one
+/// UAC prompt: used for the files Windows refused to let MYLE copy itself. Both
+/// paths of each pair are fixed by the package and the install folder — no text
+/// from the webview reaches this script.
+fn replace_elevated(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let mut script = String::from("$ErrorActionPreference = 'Stop'; try {");
+    for (source, target) in pairs {
+        script.push_str(&format!(
+            " Copy-Item -LiteralPath {} -Destination {} -Force;",
+            ps_quote(&source.to_string_lossy()),
+            ps_quote(&target.to_string_lossy()),
+        ));
+    }
+    script.push_str(" exit 0 } catch { exit 1 }");
+    let args: Vec<String> = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]
+        .into_iter()
+        .map(String::from)
+        .chain([encode_command(&script)])
+        .collect();
+    let code = tauri::async_runtime::block_on(run_elevated(&powershell_str(), &args, true))?;
+    match code {
+        0 => Ok(()),
+        ERROR_CANCELLED => Err("Administrator approval was declined, so the files were not replaced.".into()),
+        other => Err(format!("The files could not be replaced with administrator rights (exit {other}).")),
+    }
 }
 
 /// Ends every program Windows reports as holding `target` open (Restart
@@ -435,8 +511,8 @@ mod tests {
                 { "from": "FL64 (scaled).exe", "to": "FL64 (scaled).exe" },
                 { "from": "FL64.exe", "to": "FL64.exe" }
             ] },
-            { "run": "Thomas/Thomas.exe" },
-            { "waitForProcess": "Thomas.exe", "reg": ["Thomas/ILRegKey.reg"] }
+            { "run": "Thomas/Thomas.exe", "waitForExit": true },
+            { "reg": ["Thomas/ILRegKey.reg"] }
         ]"#;
         let steps: Vec<Step> = serde_json::from_str(json).unwrap();
         assert_eq!(steps.len(), 3);
@@ -445,8 +521,7 @@ mod tests {
         assert_eq!(steps[0].files[2].to, "FL64.exe");
         assert!(steps[0].run.is_none());
         assert_eq!(steps[1].run.as_deref(), Some("Thomas/Thomas.exe"));
-        assert!(!steps[1].wait_for_exit);
-        assert_eq!(steps[2].wait_for_process.as_deref(), Some("Thomas.exe"));
+        assert!(steps[1].wait_for_exit);
         assert_eq!(steps[2].reg, vec!["Thomas/ILRegKey.reg".to_string()]);
     }
 

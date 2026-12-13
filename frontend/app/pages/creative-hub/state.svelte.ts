@@ -52,6 +52,9 @@ class CreativeState {
   loading = $state(false);
   error = $state<string | null>(null);
   jobs = $state<Record<string, Job>>({});
+  /** The app a click asked to install, while the antivirus warning is shown.
+   *  Null when no warning is up. */
+  pendingInstall = $state<CreativeApp | null>(null);
   /** What the Clip Studio card can say: installed, revertible, from where. */
   clipStudioStatus = $state<ClipStudioStatus>({ installed: false, restoreAvailable: false, restoreFolder: null });
   clipStudioRestoreReady = $state(false);
@@ -93,6 +96,21 @@ class CreativeState {
     } finally {
       this.loading = false;
     }
+  }
+  /** Every install/update/re-download button goes through here first: it raises
+   *  the antivirus warning, and the install only starts once the user confirms.
+   *  Antivirus software often removes parts of these setups as they run. */
+  requestInstall(app: CreativeApp) {
+    if (this.jobs[app.id]) return;
+    this.pendingInstall = app;
+  }
+  confirmPendingInstall() {
+    const app = this.pendingInstall;
+    this.pendingInstall = null;
+    if (app) void this.install(app);
+  }
+  cancelPendingInstall() {
+    this.pendingInstall = null;
   }
   async install(app: CreativeApp) {
     if (this.jobs[app.id]) return;

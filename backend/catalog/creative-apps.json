@@ -231,8 +231,8 @@
                 { "from": "FL64 (scaled).exe", "to": "FL64 (scaled).exe" },
                 { "from": "FL64.exe", "to": "FL64.exe" }
             ] },
-            { "run": "Thomas/Thomas.exe" },
-            { "waitForProcess": "Thomas.exe", "reg": ["Thomas/ILRegKey.reg"] }
+            { "run": "Thomas/Thomas.exe", "waitForExit": true },
+            { "reg": ["Thomas/ILRegKey.reg"] }
         ]
     }
 ]

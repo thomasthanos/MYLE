@@ -128,7 +128,7 @@
         <!-- Update available: primary action performs update, secondary runs installed version -->
         <button
           class="btn primary update-btn"
-          onclick={() => creativeState.install(app)}
+          onclick={() => creativeState.requestInstall(app)}
           title="Update the app to v{toolStatus.latestVersion}"
         >
           <Sparkles size={14} />
@@ -155,7 +155,7 @@
           class="icon-btn"
           title="Download & setup again"
           aria-label="Download {app.name} again"
-          onclick={() => creativeState.install(app)}
+          onclick={() => creativeState.requestInstall(app)}
         >
           <RefreshCcw size={14} />
         </button>
@@ -170,7 +170,7 @@
       </button>
       <span class="meta">After a CELSYS update</span>
     {:else}
-      <button class="btn primary" disabled={!app.configured} onclick={() => creativeState.install(app)}>
+      <button class="btn primary" disabled={!app.configured} onclick={() => creativeState.requestInstall(app)}>
         <Download size={15} />
         {app.actionLabel}
       </button>

@@ -3,6 +3,7 @@
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import PageHeader from "../../../lib/components/PageHeader.svelte";
+  import AntivirusWarning from "./AntivirusWarning.svelte";
   import CreativeCard from "./CreativeCard.svelte";
   import { creativeState } from "./state.svelte";
 
@@ -32,6 +33,8 @@
     {/each}
   </div>
 {/if}
+
+<AntivirusWarning />
 
 <style>
   .banner {

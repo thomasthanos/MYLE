@@ -446,11 +446,13 @@ async fn run(
         .await
         .map_err(err)?
         .map_err(|error| format!("The steps after the setup did not finish: {error}"))?;
-        // What the setup said, when it said anything, comes first.
+        // The steps after the setup finished, so the app is installed and its
+        // files and registry keys are in place: the setup's own exit code is not
+        // a verdict on that, so a non-zero one (Image-Line's installer flashes
+        // and exits oddly) is not spliced into what is, in fact, a success.
         Some(match setup {
             Ok(Some(note)) => format!("{note} {after}"),
-            Ok(None) => after,
-            Err(error) => format!("{error} Then: {after}"),
+            _ => after,
         })
     };
     let where_to = format!("Downloaded to {}", file.display());
