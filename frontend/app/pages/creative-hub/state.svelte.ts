@@ -134,7 +134,9 @@ class CreativeState {
       const outcome = await invoke<JobOutcome>("creative_install", { id: app.id, onEvent });
       if (outcome.result === "done") {
         finished = true;
-        toast.success(`${app.name} is set up.${outcome.note ? ` ${outcome.note}` : ""}`);
+        // What the steps after the setup did (files replaced, registry added)
+        // stays on screen under the name, not inside one long line.
+        toast.success({ title: `${app.name} is set up.`, detail: outcome.note ?? undefined });
       } else if (outcome.result === "cancelled") {
         toast.info(`${app.name}: cancelled.`);
       }

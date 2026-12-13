@@ -278,7 +278,9 @@ async fn run(
             return Err("The download failed its SHA-256 check.".into());
         }
     }
-    let (target, args) = match &entry.setup {
+    // The folder the `afterInstall` steps resolve their relative paths against:
+    // the unpacked package, not the Downloads root that holds the archive.
+    let (target, args, package_root) = match &entry.setup {
         Setup::GithubTool => {
             let _ = on_event.send(JobEvent::Stage {
                 stage: Stage::Installing,
@@ -305,7 +307,7 @@ async fn run(
                 note: Some("The app launched.".into()),
             });
         }
-        Setup::Installer { args } => (file.clone(), args.clone()),
+        Setup::Installer { args } => (file.clone(), args.clone(), work_dir.to_path_buf()),
         Setup::Extract { to, password } => {
             let _ = on_event.send(JobEvent::Stage {
                 stage: Stage::Extracting,
@@ -391,7 +393,7 @@ async fn run(
             if !existed {
                 cleanup.add(unpacked.clone());
             }
-            (target, args.clone())
+            (target, args.clone(), unpacked.clone())
         }
     };
     if job.is_cancelled() {
@@ -435,7 +437,7 @@ async fn run(
             stage: Stage::Finishing,
         });
         let notes = on_event.clone();
-        let (steps, work) = (entry.after_install.clone(), work_dir.to_path_buf());
+        let (steps, work) = (entry.after_install.clone(), package_root);
         let after = tauri::async_runtime::spawn_blocking(move || {
             super::creative_after::run_after_install(&steps, &work, |said| {
                 let _ = notes.send(JobEvent::Note { text: said.to_string() });

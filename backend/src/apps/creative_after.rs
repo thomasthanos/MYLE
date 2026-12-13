@@ -1,6 +1,7 @@
-//! The ordered hand-over a Creative Suite package can ask for: an app that
-//! starts a helper when it finishes installing, waits for that helper's
-//! console to close, and only then applies the files the helper prepared.
+//! The ordered hand-over a Creative Suite package can ask for after its setup:
+//! replace some of the installed app's files, start a helper and wait for its
+//! console to close, and import the registry keys it leaves behind — each step
+//! in the order the catalog lists them.
 //!
 //! Every step is an entry of a package compiled into the binary, so the page
 //! still sends only an id: nothing here comes from the webview.
@@ -25,9 +26,9 @@ fn wide(text: &str) -> Vec<u16> {
 /// entry records.
 const FILES_APP: &str = "FL Studio 2026";
 
-/// `afterInstall` in the catalog:
-/// `[{ "run": "THOMAS.EXE" }, { "waitForProcess": "Thomas.exe", "files": [...] },
-///  { "reg": ["ILRegKey.reg"] }]`.
+/// `afterInstall` in the catalog, e.g.:
+/// `[{ "files": [...] }, { "run": "Thomas/Thomas.exe" },
+///  { "waitForProcess": "Thomas.exe", "reg": ["Thomas/ILRegKey.reg"] }]`.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Step {
@@ -67,10 +68,13 @@ pub(super) struct Replace {
 /// Runs the steps in order against the unpacked package in `work`, and says
 /// what each one did. `tell` reports progress as each step begins.
 ///
-/// A `waitForProcess` step describes what the step **before** it starts: that
-/// program is given time to appear (two minutes), and the files and the
-/// registry are only touched once it has closed. Too often it was replaced
-/// before the helper had written anything, or after it had been missed.
+/// Each step runs in order, and within a step in this order: start a helper,
+/// wait for the one a previous step started to close, replace files, import
+/// registry keys. A `waitForProcess` step waits on the program a step before it
+/// started — given two minutes to appear, then waited on until it closes — so a
+/// `.reg` the helper writes on close is in place before the import. The files
+/// are read from the unpacked package and written into the installed app's own
+/// folder.
 pub(super) fn run_after_install(
     steps: &[Step],
     work: &Path,
@@ -79,26 +83,7 @@ pub(super) fn run_after_install(
     let mut done = Vec::new();
     let mut started: Option<String> = None;
     for step in steps {
-        if let Some(name) = &step.wait_for_process {
-            let ours = started.as_deref().is_some_and(|started| started.eq_ignore_ascii_case(name));
-            if !ours {
-                return Err(format!(
-                    "{name} was not started by the package, so its files cannot follow: the steps are done in order, and this one waits on a program the step before it runs."
-                ));
-            }
-            if !step.files.is_empty() {
-                let folder = install_folder(FILES_APP)?;
-                for file in &step.files {
-                    if ours {
-                        tell(&format!("Waiting for {name} to finish. Close it when you are done."));
-                        wait_for_process(name, Duration::from_secs(120), true)?;
-                    }
-                    tell(&format!("Replacing {}…", file.to));
-                    replace(&work.join(&file.from), &folder.join(&file.to))?;
-                }
-            }
-            done.push(format!("{} files replaced", step.files.len()));
-        }
+        // Start a helper the later steps wait on.
         if let Some(name) = &step.run {
             let program = std::fs::canonicalize(work.join(name))
                 .map_err(|error| format!("{} is not in the package: {error}", work.join(name).display()))?;
@@ -117,9 +102,33 @@ pub(super) fn run_after_install(
             }
             started = Some(program.file_name().unwrap_or_default().to_string_lossy().into_owned());
         }
+        // Wait for that helper's window to close before going on.
+        if let Some(name) = &step.wait_for_process {
+            let ours = started.as_deref().is_some_and(|started| started.eq_ignore_ascii_case(name));
+            if !ours {
+                return Err(format!(
+                    "{name} was not started by the package, so this step cannot wait on it: the steps run in order, and a wait follows the step that starts the program."
+                ));
+            }
+            tell(&format!("Waiting for {name} to finish. Close it when you are done."));
+            wait_for_process(name, Duration::from_secs(120), true)?;
+        }
+        // Replace the installed app's files with the package's own.
+        if !step.files.is_empty() {
+            let folder = install_folder(FILES_APP)?;
+            for file in &step.files {
+                tell(&format!("Replacing {}…", file.to));
+                replace(&work.join(&file.from), &folder.join(&file.to))?;
+            }
+            done.push(format!("{} files replaced", step.files.len()));
+        }
+        // Import the registry keys — a helper above may have only just written
+        // one, so give it a moment to appear before reading it.
         for name in &step.reg {
+            let file = work.join(name);
+            wait_for_file(&file, Duration::from_secs(30));
             tell(&format!("Adding {name} to the registry…"));
-            import_registry(&work.join(name))?;
+            import_registry(&file)?;
             done.push(format!("{name} added to the registry"));
         }
     }
@@ -127,6 +136,15 @@ pub(super) fn run_after_install(
         return Err("The package lists no steps to run.".into());
     }
     Ok(done.join(" · "))
+}
+
+/// Waits up to `grace` for `path` to appear: a helper that has just closed may
+/// finish writing its generated file (an `.reg`) a moment after it exits.
+fn wait_for_file(path: &Path, grace: Duration) {
+    let deadline = Instant::now() + grace;
+    while !path.is_file() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// Every word of `file`.
@@ -412,23 +430,23 @@ mod tests {
     #[test]
     fn the_catalog_shape_of_the_steps_parses() {
         let json = r#"[
-            { "run": "Thomas/THOMAS.EXE", "argsFrom": "Thomas/main.c" },
-            { "waitForProcess": "Thomas.exe", "files": [
-                { "from": "Thomas/FLEngine_x64.dll", "to": "FLEngine_x64.dll" },
-                { "from": "Thomas/FL64 (scaled).exe", "to": "FL64 (scaled).exe" },
-                { "from": "Thomas/FL64.exe", "to": "FL64.exe" }
+            { "files": [
+                { "from": "FLEngine_x64.dll", "to": "FLEngine_x64.dll" },
+                { "from": "FL64 (scaled).exe", "to": "FL64 (scaled).exe" },
+                { "from": "FL64.exe", "to": "FL64.exe" }
             ] },
-            { "reg": ["Thomas/ILRegKey.reg"] }
+            { "run": "Thomas/Thomas.exe" },
+            { "waitForProcess": "Thomas.exe", "reg": ["Thomas/ILRegKey.reg"] }
         ]"#;
         let steps: Vec<Step> = serde_json::from_str(json).unwrap();
         assert_eq!(steps.len(), 3);
-        assert_eq!(steps[0].run.as_deref(), Some("Thomas/THOMAS.EXE"));
-        assert_eq!(steps[0].args_from.as_deref(), Some("Thomas/main.c"));
-        assert!(!steps[0].wait_for_exit);
-        assert_eq!(steps[1].wait_for_process.as_deref(), Some("Thomas.exe"));
-        assert_eq!(steps[1].files.len(), 3);
-        assert_eq!(steps[1].files[1].from, "Thomas/FL64 (scaled).exe");
-        assert_eq!(steps[1].files[2].to, "FL64.exe");
+        assert_eq!(steps[0].files.len(), 3);
+        assert_eq!(steps[0].files[1].from, "FL64 (scaled).exe");
+        assert_eq!(steps[0].files[2].to, "FL64.exe");
+        assert!(steps[0].run.is_none());
+        assert_eq!(steps[1].run.as_deref(), Some("Thomas/Thomas.exe"));
+        assert!(!steps[1].wait_for_exit);
+        assert_eq!(steps[2].wait_for_process.as_deref(), Some("Thomas.exe"));
         assert_eq!(steps[2].reg, vec!["Thomas/ILRegKey.reg".to_string()]);
     }
 
