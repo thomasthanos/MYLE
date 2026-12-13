@@ -49,16 +49,24 @@ pub(super) async fn available(
         })
 }
 
+pub(super) struct PreparedInput<'a> {
+    pub path: &'a Path,
+    pub stream: &'a Stream,
+}
+
 pub(super) async fn render(
     engine: &engine::Engine,
-    prepared: &Path,
+    input: PreparedInput<'_>,
     model: &[String],
-    unique: &Stream,
     source_pts: &[i64],
     delivery: Delivery<'_>,
     stop: &mut watch::Receiver<bool>,
     progress: impl Fn(&str, f64),
 ) -> Result<(), String> {
+    let PreparedInput {
+        path: prepared,
+        stream: unique,
+    } = input;
     let parent = delivery
         .output
         .parent()

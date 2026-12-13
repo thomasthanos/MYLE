@@ -454,9 +454,11 @@ async fn render(
     {
         let result = parallel::render(
             &engine,
-            &prepared,
+            parallel::PreparedInput {
+                path: &prepared,
+                stream: &unique,
+            },
             &model,
-            &unique,
             &source.pts,
             delivery,
             stop,
