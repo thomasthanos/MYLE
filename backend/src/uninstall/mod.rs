@@ -837,7 +837,7 @@ async fn run(launch: Launch) -> Result<RunResult, String> {
                     let _com = crate::disk_analyzer::delete::Com::init();
                     let mut successors = None;
                     let ended = run_with_prompt(&exe, &args, true, work_dir.as_deref(), |pid| {
-                        successors = Some(Successors::of(pid));
+                        successors = Successors::of(pid);
                         drop(held);
                     })?;
                     if let Some(successors) = &mut successors {
@@ -857,7 +857,7 @@ async fn run(launch: Launch) -> Result<RunResult, String> {
             let status = match child {
                 Ok(_) if launcher.is_some() => return Ok(RunResult::Process(0, None)),
                 Ok(mut child) => {
-                    let mut successors = child.id().map(Successors::of);
+                    let mut successors = child.id().and_then(Successors::of);
                     let status = child.wait().await;
                     if let Some(successors) = &mut successors {
                         successors.root_ended();

@@ -5,6 +5,7 @@
 //! for the registered program alone said "still installed" while that window
 //! was open, and a queue went on to the next app.
 use std::collections::HashMap;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const POLL: Duration = Duration::from_millis(650);
@@ -23,24 +24,32 @@ struct Parent {
 
 pub(super) struct Successors {
     root: u32,
+    root_process: OwnedHandle,
     parent: Parent,
     alive: HashMap<u32, u64>,
 }
 
 impl Successors {
     /// Call while the uninstaller `root` is running, or right after it ended.
-    pub(super) fn of(root: u32) -> Self {
-        let parent = Parent {
-            started: started_at(root).unwrap_or_else(now),
-            ended: u64::MAX,
-        };
-        Self { root, parent, alive: HashMap::new() }
+    pub(super) fn of(root: u32) -> Option<Self> {
+        let root_process = open_process(root)?;
+        let parent = process_times(&root_process)?;
+        // Keep the process object alive so Windows cannot reuse this PID
+        // while we are still matching descendants to the uninstaller.
+        Some(Self {
+            root,
+            root_process,
+            parent,
+            alive: HashMap::new(),
+        })
     }
 
-    /// The uninstaller itself ended: its id may be given to another program
-    /// from here on, whose own programs are not its successors.
+    /// Only programs created before the uninstaller exited can be its children.
     pub(super) fn root_ended(&mut self) {
-        self.parent.ended = now();
+        self.parent.ended = process_times(&self.root_process)
+            .map(|times| times.ended)
+            .filter(|&ended| ended != u64::MAX)
+            .unwrap_or_else(now);
     }
 
     /// Whether a program it started, or one of those started, still runs.
@@ -110,37 +119,53 @@ pub(super) async fn wait<F: Future<Output = bool>>(
 /// Now, as Windows counts it: 100-nanosecond steps since 1601.
 fn now() -> u64 {
     const UNIX_EPOCH_1601: u64 = 116_444_736_000_000_000;
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     UNIX_EPOCH_1601 + (since.as_nanos() / 100) as u64
 }
 
-/// When `pid` started; `None` for one that ended or may not be asked.
-fn started_at(pid: u32) -> Option<u64> {
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    // SAFETY: the handle is closed below; every time is a live local.
+fn open_process(pid: u32) -> Option<OwnedHandle> {
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: the non-inheritable handle, when returned, has one owner.
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() {
-            return None;
-        }
+        (!process.is_null()).then(|| OwnedHandle::from_raw_handle(process))
+    }
+}
+
+fn process_times(process: &OwnedHandle) -> Option<Parent> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    let whole =
+        |time: &FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    // SAFETY: the handle is owned by the caller and each output is a live local.
+    unsafe {
         let mut times = [FILETIME::default(); 4];
         let [created, exited, kernel, user] = &mut times;
-        let read = GetProcessTimes(process, created, exited, kernel, user) != 0;
-        CloseHandle(process);
-        let whole = |time: &FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-        // One that ended stays listed while something holds a handle to it.
-        (read && whole(&times[1]) == 0).then(|| whole(&times[0]))
+        let read = GetProcessTimes(process.as_raw_handle(), created, exited, kernel, user) != 0;
+        read.then(|| Parent {
+            started: whole(created),
+            ended: match whole(exited) {
+                0 => u64::MAX,
+                time => time,
+            },
+        })
     }
+}
+
+/// When `pid` started, if it is still running.
+fn started_at(pid: u32) -> Option<u64> {
+    let times = process_times(&open_process(pid)?)?;
+    (times.ended == u64::MAX).then_some(times.started)
 }
 
 /// Every process and the one that started it.
 fn processes() -> HashMap<u32, u32> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
     };
     let mut found = HashMap::new();
     // SAFETY: the snapshot is closed below; `entry` has its size set.
@@ -173,7 +198,10 @@ mod tests {
     /// A program that starts another, which runs for `seconds`, and ends.
     fn hands_over(seconds: u32) -> Child {
         Command::new(system32("cmd.exe"))
-            .raw_arg(format!("/d /c start \"\" /b ping.exe -n {} 127.0.0.1", seconds + 1))
+            .raw_arg(format!(
+                "/d /c start \"\" /b ping.exe -n {} 127.0.0.1",
+                seconds + 1
+            ))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -182,8 +210,8 @@ mod tests {
             .unwrap()
     }
 
-    fn after(mut child: Child) -> Successors {
-        let mut successors = Successors::of(child.id());
+    fn after(child: &mut Child) -> Successors {
+        let mut successors = Successors::of(child.id()).unwrap();
         assert!(child.wait().unwrap().success());
         successors.root_ended();
         successors
@@ -192,22 +220,38 @@ mod tests {
     #[tokio::test]
     async fn an_uninstaller_that_hands_over_to_a_copy_is_waited_for() {
         let begun = std::time::Instant::now();
-        let successors = after(hands_over(3));
-        assert!(begun.elapsed() < Duration::from_secs(2), "the first program ends at once");
+        let successors = after(&mut hands_over(3));
+        assert!(
+            begun.elapsed() < Duration::from_secs(2),
+            "the first program ends at once"
+        );
         assert!(wait(successors, || async { false }, || false).await);
-        assert!(begun.elapsed() >= Duration::from_secs(2), "its successor was waited for");
+        assert!(
+            begun.elapsed() >= Duration::from_secs(2),
+            "its successor was waited for"
+        );
     }
 
     #[tokio::test]
     async fn a_cancelled_queue_and_a_plain_uninstaller_do_not_wait() {
         let begun = std::time::Instant::now();
-        assert!(!wait(after(hands_over(4)), || async { false }, || true).await);
-        let plain = Command::new(system32("cmd.exe"))
+        // Keep the cancelled fixture's PID reserved while its ping is still running.
+        let mut cancelled = hands_over(4);
+        assert!(!wait(after(&mut cancelled), || async { false }, || true).await);
+        let mut plain = Command::new(system32("cmd.exe"))
             .args(["/d", "/c", "exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
-        assert!(!wait(after(plain), || async { false }, || false).await);
+        let successors = after(&mut plain);
+        assert_eq!(
+            successors.parent.ended,
+            process_times(&successors.root_process).unwrap().ended
+        );
+        assert!(!wait(successors, || async { false }, || false).await);
         assert!(begun.elapsed() < Duration::from_secs(3));
     }
 
@@ -215,11 +259,11 @@ mod tests {
     fn programs_started_by_others_are_not_successors() {
         // A program of this test, not of the process that ended.
         let mut other = hands_over(2);
-        let mut unrelated = Successors::of(other.id());
+        let mut unrelated = Successors::of(other.id()).unwrap();
         unrelated.root = u32::MAX;
         assert!(!unrelated.running());
         // Nor one started under the same id after the uninstaller ended.
-        let mut reused = Successors::of(other.id());
+        let mut reused = Successors::of(other.id()).unwrap();
         other.wait().unwrap();
         reused.parent.ended = reused.parent.started.saturating_sub(1);
         assert!(!reused.running());
