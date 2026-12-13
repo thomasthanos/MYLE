@@ -4,7 +4,7 @@ import { toast } from "../../../lib/toast.svelte";
 import type { JobEvent, JobOutcome, Stage } from "../install-apps/api";
 import { errorMessage as message } from "../../../lib/errors";
 export const CLIP_STUDIO_ID = "creative.clipstudiopaint.5.1.4";
-export const WAND_ENHANCER_ID = "creative.wandenhancer";
+export const GITHUB_TOOL_ID = "creative.impulse";
 export interface CreativeApp {
   id: string;
   name: string;
@@ -31,7 +31,7 @@ export interface Job {
   speed?: number;
 }
 
-export interface WandEnhancerStatus {
+export interface GithubToolStatus {
   installed: boolean;
   installedVersion: string | null;
   latestVersion: string | null;
@@ -55,10 +55,10 @@ class CreativeState {
   /** What the Clip Studio card can say: installed, revertible, from where. */
   clipStudioStatus = $state<ClipStudioStatus>({ installed: false, restoreAvailable: false, restoreFolder: null });
   clipStudioRestoreReady = $state(false);
-  /** True when Wand Enhancer can be run again in this MYLE session. */
-  wandEnhancerReady = $state(false);
-  /** Version status and update availability for Wand Enhancer. */
-  wandEnhancerStatus = $state<WandEnhancerStatus>({
+  /** True when the app can be run again in this MYLE session. */
+  githubToolReady = $state(false);
+  /** Version status and update availability for the app. */
+  githubToolStatus = $state<GithubToolStatus>({
     installed: false,
     installedVersion: null,
     latestVersion: null,
@@ -79,15 +79,15 @@ class CreativeState {
       this.#loaded = true;
       // Quick synchronous fs checks — no perceptible delay.
       await this.refreshClipStudio();
-      this.wandEnhancerStatus = await invoke<WandEnhancerStatus>(
-        "creative_wand_enhancer_status",
+      this.githubToolStatus = await invoke<GithubToolStatus>(
+        "creative_github_tool_status",
       ).catch(() => ({
         installed: false,
         installedVersion: null,
         latestVersion: null,
         updateAvailable: false,
       }));
-      this.wandEnhancerReady = this.wandEnhancerStatus.installed;
+      this.githubToolReady = this.githubToolStatus.installed;
     } catch (err) {
       this.error = message(err);
     } finally {
@@ -154,16 +154,16 @@ class CreativeState {
           );
         }
       }
-      if (app.id === WAND_ENHANCER_ID) {
-        this.wandEnhancerStatus = await invoke<WandEnhancerStatus>(
-          "creative_wand_enhancer_status",
+      if (app.id === GITHUB_TOOL_ID) {
+        this.githubToolStatus = await invoke<GithubToolStatus>(
+          "creative_github_tool_status",
         ).catch(() => ({
           installed: false,
           installedVersion: null,
           latestVersion: null,
           updateAvailable: false,
         }));
-        this.wandEnhancerReady = this.wandEnhancerStatus.installed;
+        this.githubToolReady = this.githubToolStatus.installed;
       }
     }
   }
@@ -178,9 +178,9 @@ class CreativeState {
       toast.error(`Swap failed: ${message(err)}`);
     }
   }
-  async launchWandEnhancer() {
+  async launchGithubTool() {
     try {
-      const note = await invoke<string>("creative_wand_enhancer_launch");
+      const note = await invoke<string>("creative_github_tool_launch");
       toast.success(note);
     } catch (err) {
       toast.error(`Launch failed: ${message(err)}`);

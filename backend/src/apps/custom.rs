@@ -874,6 +874,23 @@ pub(super) async fn run_installer(
     file: &Path,
     args: &[String],
 ) -> Result<Option<String>, String> {
+    run_installer_then::<Option<String>>(job, file, args, |setup| async move { setup }).await
+}
+
+/// As `run_installer`, but the setup's own result is handed to `then` instead
+/// of ending the job: a package's steps after the setup do not depend on it
+/// (an app that is already installed), so they run whatever it answered.
+pub(super) async fn run_installer_then<T>(
+    job: &JobHandle,
+    file: &Path,
+    args: &[String],
+    then: impl AsyncFnOnce(Result<Option<String>, String>) -> Result<T, String>,
+) -> Result<T, String> {
+    let setup = installer_exit(job, file, args).await;
+    then(setup).await
+}
+
+async fn installer_exit(job: &JobHandle, file: &Path, args: &[String]) -> Result<Option<String>, String> {
     let is_msi = file
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("msi"));
@@ -905,12 +922,34 @@ pub(super) async fn run_installer(
         }
         Err(e) => return Err(e.to_string()),
     };
+    // A requireAdministrator program started successfully here hands over to an
+    // elevated copy and ends with 740 itself — a setup such as Image-Line's
+    // flashing its prompt and closing does the same. Run it again through the
+    // UAC prompt instead of calling this a failure.
+    if code == ERROR_ELEVATION_REQUIRED {
+        let elevated = run_elevated(&program, &args, false).await?;
+        if elevated == ERROR_CANCELLED {
+            return Err("Administrator approval was declined.".into());
+        }
+        if job.is_cancelled() {
+            return Err(CANCELLED.into());
+        }
+        return installer_result(elevated);
+    }
     if job.is_cancelled() {
         return Err(CANCELLED.into());
     }
+    installer_result(code)
+}
+
+/// What an installer's exit code says: done, done but a restart is needed, or
+/// the words for it.
+fn installer_result(code: i32) -> Result<Option<String>, String> {
     match code {
         0 => Ok(None),
         3010 | 1641 => Ok(Some("Restart your PC to finish.".into())),
+        // A prompt the user turned down, or a setup that gave up on one.
+        ERROR_CANCELLED => Err("The setup's administrator prompt was closed, so the setup did not run.".into()),
         other => Err(format!("The installer exited with code {other}.")),
     }
 }

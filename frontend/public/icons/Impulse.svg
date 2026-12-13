@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="impulse-base" x1="5" y1="0" x2="53" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#29322F" />
+      <stop offset=".54" stop-color="#151C20" />
+      <stop offset="1" stop-color="#090D12" />
+    </linearGradient>
+    <radialGradient id="impulse-glow" cx="30%" cy="17%" r="74%">
+      <stop stop-color="#B0CC76" stop-opacity=".24" />
+      <stop offset="1" stop-color="#313F30" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="impulse-rim" x1="30" y1="0" x2="30" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E5F0D8" stop-opacity=".63" />
+      <stop offset=".28" stop-color="#A2B0A3" stop-opacity=".22" />
+      <stop offset="1" stop-color="#77878C" stop-opacity=".38" />
+    </linearGradient>
+    <linearGradient id="impulse-sheen" x1="30" y1="0" x2="30" y2="20" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5FFE9" stop-opacity=".18" />
+      <stop offset="1" stop-color="#F5FFE9" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="impulse-top" x1="24" y1="9" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#667466" />
+      <stop offset=".52" stop-color="#343F34" />
+      <stop offset="1" stop-color="#28362A" />
+    </linearGradient>
+    <linearGradient id="impulse-left" x1="10" y1="21" x2="29" y2="49" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#53626A" />
+      <stop offset=".65" stop-color="#35434B" />
+      <stop offset="1" stop-color="#253038" />
+    </linearGradient>
+    <linearGradient id="impulse-right" x1="34" y1="25" x2="45" y2="47" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3C4849" />
+      <stop offset=".59" stop-color="#222B31" />
+      <stop offset="1" stop-color="#141B21" />
+    </linearGradient>
+    <linearGradient id="impulse-edges" x1="24" y1="10" x2="41" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5FBEF" />
+      <stop offset=".42" stop-color="#CDD9D6" />
+      <stop offset="1" stop-color="#89999F" />
+    </linearGradient>
+    <linearGradient id="impulse-lime" x1="10%" y1="0%" x2="80%" y2="100%">
+      <stop stop-color="#E8FF8D" />
+      <stop offset=".44" stop-color="#CBF34B" />
+      <stop offset="1" stop-color="#8DBD2B" />
+    </linearGradient>
+    <filter id="impulse-shadow" x="0" y="3" width="60" height="55" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2.1" stdDeviation="1.25" flood-color="#020507" flood-opacity=".82" />
+    </filter>
+    <clipPath id="impulse-tile">
+      <rect width="60" height="60" rx="13.5" />
+    </clipPath>
+    <path id="impulse-pad" d="M0-2.7 4.4 0 0 2.7-4.4 0Z" />
+    <g id="impulse-pads">
+      <use href="#impulse-pad" x="25.3" y="17.1" />
+      <use href="#impulse-pad" x="34.7" y="17.1" />
+      <use href="#impulse-pad" x="30" y="20" />
+      <use href="#impulse-pad" x="24.8" y="22.8" />
+      <use href="#impulse-pad" x="34.7" y="22.8" />
+      <use href="#impulse-pad" x="42.5" y="22.5" />
+      <use href="#impulse-pad" x="37.5" y="25.6" />
+    </g>
+  </defs>
+
+  <g clip-path="url(#impulse-tile)">
+    <rect width="60" height="60" fill="url(#impulse-base)" />
+    <rect width="60" height="60" fill="url(#impulse-glow)" />
+    <ellipse cx="30" cy="1" rx="29" ry="15" fill="url(#impulse-sheen)" />
+  </g>
+  <rect x=".4" y=".4" width="59.2" height="59.2" rx="13.1" stroke="url(#impulse-rim)" stroke-width=".8" />
+
+  <g filter="url(#impulse-shadow)">
+    <path d="M9.5 21.3 30 34.1v17.1L4.7 35.5Z" fill="url(#impulse-left)" />
+    <path d="M50.5 21.3 30 34.1v17.1l25.3-15.7Z" fill="url(#impulse-right)" />
+    <path d="M30 8.4 50.5 21.3 30 34.1 9.5 21.3Z" fill="url(#impulse-top)" />
+
+    <use href="#impulse-pads" transform="translate(0 .85)" fill="#4B661D" stroke="#1D2B20" stroke-width=".38" />
+    <use href="#impulse-pads" fill="url(#impulse-lime)" stroke="#E3FB90" stroke-opacity=".33" stroke-width=".26" />
+
+    <path d="M30 8.4 50.5 21.3l4.8 14.2L30 51.2 4.7 35.5l4.8-14.2ZM9.5 21.3 30 34.1l20.5-12.8M30 34.1v17.1"
+      stroke="url(#impulse-edges)" stroke-width="1.2" stroke-linejoin="round" />
+    <path d="M12.1 21.3 30 10.1 47.8 21.3" stroke="#F0F7E5" stroke-opacity=".26" stroke-width=".65" stroke-linecap="round" />
+  </g>
+</svg>

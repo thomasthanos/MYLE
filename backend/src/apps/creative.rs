@@ -29,6 +29,10 @@ struct CreativeApp {
     digest: Option<String>,
     /// Explains why an entry is temporarily unavailable, if disabled.
     disabled_reason: Option<String>,
+    /// What runs when the installer is done, in order (a helper the app starts,
+    /// the files it prepares, its registry keys).
+    #[serde(default)]
+    after_install: Vec<super::creative_after::Step>,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -57,13 +61,13 @@ enum Setup {
         password: Option<String>,
     },
     /// Run the executable and keep it available until MYLE exits.
-    WandEnhancer,
+    GithubTool,
 }
 impl Setup {
     fn action_label(&self) -> &'static str {
         match self {
             Setup::Extract { .. } => "Download & Extract",
-            Setup::WandEnhancer => "Download & Build",
+            Setup::GithubTool => "Download & Setup",
             _ => "Download & Setup",
         }
     }
@@ -275,21 +279,21 @@ async fn run(
         }
     }
     let (target, args) = match &entry.setup {
-        Setup::WandEnhancer => {
+        Setup::GithubTool => {
             let _ = on_event.send(JobEvent::Stage {
                 stage: Stage::Installing,
             });
             let _ = on_event.send(JobEvent::Note {
-                text: "Configuring Wand Enhancer...".into(),
+                text: "Getting the app ready...".into(),
             });
-            let path = wand_enhancer_exe_path()?;
-            let wand = app.state::<WandEnhancer>();
-            let mut session = wand.0.lock().unwrap_or_else(|p| p.into_inner());
+            let path = github_tool_exe_path()?;
+            let tools = app.state::<GithubTools>();
+            let mut session = tools.0.lock().unwrap_or_else(|p| p.into_inner());
             if session.closing || job.is_cancelled() {
                 return Ok(JobOutcome::Cancelled);
             }
             if session.is_running()? {
-                return Err("Close Wand Enhancer before downloading it again.".into());
+                return Err("Close the app before downloading it again.".into());
             }
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(err)?;
@@ -298,7 +302,7 @@ async fn run(
             session.ready = true;
             session.spawn(&path)?;
             return Ok(JobOutcome::Done {
-                note: Some("Wand Enhancer launched.".into()),
+                note: Some("The app launched.".into()),
             });
         }
         Setup::Installer { args } => (file.clone(), args.clone()),
@@ -396,20 +400,56 @@ async fn run(
     let _ = on_event.send(JobEvent::Stage {
         stage: Stage::Installing,
     });
-    let note = match super::custom::run_installer(job, &target, &args).await {
-        Ok(note) => note,
-        // The CELSYS installer answers with its own exit codes, which are not a
-        // verdict on whether anything was installed. The install is what counts.
-        Err(error) if entry.id == CLIP_STUDIO_ID => {
-            if find_clip_studio_paint_dir().is_ok() {
-                Some("The installer answered with a warning, and Clip Studio Paint is installed.".into())
-            } else {
-                return Err(format!(
-                    "{error} Nothing was installed: if the installer window asked something, run it again from Downloads."
-                ));
-            }
+    let note = if entry.after_install.is_empty() {
+        let installed = super::custom::run_installer(job, &target, &args).await;
+        if entry.id == CLIP_STUDIO_ID
+            && installed.is_err()
+            && find_clip_studio_paint_dir().is_ok()
+        {
+            // The CELSYS installer answers with its own exit codes, which are
+            // not a verdict on whether anything was installed. The install is
+            // what counts.
+            Some("The installer answered with a warning, and Clip Studio Paint is installed.".into())
+        } else {
+            installed.map_err(|error| {
+                if entry.id == CLIP_STUDIO_ID && find_clip_studio_paint_dir().is_err() {
+                    format!("{error} Nothing was installed: if the installer window asked something, run it again from Downloads.")
+                } else {
+                    error
+                }
+            })?
         }
-        Err(error) => return Err(error),
+    } else {
+        // Steps that do not depend on the setup run whatever it answered: an app
+        // that is already installed, or a setup the user closed, still gets its
+        // files and registry keys.
+        let mut setup = super::custom::run_installer(job, &target, &args).await;
+        // The CELSYS installer answers with its own exit codes, which are not a
+        // verdict on whether anything was installed: the install is what counts.
+        if entry.id == CLIP_STUDIO_ID && setup.is_err() && find_clip_studio_paint_dir().is_ok() {
+            setup = Ok(Some(
+                "The installer answered with a warning, and Clip Studio Paint is installed.".into(),
+            ));
+        }
+        let _ = on_event.send(JobEvent::Stage {
+            stage: Stage::Finishing,
+        });
+        let notes = on_event.clone();
+        let (steps, work) = (entry.after_install.clone(), work_dir.to_path_buf());
+        let after = tauri::async_runtime::spawn_blocking(move || {
+            super::creative_after::run_after_install(&steps, &work, |said| {
+                let _ = notes.send(JobEvent::Note { text: said.to_string() });
+            })
+        })
+        .await
+        .map_err(err)?
+        .map_err(|error| format!("The steps after the setup did not finish: {error}"))?;
+        // What the setup said, when it said anything, comes first.
+        Some(match setup {
+            Ok(Some(note)) => format!("{note} {after}"),
+            Ok(None) => after,
+            Err(error) => format!("{error} Then: {after}"),
+        })
     };
     let where_to = format!("Downloaded to {}", file.display());
     Ok(JobOutcome::Done {
@@ -668,24 +708,24 @@ pub async fn creative_clip_studio_swap_exe() -> Result<String, String> {
         c => Err(format!("PowerShell exited with code {c}.")),
     }
 }
-const WAND_ENHANCER_EXE: &str = "WandEnhancer.exe";
+const GITHUB_TOOL_EXE: &str = "Impulse.exe";
 
 #[derive(Default)]
-pub struct WandEnhancer(Mutex<WandSession>);
+pub struct GithubTools(Mutex<GithubToolSession>);
 
 #[derive(Default)]
-struct WandSession {
+struct GithubToolSession {
     child: Option<Child>,
     ready: bool,
     closing: bool,
 }
 
-impl WandSession {
+impl GithubToolSession {
     fn installed_path(&self) -> Option<PathBuf> {
         if !self.ready || self.closing {
             return None;
         }
-        wand_enhancer_exe_path().ok().filter(|path| path.is_file())
+        github_tool_exe_path().ok().filter(|path| path.is_file())
     }
 
     fn is_running(&mut self) -> Result<bool, String> {
@@ -698,7 +738,7 @@ impl WandSession {
     fn spawn(&mut self, path: &Path) -> Result<(), String> {
         let child = Command::new(path)
             .spawn()
-            .map_err(|error| format!("Failed to launch Wand Enhancer: {error}"))?;
+            .map_err(|error| format!("Failed to launch the app: {error}"))?;
         self.child = Some(child);
         Ok(())
     }
@@ -711,32 +751,32 @@ impl WandSession {
         {
             let _ = child.wait();
         }
-        remove_wand_exe(path);
+        remove_github_tool_exe(path);
     }
 }
 
-impl WandEnhancer {
+impl GithubTools {
     /// Deletes a file left by a previous run, unless this session already downloaded its own copy.
     pub fn clear_stale(&self) {
         let session = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if !session.ready && !session.closing && let Ok(path) = wand_enhancer_exe_path() {
-            remove_wand_exe(&path);
+        if !session.ready && !session.closing && let Ok(path) = github_tool_exe_path() {
+            remove_github_tool_exe(&path);
         }
     }
     pub fn shutdown(&self) {
-        if let Ok(path) = wand_enhancer_exe_path() {
+        if let Ok(path) = github_tool_exe_path() {
             self.0.lock().unwrap_or_else(|p| p.into_inner()).close(&path);
         }
     }
 }
 
-pub const WAND_ENHANCER_ID: &str = "creative.wandenhancer";
+pub const GITHUB_TOOL_ID: &str = "creative.impulse";
 
-fn wand_enhancer_exe_path() -> Result<PathBuf, String> {
-    crate::storage::roaming_dir().map(|dir| dir.join(WAND_ENHANCER_EXE))
+fn github_tool_exe_path() -> Result<PathBuf, String> {
+    crate::storage::roaming_dir().map(|dir| dir.join(GITHUB_TOOL_EXE))
 }
 
-fn wand_enhancer_file_version_string(path: &Path) -> Option<String> {
+fn github_tool_file_version_string(path: &Path) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
@@ -778,7 +818,7 @@ fn parse_version_parts(v: &str) -> Vec<u16> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WandEnhancerStatus {
+pub struct GithubToolStatus {
     pub installed: bool,
     pub installed_version: Option<String>,
     pub latest_version: Option<String>,
@@ -786,24 +826,24 @@ pub struct WandEnhancerStatus {
 }
 
 #[tauri::command]
-pub async fn creative_wand_enhancer_status(app: AppHandle) -> WandEnhancerStatus {
-    let installed_path = app.state::<WandEnhancer>().0.lock()
+pub async fn creative_github_tool_status(app: AppHandle) -> GithubToolStatus {
+    let installed_path = app.state::<GithubTools>().0.lock()
         .unwrap_or_else(|p| p.into_inner())
         .installed_path();
     let Some(path) = installed_path else {
-        return WandEnhancerStatus {
+        return GithubToolStatus {
             installed: false,
             installed_version: None,
             latest_version: None,
             update_available: false,
         };
     };
-    let installed_version = wand_enhancer_file_version_string(&path);
+    let installed_version = github_tool_file_version_string(&path);
 
-    let latest_version = match find(WAND_ENHANCER_ID) {
+    let latest_version = match find(GITHUB_TOOL_ID) {
         Ok(entry) => match &entry.source {
             Some(source) => {
-                super::resolver::resolve(&app, &format!("creative:{}", WAND_ENHANCER_ID), source)
+                super::resolver::resolve(&app, &format!("creative:{}", GITHUB_TOOL_ID), source)
                     .await
                     .ok()
                     .and_then(|r| r.version)
@@ -822,7 +862,7 @@ pub async fn creative_wand_enhancer_status(app: AppHandle) -> WandEnhancerStatus
         _ => false,
     };
 
-    WandEnhancerStatus {
+    GithubToolStatus {
         installed: true,
         installed_version,
         latest_version,
@@ -830,7 +870,7 @@ pub async fn creative_wand_enhancer_status(app: AppHandle) -> WandEnhancerStatus
     }
 }
 
-fn remove_wand_exe(path: &Path) {
+fn remove_github_tool_exe(path: &Path) {
     if std::fs::remove_file(path).is_ok() || !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
     {
         return;
@@ -845,32 +885,32 @@ fn remove_wand_exe(path: &Path) {
 }
 
 #[tauri::command]
-pub fn creative_wand_enhancer_available(wand: State<'_, WandEnhancer>) -> bool {
-    wand.0.lock().unwrap_or_else(|p| p.into_inner()).installed_path().is_some()
+pub fn creative_github_tool_available(tools: State<'_, GithubTools>) -> bool {
+    tools.0.lock().unwrap_or_else(|p| p.into_inner()).installed_path().is_some()
 }
 
 #[tauri::command]
-pub fn creative_wand_enhancer_launch(wand: State<'_, WandEnhancer>) -> Result<String, String> {
-    let entry = find(WAND_ENHANCER_ID)?;
+pub fn creative_github_tool_launch(tools: State<'_, GithubTools>) -> Result<String, String> {
+    let entry = find(GITHUB_TOOL_ID)?;
     ensure_enabled(&entry)?;
-    let mut session = wand.0.lock().unwrap_or_else(|p| p.into_inner());
-    let path = session.installed_path().ok_or("Download Wand Enhancer to run it.")?;
+    let mut session = tools.0.lock().unwrap_or_else(|p| p.into_inner());
+    let path = session.installed_path().ok_or("Download the app to run it.")?;
     if session.is_running()? {
-        return Ok("Wand Enhancer is already running.".into());
+        return Ok("The app is already running.".into());
     }
     session.spawn(&path)?;
-    Ok("Wand Enhancer launched.".into())
+    Ok("The app launched.".into())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn leaving_myle_releases_and_removes_the_wand_executable() {
+    fn leaving_myle_releases_and_removes_the_apps_executable() {
         use std::os::windows::process::CommandExt;
         use std::process::Stdio;
 
-        let dir = crate::test_dirs::temp_dir("wand-cleanup");
-        let exe = dir.join(WAND_ENHANCER_EXE);
+        let dir = crate::test_dirs::temp_dir("github-tool-cleanup");
+        let exe = dir.join(GITHUB_TOOL_EXE);
         std::fs::copy(super::super::process::system32("cmd.exe"), &exe).unwrap();
         let unrelated = dir.join("appsettings.json");
         std::fs::write(&unrelated, b"settings").unwrap();
@@ -882,10 +922,10 @@ mod tests {
             .creation_flags(super::super::process::CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
-        let mut session = WandSession {
+        let mut session = GithubToolSession {
             child: Some(child),
             ready: true,
-            ..WandSession::default()
+            ..GithubToolSession::default()
         };
         let was_running = session.is_running();
 
@@ -1029,27 +1069,28 @@ mod tests {
             "Download & Setup"
         );
         assert_eq!(
-            Setup::WandEnhancer.action_label(),
-            "Download & Build"
+            Setup::GithubTool.action_label(),
+            "Download & Setup"
         );
     }
     #[test]
     fn disabled_creative_apps_cannot_be_started() {
         let app = CreativeApp {
-            id: "creative.wandenhancer".into(),
-            name: "Wand Enhancer".into(),
+            id: "creative.impulse".into(),
+            name: "Impulse".into(),
             description: String::new(),
             category: "Tools".into(),
             icon: None,
             source: None,
-            setup: Setup::WandEnhancer,
+            setup: Setup::GithubTool,
             size_hint: None,
             digest: None,
             disabled_reason: Some("Temporarily unavailable until it has been rebuilt.".into()),
+            after_install: Vec::new(),
         };
         assert_eq!(
             ensure_enabled(&app),
-            Err("Wand Enhancer is unavailable: Temporarily unavailable until it has been rebuilt.".into())
+            Err("Impulse is unavailable: Temporarily unavailable until it has been rebuilt.".into())
         );
     }
     #[test]

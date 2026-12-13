@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="fl-bg" x1="20" y1="0" x2="224" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B220D" />
+      <stop offset=".54" stop-color="#211208" />
+      <stop offset="1" stop-color="#110905" />
+    </linearGradient>
+    <radialGradient id="fl-glow" cx="30%" cy="20%" r="80%">
+      <stop stop-color="#FFB158" stop-opacity=".36" />
+      <stop offset="1" stop-color="#8D300F" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="fl-rim" x1="128" y1="0" x2="128" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFD5A7" stop-opacity=".66" />
+      <stop offset=".36" stop-color="#EA9550" stop-opacity=".24" />
+      <stop offset="1" stop-color="#FFA657" stop-opacity=".38" />
+    </linearGradient>
+    <linearGradient id="fl-sheen" x1="128" y1="0" x2="128" y2="76" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF1DD" stop-opacity=".18" />
+      <stop offset="1" stop-color="#FFF1DD" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="fl-carrot" x1="113" y1="104" x2="153" y2="176" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFD66A" />
+      <stop offset=".43" stop-color="#FF9D37" />
+      <stop offset=".78" stop-color="#F16A1F" />
+      <stop offset="1" stop-color="#CC4014" />
+    </linearGradient>
+    <linearGradient id="fl-leaf" x1="140" y1="41" x2="178" y2="95" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D1ED80" />
+      <stop offset=".55" stop-color="#90CA49" />
+      <stop offset="1" stop-color="#4F982D" />
+    </linearGradient>
+    <filter id="fl-shadow" x="37" y="22" width="197" height="215" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#100400" flood-opacity=".58" />
+    </filter>
+    <clipPath id="fl-tile">
+      <rect width="256" height="256" rx="58" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#fl-tile)">
+    <rect width="256" height="256" fill="url(#fl-bg)" />
+    <rect width="256" height="256" fill="url(#fl-glow)" />
+    <ellipse cx="128" cy="4" rx="126" ry="64" fill="url(#fl-sheen)" />
+  </g>
+  <rect x="1.5" y="1.5" width="253" height="253" rx="56.5" stroke="url(#fl-rim)" stroke-width="3" />
+
+  <g filter="url(#fl-shadow)">
+    <path d="M152 95l13-21" stroke="#8DBB43" stroke-width="10" stroke-linecap="round" />
+    <path d="M157 85c-14-14-17-34-6-52 16 15 21 32 12 51Z" fill="url(#fl-leaf)" />
+    <path d="M162 85c6-24 26-39 49-40-7 24-23 39-49 40Z" fill="url(#fl-leaf)" />
+    <path d="M151 88c-17-1-29-12-34-26 21 1 36 11 41 25Z" fill="url(#fl-leaf)" />
+    <path d="M144 84c16-8 36-4 48 10 12 14 12 28 1 43-20 28-67 58-124 78-8 3-13-1-10-10 18-52 45-102 85-121Z"
+      fill="url(#fl-carrot)" stroke="#FFC476" stroke-opacity=".66" stroke-width="2.5" />
+    <path d="M78 178c12-25 34-59 60-74" stroke="#FFF1B6" stroke-opacity=".55" stroke-width="7" stroke-linecap="round" />
+    <path d="M182 129c-8-2-15-6-20-12m-5 40c-8-2-14-5-19-10m-13 34c-6-2-12-5-16-9"
+      stroke="#AD421B" stroke-opacity=".58" stroke-width="5" stroke-linecap="round" />
+    <path d="M171 74c10-11 20-18 30-22" stroke="#ECFFC6" stroke-opacity=".5" stroke-width="3" stroke-linecap="round" />
+  </g>
+</svg>

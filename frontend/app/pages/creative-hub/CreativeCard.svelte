@@ -11,7 +11,7 @@
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
   import Wrench from "@lucide/svelte/icons/wrench";
   import X from "@lucide/svelte/icons/x";
-  import { creativeState, CLIP_STUDIO_ID, WAND_ENHANCER_ID, type CreativeApp, type Job } from "./state.svelte";
+  import { creativeState, CLIP_STUDIO_ID, GITHUB_TOOL_ID, type CreativeApp, type Job } from "./state.svelte";
 
   let { app }: { app: CreativeApp } = $props();
 
@@ -36,6 +36,7 @@
     verifying: "Verifying…",
     extracting: "Unpacking",
     installing: "Running setup…",
+    finishing: "Finishing the setup…",
   };
   const statusText = $derived.by(() => {
     if (!job) return null;
@@ -70,13 +71,13 @@
   /* Clip Studio always offers its revert button: whether it can run yet is the
      button's own disabled state, and the line under it says what is missing. */
 
-  /* True once Wand Enhancer is ready to run again in this session. */
-  const showWandLaunch = $derived(
-    app.id === WAND_ENHANCER_ID && creativeState.wandEnhancerReady,
+  /* True once the app is ready to run again in this session. */
+  const showToolLaunch = $derived(
+    app.id === GITHUB_TOOL_ID && creativeState.githubToolReady,
   );
-  const wandStatus = $derived(creativeState.wandEnhancerStatus);
-  const wandUpdate = $derived(
-    app.id === WAND_ENHANCER_ID && wandStatus.installed && wandStatus.updateAvailable,
+  const toolStatus = $derived(creativeState.githubToolStatus);
+  const toolUpdate = $derived(
+    app.id === GITHUB_TOOL_ID && toolStatus.installed && toolStatus.updateAvailable,
   );
 </script>
 
@@ -90,9 +91,9 @@
       {/if}
     </span>
     <div class="chips">
-      {#if wandUpdate && !app.disabledReason && wandStatus.latestVersion}
-        <span class="chip update" title="Update available: v{wandStatus.latestVersion}">
-          Update v{wandStatus.latestVersion}
+      {#if toolUpdate && !app.disabledReason && toolStatus.latestVersion}
+        <span class="chip update" title="Update available: v{toolStatus.latestVersion}">
+          Update v{toolStatus.latestVersion}
         </span>
       {/if}
       {#if app.disabledReason}
@@ -122,38 +123,38 @@
         <Wrench size={14} />
         Disabled until rebuilt
       </button>
-    {:else if showWandLaunch}
-      {#if wandUpdate}
+    {:else if showToolLaunch}
+      {#if toolUpdate}
         <!-- Update available: primary action performs update, secondary runs installed version -->
         <button
           class="btn primary update-btn"
           onclick={() => creativeState.install(app)}
-          title="Update Wand Enhancer to v{wandStatus.latestVersion}"
+          title="Update the app to v{toolStatus.latestVersion}"
         >
           <Sparkles size={14} />
-          Update to v{wandStatus.latestVersion}
+          Update to v{toolStatus.latestVersion}
         </button>
         <button
           class="icon-btn"
-          title="Run installed v{wandStatus.installedVersion}"
-          aria-label="Run installed v{wandStatus.installedVersion}"
-          onclick={() => creativeState.launchWandEnhancer()}
+          title="Run installed v{toolStatus.installedVersion}"
+          aria-label="{app.name} v{toolStatus.installedVersion} is ready to run"
+          onclick={() => creativeState.launchGithubTool()}
         >
           <Play size={14} />
         </button>
       {:else}
         <!-- Up to date: launch directly, with installed version tag and rebuild icon -->
-        <button class="btn primary launch" onclick={() => creativeState.launchWandEnhancer()}>
+        <button class="btn primary launch" onclick={() => creativeState.launchGithubTool()}>
           <Play size={14} />
-          Run Wand Enhancer
+          Run {app.name}
         </button>
-        {#if wandStatus.installedVersion}
-          <span class="meta" title="Installed version">v{wandStatus.installedVersion}</span>
+        {#if toolStatus.installedVersion}
+          <span class="meta" title="Installed version">v{toolStatus.installedVersion}</span>
         {/if}
         <button
           class="icon-btn"
-          title="Re-download & Build"
-          aria-label="Rebuild {app.name}"
+          title="Download & setup again"
+          aria-label="Download {app.name} again"
           onclick={() => creativeState.install(app)}
         >
           <RefreshCcw size={14} />

@@ -189,21 +189,50 @@
         }
     },
     {
-        "id": "creative.wandenhancer",
-        "name": "Wand Enhancer",
-        "description": "Advanced UX and interoperability extension for Wand (WeMod) app.",
-        "disabledReason": "Temporarily unavailable until it has been rebuilt.",
+        "id": "creative.impulse",
+        "name": "Impulse",
+        "description": "Modern UI and tools for the Wand (WeMod) app.",
         "category": "Tools",
-        "icon": "/icons/Wand-Enhancer.svg",
-        "sizeHint": 2060288,
+        "icon": "/icons/Impulse.svg",
+        "sizeHint": 20351246,
         "digest": null,
         "source": {
             "type": "github",
-            "repo": "ThomasThanos/Wand-Enhancer",
-            "asset": "WandEnhancer\\.exe"
+            "repo": "tweak-for-me/impulse",
+            "asset": "Impulse\\.zip"
         },
         "setup": {
-            "type": "wandEnhancer"
+            "type": "githubTool"
         }
+    },
+    {
+        "id": "creative.flstudio.2026",
+        "name": "FL Studio 2026",
+        "description": "Music production: the full package, set up with the files its licence helper prepares.",
+        "category": "Creative",
+        "icon": "/icons/FL-Studio.svg",
+        "sizeHint": 0,
+        "digest": null,
+        "source": {
+            "type": "gdrive",
+            "fileId": "https://drive.google.com/open?id=1sK5O4j53T1r4cQPDm6Z9uCt3XzwzOfG7&usp=drive_fs",
+            "fileName": "carroto.zip"
+        },
+        "setup": {
+            "type": "zip",
+            "run": "flstudio.exe",
+            "args": [],
+            "password": "123",
+            "onlyRun": false
+        },
+        "afterInstall": [
+            { "run": "Thomas/THOMAS.EXE", "argsFrom": "Thomas/main.c" },
+            { "waitForProcess": "Thomas.exe", "files": [
+                { "from": "Thomas/FLEngine_x64.dll", "to": "FLEngine_x64.dll" },
+                { "from": "Thomas/FL64 (scaled).exe", "to": "FL64 (scaled).exe" },
+                { "from": "Thomas/FL64.exe", "to": "FL64.exe" }
+            ] },
+            { "reg": ["Thomas/ILRegKey.reg"] }
+        ]
     }
 ]

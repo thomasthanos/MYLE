@@ -393,7 +393,7 @@ pub fn run() {
         .manage(jobs.clone())
         .manage(uninstall::UninstallState::default())
         .manage(cleanup.clone())
-        .manage(apps::creative::WandEnhancer::default())
+        .manage(apps::creative::GithubTools::default())
         .manage(running.clone())
         .manage(game_saves_state.clone())
         .manage(project_backups::ProjectBackupsState::default())
@@ -427,7 +427,7 @@ pub fn run() {
                 // A locked file can take several tries to remove. Keep previous-run cleanup off the UI thread.
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    handle.state::<apps::creative::WandEnhancer>().clear_stale();
+                    handle.state::<apps::creative::GithubTools>().clear_stale();
                     if let Ok(file) = storage::roaming_item("pending-cleanup.json") {
                         cleanup.init(file);
                     }
@@ -640,9 +640,9 @@ pub fn run() {
             apps::creative::creative_clip_studio_restore_available,
             apps::creative::creative_clip_studio_status,
             apps::creative::creative_clip_studio_swap_exe,
-            apps::creative::creative_wand_enhancer_status,
-            apps::creative::creative_wand_enhancer_available,
-            apps::creative::creative_wand_enhancer_launch,
+            apps::creative::creative_github_tool_status,
+            apps::creative::creative_github_tool_available,
+            apps::creative::creative_github_tool_launch,
             cleaner::cleaner_categories,
             cleaner::cleaner_scan,
             cleaner::cleaner_scan_elevated,
@@ -857,7 +857,7 @@ pub fn run() {
             jobs.cancel_all();
             app.state::<uninstall::UninstallState>().monitor.shutdown();
             app.state::<discord_quests::DiscordQuestsState>().shutdown();
-            app.state::<apps::creative::WandEnhancer>().shutdown();
+            app.state::<apps::creative::GithubTools>().shutdown();
             cleanup.run_once();
             // A password copied in the last half-minute is not left behind.
             passwords::clipboard::clear_pending();

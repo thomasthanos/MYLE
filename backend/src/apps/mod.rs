@@ -1,5 +1,6 @@
 // ! Backend of the Install Apps page: winget packages, custom (direct-download) ! apps, job control and app-list import/export.
 pub mod creative;
+mod creative_after;
 pub mod custom;
 pub mod io;
 mod jobs;
@@ -149,6 +150,8 @@ pub enum Stage {
     Verifying,
     Extracting,
     Installing,
+    /// The package's own steps after the installer (see `afterInstall`).
+    Finishing,
 }
 /// How a finished job ended. Failures are returned as `Err(message)`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
