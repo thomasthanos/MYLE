@@ -15,6 +15,7 @@
   import { mainReady, whenShown } from "../lib/startup";
   import { toast } from "../lib/toast.svelte";
   import { schedulePreload } from "./preload";
+  import { warmUp } from "./warm-up";
   import ContentArea from "./shell/ContentArea.svelte";
   import { PageModules } from "./shell/page-modules.svelte";
   import Sidebar from "./shell/Sidebar.svelte";
@@ -113,6 +114,16 @@
       const { gameSavesState } = await import("./pages/game-saves/state.svelte");
       if (!signal.aborted) await gameSavesState.preload();
     });
+    // Every other page, quietly, once the one that is open has settled.
+    const cancelWarmUp = schedulePreload((signal) => warmUp(
+      pages,
+      (id, load) => modules.load(id, load),
+      (id) => {
+        const page = pages.find((item) => item.id === id);
+        return !!page && canOpen(page, account.owner, settings.showDiscordQuests);
+      },
+      signal,
+    ), 3_000);
     // Reading the installed apps takes seconds (Windows lists the Store's through PowerShell), so it waits until the start is over.
     const cancelUninstallPreload = schedulePreload(async (signal) => {
       const page = pages.find((item) => item.id === "uninstall-apps");
@@ -135,6 +146,7 @@
     return () => {
       disposed = true;
       cancelGamePreload();
+      cancelWarmUp();
       cancelUninstallPreload();
       cancelNotices();
       stopGameWatcher?.();

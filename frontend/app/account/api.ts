@@ -8,7 +8,9 @@ export interface Profile {
   name: string | null;
   email: string | null;
   avatarUrl: string | null;
-  /** "discord" or "google", as Supabase reports it. */
+  /** The pictures of the user's other sign-ins, for when that one is gone. */
+  otherPictures?: string[];
+  /** "discord" or "google": the one signed in with last. */
   provider: string | null;
 }
 export const accountApi = {

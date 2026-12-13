@@ -256,13 +256,12 @@ pub async fn account_sign_in(
     let refresh_account = {
         let _session_gate = state.1.lock().await;
         let account = if refresh_picture.unwrap_or(false) {
-            let profile = state.session(&app).map(|session| session.profile);
-            let discord = profile
-                .filter(|profile| {
-                    provider.id() == "discord" && profile.provider.as_deref() == Some("discord")
-                })
-                .ok_or("Sign in with Discord to refresh its picture.")?;
-            Some(discord.id)
+            let profile = state
+                .session(&app)
+                .map(|session| session.profile)
+                .filter(|profile| profile.provider.as_deref() == Some(provider.id()))
+                .ok_or("Sign in the way you did before to refresh the picture.")?;
+            Some(profile.id)
         } else {
             None
         };
@@ -320,6 +319,7 @@ pub async fn account_pull(
     if let Some(ref data) = row {
         sync_ai_keys_from_cloud_data(data);
     }
+    crate::discord_quests::account_pulled(&app, row.as_ref());
     Ok(row.and_then(settings_sync::read))
 }
 /// Saves this app's settings to the cloud, keeping the rest of the row.
@@ -333,18 +333,23 @@ pub async fn account_push(
         return Err("Settings must be an object.".into());
     }
     let session = fresh_session(&app, &state).await?;
-    // Compare-and-swap: the row is replaced only if it is still the one read
-    // (another PC's push in between, its GitHub Releases projects say, is
-    // merged in on the next try instead of being overwritten).
+    change_row(&session, "settings", |row| settings_sync::write(row, settings.clone())).await
+}
+/// Changes the user's row. Compare-and-swap: it is replaced only if it is still
+/// the one read; another PC's change in between (its GitHub Releases projects,
+/// say) is read, and `change` is made again on top of it.
+async fn change_row(
+    session: &Session,
+    what: &str,
+    change: impl Fn(Option<Value>) -> Result<Value, String>,
+) -> Result<(), String> {
     for _ in 0..4 {
-        let seen = read_row_at(&session).await?;
-        let (row, seen_at) = match seen {
+        let (row, seen_at) = match read_row_at(session).await? {
             Some((data, at)) => (Some(data), Some(at)),
             None => (None, None),
         };
-        let data = settings_sync::write(row, settings.clone())?;
         let mut body = serde_json::json!({
-            "data": data,
+            "data": change(row)?,
             "updated_at": iso8601(now()),
         });
         let request = match seen_at.as_ref().and_then(Value::as_str) {
@@ -354,16 +359,15 @@ pub async fn account_push(
                     &[("user_id", format!("eq.{}", session.profile.id)), ("updated_at", format!("eq.{at}"))],
                 )
                 .map_err(err)?;
-                client()?.patch(url).header("Prefer", "return=representation")
+                client()?.patch(url)
             }
             None => {
                 body["user_id"] = session.profile.id.clone().into();
-                client()?
-                    .post(format!("{SUPABASE_URL}/rest/v1/{TABLE}"))
-                    .header("Prefer", "return=representation")
+                client()?.post(format!("{SUPABASE_URL}/rest/v1/{TABLE}"))
             }
         };
         let response = request
+            .header("Prefer", "return=representation")
             .header("apikey", SUPABASE_ANON_KEY)
             .bearer_auth(&session.access_token)
             .json(&body)
@@ -379,11 +383,40 @@ pub async fn account_push(
             continue;
         }
         if !status.is_success() {
-            return Err(format!("The cloud did not accept the settings ({status})."));
+            return Err(format!("The cloud did not accept the {what} ({status})."));
         }
         return Ok(());
     }
-    Err("The cloud settings kept changing while saving. Try again.".into())
+    Err(format!("Your account kept changing while the {what} were being saved. Try again."))
+}
+/// Who is signed in, by id. Reads the saved session; no network.
+pub(crate) fn user_id(app: &AppHandle) -> Option<String> {
+    app.state::<AccountState>().session(app).map(|session| session.profile.id)
+}
+/// One page's own part of the user's row, next to the app's settings.
+pub(crate) async fn section(app: &AppHandle, name: &str) -> Result<Option<Value>, String> {
+    let session = fresh_session(app, &app.state::<AccountState>()).await?;
+    Ok(read_row(&session).await?.and_then(|mut row| row.get_mut(name).map(Value::take)))
+}
+/// Changes that part and leaves the rest of the row as it is. Nothing happens
+/// while nobody is signed in.
+pub(crate) async fn change_section(
+    app: &AppHandle,
+    name: &str,
+    change: impl Fn(Option<Value>) -> Value,
+) -> Result<(), String> {
+    let state = app.state::<AccountState>();
+    if state.session(app).is_none() {
+        return Ok(());
+    }
+    let session = fresh_session(app, &state).await?;
+    change_row(&session, "settings", |row| {
+        let mut data = row.and_then(|value| value.as_object().cloned()).unwrap_or_default();
+        let section = change(data.remove(name));
+        data.insert(name.to_string(), section);
+        Ok(Value::Object(data))
+    })
+    .await
 }
 /// Saves or removes an AI provider key in the cloud (Supabase `user_settings`),
 /// storing it under `data.githubReleases.aiKeys.<provider>`.
@@ -397,73 +430,23 @@ pub(crate) async fn set_ai_key_in_cloud(
         return Ok(());
     }
     let session = fresh_session(app, &state).await?;
-    for _ in 0..4 {
-        let seen = read_row_at(&session).await?;
-        let (mut data, seen_at) = match seen {
-            Some((data, at)) => (data.as_object().cloned().unwrap_or_default(), Some(at)),
-            None => (serde_json::Map::new(), None),
+    change_row(&session, "AI keys", |row| {
+        let mut data = row.and_then(|value| value.as_object().cloned()).unwrap_or_default();
+        let part = |parent: &serde_json::Map<String, Value>, name: &str| {
+            parent.get(name).and_then(Value::as_object).cloned().unwrap_or_default()
         };
-        let mut gh = data
-            .get("githubReleases")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let mut ai_keys = gh
-            .get("aiKeys")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
+        let mut releases = part(&data, "githubReleases");
+        let mut ai_keys = part(&releases, "aiKeys");
         match key {
-            Some(k) => {
-                ai_keys.insert(provider.as_str().to_string(), serde_json::json!(k));
-            }
-            None => {
-                ai_keys.remove(provider.as_str());
-            }
-        }
-        gh.insert("aiKeys".to_string(), Value::Object(ai_keys));
-        gh.insert("updatedAt".to_string(), serde_json::json!(iso8601(now())));
-        data.insert("githubReleases".to_string(), Value::Object(gh));
-
-        let mut body = serde_json::json!({
-            "data": Value::Object(data),
-            "updated_at": iso8601(now()),
-        });
-        let request = match seen_at.as_ref().and_then(Value::as_str) {
-            Some(at) => {
-                let url = reqwest::Url::parse_with_params(
-                    &format!("{SUPABASE_URL}/rest/v1/{TABLE}"),
-                    &[("user_id", format!("eq.{}", session.profile.id)), ("updated_at", format!("eq.{at}"))],
-                )
-                .map_err(err)?;
-                client()?.patch(url).header("Prefer", "return=representation")
-            }
-            None => {
-                body["user_id"] = session.profile.id.clone().into();
-                client()?
-                    .post(format!("{SUPABASE_URL}/rest/v1/{TABLE}"))
-                    .header("Prefer", "return=representation")
-            }
+            Some(key) => ai_keys.insert(provider.as_str().to_string(), serde_json::json!(key)),
+            None => ai_keys.remove(provider.as_str()),
         };
-        let response = request
-            .header("apikey", SUPABASE_ANON_KEY)
-            .bearer_auth(&session.access_token)
-            .json(&body)
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(err)?;
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        if status == reqwest::StatusCode::CONFLICT || (status.is_success() && text.trim() == "[]") {
-            continue;
-        }
-        if !status.is_success() {
-            return Err(format!("The cloud did not accept the AI key ({status})."));
-        }
-        return Ok(());
-    }
-    Err("The cloud settings kept changing while saving AI key. Try again.".into())
+        releases.insert("aiKeys".into(), Value::Object(ai_keys));
+        releases.insert("updatedAt".into(), serde_json::json!(iso8601(now())));
+        data.insert("githubReleases".into(), Value::Object(releases));
+        Ok(Value::Object(data))
+    })
+    .await
 }
 /// Pulls and restores any AI keys from cloud `user_settings` data into local DPAPI
 /// if they are not already set locally.
@@ -501,13 +484,10 @@ fn verify_picture_account(
     current: Option<&Profile>,
     renewed: &Profile,
 ) -> Result<(), &'static str> {
-    if current.is_some_and(|profile| {
-        profile.id == expected && profile.provider.as_deref() == Some("discord")
-    }) && renewed.id == expected && renewed.provider.as_deref() == Some("discord")
-    {
+    if current.is_some_and(|profile| profile.id == expected && profile.provider == renewed.provider) && renewed.id == expected {
         Ok(())
     } else {
-        Err("Choose the Discord account already connected to MYLE.")
+        Err("Choose the account already connected to MYLE.")
     }
 }
 
@@ -640,12 +620,13 @@ fn iso8601(seconds: u64) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn picture_refresh_only_updates_the_active_discord_account() {
+    fn picture_refresh_only_updates_the_active_account() {
         let original = Profile {
             id: "first".into(),
             name: None,
             email: None,
             avatar_url: None,
+            other_pictures: Vec::new(),
             provider: Some("discord".into()),
         };
         let mut renewed = original.clone();

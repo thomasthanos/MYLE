@@ -5,7 +5,10 @@ use serde_json::Value;
 use super::client::DiscordApi;
 /// MYLE's own folder for this page, under the local data folder.
 pub const DIR: &str = "discord-quests";
-const CACHE: &str = "detectable.json";
+const CACHE: &str = "games.json";
+/// Discord's answer as it came, which earlier versions kept: 13 MB, read again
+/// for every look at the quests.
+const OLD_CACHE: &str = "detectable.json";
 /// How old the cached list may be before it is asked for again.
 const CACHE_AGE_SECONDS: u64 = 24 * 3600;
 /// One executable Discord watches for.
@@ -154,12 +157,36 @@ pub fn load_cached(folder: &Path, now: u64) -> Option<Vec<DetectableGame>> {
     if now.saturating_sub(written) > CACHE_AGE_SECONDS {
         return None;
     }
-    let games = parse_list(&std::fs::read_to_string(&path).ok()?);
+    let games: Vec<DetectableGame> = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
     (!games.is_empty()).then_some(games)
 }
-/// Keeps the list for the next start. A failure here only costs a download.
-pub fn store_cache(folder: &Path, json: &str) {
-    let _ = crate::game_saves::atomic::write(&folder.join(CACHE), json.as_bytes());
+/// Keeps the list for the next time: the games a Windows PC can run, without
+/// the other systems' programs. A failure here only costs a download.
+pub fn store_cache(folder: &Path, games: &[DetectableGame]) {
+    let kept: Vec<DetectableGame> = games
+        .iter()
+        .cloned()
+        .map(|mut game| {
+            game.executables.retain(GameExecutable::is_windows);
+            game
+        })
+        .collect();
+    if let Ok(bytes) = serde_json::to_vec(&kept) {
+        let _ = crate::game_saves::atomic::write(&folder.join(CACHE), &bytes);
+        let _ = std::fs::remove_file(folder.join(OLD_CACHE));
+    }
+}
+/// Removes the cached list, and the one an earlier version kept.
+pub fn clear_cache(folder: &Path) -> std::io::Result<u32> {
+    let mut removed = 0;
+    for name in [CACHE, OLD_CACHE] {
+        match std::fs::remove_file(folder.join(name)) {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(removed)
 }
 /// The list in memory, with the executable names a quest needs.
 #[derive(Default)]
@@ -176,9 +203,8 @@ impl GameList {
         if !self.games.is_empty() {
             return;
         }
-        if let Ok(folder) = folder()
-            && let Some(games) = load_cached(&folder, now)
-        {
+        let cached = tauri::async_runtime::spawn_blocking(move || load_cached(&folder().ok()?, now));
+        if let Ok(Some(games)) = cached.await {
             self.games = games;
             return;
         }
@@ -187,13 +213,14 @@ impl GameList {
         }
         self.asked_at = Some(std::time::Instant::now());
         if let Ok(json) = api.detectable().await {
-            let games = parse_list(&json);
-            if !games.is_empty() {
-                if let Ok(folder) = folder() {
-                    store_cache(&folder, &json);
+            let parsed = tauri::async_runtime::spawn_blocking(move || {
+                let games = parse_list(&json);
+                if let (false, Ok(folder)) = (games.is_empty(), folder()) {
+                    store_cache(&folder, &games);
                 }
-                self.games = games;
-            }
+                games
+            });
+            self.games = parsed.await.unwrap_or_default();
         }
     }
     /// A quest's game as the downloadable list knows it.
@@ -298,10 +325,21 @@ mod tests {
         let folder = crate::test_dirs::temp_dir("discord-quests-games");
         let now = now_seconds();
         assert!(load_cached(&folder, now).is_none(), "nothing cached yet");
-        store_cache(&folder, LIST);
+        std::fs::write(folder.join(OLD_CACHE), LIST).unwrap();
+        store_cache(&folder, &parse_list(LIST));
+        assert!(!folder.join(OLD_CACHE).exists(), "the big one an earlier version kept is gone");
         let games = load_cached(&folder, now).expect("the list just saved");
         assert_eq!(games.len(), 2);
         assert!(load_cached(&folder, now + CACHE_AGE_SECONDS + 1).is_none(), "a day old");
+        // What a quest is matched with is all there, for this system only.
+        for (kept, full) in games.iter().zip(parse_list(LIST)) {
+            assert_eq!((&kept.id, &kept.name, &kept.aliases, &kept.icon_url), (&full.id, &full.name, &full.aliases, &full.icon_url));
+            assert_eq!(pick_executable(kept), pick_executable(&full));
+            assert!(kept.executables.iter().all(GameExecutable::is_windows));
+        }
+        std::fs::write(folder.join(OLD_CACHE), LIST).unwrap();
+        assert_eq!(clear_cache(&folder).unwrap(), 2);
+        assert_eq!(clear_cache(&folder).unwrap(), 0);
         let _ = std::fs::remove_dir_all(folder);
     }
     #[test]

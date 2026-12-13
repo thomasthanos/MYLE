@@ -71,6 +71,32 @@ impl PasswordsState {
     pub fn has_vault(&self) -> bool {
         self.cell.has_vault()
     }
+    pub(crate) fn vault_id(&self) -> Option<String> {
+        self.with_quiet(|vault| Ok(vault.vault_id())).ok().flatten()
+    }
+    /// Seals something of another page with the open vault's key, so only this
+    /// user can read it wherever it is kept: the vault's id, and the sealed
+    /// text. `None` when there is no vault, or it is locked.
+    pub(crate) fn seal_secret(&self, name: &str, plain: &[u8]) -> Option<(String, String)> {
+        self.with_quiet(|vault| {
+            let id = vault.vault_id().ok_or("There is no vault yet.")?;
+            let key = vault.key_copy()?;
+            let sealed = crypto::seal(&key, &secret_aad(name, &id), plain)?;
+            Ok((id, sealed))
+        })
+        .ok()
+    }
+    /// What `seal_secret` sealed with this very vault, while it is open.
+    pub(crate) fn open_secret(&self, name: &str, vault_id: &str, sealed: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+        self.with_quiet(|vault| {
+            if vault.vault_id().as_deref() != Some(vault_id) {
+                return Err("It belongs to another vault.".into());
+            }
+            let key = vault.key_copy()?;
+            crypto::open(&key, &secret_aad(name, vault_id), sealed)
+        })
+        .ok()
+    }
     /// The same, off the async runtime: deriving a key takes a moment.
     async fn with_blocking<T: Send + 'static>(
         &self,
@@ -81,6 +107,10 @@ impl PasswordsState {
             .await
             .map_err(|e| e.to_string())?
     }
+}
+/// Ties a sealed text to what it is and to its vault.
+fn secret_aad(name: &str, vault_id: &str) -> String {
+    format!("myle-secret|{name}|{vault_id}")
 }
 fn vault_path() -> Result<PathBuf, String> {
     Ok(storage::roaming_dir()?.join("passwords.vault"))
@@ -158,6 +188,7 @@ pub fn passwords_status(state: State<'_, PasswordsState>) -> Result<StatusInfo, 
 /// A new vault. Returns the recovery code, shown to the user once.
 #[tauri::command]
 pub async fn passwords_create(
+    app: AppHandle,
     state: State<'_, PasswordsState>,
     master: String,
 ) -> Result<String, String> {
@@ -170,11 +201,12 @@ pub async fn passwords_create(
             Ok(code.to_string())
         })
         .await?;
-    mend_browser_registration(&state);
+    vault_opened(&app, &state);
     Ok(code)
 }
 #[tauri::command]
 pub async fn passwords_unlock(
+    app: AppHandle,
     state: State<'_, PasswordsState>,
     master: String,
 ) -> Result<(), String> {
@@ -182,11 +214,12 @@ pub async fn passwords_unlock(
     state
         .with_blocking(move |vault| vault.unlock(&master))
         .await?;
-    mend_browser_registration(&state);
+    vault_opened(&app, &state);
     Ok(())
 }
 #[tauri::command]
 pub async fn passwords_recover(
+    app: AppHandle,
     state: State<'_, PasswordsState>,
     code: String,
     master: String,
@@ -196,7 +229,7 @@ pub async fn passwords_recover(
     state
         .with_blocking(move |vault| vault.recover(&code, &master, KdfParams::new()))
         .await?;
-    mend_browser_registration(&state);
+    vault_opened(&app, &state);
     Ok(())
 }
 #[tauri::command]
@@ -260,7 +293,7 @@ pub async fn passwords_hello_disable() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub async fn passwords_hello_unlock(state: State<'_, PasswordsState>) -> Result<(), String> {
+pub async fn passwords_hello_unlock(app: AppHandle, state: State<'_, PasswordsState>) -> Result<(), String> {
     let vault_id = state
         .with(|vault| Ok(vault.vault_id()))?
         .ok_or("There is no vault yet.")?;
@@ -268,7 +301,7 @@ pub async fn passwords_hello_unlock(state: State<'_, PasswordsState>) -> Result<
         .await
         .map_err(|e| e.to_string())??;
     state.with(|vault| vault.unlock_with_key(key))?;
-    mend_browser_registration(&state);
+    vault_opened(&app, &state);
     Ok(())
 }
 #[tauri::command(async)]
@@ -500,6 +533,11 @@ pub fn serve_browser(app: AppHandle, state: PasswordsState) {
 }
 /// After an unlock: makes sure the browsers can still reach this program
 /// (a manifest deleted meanwhile, say), off the caller's thread.
+/// The vault was just opened: what waited for it goes on.
+fn vault_opened(app: &AppHandle, state: &PasswordsState) {
+    mend_browser_registration(state);
+    crate::discord_quests::vault_opened(app);
+}
 fn mend_browser_registration(state: &PasswordsState) {
     if state.with_quiet(|vault| Ok(vault.prefs().browser_filling)).unwrap_or(false) {
         std::thread::spawn(|| {
@@ -886,4 +924,40 @@ pub async fn passwords_export(
         })
         .await?;
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(name: &str) -> (PasswordsState, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("myle-{name}-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("passwords.vault");
+        let state = PasswordsState { cell: VaultCell::new(move || Ok(file.clone())), picked_import: Arc::default() };
+        (state, folder)
+    }
+
+    #[test]
+    fn another_pages_secret_opens_only_with_the_vault_that_sealed_it() {
+        let (own, own_folder) = state("secret");
+        assert!(own.seal_secret("a", b"secret").is_none(), "no vault yet");
+        own.with_quiet(|vault| vault.create("correct horse battery staple", KdfParams::new()).map(drop)).unwrap();
+        let (vault, sealed) = own.seal_secret("a", b"secret").unwrap();
+        assert!(!sealed.contains("secret"));
+        assert_eq!(own.open_secret("a", &vault, &sealed).unwrap().as_slice(), b"secret");
+        assert!(own.open_secret("b", &vault, &sealed).is_none(), "sealed as something else");
+        assert!(own.open_secret("a", "another", &sealed).is_none());
+
+        // Another user's vault, though it says it is this one.
+        let (other, other_folder) = state("secret-other");
+        other.with_quiet(|vault| vault.create("another long passphrase", KdfParams::new()).map(drop)).unwrap();
+        let other_vault = other.vault_id().unwrap();
+        assert!(other.open_secret("a", &vault, &sealed).is_none());
+        assert!(other.open_secret("a", &other_vault, &sealed).is_none());
+
+        own.with_quiet(|vault| { vault.lock(); Ok(()) }).unwrap();
+        assert!(own.seal_secret("a", b"secret").is_none() && own.open_secret("a", &vault, &sealed).is_none(), "locked");
+        let _ = std::fs::remove_dir_all(own_folder);
+        let _ = std::fs::remove_dir_all(other_folder);
+    }
 }

@@ -5,12 +5,14 @@
   import SyncStatus from "../../app/pages/password-manager/SyncStatus.svelte";
   import { passwords as p } from "../../app/pages/password-manager/state.svelte";
   import { account } from "../account.svelte";
+  import { workingPicture } from "../../lib/profile-picture";
   import { shell } from "../shell.svelte";
   import SignIn from "../SignIn.svelte";
   import SettingsCard from "./SettingsCard.svelte";
 
-  let failedAvatar = $state<string | null>(null);
+  let failed = $state<string[]>([]);
   const profile = $derived(account.profile);
+  const picture = $derived(workingPicture(profile, failed));
   const name = $derived(profile?.name ?? profile?.email?.split("@")[0] ?? "Signed in");
   const initials = $derived(
     name
@@ -32,8 +34,8 @@
   {#if profile}
     <div class="profile">
       <span class="avatar">
-        {#if profile.avatarUrl && profile.avatarUrl !== failedAvatar}
-          <img src={profile.avatarUrl} alt="" referrerpolicy="no-referrer" onerror={() => (failedAvatar = profile.avatarUrl ?? null)} />
+        {#if picture}
+          <img src={picture} alt="" referrerpolicy="no-referrer" onerror={() => (failed = [...failed, picture])} />
         {:else}
           <span class="initials">{initials}</span>
         {/if}

@@ -12,7 +12,7 @@
   import { timeLeft } from "../app/pages/steam-helper/model";
 
   interface NoticeData {
-    kind: "backedUp" | "nothingNew" | "failed" | "freeOnSteam" | "questDone";
+    kind: "backedUp" | "nothingNew" | "failed" | "freeOnSteam" | "questDone" | "questSignedOut";
     games: number;
     failed: string[];
     error: string | null;
@@ -23,7 +23,7 @@
   }
 
   /** How long it stays; longer when something went wrong. */
-  const STAY_MS = { backedUp: 7000, nothingNew: 6000, failed: 12000, freeOnSteam: 10000, questDone: 9000 };
+  const STAY_MS = { backedUp: 7000, nothingNew: 6000, failed: 12000, freeOnSteam: 10000, questDone: 9000, questSignedOut: 12000 };
 
   let notice = $state<NoticeData | null>(null);
   let leaving = $state(false);
@@ -43,6 +43,14 @@
         text: count > 1
           ? "Claim their rewards from the Discord Quests page or in Discord."
           : `${notice.title ?? "A quest"} is done. Claim its reward from the Discord Quests page or in Discord.`,
+      };
+    }
+    if (notice.kind === "questSignedOut") {
+      return {
+        tone: "bad",
+        icon: TriangleAlert,
+        title: "Discord signed MYLE out",
+        text: "Auto-Pilot is waiting. Connect your Discord account again to go on.",
       };
     }
     if (notice.kind === "freeOnSteam") {
@@ -81,7 +89,7 @@
   const appLabel = $derived(
     notice?.kind === "freeOnSteam"
       ? "MYLE · Steam Game Helper"
-      : notice?.kind === "questDone"
+      : notice?.kind === "questDone" || notice?.kind === "questSignedOut"
         ? "MYLE · Discord Quests"
         : "MYLE · Game Saves",
   );
@@ -94,7 +102,7 @@
   function chime(kind: NoticeData["kind"]) {
     try {
       const audio = new AudioContext();
-      const notes = kind === "failed" ? [659.25, 493.88] : [783.99, 1174.66];
+      const notes = kind === "failed" || kind === "questSignedOut" ? [659.25, 493.88] : [783.99, 1174.66];
       const start = audio.currentTime + 0.05;
       notes.forEach((frequency, index) => {
         const at = start + index * 0.13;

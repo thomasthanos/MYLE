@@ -119,7 +119,12 @@ async fn prepare_pilot(app: &AppHandle, state: &DiscordQuestsState) -> Option<Pl
     let mut page = match api.quests(now).await {
         Ok(page) => page,
         Err(error) => {
-            state.log(app, LogLevel::Error, format!("Auto-Pilot could not read the quests: {}", error.message));
+            let reason = super::explain(state, &api, error).await;
+            state.log(app, LogLevel::Error, format!("Auto-Pilot could not read the quests: {reason}"));
+            // Nobody is looking at the page while it runs by itself.
+            if state.is_refused() && super::cloud::tell_refused() {
+                notice::show(&Notice::quests_signed_out(unix_seconds() as u64));
+            }
             return None;
         }
     };
@@ -621,16 +626,9 @@ impl Run<'_> {
     /// `Some(step)` means the run cannot go on.
     async fn retry(&self, error: &ApiError) -> Option<Step> {
         if error.unauthorized {
-            // Discord answers 401 both for a dead token and for a call it will
-            // not serve: ask who we are before telling the user to re-paste.
-            let alive = self.api.account().await.is_ok();
-            let reason = if alive {
-                format!("{} The token itself still works, so Discord is refusing that particular call.", error.message)
-            } else {
-                format!("{} Paste a fresh token in the Discord Quests page.", error.message)
-            };
+            let reason = super::explain(self.state, self.api, error.clone()).await;
             self.log(LogLevel::Error, reason.clone());
-            return Some(if alive { Step::Failed(reason) } else { Step::Fatal(reason) });
+            return Some(if self.state.is_refused() { Step::Fatal(reason) } else { Step::Failed(reason) });
         }
         let seconds = retry_after(error);
         self.log(LogLevel::Warn, format!("{} Trying again in {seconds}s.", error.message));

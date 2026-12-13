@@ -94,6 +94,8 @@ class DiscordQuests {
   /** How many only Discord can finish, so the page can offer to show them. */
   readonly unsupported = $derived(unsupportedCount(this.quests));
   readonly hasToken = $derived(this.status?.hasToken ?? false);
+  /** Only a new sign-in helps: asking Discord again does not. */
+  readonly tokenRefused = $derived(this.hasToken && (this.status?.tokenRefused ?? false));
   readonly account = $derived<AccountInfo | null>(this.status?.account ?? null);
   readonly presence = $derived<Presence | null>(this.status?.presence ?? null);
   readonly settings = $derived<DbSettings | null>(this.status?.settings ?? null);
@@ -245,10 +247,17 @@ class DiscordQuests {
       if (this.status) this.status = { ...this.status, account };
     } catch (error) {
       if (version !== this.#credentialVersion) return;
-      const text = message(error);
       if (this.status) this.status = { ...this.status, account: null };
-      toast.error(`Discord did not accept the saved token: ${text}`);
+      await this.#askWhy(version);
+      // The page says so itself when the sign-in is over.
+      if (!this.tokenRefused) toast.error(`Discord did not say who this account is: ${message(error)}`);
     }
+  }
+
+  /** After a failed call: whether the sign-in itself is over, or only that call failed. */
+  async #askWhy(version: number) {
+    const status = await discordQuestsApi.status().catch(() => null);
+    if (status && version === this.#credentialVersion) this.status = status;
   }
 
   async refreshQuests(signal?: AbortSignal) {
@@ -266,6 +275,7 @@ class DiscordQuests {
       if (signal?.aborted || version !== this.#credentialVersion) return;
       this.listFailed = true;
       this.error = message(error);
+      await this.#askWhy(version);
     } finally {
       if (version === this.#credentialVersion) this.refreshing = false;
     }
@@ -281,7 +291,7 @@ class DiscordQuests {
       this.authOpen = false;
       toast.success(`Signed in as ${account.displayName}.`);
       if (this.status) {
-        this.status = { ...this.status, hasToken: true, account };
+        this.status = { ...this.status, hasToken: true, tokenRefused: false, account };
         await this.refreshQuests();
       } else {
         await this.#loadPromise;
@@ -300,7 +310,7 @@ class DiscordQuests {
     const ok = await confirm({
       title: "Forget the Discord token?",
       message:
-        "The token is deleted from this PC and MYLE stops using the Discord account. Quests already accepted stay accepted in Discord.",
+        "The token is deleted from this PC and from your MYLE account, and MYLE stops using the Discord account. Quests already accepted stay accepted in Discord.",
       confirmLabel: "Forget token",
       danger: true,
     });
@@ -309,7 +319,7 @@ class DiscordQuests {
     try {
       await discordQuestsApi.clearToken();
       this.resetAccountData();
-      if (this.status) this.status = { ...this.status, hasToken: false, account: null };
+      if (this.status) this.status = { ...this.status, hasToken: false, tokenRefused: false, account: null };
       this.session = null;
       this.logs = [];
       toast.info("The Discord token was removed from this PC.");
@@ -511,6 +521,12 @@ class DiscordQuests {
       this.lastProgressAt = Date.now();
       const at = this.quests.findIndex((quest) => quest.id === active.id);
       if (at >= 0) this.quests[at] = active;
+    }
+    // A new sign-in, or one brought by the MYLE account, while this page was open.
+    if (this.tokenRefused || !this.hasToken) {
+      void this.#askWhy(this.#credentialVersion).then(() => {
+        if (this.hasToken && !this.tokenRefused) return this.refreshQuests();
+      });
     }
     const ended = previous && previous.state !== null && next.state === null;
     if (ended) {

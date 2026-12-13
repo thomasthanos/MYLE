@@ -49,6 +49,10 @@ pub fn load_settings(folder: &Path) -> DbSettings {
         .unwrap_or_default()
         .sane()
 }
+/// Whether this PC has any of its own, rather than the defaults.
+pub fn are_saved(folder: &Path) -> bool {
+    folder.join(SETTINGS_FILE).is_file()
+}
 pub fn save_settings(folder: &Path, settings: &DbSettings) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&settings.clone().sane()).map_err(|error| error.to_string())?;
     crate::game_saves::atomic::write(&folder.join(SETTINGS_FILE), &bytes)

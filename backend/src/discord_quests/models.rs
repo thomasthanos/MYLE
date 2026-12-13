@@ -334,12 +334,26 @@ pub struct LogLine {
 pub struct Status {
     /// Whether a sealed token is on this PC, never the token itself.
     pub has_token: bool,
+    /// Discord no longer accepts that token: it ended that sign-in.
+    pub token_refused: bool,
+    pub token_backup: TokenBackup,
     pub account: Option<AccountInfo>,
     pub presence: Presence,
     pub settings: DbSettings,
     pub session: SessionSnapshot,
     /// What this build can do, so the page can say why a quest is not offered.
     pub unsupported_tasks: Vec<String>,
+}
+/// Whether the user's MYLE account has a copy of the token (`cloud`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TokenBackup {
+    Saved,
+    /// It is made the next time MYLE Passwords is unlocked.
+    VaultLocked,
+    /// There is no vault to seal it with.
+    NoVault,
+    SignedOut,
 }
 /// The page's settings. Kept in `settings.json` under the local data folder.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]

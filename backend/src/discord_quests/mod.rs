@@ -1,5 +1,6 @@
-// ! Discord Quests: finishing Discord's sponsored quests from MYLE. ! ! Two of the five quest kinds need nothing but Discord's API — a video quest is ! a timestamp posted every ten seconds, and a mobile-only video quest is the ! same timestamp posted with a phone's client telemetry, which is why it can be ! finished from a Windows PC. The other three need something running on this PC ! as well: a process named like the game, and Rich Presence over Discord's own ! IPC pipe. ! ! - `parser`: Discord's quest JSON → the page's model, all five task kinds. ! - `client`: the quest endpoints, with the desktop and mobile telemetry. ! - `ipc`: Discord's client and its `\\.\pipe\discord-ipc-*` pipe. ! - `games`, `spoof`: the executable Discord watches for, and a dummy process ! that looks like it without the game. ! - `session`, `runner`: what is running, and the engine that runs it. ! - `settings`: the token, sealed with DPAPI, and the page's switches. ! - `commands`: the `#[tauri::command]` surface the page calls.
+// ! Discord Quests: finishing Discord's sponsored quests from MYLE. ! ! Two of the five quest kinds need nothing but Discord's API — a video quest is ! a timestamp posted every ten seconds, and a mobile-only video quest is the ! same timestamp posted with a phone's client telemetry, which is why it can be ! finished from a Windows PC. The other three need something running on this PC ! as well: a process named like the game, and Rich Presence over Discord's own ! IPC pipe. ! ! - `parser`: Discord's quest JSON → the page's model, all five task kinds. ! - `client`: the quest endpoints, with the desktop and mobile telemetry. ! - `ipc`: Discord's client and its `\\.\pipe\discord-ipc-*` pipe. ! - `games`, `spoof`: the executable Discord watches for, and a dummy process ! that looks like it without the game. ! - `session`, `runner`: what is running, and the engine that runs it. ! - `settings`: the token, sealed with DPAPI, and the page's switches. ! - `cloud`: the switches, and the token sealed with the user's vault, in their MYLE account. ! - `commands`: the `#[tauri::command]` surface the page calls.
 mod client;
+mod cloud;
 mod commands;
 mod games;
 mod ipc;
@@ -16,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use models::{AccountInfo, DbSettings, LogLevel, LogLine, Quest, SessionSnapshot};
 use session::Session;
+pub(crate) use cloud::{pulled as account_pulled, vault_opened};
 pub use commands::*;
 /// How many of the engine's lines the page can read back.
 const LOGS_KEPT: usize = 500;
@@ -38,6 +40,8 @@ struct Inner {
     account: Mutex<Option<AccountInfo>>,
     credentials: tokio::sync::Mutex<()>,
     settings: Mutex<()>,
+    /// Discord ended the sign-in the stored token belongs to.
+    refused: AtomicBool,
 }
 #[derive(Default)]
 struct RunControl {
@@ -128,6 +132,12 @@ impl DiscordQuestsState {
     pub(crate) fn remember_account(&self, account: Option<AccountInfo>) {
         *self.inner.account.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = account;
     }
+    pub(crate) fn set_refused(&self, refused: bool) {
+        self.inner.refused.store(refused, Ordering::SeqCst);
+    }
+    pub(crate) fn is_refused(&self) -> bool {
+        self.inner.refused.load(Ordering::SeqCst)
+    }
     pub(crate) fn account(&self) -> Option<AccountInfo> {
         self.inner.account.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
@@ -212,9 +222,11 @@ pub(crate) fn clear_engine_log() {
 }
 /// Handles a run of MYLE that was started as a fake game's dummy process.
 /// `None` means this is an ordinary start of the app.
-/// Tidies what an earlier run left in the games folder. Called once, on start.
-pub fn prepare() {
+/// Tidies what an earlier run left in the games folder, and sets the switch to
+/// what the user left it at. Called once, on start.
+pub fn prepare(app: &AppHandle) {
     let _ = std::thread::spawn(spoof::sweep_stale_cache);
+    state_of(app).with_session(|session| session.set_auto_pilot(settings().auto_pilot));
 }
 /// Auto-Pilot from the app's own start, when the user asked for it: one switch,
 /// and every launch after it runs by itself.
@@ -225,8 +237,25 @@ pub fn start_pilot_if_wanted(app: AppHandle) {
     }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-        let state = state_of(&app);
-        let generation = state.run_generation();
+        start_pilot(&app);
+    });
+}
+/// Auto-Pilot now, when it is switched on and there is a token: after the app
+/// started, and again after a new sign-in. A run being stopped is waited for.
+pub(crate) fn start_pilot(app: &AppHandle) {
+    if !settings().auto_pilot || settings::token().is_none() {
+        return;
+    }
+    let app = app.clone();
+    let state = state_of(&app);
+    let generation = state.run_generation();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..40 {
+            if !state.is_running() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
         runner::run_pilot(app, generation).await;
     });
 }
@@ -242,6 +271,20 @@ pub(crate) fn save_settings(new: &DbSettings) -> Result<DbSettings, String> {
     let sane = new.clone().sane();
     settings::save_settings(&folder, &sane)?;
     Ok(sane)
+}
+/// What a dead token is called, here and in the engine's log.
+pub(crate) const REFUSED: &str = "Discord ended this sign-in, so MYLE can't use it any more. Connect your Discord account again.";
+/// A failed call in words. Discord answers 401 both for a dead token and for a
+/// call it will not serve, so it is asked who this is before the token is blamed.
+pub(crate) async fn explain(state: &DiscordQuestsState, api: &client::DiscordApi, error: client::ApiError) -> String {
+    if !error.unauthorized {
+        return error.message;
+    }
+    if api.account().await.is_err_and(|again| again.unauthorized) {
+        state.set_refused(true);
+        return REFUSED.into();
+    }
+    format!("{} The token itself still works, so Discord is refusing that particular call.", error.message)
 }
 /// A quest's artwork, filled in from Discord's own icon when the quest has none.
 pub(crate) fn with_artwork(quest: &mut Quest, game_list: &games::GameList) {

@@ -16,6 +16,13 @@
   const hasToken = $derived(discordQuests.hasToken);
   const initial = $derived((account?.displayName ?? account?.username ?? "?").slice(0, 1).toUpperCase());
   const pillTone = $derived(presence?.ipc ? "ok" : presence?.running ? "warn" : "off");
+  /** Where a copy of the sign-in is, in one line. */
+  const backup = $derived({
+    saved: "Saved in your MYLE account, locked with your vault",
+    vaultLocked: "Unlock MYLE Passwords to save it in your account",
+    noVault: "On this PC only. Set up MYLE Passwords to keep a copy",
+    signedOut: "On this PC only. Sign in to MYLE to keep a copy",
+  }[discordQuests.status?.tokenBackup ?? "signedOut"]);
   const pillText = $derived(presence?.ipc ? "Discord connected" : presence?.running ? "Discord open" : "Discord closed");
 </script>
 
@@ -49,7 +56,8 @@
         {/snippet}
         {#snippet children({ close })}
           <div class="menu account-menu" role="menu">
-            <div class="menu-handle">{account ? `@${account.username}` : "Connected"}</div>
+            <div class="menu-handle">{discordQuests.tokenRefused ? "Signed out by Discord" : account ? `@${account.username}` : "Connected"}</div>
+            {#if !discordQuests.tokenRefused}<p class="menu-note">{backup}</p>{/if}
             <div class="menu-sep" role="separator"></div>
             <button class="menu-item" role="menuitem" onclick={() => { close(); void discordQuests.checkAccount(); }}>
               <ShieldCheck size={14} />Verify connection
@@ -75,7 +83,7 @@
         <RefreshCw size={15} class={discordQuests.refreshing ? "spin" : ""} />
       </button>
 
-      <label class="autopilot" title="Start Auto-Pilot for this MYLE session">
+      <label class="autopilot" title="Runs every quest it can by itself, also after MYLE restarts">
         <span>Auto-Pilot</span>
         <input
           type="checkbox"
@@ -287,6 +295,15 @@
   .account-menu .menu-item :global(svg) {
     flex: none;
     opacity: 0.8;
+  }
+
+  .account-menu .menu-note {
+    margin: 0;
+    padding: 0 10px 7px;
+    max-width: 230px;
+    color: var(--text-3);
+    font-size: 11px;
+    line-height: 1.35;
   }
 
   .account-menu .menu-sep {

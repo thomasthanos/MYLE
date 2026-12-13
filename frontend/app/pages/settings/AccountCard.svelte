@@ -7,13 +7,14 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import { account } from "../../account/account.svelte";
+  import { workingPicture } from "../../../lib/profile-picture";
   import BrandIcon from "./BrandIcon.svelte";
 
   const providerNames = { discord: "Discord", google: "Google" } as const;
 
   let now = $state(Date.now());
-  /** The picture that would not load: a new one (another sign-in) is tried. */
-  let failedAvatar = $state<string | null>(null);
+  /** The pictures that would not load: the next one is tried, or a new one. */
+  let failed = $state<string[]>([]);
 
   onMount(() => {
     const timer = setInterval(() => (now = Date.now()), 30_000);
@@ -22,10 +23,10 @@
 
   const profile = $derived(account.profile);
   const provider = $derived(profile?.provider === "discord" || profile?.provider === "google" ? profile.provider : null);
-  const avatar = $derived(profile?.avatarUrl === failedAvatar ? null : profile?.avatarUrl);
+  const avatar = $derived(workingPicture(profile, failed));
 
   async function refreshPicture() {
-    if (await account.signIn("discord", true)) failedAvatar = null;
+    if (provider && await account.signIn(provider, true)) failed = [];
   }
   const displayName = $derived(profile?.name ?? profile?.email?.split("@")[0] ?? "Signed in");
   const initials = $derived(displayName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase());
@@ -60,7 +61,7 @@
     <div class="profile">
       <span class="avatar">
         {#if avatar}
-          <img src={avatar} alt="" referrerpolicy="no-referrer" onerror={(event) => (failedAvatar = event.currentTarget.getAttribute("src"))} />
+          <img src={avatar} alt="" referrerpolicy="no-referrer" onerror={() => (failed = [...failed, avatar])} />
         {:else}
           <span class="initials">{initials}</span>
         {/if}
@@ -75,7 +76,7 @@
       </div>
     </div>
 
-    {#if provider === "discord" && !avatar}
+    {#if provider && !avatar}
       {#if account.signingIn}
         {@render browserWait(account.signingIn)}
       {:else}

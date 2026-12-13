@@ -45,6 +45,7 @@
   const restriction = $derived(restrictionOf(discordQuests.access, now));
   const needsProcess = $derived(visible.some((quest) => taskGroup(quest.task) === "play" || taskGroup(quest.task) === "stream"));
   const showSkeleton = $derived(discordQuests.loading && quests.length === 0);
+  const refused = $derived(discordQuests.tokenRefused && !discordQuests.loading);
   const showError = $derived(!!discordQuests.error && quests.length === 0 && hasToken && !discordQuests.loading);
 
   onMount(() => {
@@ -208,6 +209,18 @@
         {/each}
       </div>
       <p class="loading-note"><LoaderCircle size={14} class="spin" />Reading your quests from Discord…</p>
+    {:else if refused}
+      <div class="state surface warn" role="alert">
+        <KeyRound size={20} />
+        <div>
+          <strong>Discord ended this sign-in</strong>
+          <p>
+            It happens after signing out in the browser the token came from, after a password change, or when Discord
+            closes the session itself. Connect again and {discordQuests.autoPilot ? "Auto-Pilot goes on by itself" : "your quests come back"}.
+          </p>
+        </div>
+        <button class="btn small primary" onclick={() => (discordQuests.authOpen = true)}>Connect again</button>
+      </div>
     {:else if showError}
       <div class="state surface" role="alert">
         <CircleAlert size={20} />

@@ -1,5 +1,6 @@
 <script lang="ts">
   import FolderSync from "@lucide/svelte/icons/folder-sync";
+  import Gift from "@lucide/svelte/icons/gift";
   import Gamepad2 from "@lucide/svelte/icons/gamepad-2";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import HardDrive from "@lucide/svelte/icons/hard-drive";
@@ -30,6 +31,12 @@
       scope: "Account sync",
     },
     {
+      icon: Gift,
+      title: "Discord Quests",
+      detail: "Auto-Pilot and the page's settings. The Discord sign-in only if you use MYLE Passwords, locked with your vault.",
+      scope: "Account sync",
+    },
+    {
       icon: GitBranch,
       title: "GitHub Releases",
       detail: "Project paths on local drives.",
@@ -45,7 +52,7 @@
     {
       icon: Monitor,
       title: "Device settings",
-      detail: "Windows startup, system tray, browser autofill setup, Windows Hello, and the Discord Quests shortcut.",
+      detail: "Windows startup, system tray, browser autofill setup, and Windows Hello.",
       scope: "This PC",
     },
     {

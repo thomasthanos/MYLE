@@ -136,6 +136,8 @@ fn create_main(app: &AppHandle) -> tauri::Result<()> {
 static SPLASH_DONE: AtomicBool = AtomicBool::new(false);
 static MAIN_READY: AtomicBool = AtomicBool::new(false);
 static HANDED_OVER: AtomicBool = AtomicBool::new(false);
+/// The main page has drawn behind the splash; the update lookup listens for it.
+pub(crate) static MAIN_DRAWN: tokio::sync::Notify = tokio::sync::Notify::const_new();
 fn hand_over(app: &AppHandle) -> tauri::Result<()> {
     if SPLASH_DONE.load(Ordering::SeqCst) && MAIN_READY.load(Ordering::SeqCst) {
         show_main_once(app)?;
@@ -165,6 +167,7 @@ async fn finish_startup(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn main_ready(app: AppHandle) -> Result<(), String> {
     MAIN_READY.store(true, Ordering::SeqCst);
+    MAIN_DRAWN.notify_one();
     hand_over(&app).map_err(|e| e.to_string())
 }
 /// The page to open on start: the Password Manager when the browser extension
@@ -443,7 +446,7 @@ pub fn run() {
                 steam_helper::watcher::start(app.handle().clone());
                 steam_automation::engine::start(app.handle().clone());
                 // The copies an interrupted Discord quest session left behind.
-                discord_quests::prepare();
+                discord_quests::prepare(app.handle());
                 // Auto-Pilot, if the owner asked for it to start by itself.
                 discord_quests::start_pilot_if_wanted(app.handle().clone());
                 // If the splash never gets to call finish_startup (a failed update check, a broken page), show the window anyway.

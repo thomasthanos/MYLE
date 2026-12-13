@@ -112,8 +112,14 @@ export interface DbSettings {
   heartbeatIntervalSeconds: number;
 }
 
+/** Whether the user's MYLE account has a copy of the token, sealed with their own vault. */
+export type TokenBackup = "saved" | "vaultLocked" | "noVault" | "signedOut";
+
 export interface Status {
   hasToken: boolean;
+  /** Discord ended the sign-in that token belongs to. */
+  tokenRefused: boolean;
+  tokenBackup: TokenBackup;
   account: AccountInfo | null;
   presence: Presence;
   settings: DbSettings;

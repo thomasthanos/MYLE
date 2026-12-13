@@ -8,7 +8,7 @@ use super::ipc;
 use super::models::*;
 use super::runner::{self, Plan};
 use super::settings;
-use super::{DiscordQuestsState, save_settings, state_of, unix_seconds, with_artwork};
+use super::{DiscordQuestsState, cloud, explain, save_settings, state_of, unix_seconds, with_artwork};
 /// The Discord client for the stored token, or a plain reason there is none.
 fn api() -> Result<DiscordApi, String> {
     let token = settings::token().ok_or("No Discord token is set. Open Set up token first.")?;
@@ -24,10 +24,12 @@ fn unsupported() -> Vec<String> {
 }
 /// Everything the page reads once, before anything else.
 #[tauri::command]
-pub async fn discord_quests_status(state: State<'_, DiscordQuestsState>) -> Result<Status, String> {
+pub async fn discord_quests_status(app: AppHandle, state: State<'_, DiscordQuestsState>) -> Result<Status, String> {
     let state = state.inner().clone();
     Ok(Status {
         has_token: settings::has_token(),
+        token_refused: state.is_refused(),
+        token_backup: cloud::backup(&app),
         account: state.account(),
         presence: ipc::presence().await,
         settings: super::settings(),
@@ -52,7 +54,15 @@ pub async fn discord_quests_account(
 ) -> Result<AccountInfo, String> {
     let state = state.inner().clone();
     let _credentials = state.lock_credentials().await;
-    let account = api()?.account().await.map_err(|error| error.message)?;
+    let account = match api()?.account().await {
+        Ok(account) => account,
+        Err(error) if error.unauthorized => {
+            state.set_refused(true);
+            return Err(super::REFUSED.into());
+        }
+        Err(error) => return Err(error.message),
+    };
+    state.set_refused(false);
     state.remember_account(Some(account.clone()));
     Ok(account)
 }
@@ -74,12 +84,22 @@ pub async fn discord_quests_set_token(
         .map_err(|error| format!("Discord did not accept that token: {}", error.message))?;
     state.request_stop();
     settings::save_token(&token)?;
+    cloud::connected();
+    state.set_refused(false);
     state.remember_account(Some(checked.clone()));
     state.log(&app, LogLevel::Info, format!("Token accepted for @{}.", checked.username));
     state.emit_status(&app);
+    // Auto-Pilot goes on where the old sign-in left it.
+    super::start_pilot(&app);
+    let log = state.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = cloud::send_token(&app).await {
+            log.log(&app, LogLevel::Warn, format!("The copy for your MYLE account was not saved: {error}"));
+        }
+    });
     Ok(checked)
 }
-/// Forgets the token on this PC.
+/// Forgets the token on this PC, and its copy in the account.
 #[tauri::command]
 pub async fn discord_quests_clear_token(app: AppHandle, state: State<'_, DiscordQuestsState>) -> Result<(), String> {
     let state = state.inner().clone();
@@ -87,9 +107,11 @@ pub async fn discord_quests_clear_token(app: AppHandle, state: State<'_, Discord
     let _credentials = state.lock_credentials().await;
     settings::remove_token()?;
     state.request_stop();
+    state.set_refused(false);
     state.remember_account(None);
     state.log(&app, LogLevel::Info, "The Discord token was removed from this PC.");
     state.emit_status(&app);
+    tauri::async_runtime::spawn(async move { cloud::token_forgotten(&app).await });
     Ok(())
 }
 /// What the cards need about each quest's game: its icon, and the program
@@ -159,10 +181,14 @@ pub(crate) async fn fill_details_with(
 /// Every quest Discord shows this account, with the artwork the cards need and
 /// what Discord says about the account's own access.
 #[tauri::command]
-pub async fn discord_quests_quests() -> Result<QuestPage, String> {
+pub async fn discord_quests_quests(state: State<'_, DiscordQuestsState>) -> Result<QuestPage, String> {
     let api = api()?;
     let now = unix_seconds();
-    let mut page = api.quests(now).await.map_err(|error| error.message)?;
+    let mut page = match api.quests(now).await {
+        Ok(page) => page,
+        Err(error) => return Err(explain(state.inner(), &api, error).await),
+    };
+    state.set_refused(false);
     // An account Discord is not offering quests to needs no 13 MB game list.
     if !page.quests.is_empty() {
         fill_details(&api, &mut page.quests, now).await;
@@ -259,6 +285,7 @@ pub async fn discord_quests_auto_pilot(app: AppHandle, on: bool) -> Result<(), S
     let mut settings = super::settings();
     settings.auto_pilot = on;
     let saved = save_settings(&settings)?;
+    cloud::settings_changed(&app);
     state.with_session(|session| session.set_auto_pilot(saved.auto_pilot));
     if on {
         state.log(&app, LogLevel::Info, "Auto-Pilot on.");
@@ -336,6 +363,7 @@ pub async fn discord_quests_set_settings(
     // The dedicated command owns Auto-Pilot and cancellation. A stale settings form cannot re-enable it.
     settings.auto_pilot = super::settings().auto_pilot;
     let saved = save_settings(&settings)?;
+    cloud::settings_changed(&app);
     state.emit_status(&app);
     Ok(saved)
 }
@@ -360,11 +388,7 @@ pub async fn discord_quests_clear_cache(app: AppHandle, state: State<'_, Discord
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error.to_string()),
     };
-    let removed = match std::fs::remove_file(folder.join("detectable.json")) {
-        Ok(()) => 1,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(error) => return Err(error.to_string()),
-    };
+    let removed = games::clear_cache(&folder).map_err(|error| error.to_string())?;
     state.log(&app, LogLevel::Info, format!("{removed} cached file(s) removed."));
     Ok(removed)
 }

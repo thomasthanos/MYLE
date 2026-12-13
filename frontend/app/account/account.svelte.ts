@@ -72,7 +72,11 @@ export class AccountState {
       if (afterShown) await afterShown;
       if (!this.#isCurrent(epoch, userId)) return;
       await this.refreshAccess();
-      if (this.#isCurrent(epoch, userId)) void this.sync();
+      if (!this.#isCurrent(epoch, userId)) return;
+      void this.sync();
+      // That renewed the session, and with it what the sign-ins say about the user.
+      const renewed = await accountApi.profile().catch(() => null);
+      if (renewed && this.#isCurrent(epoch, userId)) this.profile = renewed;
     } else {
       this.accessKnown = true;
     }
@@ -99,7 +103,7 @@ export class AccountState {
   async signIn(provider: Provider, refreshPicture = false) {
     if (this.signingIn || this.#signingOut) return;
     const active = this.profile;
-    if (refreshPicture ? provider !== "discord" || active?.provider !== "discord" : !!active) return;
+    if (refreshPicture ? active?.provider !== provider : !!active) return;
     const epoch = refreshPicture ? this.#authEpoch : ++this.#authEpoch;
     this.signingIn = provider;
     if (!refreshPicture) this.error = null;
@@ -117,7 +121,7 @@ export class AccountState {
       const text = message(error);
       if (!/cancelled/i.test(text)) {
         if (!refreshPicture) this.error = text;
-        const heading = refreshPicture ? "Could not refresh the Discord picture." : `${PROVIDER_NAMES[provider]} sign-in failed.`;
+        const heading = refreshPicture ? "Could not refresh the picture." : `${PROVIDER_NAMES[provider]} sign-in failed.`;
         toast.error(`${heading} ${text}`);
       }
     } finally {

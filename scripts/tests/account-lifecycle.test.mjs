@@ -140,7 +140,7 @@ test("startup restores the local profile before doing the owner and cloud reques
   shown.resolve();
   await starting;
   await syncing.promise;
-  assert.deepEqual(calls, ["profile", "access", "pull"]);
+  assert.deepEqual(calls, ["profile", "access", "pull", "profile"]);
 });
 
 test("a delayed project import cannot continue applying old cloud preferences after sign-out", async () => {

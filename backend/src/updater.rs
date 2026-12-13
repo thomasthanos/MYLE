@@ -52,6 +52,9 @@ const RELEASE_SIGNERS: &[&str] = &[
 ];
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 const STARTUP_CHECK_BUDGET: Duration = Duration::from_millis(1200);
+/// What it still gets once the window behind the splash is ready: from then on
+/// the user only waits for this lookup, which goes on after the window opened.
+const STARTUP_CHECK_GRACE: Duration = Duration::from_millis(300);
 const USER_AGENT: &str = "MYLE-Updater";
 /// Where downloaded installers wait to run. The next start clears any stage
 /// left behind while the setup was still running.
@@ -183,7 +186,7 @@ pub async fn check_for_update(app: AppHandle, mode: Option<UpdateCheckMode>) -> 
         });
     }
     let check = if matches!(mode, UpdateCheckMode::Startup) {
-        match within_startup_budget(discover_update(&current), STARTUP_CHECK_BUDGET).await {
+        match within_startup_budget(discover_update(&current), STARTUP_CHECK_BUDGET, crate::MAIN_DRAWN.notified()).await {
             Ok(Some(check)) => check,
             incomplete => {
                 if let Err(error) = incomplete {
@@ -202,10 +205,17 @@ pub async fn check_for_update(app: AppHandle, mode: Option<UpdateCheckMode>) -> 
 async fn within_startup_budget(
     lookup: impl std::future::Future<Output = Result<UpdateCheck, String>>,
     budget: Duration,
+    window_ready: impl std::future::Future<Output = ()>,
 ) -> Result<Option<UpdateCheck>, String> {
-    match tokio::time::timeout(budget, lookup).await {
-        Ok(result) => result.map(Some),
-        Err(_) => Ok(None),
+    let enough = async {
+        window_ready.await;
+        tokio::time::sleep(STARTUP_CHECK_GRACE).await;
+    };
+    tokio::select! {
+        biased;
+        result = lookup => result.map(Some),
+        _ = enough => Ok(None),
+        _ = tokio::time::sleep(budget) => Ok(None),
     }
 }
 async fn discover_update(current: &Version) -> Result<UpdateCheck, String> {
@@ -923,11 +933,17 @@ mod tests {
     #[tokio::test]
     async fn startup_defers_a_slow_lookup_and_keeps_a_ready_answer() {
         let slow = std::future::pending::<Result<UpdateCheck, String>>();
-        let timeout = within_startup_budget(slow, Duration::ZERO).await.unwrap();
+        let timeout = within_startup_budget(slow, Duration::ZERO, std::future::pending()).await.unwrap();
         assert!(timeout.is_none());
 
+        // A window that is ready waits for the lookup a moment, not the whole budget.
+        let started = std::time::Instant::now();
+        let slow = std::future::pending::<Result<UpdateCheck, String>>();
+        assert!(within_startup_budget(slow, Duration::from_secs(30), std::future::ready(())).await.unwrap().is_none());
+        assert!(started.elapsed() >= STARTUP_CHECK_GRACE && started.elapsed() < Duration::from_secs(5));
+
         let ready = std::future::ready(Ok(UpdateCheck::UpToDate { current: "12.0.4".into(), latest: "12.0.4".into() }));
-        let result = within_startup_budget(ready, Duration::from_secs(1)).await.unwrap();
+        let result = within_startup_budget(ready, Duration::from_secs(1), std::future::ready(())).await.unwrap();
         assert!(matches!(result, Some(UpdateCheck::UpToDate { .. })));
     }
     #[test]

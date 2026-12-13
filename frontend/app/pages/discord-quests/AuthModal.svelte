@@ -107,8 +107,9 @@
       </header>
 
       <p id="quest-token-why" class="why">
-        No password, ever: this is the same session token your browser already sends to Discord. It stays on this PC,
-        sealed with Windows' own encryption (DPAPI), and is never shown again or written to a settings file.
+        No password, ever: this is the same session token your browser already sends to Discord. On this PC it is sealed
+        with Windows' own encryption (DPAPI) and never shown again. If you are signed in to MYLE and use MYLE Passwords, a
+        copy locked with your vault goes to your account: only you can open it.
       </p>
 
       <section class="guide" aria-labelledby="guide-title">
@@ -153,6 +154,10 @@
             </span>
           </li>
         </ol>
+
+        <p class="tip">
+          <strong>Don't sign out of Discord there afterwards.</strong> Signing out ends this token too. Just close the tab.
+        </p>
 
         <p class="tip">
           <strong>Shortcut:</strong> right-click the request → <b>Copy → Copy as cURL</b>, and paste the whole thing below.

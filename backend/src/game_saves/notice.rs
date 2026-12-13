@@ -27,6 +27,8 @@ pub enum NoticeKind {
     Failed,
     FreeOnSteam,
     QuestDone,
+    /// Discord ended the sign-in Auto-Pilot was using.
+    QuestSignedOut,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +111,18 @@ impl Notice {
             quest_count: games.len(),
         })
     }
+    pub fn quests_signed_out(at: u64) -> Self {
+        Self {
+            kind: NoticeKind::QuestSignedOut,
+            games: 0,
+            failed: Vec::new(),
+            error: None,
+            at,
+            offer: None,
+            title: None,
+            quest_count: 0,
+        }
+    }
     fn encode(&self) -> Option<String> {
         serde_json::to_vec(self).ok().map(|json| URL_SAFE_NO_PAD.encode(json))
     }
@@ -170,7 +184,7 @@ pub fn create_window(app: &App) -> tauri::Result<()> {
 pub fn open_flag_for(kind: NoticeKind) -> &'static str {
     match kind {
         NoticeKind::FreeOnSteam => OPEN_STEAM_HELPER_FLAG,
-        NoticeKind::QuestDone => OPEN_DISCORD_QUESTS_FLAG,
+        NoticeKind::QuestDone | NoticeKind::QuestSignedOut => OPEN_DISCORD_QUESTS_FLAG,
         NoticeKind::BackedUp | NoticeKind::NothingNew | NoticeKind::Failed => OPEN_FLAG,
     }
 }
@@ -215,6 +229,7 @@ mod tests {
     fn the_click_goes_to_the_right_page() {
         assert_eq!(open_flag_for(NoticeKind::FreeOnSteam), "--open-steam-helper");
         assert_eq!(open_flag_for(NoticeKind::QuestDone), "--open-discord-quests");
+        assert_eq!(open_flag_for(Notice::quests_signed_out(5).kind), "--open-discord-quests");
         assert_eq!(open_flag_for(NoticeKind::BackedUp), "--open-game-saves");
         assert_eq!(open_flag_for(NoticeKind::Failed), "--open-game-saves");
     }

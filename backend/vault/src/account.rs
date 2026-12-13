@@ -44,6 +44,10 @@ pub struct Profile {
     pub name: Option<String>,
     pub email: Option<String>,
     pub avatar_url: Option<String>,
+    /// The pictures of the user's other sign-ins, for when that one is gone.
+    #[serde(default)]
+    pub other_pictures: Vec<String>,
+    /// The one signed in with last, for an account that has both.
     pub provider: Option<String>,
 }
 
@@ -280,11 +284,40 @@ pub async fn token_request(client: &reqwest::Client, grant: &str, body: Value) -
     session_from(&json).ok_or_else(|| TokenError::Network("Supabase sent an incomplete session.".into()))
 }
 
+/// The sign-ins of one account, the last used first. Someone can have Discord
+/// and Google on one MYLE account, when both carry the same email address.
+fn identities(user: &Value) -> Vec<&Value> {
+    let mut identities: Vec<&Value> = user.get("identities").and_then(Value::as_array).into_iter().flatten().collect();
+    // ISO dates in UTC sort as text.
+    identities.sort_by_key(|identity| std::cmp::Reverse(identity.get("last_sign_in_at").and_then(Value::as_str).unwrap_or("")));
+    identities
+}
+
+fn latest_identity(user: &Value) -> Option<&Value> {
+    identities(user).into_iter().next()
+}
+
+/// The user's pictures, best first. Supabase keeps only one in
+/// `user_metadata`, whichever sign-in wrote it last, and its address stops
+/// working when the user changes that picture: the other sign-in's still does.
+fn pictures(user: &Value) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let sources = identities(user).into_iter().filter_map(|identity| identity.get("identity_data")).chain(user.get("user_metadata"));
+    for source in sources {
+        let picture = ["avatar_url", "picture"].iter().filter_map(|key| source.get(key)?.as_str()).find(|url| url.starts_with("https://"));
+        if let Some(picture) = picture.filter(|url| !found.iter().any(|known| known == url)) {
+            found.push(picture.to_string());
+        }
+    }
+    found
+}
+
 fn session_from(json: &Value) -> Option<Session> {
     let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
     let user = json.get("user")?;
     let meta = user.get("user_metadata");
     let meta_text = |key: &str| text(meta.and_then(|m| m.get(key)));
+    let mut pictures = pictures(user);
     let expires_at = json
         .get("expires_at")
         .and_then(Value::as_u64)
@@ -299,8 +332,11 @@ fn session_from(json: &Value) -> Option<Session> {
                 .or_else(|| meta_text("name"))
                 .or_else(|| meta_text("user_name")),
             email: text(user.get("email")).filter(|e| !e.is_empty()),
-            avatar_url: meta_text("avatar_url").or_else(|| meta_text("picture")),
-            provider: text(user.get("app_metadata").and_then(|m| m.get("provider"))),
+            avatar_url: (!pictures.is_empty()).then(|| pictures.remove(0)),
+            other_pictures: pictures,
+            provider: latest_identity(user)
+                .and_then(|identity| text(identity.get("provider")))
+                .or_else(|| text(user.get("app_metadata").and_then(|m| m.get("provider")))),
         },
     })
 }
@@ -359,9 +395,41 @@ mod tests {
                 name: None,
                 email: None,
                 avatar_url: None,
+                other_pictures: Vec::new(),
                 provider: None,
             },
         }
+    }
+
+    /// A user who signed in with Google, then with Discord, then changed the
+    /// Discord picture: the only one kept was gone, and no picture showed.
+    #[test]
+    fn someone_with_both_sign_ins_keeps_both_pictures() {
+        let user = |google_at: &str, discord_at: &str| {
+            serde_json::json!({
+                "access_token": "a", "refresh_token": "r", "expires_at": 5,
+                "user": {
+                    "id": "u",
+                    "app_metadata": { "provider": "google", "providers": ["google", "discord"] },
+                    "user_metadata": { "full_name": "N", "avatar_url": "https://cdn.discordapp.com/old.png" },
+                    "identities": [
+                        { "provider": "google", "last_sign_in_at": google_at, "identity_data": { "avatar_url": "https://lh3.googleusercontent.com/g", "picture": "https://lh3.googleusercontent.com/g" } },
+                        { "provider": "discord", "last_sign_in_at": discord_at, "identity_data": { "avatar_url": "https://cdn.discordapp.com/old.png" } }
+                    ]
+                }
+            })
+        };
+        let profile = session_from(&user("2026-12-01T00:00:00Z", "2026-10-04T00:00:00Z")).unwrap().profile;
+        assert_eq!(profile.provider.as_deref(), Some("google"));
+        assert_eq!(profile.avatar_url.as_deref(), Some("https://lh3.googleusercontent.com/g"));
+        assert_eq!(profile.other_pictures, ["https://cdn.discordapp.com/old.png"]);
+        let profile = session_from(&user("2026-09-28T00:00:00Z", "2026-10-04T00:00:00Z")).unwrap().profile;
+        assert_eq!(profile.provider.as_deref(), Some("discord"));
+        assert_eq!(profile.avatar_url.as_deref(), Some("https://cdn.discordapp.com/old.png"));
+        assert_eq!(profile.other_pictures, ["https://lh3.googleusercontent.com/g"]);
+        // A session saved by an older MYLE still opens.
+        let older = r#"{"id":"u","name":null,"email":null,"avatarUrl":"https://a/b.png","provider":"google"}"#;
+        assert!(serde_json::from_str::<Profile>(older).unwrap().other_pictures.is_empty());
     }
 
     #[tokio::test]
