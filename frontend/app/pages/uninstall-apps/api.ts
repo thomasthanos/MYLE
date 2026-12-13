@@ -97,8 +97,9 @@ export type WindowsTool = "installed" | "recycle" | "services" | "tasks" | "comp
 
 export const api = {
   list: () => invoke<Inventory>("uninstall_list"),
-  sizes: (sizeScanId: string, onMeasured: (size: MeasuredSize) => void) =>
-    invoke<MeasuredSize[]>("uninstall_sizes", { sizeScanId, onMeasured: channel(onMeasured) }),
+  /** Measures the apps of this list, without the ones in `skip`. */
+  sizes: (sizeScanId: string, onMeasured: (size: MeasuredSize) => void, skip: string[] = []) =>
+    invoke<MeasuredSize[]>("uninstall_sizes", { sizeScanId, skip, onMeasured: channel(onMeasured) }),
   icon: (appId: string) => invoke<string | null>("uninstall_icon", { appId }),
   openFolder: (appId: string) => invoke<void>("uninstall_open_folder", { appId }),
   registeredDrivers: (appId: string) => invoke<DriverDetail[]>("uninstall_registered_drivers", { appId }),
@@ -121,6 +122,8 @@ export const api = {
     invoke<Job>("uninstall_recheck", { jobId, onEvent: channel(onEvent) }),
   restore: (changeId: string) => invoke<Change>("uninstall_restore", { changeId }),
   open: (tool: WindowsTool) => invoke<void>("uninstall_open_tool", { tool }),
+  isElevated: () => invoke<boolean>("cleaner_is_elevated"),
+  relaunchNormally: () => invoke<void>("uninstall_relaunch_normally"),
   /** Shows a leftover file or folder in File Explorer (MYLE's shared command: drive paths only, never a network path). */
   reveal: (path: string) => invoke<void>("cleaner_health_reveal", { path }),
   monitorStart: (automatic: boolean) => invoke<MonitorStatus>("uninstall_monitor_start", { automatic }),

@@ -126,6 +126,10 @@
     return counts;
   });
   const busy = $derived(feature.locked);
+  /** MYLE runs as administrator: uninstallers are not started from here then. */
+  let elevated = $state(false);
+  let relaunching = $state(false);
+  const blocked = $derived(busy || elevated);
   const columns = [{ key: "name", label: "Application" }, { key: "size", label: "Size" }, { key: "date", label: "Installed" }] as const;
 
   // Keep the content visible until the rail has finished closing. The outgoing rail is inert.
@@ -445,6 +449,7 @@
     if (!feature.operation && !feature.preview && !feature.cleanupRun) feature.tab = "installed";
     void feature.load();
     let mounted = true;
+    void api.isElevated().then((value) => { if (mounted) elevated = value; }).catch(() => {});
     void feature.refreshMonitor().then(() => {
       if (mounted && feature.monitor && !feature.monitor.active && !feature.monitor.starting
           && !readFlag(monitorIntroSeen, false) && !panel && !feature.preview && !feature.cleanupRun && !feature.locked && feature.tab === "installed") {
@@ -461,6 +466,17 @@
       window.clearInterval(timer);
     };
   });
+
+  async function restartNormally() {
+    relaunching = true;
+    try {
+      await api.relaunchNormally();
+    } catch (error) {
+      toast.error({ title: "Couldn't restart MYLE", detail: error instanceof Error ? error.message : String(error) });
+    } finally {
+      relaunching = false;
+    }
+  }
 
   function dismissMonitorIntro() {
     monitorIntro = false;
@@ -546,7 +562,7 @@
           Manage {#if feature.monitor?.active}<span class="live" aria-label="Monitoring active"></span>{/if}<ChevronDown size={14} />
         </button>
         <div class="menu-panel tools-menu" id="uninstall-manage" hidden={openMenu !== "manage"}>
-          <button type="button" disabled={busy} onclick={cleanLeftoversFromMenu}><BrushCleaning size={16} /> Clean leftovers</button>
+          <button type="button" disabled={blocked} onclick={cleanLeftoversFromMenu}><BrushCleaning size={16} /> Clean leftovers</button>
           <button type="button" onclick={() => goToTab("history")}><History size={16} /> Uninstall history</button>
           <button type="button" onclick={() => goToTab("monitor")}><Radar size={16} /> Installation monitoring</button>
         </div>
@@ -557,6 +573,13 @@
     <div class="workspace-columns" class:wide class:panel-open={!!panel}>
     <div class="workspace-main" inert={!!panel && !wide}>
     {#if feature.error && !panel}<p class="notice error" role="alert">{feature.error}</p>{/if}
+    {#if elevated}
+      <div class="notice elevated" role="status">
+        <Shield size={18} aria-hidden="true" />
+        <p><strong>MYLE is running as administrator.</strong> Uninstallers start only from a normal MYLE, so they don’t get those rights too.</p>
+        <button class="button" type="button" disabled={relaunching || busy} onclick={restartNormally}>{relaunching ? "Restarting…" : "Restart normally"}</button>
+      </div>
+    {/if}
     {#if !feature.operation && (feature.work || feature.result)}
       {@const status = feature.work ? null : feature.resultStatus}
       <div class="surface operation-panel"
@@ -638,7 +661,7 @@
             <div class="actions">
               <button class="text-button" disabled={busy} onclick={() => feature.clearQueue()}>Clear selection</button>
               {#if uninstallCount}
-                <button class="button danger" disabled={busy} onclick={(event) => startQueue(event.currentTarget)}><Trash2 size={15} /> Uninstall selected ({uninstallCount})</button>
+                <button class="button danger" disabled={blocked} onclick={(event) => startQueue(event.currentTarget)}><Trash2 size={15} /> Uninstall selected ({uninstallCount})</button>
               {/if}
             </div>
           </div>
@@ -651,7 +674,7 @@
             <thead><tr>
               <th class="select-cell" scope="col">
                 <input type="checkbox" aria-label="Select all available apps in this view" title="Select all available apps in this view"
-                  checked={allVisibleSelected} disabled={busy || !visibleChoices.length}
+                  checked={allVisibleSelected} disabled={blocked || !visibleChoices.length}
                   {@attach (node) => { node.indeterminate = selectedVisible > 0 && !allVisibleSelected; }}
                   onchange={(event) => feature.queueMany(visibleChoices, event.currentTarget.checked)} />
               </th>
@@ -830,16 +853,16 @@
       {#if selectedApp.protected || selectedApp.component}
         <span class="protected-note"><Shield size={16} /> {selectedApp.kind === "driver" ? "Managed by Windows" : selectedApp.component ? "System component" : "Protected application"}</span>
       {:else if selectedApp.canReviewStale}
-      <button class="button" disabled={busy} onclick={() => reviewStaleApp(selectedApp)}><FileSearch size={16} /> Review stale entry</button>
+      <button class="button" disabled={blocked} onclick={() => reviewStaleApp(selectedApp)}><FileSearch size={16} /> Review stale entry</button>
       {:else if selectedApp.canUninstall}
-      <button class="button danger" disabled={busy} onclick={() => startOperation(selectedApp)}><Trash2 size={16} /> {uninstallActionLabel(selectedApp)}</button>
+      <button class="button danger" disabled={blocked} onclick={() => startOperation(selectedApp)}><Trash2 size={16} /> {uninstallActionLabel(selectedApp)}</button>
       {:else if selectedApp.steamStatus}
         <p class="steam-status-note">{selectedApp.steamStatus === "filesOnly" ? "Files are present in the Steam library. Steam has no verified installation to uninstall." : "Steam has an entry for this app. Its local installation could not be verified."}</p>
       {:else}
         <p class="protected-note">A verified uninstaller is unavailable for this entry.</p>
       {/if}
       {#if selectedApp.canForce && !selectedApp.protected && !selectedApp.component}
-        <button class="button" title="Remove the app’s Windows entry without running its uninstaller" disabled={busy}
+        <button class="button" title="Remove the app’s Windows entry without running its uninstaller" disabled={blocked}
           onclick={(event) => forceUninstall(selectedApp, event.currentTarget)}><Wrench size={16} /> Force uninstall</button>
       {/if}
   </div>
@@ -853,7 +876,7 @@
     <td class="select-cell">
       <input type="checkbox" aria-label={"Select " + description}
         title={!app.canUninstall ? "No verified uninstall action" : undefined}
-        disabled={busy || !app.canUninstall} checked={queuedIds.has(app.id)}
+        disabled={blocked || !app.canUninstall} checked={queuedIds.has(app.id)}
         onchange={(event) => feature.queue(app.id, event.currentTarget.checked)} />
     </td>
     <td class="identity-cell">
@@ -889,7 +912,7 @@
         <Popover align="end">
           {#snippet trigger({ toggle, open })}
             <button class="row-button" type="button" aria-expanded={open} title={"More actions for " + app.name}
-              aria-label={"More actions for " + description} disabled={busy} onclick={toggle}><Ellipsis size={17} /></button>
+              aria-label={"More actions for " + description} disabled={blocked} onclick={toggle}><Ellipsis size={17} /></button>
           {/snippet}
           {#snippet children({ close })}
             <div class="row-menu">
@@ -904,12 +927,12 @@
           {/snippet}
         </Popover>
       {:else if app.canReviewStale}
-      <button class="row-button" title="Review stale entry" aria-label={"Review stale entry for " + description} disabled={busy}
+      <button class="row-button" title="Review stale entry" aria-label={"Review stale entry for " + description} disabled={blocked}
           onclick={(event) => reviewStaleApp(app, event.currentTarget)}><FileSearch size={17} /></button>
       {:else if app.canUninstall}
         {@const label = uninstallActionLabel(app)}
         {@const action = label === "Uninstall" ? label : label + " for"}
-      <button class="row-button uninstall" title={action + " " + app.name} disabled={busy} aria-label={action + " " + description} onclick={(event) => startOperation(app, event.currentTarget)}><Trash2 size={17} /></button>
+      <button class="row-button uninstall" title={action + " " + app.name} disabled={blocked} aria-label={action + " " + description} onclick={(event) => startOperation(app, event.currentTarget)}><Trash2 size={17} /></button>
       {:else if app.steamStatus === "filesOnly"}
       <button class="row-button" title="Open Steam folder" aria-label={"Open folder for " + app.name} disabled={openingFolder} onclick={() => openFolder(app.id)}><FolderOpen size={17} /></button>
       {:else if app.steamStatus}
@@ -1000,6 +1023,9 @@
   .notice { padding: 12px 15px; margin: 0; overflow-wrap: anywhere; }
   .notice { border: 1px solid var(--border, #3a3b50); border-radius: 8px; }
   .notice.error, .danger { color: var(--danger, #fa8b9f); }
+  .notice.elevated { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .notice.elevated p { flex: 1 1 260px; margin: 0; }
+  .notice.elevated > :global(svg) { flex: none; color: var(--accent); }
   .operation-panel {
     --operation-tone: var(--text-2);
     display: flex;

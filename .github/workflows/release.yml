@@ -187,6 +187,8 @@ jobs:
               throw "The installer's signature has no timestamp."
             }
           }
+          $sha256 = (Get-FileHash "out/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content "out/$name.sha256" -Value ("$sha256  $name" + [char]10) -Encoding ascii -NoNewline
           "SETUP_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Smoke-test the packaged installer
@@ -278,7 +280,10 @@ jobs:
           # Hand-written notes when docs/release-notes/<version>.md exists,
           # GitHub's generated list of changes otherwise.
           $notes = "docs/release-notes/${env:VERSION}.md"
-          $body = if (Test-Path $notes) { @("--notes-file", $notes) } else { @("--generate-notes") }
+          # @( ) around the whole `if`: PowerShell unwraps a one-item array on
+          # its way out of it, and splatting the string that is left hands gh
+          # its letters one by one.
+          $body = @(if (Test-Path $notes) { "--notes-file"; $notes } else { "--generate-notes" })
           # One release for everything: mobile.yml builds MYLE Passwords for
           # the same tag and adds its APK and IPA here, whichever finishes first
           # makes the release.
@@ -296,6 +301,6 @@ jobs:
           }
           # The Windows app's release is GitHub's "latest" (the app's own
           # fallback when R2 is unreachable reads the releases).
-          $edit = if (Test-Path $notes) { @("--notes-file", $notes) } else { @() }
+          $edit = @(if (Test-Path $notes) { "--notes-file"; $notes })
           gh release edit $tag --title "MYLE $tag" @edit --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

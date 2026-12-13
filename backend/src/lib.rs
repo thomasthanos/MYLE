@@ -32,6 +32,7 @@ mod taskbar;
 mod storage;
 #[cfg(test)]
 mod test_dirs;
+mod temp_leftovers;
 mod tray;
 mod updater;
 mod webview_cache;
@@ -182,6 +183,8 @@ fn page_asked(args: &[String]) -> Option<&'static str> {
         Some("steam-helper")
     } else if args.iter().any(|a| a == "--open-system-cleaner") {
         Some("system-cleaner")
+    } else if args.iter().any(|a| a == uninstall::relaunch::OPEN_FLAG) {
+        Some("uninstall-apps")
     } else if args.iter().any(|a| a == game_saves::notice::OPEN_DISCORD_QUESTS_FLAG) {
         Some("discord-quests")
     } else {
@@ -435,6 +438,7 @@ pub fn run() {
                 // The installer of the last update, if any. This runs before the splash can start a new download into the same folder. An installer still exiting after relaunching us stays locked and goes on a later start.
                 let _ = std::fs::remove_dir_all(updater::update_dir());
                 updater::sweep_leftovers_later();
+                temp_leftovers::sweep_later();
                 // While MYLE runs, whoever has opened Steam Game Helper hears about games that have just become free.
                 steam_helper::watcher::start(app.handle().clone());
                 steam_automation::engine::start(app.handle().clone());
@@ -524,6 +528,7 @@ pub fn run() {
             subtitle_translator::player::subtitle_translator_player_open,
             subtitle_translator::player::subtitle_translator_player_layout,
             subtitle_translator::player::subtitle_translator_player_fullscreen,
+            subtitle_translator::player::subtitle_translator_player_enhanced,
             subtitle_translator::player::subtitle_translator_player_load,
             subtitle_translator::player::subtitle_translator_player_status,
             subtitle_translator::player::subtitle_translator_player_control,
@@ -620,6 +625,7 @@ pub fn run() {
             uninstall::uninstall_recheck,
             uninstall::uninstall_restore,
             uninstall::uninstall_open_tool,
+            uninstall::relaunch::uninstall_relaunch_normally,
             uninstall::monitor::uninstall_monitor_start,
             uninstall::monitor::uninstall_monitor_stop,
             uninstall::monitor::uninstall_monitor_status,
@@ -856,6 +862,7 @@ pub fn run() {
             autoclicker_state.shutdown();
             jobs.cancel_all();
             app.state::<uninstall::UninstallState>().monitor.shutdown();
+            app.state::<subtitle_translator::SubtitleTranslator>().shutdown();
             app.state::<discord_quests::DiscordQuestsState>().shutdown();
             app.state::<apps::creative::GithubTools>().shutdown();
             cleanup.run_once();
@@ -874,6 +881,7 @@ mod start_page_tests {
     #[test]
     fn the_other_flags_still_open_theirs() {
         assert_eq!(page_asked(&["x".into(), "--open-game-saves".into()]), Some("game-saves"));
+        assert_eq!(page_asked(&["x".into(), "--open-uninstall-apps".into()]), Some("uninstall-apps"));
         assert_eq!(page_asked(&["x".into()]), None);
     }
 }

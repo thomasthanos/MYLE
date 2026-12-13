@@ -6,8 +6,10 @@ pub(crate) mod player;
 pub(crate) mod queue;
 mod translate;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -20,6 +22,10 @@ use media::{Track, Video};
 use translate::{Ledger, Translation};
 
 const DEFAULT_BUDGET: u32 = 5;
+/// How long a look for finished exports counts while the page polls.
+const FINISHED_AGE: Duration = Duration::from_secs(3);
+/// How long closing MYLE waits for a running task to stop and clean up.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -62,6 +68,7 @@ struct Session {
     last_translation: Option<PassUsage>,
     last_recheck: Option<PassUsage>,
     folder: Option<queue::Folder>,
+    finished_at: Option<Instant>,
 }
 
 impl Default for Session {
@@ -81,6 +88,7 @@ impl Default for Session {
             last_translation: None,
             last_recheck: None,
             folder: None,
+            finished_at: None,
         }
     }
 }
@@ -117,6 +125,29 @@ pub(crate) enum Encoding {
 }
 
 impl Output {
+    /// The translation MYLE saved for this track before, read back from its file.
+    fn published(video: &Video, track: &Track, document: &Arc<Document>) -> Option<Self> {
+        let path = media::primary_subtitle_path(&video.path, document.format)?;
+        let translation = translate::restore_published(document, &path)?;
+        Some(Self {
+            track: track.index,
+            source_language: track.source_language().unwrap_or(SourceLanguage::English),
+            document: document.clone(),
+            original: Version { translation, path },
+            reviewed: None,
+            burned: None,
+        })
+    }
+
+    /// The finished translation of an episode nobody has opened in this session.
+    async fn reopen(video: &Video) -> Option<Self> {
+        let track = video.preferred_track(true)?;
+        let format = track.format?;
+        let source = media::extract(video, track.index, format).await.ok()?;
+        let document = Arc::new(Document::parse(format, source).ok()?);
+        Self::published(video, track, &document)
+    }
+
     fn version(&self, kind: ResultKind) -> Result<&Version, String> {
         match kind {
             ResultKind::Original => Ok(&self.original),
@@ -264,6 +295,59 @@ impl SubtitleTranslator {
         }
     }
 
+    /// Looks on the disk for finished enhancements and translations of what is
+    /// open, at most every few seconds unless `now`. The disk is read without
+    /// the lock.
+    async fn find_finished(&self, now: bool) {
+        let (folder, videos) = {
+            let mut session = self.lock();
+            if !now && session.finished_at.is_some_and(|at| at.elapsed() < FINISHED_AGE) {
+                return;
+            }
+            session.finished_at = Some(Instant::now());
+            let videos = session
+                .folder
+                .as_ref()
+                .map(|folder| folder.playback().0)
+                .unwrap_or_default();
+            (session.open_folder(), videos)
+        };
+        let Some(folder) = folder else {
+            return;
+        };
+        let read = folder.clone();
+        let found = tauri::async_runtime::spawn_blocking(move || {
+            let translated: HashSet<PathBuf> = videos
+                .into_iter()
+                .filter(|video| media::is_translated(video))
+                .collect();
+            (episodes::Enhanced::find(&read), translated)
+        })
+        .await;
+        let mut session = self.lock();
+        if let Ok((enhanced, translated)) = found
+            && session.open_folder().as_ref() == Some(&folder)
+        {
+            session.set_finished(&enhanced, &translated);
+        }
+    }
+
+    /// Stops a running task as MYLE closes, and gives it a moment to end its
+    /// FFmpeg or Video2X process and delete its working files.
+    pub(crate) fn shutdown(&self) {
+        {
+            let session = self.lock();
+            let Some(active) = &session.active else {
+                return;
+            };
+            let _ = active.send(true);
+        }
+        let deadline = Instant::now() + SHUTDOWN_WAIT;
+        while self.lock().active.is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn progress(&self, mut progress: Progress, spent: Option<f64>) {
         let mut session = self.lock();
         progress.cancelling = session
@@ -321,8 +405,13 @@ fn check_budget(cents: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn subtitle_translator_status(state: State<'_, SubtitleTranslator>) -> View {
-    state.view()
+pub(crate) async fn subtitle_translator_status(
+    state: State<'_, SubtitleTranslator>,
+) -> Result<View, String> {
+    // The page asks once more when a task ends: that answer must be current.
+    let idle = state.lock().active.is_none();
+    state.find_finished(idle).await;
+    Ok(state.view())
 }
 
 #[tauri::command]
@@ -348,6 +437,14 @@ pub(crate) async fn subtitle_translator_import(
         let mut session = state.lock();
         (session.begin("Inspecting MKV…")?, session.budget_cents)
     };
+    let leftovers = [Some(root.clone()), path.parent().map(media::output_folder)];
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        leftovers
+            .iter()
+            .flatten()
+            .for_each(|folder| media::sweep_scratch(folder));
+    })
+    .await;
     let result = tokio::select! {
         biased;
         _ = stop.wait_for(|cancel| *cancel) => Err("Import cancelled.".into()),
@@ -369,6 +466,7 @@ pub(crate) async fn subtitle_translator_import(
         Err(message) => Some(message),
     };
     state.finish(error);
+    state.find_finished(true).await;
     Ok(state.view())
 }
 
@@ -446,8 +544,7 @@ impl SubtitleTranslator {
         let document = Arc::new(Document::parse(format, source)?);
         let mut ledger = Ledger::load(options.root, &video.fingerprint, options.budget)?;
         if options.resume
-            && let Some(path) = media::primary_subtitle_path(&video.path, format)
-            && let Some(translation) = translate::restore_published(&document, &path)
+            && let Some(output) = Output::published(video, track, &document)
         {
             let total = document.cues.len();
             self.update_translation(
@@ -462,14 +559,7 @@ impl SubtitleTranslator {
                     waiting_until: None,
                 },
             );
-            return Ok(Output {
-                track: track.index,
-                source_language,
-                document,
-                original: Version { translation, path },
-                reviewed: None,
-                burned: None,
-            });
+            return Ok(output);
         }
         let translation = translate::run(
             translate::Request {

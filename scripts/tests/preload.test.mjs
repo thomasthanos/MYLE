@@ -75,6 +75,25 @@ test("background preload waits until the startup handover and an idle turn", asy
   assert.equal(work.mock.callCount(), 1);
 });
 
+test("a heavier preload stays out of the first moments and can still be turned off", async (t) => {
+  const desktop = setup(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const work = t.mock.fn();
+  const dropped = t.mock.fn();
+  t.after(preload.schedulePreload(work, 15_000));
+  const cancel = preload.schedulePreload(dropped, 15_000);
+  await tick();
+  desktop.window.dispatchEvent(new Event("focus"));
+  t.mock.timers.tick(14_999);
+  await desktop.idle();
+  assert.equal(work.mock.callCount(), 0);
+  cancel();
+  t.mock.timers.tick(1);
+  await desktop.idle();
+  assert.equal(work.mock.callCount(), 1);
+  assert.equal(dropped.mock.callCount(), 0);
+});
+
 test("startup in the tray waits for the window to be opened", async (t) => {
   const desktop = setup(t);
   startup.visible = false;

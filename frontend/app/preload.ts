@@ -1,17 +1,19 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { whenShown } from "../lib/startup";
 
-/** Run once after the splash, when the desktop window is visible and idle. */
-export function schedulePreload(work: (signal: AbortSignal) => Promise<unknown>): () => void {
+/** Run once after the splash, when the desktop window is visible and idle. `afterMs` keeps heavier work out of the first moments, when the open page still loads. */
+export function schedulePreload(work: (signal: AbortSignal) => Promise<unknown>, afterMs = 0): () => void {
   const controller = new AbortController();
   const { signal } = controller;
   const view = window;
   const page = document;
   const main = getCurrentWindow();
   let cancelIdle: (() => void) | undefined;
+  let delay: ReturnType<typeof setTimeout> | undefined;
   let started = false;
 
   function stopScheduling() {
+    clearTimeout(delay);
     view.removeEventListener("focus", queue);
     page.removeEventListener("visibilitychange", queue);
     cancelIdle?.();
@@ -45,11 +47,16 @@ export function schedulePreload(work: (signal: AbortSignal) => Promise<unknown>)
     }
   }
 
-  void whenShown().then(() => {
-    if (signal.aborted) return;
+  function begin() {
     view.addEventListener("focus", queue);
     page.addEventListener("visibilitychange", queue);
     queue();
+  }
+
+  void whenShown().then(() => {
+    if (signal.aborted) return;
+    if (afterMs) delay = setTimeout(begin, afterMs);
+    else begin();
   });
 
   return () => {

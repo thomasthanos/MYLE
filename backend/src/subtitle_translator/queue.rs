@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -24,6 +24,8 @@ enum Stage {
 struct Episode {
     path: PathBuf,
     stage: Stage,
+    /// A finished translation is on the disk, also of an earlier session.
+    translated: bool,
     detail: Option<String>,
     rename_error: Option<String>,
     video: Option<Video>,
@@ -40,6 +42,7 @@ impl Episode {
         Self {
             path,
             stage: Stage::Pending,
+            translated: false,
             detail: None,
             rename_error: None,
             video: None,
@@ -49,6 +52,15 @@ impl Episode {
             spent: 0.0,
             translation: None,
             recheck: None,
+        }
+    }
+
+    /// Nothing is queued for an episode that was translated before.
+    fn stage(&self) -> Stage {
+        if self.stage == Stage::Pending && self.translated {
+            Stage::Done
+        } else {
+            self.stage
         }
     }
 
@@ -98,6 +110,8 @@ struct EpisodeView {
     detail: Option<String>,
     rename_error: Option<String>,
     enhancement_status: Option<String>,
+    /// A finished enhancement of this episode is on the disk.
+    enhanced: bool,
 }
 
 fn display_name(path: &Path) -> String {
@@ -124,10 +138,11 @@ impl Folder {
                     short_name: episodes::short_path(&episode.path)
                         .as_deref()
                         .map(display_name),
-                    stage: episode.stage,
+                    stage: episode.stage(),
                     detail: episode.detail.clone(),
                     rename_error: episode.rename_error.clone(),
                     enhancement_status: episode.enhancement_status.clone(),
+                    enhanced: episode.enhancements.video.is_some(),
                 })
                 .collect(),
         }
@@ -165,6 +180,32 @@ impl Folder {
 }
 
 impl Session {
+    /// The folder whose finished exports belong to what is open now.
+    pub(super) fn open_folder(&self) -> Option<PathBuf> {
+        self.folder
+            .as_ref()
+            .map(Folder::path)
+            .or_else(|| self.video.as_ref()?.path.parent())
+            .map(Path::to_owned)
+    }
+
+    /// Takes over what is on the disk: new exports appear, deleted ones go.
+    pub(super) fn set_finished(
+        &mut self,
+        enhanced: &episodes::Enhanced,
+        translated: &HashSet<PathBuf>,
+    ) {
+        if let Some(folder) = &mut self.folder {
+            for episode in &mut folder.episodes {
+                episode.enhancements.video = enhanced.of(&episode.path).cloned();
+                episode.translated = translated.contains(&episode.path);
+            }
+        }
+        if let Some(video) = &self.video {
+            self.enhancements.video = enhanced.of(&video.path).cloned();
+        }
+    }
+
     pub(super) fn remember_episode(&mut self) {
         let Some(episode) = self.folder.as_mut().and_then(Folder::focused) else {
             return;
@@ -229,9 +270,15 @@ pub(crate) async fn subtitle_translator_import_folder(
     };
     let path = path.into_path().map_err(|error| error.to_string())?;
     let scan_path = path.clone();
-    let files = tauri::async_runtime::spawn_blocking(move || episodes::scan(&scan_path))
-        .await
-        .map_err(|error| error.to_string())??;
+    let idle = state.lock().active.is_none();
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        if idle {
+            media::sweep_scratch(&media::output_folder(&scan_path));
+        }
+        episodes::scan(&scan_path)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     if files.is_empty() {
         return Err("This folder contains no MKV videos.".into());
     }
@@ -254,6 +301,7 @@ pub(crate) async fn subtitle_translator_import_folder(
         session.error = None;
         session.notice = None;
     }
+    state.find_finished(true).await;
     Ok(state.view())
 }
 
@@ -263,18 +311,24 @@ pub(crate) async fn subtitle_translator_pick_episode(
     index: usize,
 ) -> Result<View, String> {
     let root = root()?;
-    let (path, mut stop, budget, loaded) = {
+    let (path, mut stop, budget, loaded, reopen) = {
         let mut session = state.lock();
         if session.active.is_some() {
             return Err("A subtitle task is already running.".into());
         }
         session.remember_episode();
         let path = session.select_episode(index)?;
+        let reopen = session.output.is_none()
+            && session
+                .folder
+                .as_mut()
+                .and_then(Folder::focused)
+                .is_some_and(|episode| episode.translated);
         let stop = session.begin("Inspecting MKV…")?;
-        (path, stop, session.budget_cents, session.video.is_some())
+        (path, stop, session.budget_cents, session.video.clone(), reopen)
     };
-    let error = if loaded {
-        None
+    let (video, error) = if loaded.is_some() {
+        (loaded, None)
     } else {
         let result = tokio::select! {
             biased;
@@ -286,13 +340,25 @@ pub(crate) async fn subtitle_translator_pick_episode(
                 let spent =
                     Ledger::load(&root, &video.fingerprint, budget).map(|ledger| ledger.usd());
                 let mut session = state.lock();
-                session.video = Some(video);
+                session.video = Some(video.clone());
                 session.spent_usd = spent.as_ref().copied().unwrap_or(0.0);
-                spent.err()
+                (Some(video), spent.err())
             }
-            Err(error) => Some(error),
+            Err(error) => (None, Some(error)),
         }
     };
+    // Its translation can be reviewed and burned in as if it was made just now.
+    if let Some(video) = video.filter(|_| reopen) {
+        state.progress(Progress::new("Opening the finished translation…"), None);
+        let output = tokio::select! {
+            biased;
+            _ = stop.wait_for(|cancel| *cancel) => None,
+            output = Output::reopen(&video) => output,
+        };
+        if output.is_some() {
+            state.lock().output = output;
+        }
+    }
     state.finish(error);
     Ok(state.view())
 }
@@ -318,7 +384,7 @@ pub(crate) fn subtitle_translator_run_folder(
         let indices: Vec<_> = folder
             .choose_indices(selected.as_deref())?
             .into_iter()
-            .filter(|&index| folder.episodes[index].stage != Stage::Done)
+            .filter(|&index| folder.episodes[index].stage() != Stage::Done)
             .collect();
         if indices.is_empty() {
             return Err("The selected episodes already have a translation.".into());
@@ -555,6 +621,79 @@ mod tests {
         assert!(folder.choose_indices(Some(&[])).is_err());
         assert!(folder.choose_indices(Some(&[3])).is_err());
         assert_eq!(folder.choose_indices(None).unwrap(), [0, 1, 2]);
+    }
+
+    #[tokio::test]
+    async fn enhancements_of_an_earlier_session_are_found_and_deleted_ones_go() {
+        let root = crate::test_dirs::temp_dir("subtitle-found-enhancements");
+        let output = media::output_folder(&root);
+        std::fs::create_dir_all(&output).unwrap();
+        let job = SubtitleTranslator::default();
+        job.lock().folder = Some(Folder {
+            path: root.clone(),
+            selected: Some(1),
+            episodes: ["Show - 01.mkv", "Show - 02.mkv"]
+                .into_iter()
+                .map(|name| Episode::new(root.join(name)))
+                .collect(),
+        });
+        let ready = || {
+            let view = job.lock().folder.as_ref().unwrap().view();
+            view.episodes.iter().map(|episode| episode.enhanced).collect::<Vec<_>>()
+        };
+        job.find_finished(true).await;
+        assert_eq!(ready(), [false, false]);
+        let export = output.join("Show - 01.enhanced.1080p.mkv");
+        std::fs::write(&export, b"video").unwrap();
+        // Asked again at once, the last answer still counts; a fresh look sees it.
+        job.find_finished(false).await;
+        assert_eq!(ready(), [false, false]);
+        job.find_finished(true).await;
+        assert_eq!(ready(), [true, false]);
+        std::fs::remove_file(export).unwrap();
+        job.find_finished(true).await;
+        assert_eq!(ready(), [false, false]);
+    }
+
+    #[tokio::test]
+    async fn translations_of_an_earlier_session_are_not_queued_again() {
+        let root = crate::test_dirs::temp_dir("subtitle-found-translations");
+        let subtitles = media::subtitles_folder(&root);
+        std::fs::create_dir_all(&subtitles).unwrap();
+        for (name, text) in [
+            ("Show - 01.el.ass", "subtitles"),
+            ("Show - 02.el.srt", "subtitles"),
+            ("Show - 03.el.ass", ""),
+            ("Show - 04.ass", "another language"),
+        ] {
+            std::fs::write(subtitles.join(name), text).unwrap();
+        }
+        let job = SubtitleTranslator::default();
+        job.lock().folder = Some(Folder {
+            path: root.clone(),
+            selected: None,
+            episodes: (1..=4)
+                .map(|number| Episode::new(root.join(format!("Show - {number:02}.mkv"))))
+                .collect(),
+        });
+        let done = || {
+            let session = job.lock();
+            let episodes = &session.folder.as_ref().unwrap().episodes;
+            episodes
+                .iter()
+                .map(|episode| episode.stage() == Stage::Done)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(done(), [false; 4]);
+        job.find_finished(true).await;
+        assert_eq!(done(), [true, true, false, false]);
+        // Deleting the file is how an episode is translated anew.
+        std::fs::remove_file(subtitles.join("Show - 01.el.ass")).unwrap();
+        job.find_finished(true).await;
+        assert_eq!(done(), [false, true, false, false]);
+        // What happens in this session counts before what is on the disk.
+        job.lock().folder.as_mut().unwrap().episodes[1].stage = Stage::Failed;
+        assert_eq!(done(), [false; 4]);
     }
 
     #[tokio::test]

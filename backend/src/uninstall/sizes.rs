@@ -43,6 +43,10 @@ pub struct Task {
 }
 
 impl Task {
+    pub(super) fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
     pub(super) fn steam_folder(app_id: &str, folder: PathBuf) -> Self {
         Self { app_id: app_id.to_owned(), steam_id: None, folder: Some(folder), source: Source::InstallFolder }
     }

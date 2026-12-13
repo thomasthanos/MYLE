@@ -16,7 +16,7 @@ pub(crate) fn run_sync(
     executable: &Path,
     arguments: &[String],
 ) -> Result<ElevatedProcessOutcome, String> {
-    run_with_prompt(executable, arguments, false, None, || {})
+    run_with_prompt(executable, arguments, false, None, |_| {})
 }
 
 pub(crate) fn run_with_prompt(
@@ -24,18 +24,19 @@ pub(crate) fn run_with_prompt(
     arguments: &[String],
     visible: bool,
     directory: Option<&Path>,
-    on_started: impl FnOnce(),
+    on_started: impl FnOnce(u32),
 ) -> Result<ElevatedProcessOutcome, String> {
     use windows_sys::Win32::Foundation::{GetLastError, WAIT_FAILED, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, INFINITE, WaitForSingleObject,
+        GetExitCodeProcess, GetProcessId, INFINITE, WaitForSingleObject,
     };
     let process = match start_with_directory(executable, arguments, visible, directory)? {
         PromptOutcome::Started(process) => process,
         PromptOutcome::Cancelled => return Ok(ElevatedProcessOutcome::Cancelled),
         PromptOutcome::NeedsAdmin => return Ok(ElevatedProcessOutcome::NeedsAdmin),
     };
-    on_started();
+    // SAFETY: the handle is the process that was just started.
+    on_started(unsafe { GetProcessId(process.as_raw_handle()) });
     // SAFETY: the handle is kept alive during both calls.
     let wait = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
     if wait == WAIT_FAILED {

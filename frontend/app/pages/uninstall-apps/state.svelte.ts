@@ -1,5 +1,6 @@
 import { confirm } from "../../../lib/confirm.svelte";
 import { operationGate } from "../../../lib/operation-gate.svelte";
+import { readJson, writeJson } from "../../../lib/storage";
 import type { CleanupDetail, CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
 import { api, type AppliedCleanup, type History, type InstalledApp, type Job, type LiveFinding, type MeasuredSize, type MonitorLog, type MonitorStatus, type Preview, type Progress, type ReviewProgress, type Status, type WindowsTool } from "./api";
 import type { UninstallOptions } from "./options";
@@ -7,6 +8,10 @@ import { uninstallOutcomeCopy } from "./result-copy";
 
 const owner = "uninstall-apps";
 const inventoryMaxAge = 2 * 60_000;
+/** Folder sizes this PC measured, so that the next list need not read every app's folder again. */
+const sizesKey = "myle.uninstall.sizes";
+const sizeMaxAge = 24 * 60 * 60_000;
+type KnownSize = Pick<MeasuredSize, "sizeBytes" | "sizeSource"> & { at: number };
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const steamLocalNotice = "MYLE moves any identified leftover Steam installation folder to the Recycle Bin, including saves kept inside it. If the app has a matching Windows uninstall entry, MYLE removes that entry too.";
 const steamEntryNotice = "MYLE found no local game files. It will remove the outdated Windows entry for this Steam app.";
@@ -50,6 +55,17 @@ export interface UninstallOperation {
 function operationFor(title: string, request: UninstallRequest | null = null): UninstallOperation {
   return { request, title, phase: request ? "confirm" : "running", restoreIssue: "", review: null,
     jobId: null, currentApp: 0, progress: 0, totalFound: 0, scanComplete: false, findings: [], queueResults: [] };
+}
+
+/** A measured size takes over, except where Adobe's own, larger figure stays beside it. */
+function showSize(app: InstalledApp, size: Pick<MeasuredSize, "sizeBytes" | "sizeSource">) {
+  if (app.sizeSource === "adobeInstaller" && size.sizeSource === "installFolder" &&
+      app.sizeBytes !== null && app.sizeBytes > size.sizeBytes) {
+    app.folderSizeBytes = size.sizeBytes;
+  } else {
+    app.sizeBytes = size.sizeBytes;
+    app.sizeSource = size.sizeSource;
+  }
 }
 
 export function uninstallActionLabel(app: InstalledApp) {
@@ -101,16 +117,19 @@ class UninstallState {
   operation = $state<UninstallOperation | null>(null);
   readonly locked = $derived(this.busy || operationGate.lockedFor(owner));
   #sizeScan: string | null = null;
+  #knownSizes: Record<string, KnownSize> | null = null;
+  /** Apps of this list whose known size stands, so they are not measured. */
+  #keptSizes = new Set<string>();
   #measurement: { scan: string; done: Promise<void> } | null = null;
   #inventoryReadAt: number | null = null;
   #inventoryRequest: Promise<void> | null = null;
   #historyRequest = 0;
   #monitorRequest = 0;
 
+  /** The list only: folders are measured once the page is opened. */
   async preload(signal?: AbortSignal) {
-    if (signal?.aborted || this.locked) return;
-    if (!this.checked) await this.#loadInventory();
-    if (!signal?.aborted && !this.locked) await this.#measurePendingSizes();
+    if (signal?.aborted || this.locked || this.checked) return;
+    await this.#loadInventory();
   }
 
   async load() {
@@ -122,24 +141,50 @@ class UninstallState {
     void this.#measurePendingSizes();
   }
 
-  async refresh() {
-    await this.#loadInventory();
+  /** Reads the list again. The sizes it knows stay on screen; `measure` checks them all anew. */
+  async refresh(measure = true) {
+    await this.#loadInventory(measure);
     void this.#measurePendingSizes();
   }
 
-  #loadInventory(): Promise<void> {
-    return this.#inventoryRequest ??= this.#readInventory().finally(() => {
+  #loadInventory(measure = false): Promise<void> {
+    return this.#inventoryRequest ??= this.#readInventory(measure).finally(() => {
       this.#inventoryRequest = null;
     });
   }
 
-  async #readInventory() {
+  #showKnownSizes(measure: boolean) {
+    this.#knownSizes ??= readJson<Record<string, KnownSize>>(sizesKey, {}, value => typeof value === "object" && value !== null && !Array.isArray(value));
+    this.#keptSizes.clear();
+    const now = Date.now();
+    for (const app of this.apps) {
+      const known = app.sizePending ? this.#knownSizes[app.id] : undefined;
+      if (!known || !Number.isFinite(known.sizeBytes)) continue;
+      showSize(app, known);
+      if (measure || known.at > now || now - known.at >= sizeMaxAge) continue;
+      app.sizePending = false;
+      this.#keptSizes.add(app.id);
+    }
+  }
+
+  #rememberSizes(measured: MeasuredSize[]) {
+    if (!measured.length) return;
+    const at = Date.now();
+    const known = { ...this.#knownSizes };
+    for (const { appId, sizeBytes, sizeSource } of measured) known[appId] = { sizeBytes, sizeSource, at };
+    const listed = new Set(this.apps.map(app => app.id));
+    this.#knownSizes = Object.fromEntries(Object.entries(known).filter(([id]) => listed.has(id)));
+    writeJson(sizesKey, this.#knownSizes);
+  }
+
+  async #readInventory(measure: boolean) {
     this.loading = true;
     this.error = "";
     if (!this.historyLoading) void this.refreshHistory();
     try {
       const inventory = await api.list();
       this.apps = inventory.apps;
+      this.#showKnownSizes(measure);
       this.desktopError = inventory.desktopError ?? "";
       this.storeError = inventory.storeError ?? "";
       const selectable = new Set(this.apps.filter(app => app.canUninstall).map(app => app.id));
@@ -168,19 +213,14 @@ class UninstallState {
       if (scan !== this.#sizeScan) return;
       const app = this.apps.find(app => app.id === size.appId && app.sizePending);
       if (!app) return;
-      if (app.sizeSource === "adobeInstaller" && size.sizeSource === "installFolder" &&
-          app.sizeBytes !== null && app.sizeBytes > size.sizeBytes) {
-        app.folderSizeBytes = size.sizeBytes;
-      } else {
-        app.sizeBytes = size.sizeBytes;
-        app.sizeSource = size.sizeSource;
-      }
+      showSize(app, size);
       app.sizePending = false;
     };
-    const measured = await api.sizes(scan, apply).catch(() => []);
+    const measured = await api.sizes(scan, apply, [...this.#keptSizes]).catch(() => []);
     if (scan !== this.#sizeScan) return;
     for (const size of measured) apply(size);
     for (const app of this.apps) app.sizePending = false;
+    this.#rememberSizes(measured);
   }
 
   async refreshHistory() {
@@ -403,7 +443,7 @@ class UninstallState {
         }
       } finally {
         this.work = null;
-        await this.refresh();
+        await this.refresh(false);
       }
     });
     if (operation.phase === "running") operation.phase = "finished";
@@ -568,7 +608,7 @@ class UninstallState {
         try { if (!checked.cleanup) await this.#checkLeftovers(checked); }
         finally {
           this.work = null;
-          await this.refresh();
+          await this.refresh(false);
         }
       }
     });
@@ -624,7 +664,7 @@ class UninstallState {
       this.cleanupRun = { title, phase: "cleaning", message: "Removing selected leftovers." };
       try {
         const result = await api.apply(preview.id, selected);
-        await this.refresh();
+        await this.refresh(false);
         await this.refreshHistory();
         this.#finishCleanup(title, result);
       } catch (error) {

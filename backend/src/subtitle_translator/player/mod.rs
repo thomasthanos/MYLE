@@ -1,5 +1,6 @@
 mod engine;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::{Mutex, MutexGuard};
@@ -270,6 +271,31 @@ pub(crate) struct Playlist {
     token: String,
     paths: Vec<PathBuf>,
     index: usize,
+    /// Which of `paths` have a finished enhancement.
+    enhanced: Vec<bool>,
+}
+
+/// What was opened for an episode.
+#[derive(Serialize)]
+pub(crate) struct Opened {
+    enhanced: bool,
+}
+
+/// The newest finished enhancement of each episode, where there is one. Read
+/// from the disk each time, so an episode counts as soon as its export is done.
+fn enhanced_versions(episodes: &[PathBuf]) -> Vec<Option<PathBuf>> {
+    let mut folders: HashMap<&Path, episodes::Enhanced> = HashMap::new();
+    episodes
+        .iter()
+        .map(|episode| {
+            let folder = episode.parent()?;
+            folders
+                .entry(folder)
+                .or_insert_with(|| episodes::Enhanced::find(folder))
+                .of(episode)
+                .cloned()
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -445,6 +471,15 @@ pub(crate) async fn subtitle_translator_player_open(
         }
     };
     let library = vlc_library()?;
+    let enhanced = {
+        let paths = paths.clone();
+        tauri::async_runtime::spawn_blocking(move || enhanced_versions(&paths))
+            .await
+            .map_err(|error| error.to_string())?
+            .iter()
+            .map(Option::is_some)
+            .collect()
+    };
     let surface = Surface::create(window).await?;
     let engine = Engine::new(&library, surface.handle)?;
     let token = uuid::Uuid::new_v4().to_string();
@@ -468,7 +503,26 @@ pub(crate) async fn subtitle_translator_player_open(
         token,
         paths,
         index,
+        enhanced,
     })
+}
+
+/// Which episodes of the open player have a finished enhancement by now: the
+/// player asks while an enhancement runs, and they appear as they are done.
+#[tauri::command]
+pub(crate) async fn subtitle_translator_player_enhanced(
+    state: State<'_, PlayerState>,
+    token: String,
+) -> Result<Vec<bool>, String> {
+    let paths = state.use_player(&token, |player| Ok(player.playlist.clone()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        enhanced_versions(&paths)
+            .iter()
+            .map(Option::is_some)
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -495,14 +549,26 @@ pub(crate) async fn subtitle_translator_player_load(
     token: String,
     index: usize,
     start: i64,
-) -> Result<(), String> {
+    enhanced: bool,
+) -> Result<Opened, String> {
     state.use_player(&token, |player| {
+        // Subtitles and the place in the episode go by the episode itself: an
+        // enhancement keeps its frames and times.
         let video = player
             .playlist
             .get(index)
-            .filter(|path| path.is_file())
             .ok_or("This episode is unavailable.")?;
-        player.engine.load(video, start.clamp(0, 86_400_000))?;
+        let version = enhanced
+            .then(|| enhanced_versions(std::slice::from_ref(video)).pop().flatten())
+            .flatten();
+        let file = version.as_ref().unwrap_or(video);
+        if !file.is_file() {
+            return Err("This episode is unavailable.".into());
+        }
+        player.engine.load(file, start.clamp(0, 86_400_000))?;
+        let opened = Opened {
+            enhanced: version.is_some(),
+        };
         player.pending_subtitle = (index == player.first)
             .then(|| player.chosen_subtitle.clone())
             .flatten()
@@ -516,7 +582,7 @@ pub(crate) async fn subtitle_translator_player_load(
         player.subtitle_file = None;
         player.notice = None;
         player.starting = true;
-        Ok(())
+        Ok(opened)
     })
 }
 
@@ -722,6 +788,20 @@ mod tests {
         };
         assert_ne!(got_region, 0);
         assert_eq!((outside, corner, menu, controls), (1, 1, 0, 0));
+    }
+
+    #[test]
+    fn finished_enhancements_are_offered_beside_their_episodes() {
+        let root = crate::test_dirs::temp_dir("player-enhanced");
+        let output = media::output_folder(&root);
+        std::fs::create_dir_all(&output).unwrap();
+        let episodes = ["Show - 01.mkv", "Show - 02.mkv"].map(|name| root.join(name));
+        assert_eq!(enhanced_versions(&episodes), [None, None]);
+        let export = output.join("Show - 02.enhanced.1080p.mkv");
+        std::fs::write(&export, b"video").unwrap();
+        assert_eq!(enhanced_versions(&episodes), [None, Some(export.clone())]);
+        // An export opened by itself has no enhancement of its own.
+        assert_eq!(enhanced_versions(&[export]), [None]);
     }
 
     #[test]

@@ -13,7 +13,7 @@ const executable = transpileModule(source + "\nglobalThis.state = uninstallState
 }).outputText;
 const settleSizes = () => new Promise(resolve => setImmediate(resolve));
 
-function harness({ blocked = false, measured = [], batchResult = [], readSizes, readHistory, start, preview, previewAll, recheck, apply, applyAutomatic, confirm = async () => true, createRestorePoint, monitorStatus, monitorLogs } = {}) {
+function harness({ blocked = false, measured = [], batchResult = [], readSizes, readHistory, start, preview, previewAll, recheck, apply, applyAutomatic, confirm = async () => true, createRestorePoint, monitorStatus, monitorLogs, stored = {} } = {}) {
   const calls = { list: 0, history: 0, sizes: 0 };
   const actions = [];
   const inventory = { apps: [{ id: "app", canUninstall: true, sizePending: true }], storeError: null, sizeScanId: "initial" };
@@ -23,6 +23,8 @@ function harness({ blocked = false, measured = [], batchResult = [], readSizes, 
     $state: (value) => value,
     $derived: (value) => value,
     performance: { now: () => now },
+    readJson: (key, fallback) => stored[key] ? JSON.parse(stored[key]) : fallback,
+    writeJson: (key, value) => { stored[key] = JSON.stringify(value); },
     operationGate: { lockedFor: () => blocked, begin: () => !blocked, end: () => {} },
     confirm,
     uninstallOutcomeCopy,
@@ -333,24 +335,65 @@ test("a failed restore point pauses before any uninstaller starts", async () => 
   assert.equal(state.operation, null);
 });
 
-test("idle preload measures sizes before opening and opening reuses them", async () => {
+test("idle preload reads the list and leaves the folders until the page opens", async () => {
   const { state, calls } = harness({ measured: [{ appId: "app", sizeBytes: 1024, sizeSource: "installFolder" }] });
   await state.preload();
   assert.equal(state.apps.length, 1);
-  assert.equal(state.apps[0].sizeBytes, 1024);
-  assert.deepEqual(calls, { list: 1, history: 1, sizes: 1 });
+  assert.equal(state.apps[0].sizePending, true);
+  assert.deepEqual(calls, { list: 1, history: 1, sizes: 0 });
   await state.load();
+  await settleSizes();
+  assert.equal(state.apps[0].sizeBytes, 1024);
   await state.load();
   assert.deepEqual(calls, { list: 1, history: 1, sizes: 1 });
 });
 
-test("preload measures without waiting for history and refresh discards results from the old scan", async () => {
+test("measured sizes are kept across lists and starts, and Refresh checks them behind what it shows", async () => {
+  const stored = {};
+  const skipped = [];
+  let bytes = 1024;
+  const options = { stored, readSizes: async (_scan, _report, skip) => {
+    skipped.push([...skip]);
+    return ["app", "second"].filter(id => !skip.includes(id)).map(appId => ({ appId, sizeBytes: bytes, sizeSource: "installFolder" }));
+  } };
+  const apps = (...ids) => ids.map(id => ({ id, canUninstall: true, sizeBytes: null, sizeSource: null, sizePending: true }));
+  const first = harness(options);
+  first.inventory.apps = apps("app");
+  await first.state.load();
+  await settleSizes();
+
+  // The next start, with one app more: only that one is measured.
+  const next = harness(options);
+  next.replaceList(async () => ({ apps: apps("app", "second"), sizeScanId: "next" }));
+  bytes = 4096;
+  await next.state.load();
+  assert.equal(next.state.apps[0].sizeBytes, 1024);
+  assert.equal(next.state.apps[0].sizePending, false);
+  await settleSizes();
+  assert.deepEqual(skipped, [[], ["app"]]);
+  assert.equal(next.state.apps[1].sizeBytes, 4096);
+
+  // After an uninstall nothing is measured again; Refresh measures, with the old sizes on screen.
+  next.replaceList(async () => ({ apps: apps("app", "second"), sizeScanId: "after" }));
+  await next.state.refresh(false);
+  await settleSizes();
+  assert.equal(skipped.length, 2);
+  next.replaceList(async () => ({ apps: apps("app", "second"), sizeScanId: "fresh" }));
+  await next.state.refresh();
+  assert.equal(next.state.apps[0].sizeBytes, 1024);
+  await settleSizes();
+  assert.deepEqual(skipped[2], []);
+  assert.equal(next.state.apps[0].sizeBytes, 4096);
+  assert.deepEqual(Object.keys(JSON.parse(stored["myle.uninstall.sizes"])), ["app", "second"]);
+});
+
+test("the list opens without waiting for history and refresh discards results from the old scan", async () => {
   const scans = new Map();
   const { state, inventory, replaceList } = harness({
     readHistory: () => new Promise(() => {}),
     readSizes: (id, report) => new Promise(resolve => scans.set(id, { report, resolve })),
   });
-  const preload = state.preload();
+  await state.load();
   await settleSizes();
   assert.equal(state.apps.length, 1);
   assert.equal(state.historyLoading, true);
@@ -361,7 +404,7 @@ test("preload measures without waiting for history and refresh discards results 
   const oldSize = { appId: "app", sizeBytes: 1024, sizeSource: "installFolder" };
   scans.get("initial").report(oldSize);
   scans.get("initial").resolve([oldSize]);
-  await preload;
+  await settleSizes();
   assert.equal(state.apps[0].sizePending, true);
   scans.get("refreshed").resolve([{ ...oldSize, sizeBytes: 2048 }]);
   await settleSizes();
@@ -436,8 +479,6 @@ test("Steam folder rows use the normal app size scan", async () => {
   });
   inventory.apps = [{ id: "steam-folder:sample", name: "Sample", location: "D:/SteamLibrary/steamapps/common/Sample",
     kind: "win32", steamStatus: "filesOnly", sizeBytes: null, sizePending: true, canUninstall: false }];
-  await state.preload();
-  assert.equal(calls.sizes, 1);
   await state.load();
   await settleSizes();
   assert.equal(calls.sizes, 1);

@@ -418,6 +418,50 @@ impl Scratch {
     }
 }
 
+/// How long nothing may have touched a working folder before it counts as one
+/// MYLE left behind (it closed or crashed in the middle of an export).
+const SCRATCH_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// Deletes working files an earlier run left in `folder`: several gigabytes
+/// after an interrupted enhancement. Only MYLE's own names, never through a
+/// link, and nothing a process may still be writing.
+pub(super) fn sweep_scratch(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let untouched = |metadata: &std::fs::Metadata| {
+        metadata
+            .modified()
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age >= SCRATCH_AGE)
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Ok(metadata) = entry.metadata() else { continue };
+        let own = |id: &str| Uuid::parse_str(id).is_ok();
+        if metadata.is_dir() && name.strip_prefix(".myle-video-").is_some_and(own) {
+            let idle = std::fs::read_dir(entry.path()).is_ok_and(|files| {
+                files
+                    .flatten()
+                    .all(|file| file.metadata().is_ok_and(|metadata| untouched(&metadata)))
+            });
+            if idle && untouched(&metadata) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        } else if metadata.is_file()
+            && name
+                .strip_prefix(".myle-subtitle-")
+                .and_then(|name| name.strip_suffix(".tmp"))
+                .is_some_and(own)
+            && untouched(&metadata)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         if self.directory {
@@ -518,6 +562,15 @@ pub(super) fn primary_subtitle_path(video: &Path, format: Format) -> Option<Path
     name.push(".el.");
     name.push(format.extension());
     Some(subtitles_folder(video.parent()?).join(name))
+}
+
+/// Whether MYLE has saved a finished translation of `video`, in any session.
+/// Unfinished ones are never under this name.
+pub(super) fn is_translated(video: &Path) -> bool {
+    [Format::Ass, Format::Srt]
+        .into_iter()
+        .filter_map(|format| primary_subtitle_path(video, format)?.metadata().ok())
+        .any(|file| file.is_file() && file.len() > 0)
 }
 
 #[derive(Clone, Copy)]
@@ -841,6 +894,46 @@ mod tests {
                 .map(|rank| rank.3),
             Some(2)
         );
+    }
+
+    #[test]
+    fn only_myles_own_abandoned_working_files_are_swept() {
+        let root = crate::test_dirs::temp_dir("video-scratch-sweep");
+        let old = std::time::SystemTime::now() - SCRATCH_AGE * 2;
+        let age = |path: &Path| {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_BACKUP_SEMANTICS: a folder opens too.
+            std::fs::File::options()
+                .write(true)
+                .custom_flags(0x0200_0000)
+                .open(path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        };
+        let folder = |name: String, file_is_old: bool| {
+            let folder = root.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let file = folder.join("upscaled.mkv");
+            std::fs::write(&file, b"frames").unwrap();
+            if file_is_old {
+                age(&file);
+            }
+            age(&folder);
+            folder
+        };
+        let abandoned = folder(format!(".myle-video-{}", Uuid::new_v4()), true);
+        let still_written = folder(format!(".myle-video-{}", Uuid::new_v4()), false);
+        let not_ours = folder(".myle-video-notes".into(), true);
+        let episodes = folder("Episodes".into(), true);
+        let stage = root.join(format!(".myle-subtitle-{}.tmp", Uuid::new_v4()));
+        std::fs::write(&stage, b"half an export").unwrap();
+        age(&stage);
+
+        sweep_scratch(&root);
+        assert!(!abandoned.exists() && !stage.exists());
+        assert!(still_written.exists() && not_ours.exists() && episodes.exists());
+        sweep_scratch(&root.join("missing"));
     }
 
     #[test]

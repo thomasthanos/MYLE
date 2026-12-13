@@ -1,23 +1,42 @@
 <script module lang="ts">
   const waiting = new WeakMap<Element, () => void>();
   let observer: IntersectionObserver | undefined;
+  /** Icons read from their programs already: a row that comes back (a search, the other category) shows its own at once. The id changes with the app's version. */
+  const read = new Map<string, string | null>();
+  const reading = new Map<string, Promise<string | null>>();
+  const limit = 2000;
+
+  function readIcon(id: string): Promise<string | null> {
+    if (read.has(id)) return Promise.resolve(read.get(id) ?? null);
+    let request = reading.get(id);
+    if (!request) {
+      request = api.icon(id).then((url) => {
+        if (read.size >= limit) read.clear();
+        read.set(id, url);
+        return url;
+      }).finally(() => reading.delete(id));
+      reading.set(id, request);
+    }
+    return request;
+  }
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import AppWindow from "@lucide/svelte/icons/app-window";
   import { api, type InstalledApp } from "./api";
   import { installedAppIcon } from "./icons";
 
   let { app }: { app: InstalledApp } = $props();
-  let icon = $state<string | null>(null);
+  let icon = $state<string | null>(untrack(() => read.get(app.id) ?? null));
   let bundledIconFailed = $state(false);
   const bundledIcon = $derived(bundledIconFailed ? undefined : installedAppIcon(app));
 
   function observe(node: HTMLElement, available: boolean) {
-    if (!available) return;
+    if (!available || icon) return;
     let mounted = true;
     const load = () => {
-      void api.icon(app.id).then(url => {
+      void readIcon(app.id).then(url => {
         if (mounted) icon = url;
       }).catch(() => {});
     };

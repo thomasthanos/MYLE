@@ -1,9 +1,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::process::{ChildStdin, Command};
+use tokio::sync::oneshot;
 use tokio::sync::watch;
 
 use crate::apps::process::hidden;
@@ -100,14 +103,81 @@ pub(super) struct Status {
     pub reason: String,
 }
 
+pub(super) struct VideoPipe {
+    pipe: NamedPipeServer,
+    capture: PathBuf,
+    next_part: oneshot::Receiver<()>,
+}
+
+impl VideoPipe {
+    pub fn create(
+        capture: PathBuf,
+        next_part: oneshot::Receiver<()>,
+    ) -> io::Result<(PathBuf, Self)> {
+        let endpoint = PathBuf::from(format!(
+            r"\\.\pipe\myle-enhance-{}.mkv",
+            uuid::Uuid::new_v4()
+        ));
+        let pipe = ServerOptions::new()
+            .first_pipe_instance(true)
+            .reject_remote_clients(true)
+            .access_outbound(false)
+            .create(&endpoint)?;
+        Ok((
+            endpoint,
+            Self {
+                pipe,
+                capture,
+                next_part,
+            },
+        ))
+    }
+
+    async fn forward(mut self, mut stdin: ChildStdin) -> io::Result<()> {
+        tokio::time::timeout(Duration::from_secs(30), self.pipe.connect()).await??;
+        // Keep a copy to verify the first worker's dimensions and frame count.
+        let mut capture = tokio::fs::File::create_new(self.capture).await?;
+        let mut buffer = vec![0; 128 * 1024];
+        loop {
+            let read = match self.pipe.read(&mut buffer).await {
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => 0,
+                result => result?,
+            };
+            if read == 0 {
+                break;
+            }
+            capture.write_all(&buffer[..read]).await?;
+            stdin.write_all(&buffer[..read]).await?;
+        }
+        capture.flush().await?;
+        // EOF advances FFmpeg's concat reader to the second worker's file.
+        self.next_part.await.map_err(io::Error::other)?;
+        stdin.shutdown().await
+    }
+}
+
 pub(super) async fn run(
-    mut command: Command,
+    command: Command,
     stop: &mut watch::Receiver<bool>,
     report: impl Fn(&str),
 ) -> Result<Status, String> {
+    run_with_input(command, stop, report, None).await
+}
+
+pub(super) async fn run_with_input(
+    mut command: Command,
+    stop: &mut watch::Receiver<bool>,
+    report: impl Fn(&str),
+    input: Option<VideoPipe>,
+) -> Result<Status, String> {
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
     let mut child = command
         .kill_on_drop(true)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -120,16 +190,23 @@ pub(super) async fn run(
         .stderr
         .take()
         .ok_or("Process diagnostics are unavailable.")?;
+    let stdin = child.stdin.take();
+    let feed = async move {
+        if let (Some(input), Some(stdin)) = (input, stdin) {
+            input.forward(stdin).await?;
+        }
+        Ok(())
+    };
     let finished = tokio::select! {
         biased;
         _ = stop.wait_for(|cancel| *cancel) => None,
-        result = async { tokio::try_join!(child.wait(), read_output(stdout, &report), read_output(stderr, &report)) } => Some(result),
+        result = async { tokio::try_join!(child.wait(), read_output(stdout, &report), read_output(stderr, &report), feed) } => Some(result),
     };
     let Some(finished) = finished else {
         let _ = child.kill().await;
         return Err(CANCELLED.into());
     };
-    let (exit, out, err) = finished.map_err(|error| error.to_string())?;
+    let (exit, out, err, ()) = finished.map_err(|error| error.to_string())?;
     Ok(Status {
         exit,
         complete: out.complete || err.complete,

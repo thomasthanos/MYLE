@@ -1,4 +1,5 @@
 mod engine;
+mod parallel;
 
 use std::path::{Path, PathBuf};
 
@@ -432,59 +433,80 @@ async fn render(
         height: source.height * 2,
     };
     let generated = scratch.path.join("upscaled.mkv");
-    let label = format!("Enhancing video on {}", engine.name);
-    progress(&label, 0.0);
-    let status = infer(
-        &engine,
-        &prepared,
-        &generated,
-        &settings.model.arguments(native, settings.low_denoise),
-        unique.pts.len() as u64,
-        stop,
-        |fraction| {
-            progress(&label, 0.88 * fraction);
-        },
-    )
-    .await?;
-    // Video2X 6.4.0 can report success and then hit a Windows exit-time access violation.
-    // The packet and dimension checks below also apply to this case.
-    if !(status.exit.success() || (status.exit.code() == Some(-1073741819) && status.complete)) {
-        return Err(format!(
-            "Video2X could not finish the enhancement. {}",
-            status.reason
-        ));
-    }
-    let upscaled = validate_stream(&generated, native, unique.pts.len(), stop).await?;
-    let _ = tokio::fs::remove_file(&prepared).await;
-    progress("Saving enhanced video…", 0.88);
+    let model = settings.model.arguments(native, settings.low_denoise);
     let finished = scratch.path.join("finished.mkv");
-    save_video(
-        Delivery {
-            ffmpeg: &ffmpeg,
-            generated: &generated,
-            original: input,
-            native,
-            output_size,
-            protect: settings.protect_details,
-            output: &finished,
-            timestamps: (upscaled.pts != unique.pts).then_some(unique.pts.as_slice()),
-            repeats: unique.pts.len() < source.pts.len(),
-            matrix: source.matrix,
-        },
-        stop,
-        |time| {
-            if duration > 0.0 {
-                progress(
-                    "Saving enhanced video…",
-                    0.88 + 0.11 * (time / duration).clamp(0.0, 1.0),
-                );
-            }
-        },
-    )
-    .await?;
-    let exported = validate_stream(&finished, output_size, source.pts.len(), stop).await?;
-    if exported.pts != source.pts {
-        return Err("The enhanced video could not preserve the source frame timestamps.".into());
+    let delivery = Delivery {
+        ffmpeg: &ffmpeg,
+        generated: &generated,
+        original: input,
+        native,
+        output_size,
+        protect: settings.protect_details,
+        output: &finished,
+        timestamps: None,
+        repeats: unique.pts.len() < source.pts.len(),
+        matrix: source.matrix,
+    };
+    let accelerated = if settings.model == Model::RealCugan
+        && preview_start.is_none()
+        && delivery.needs_encode()
+        && parallel::available(&engine, &unique, stop).await
+    {
+        let result = parallel::render(
+            &engine,
+            &prepared,
+            &model,
+            &unique,
+            &source.pts,
+            delivery,
+            stop,
+            &progress,
+        )
+        .await;
+        if *stop.borrow() {
+            return Err(engine::CANCELLED.into());
+        }
+        if let Err(error) = &result {
+            eprintln!("Parallel Real-CUGAN fell back to a single process: {error}");
+            progress("Retrying Real-CUGAN in a single process…", 0.0);
+        }
+        result.is_ok()
+    } else {
+        false
+    };
+    if !accelerated {
+        let label = format!("Enhancing video on {}", engine.name);
+        progress(&label, 0.0);
+        infer(
+            &engine,
+            &prepared,
+            &generated,
+            &model,
+            unique.pts.len() as u64,
+            stop,
+            |fraction| progress(&label, 0.88 * fraction),
+        )
+        .await?;
+        let upscaled = validate_stream(&generated, native, unique.pts.len(), stop).await?;
+        let _ = tokio::fs::remove_file(&prepared).await;
+        progress("Saving enhanced video…", 0.88);
+        save_video(
+            Delivery {
+                timestamps: (upscaled.pts != unique.pts).then_some(unique.pts.as_slice()),
+                ..delivery
+            },
+            stop,
+            |time| {
+                if duration > 0.0 {
+                    progress(
+                        "Saving enhanced video…",
+                        0.88 + 0.11 * (time / duration).clamp(0.0, 1.0),
+                    );
+                }
+            },
+        )
+        .await?;
+        verify_delivery(delivery, &source.pts, stop).await?;
     }
     if *stop.borrow() {
         return Err(engine::CANCELLED.into());
@@ -744,7 +766,7 @@ async fn infer(
     frames: u64,
     stop: &mut watch::Receiver<bool>,
     progress: impl Fn(f64),
-) -> Result<engine::Status, String> {
+) -> Result<(), String> {
     let mut command = hidden(&engine.path);
     command
         .current_dir(engine.path.parent().ok_or("Video2X has no local folder.")?)
@@ -766,7 +788,7 @@ async fn infer(
             "-e",
             "preset=fast",
         ]);
-    engine::run(command, stop, |line| {
+    let status = engine::run(command, stop, |line| {
         if let Some((done, _)) = line
             .split_once("frame=")
             .and_then(|(_, tail)| tail.split_once('/'))
@@ -775,7 +797,16 @@ async fn infer(
             progress((done as f64 / frames as f64).clamp(0.0, 1.0));
         }
     })
-    .await
+    .await?;
+    // Video2X 6.4.0 can report success and then hit a Windows exit-time access violation.
+    // The callers validate the output dimensions and packet count in either case.
+    if !(status.exit.success() || (status.exit.code() == Some(-1073741819) && status.complete)) {
+        return Err(format!(
+            "Video2X could not finish the enhancement. {}",
+            status.reason
+        ));
+    }
+    Ok(())
 }
 
 // Analyze the source in a smaller planar image. The mask favors green road boards and
@@ -789,9 +820,12 @@ fn protection_graph(size: ImageSize) -> String {
         concat!(
             "[1:V:0]split=2[original][detect];",
             "[detect]scale='min(iw,480)':-2:flags=area,format=yuv444p,",
-            "geq=lum='255*max(clip((lum(X,Y)-126)/45,0,1)*",
-            "clip((lum(X,Y)-(lum(X-8,Y)+lum(X+8,Y)+lum(X,Y-8)+lum(X,Y+8))/4-8)/28,0,1),",
-            "clip((124-cb(X,Y))/5,0,1)*clip((122-cr(X,Y))/6,0,1)*clip((lum(X,Y)-36)/16,0,1))':cb=128:cr=128,",
+            // Both weights are zero at luma <= 36. Only the highlight branch
+            // needs neighboring samples, and its weight starts above 126.
+            "geq=lum='if(lte(st(0,lum(X,Y)),36),0,255*max(",
+            "if(gt(ld(0),126),clip((ld(0)-126)/45,0,1)*",
+            "clip((ld(0)-(lum(X-8,Y)+lum(X+8,Y)+lum(X,Y-8)+lum(X,Y+8))/4-8)/28,0,1),0),",
+            "clip((124-cb(X,Y))/5,0,1)*clip((122-cr(X,Y))/6,0,1)*clip((ld(0)-36)/16,0,1)))':cb=128:cr=128,",
             "extractplanes=y,dilation,dilation,dilation,boxblur=3:2,scale={width}:{height}:flags=bilinear,split[luma][chroma];",
             "[chroma]scale={half_width}:{half_height}:flags=area,split[u][v];",
             "[luma][u][v]mergeplanes=format=yuv420p:map0s=0:map1s=1:map2s=2[mask];",
@@ -806,6 +840,7 @@ fn protection_graph(size: ImageSize) -> String {
     )
 }
 
+#[derive(Clone, Copy)]
 struct Delivery<'a> {
     ffmpeg: &'a Path,
     generated: &'a Path,
@@ -819,6 +854,25 @@ struct Delivery<'a> {
     repeats: bool,
     /// The source's color matrix, declared in the export.
     matrix: &'a str,
+}
+
+impl Delivery<'_> {
+    fn needs_encode(self) -> bool {
+        self.protect || self.repeats || self.native != self.output_size || self.timestamps.is_some()
+    }
+}
+
+async fn verify_delivery(
+    delivery: Delivery<'_>,
+    expected: &[i64],
+    stop: &mut watch::Receiver<bool>,
+) -> Result<(), String> {
+    let exported =
+        validate_stream(delivery.output, delivery.output_size, expected.len(), stop).await?;
+    if exported.pts != expected {
+        return Err("The enhanced video could not preserve the source frame timestamps.".into());
+    }
+    Ok(())
 }
 
 fn timestamp_expression(pts: &[i64], start: usize) -> String {
@@ -844,35 +898,50 @@ async fn save_video(
     stop: &mut watch::Receiver<bool>,
     progress: impl Fn(f64),
 ) -> Result<(), String> {
+    save_with_input(delivery, None, stop, progress).await
+}
+
+async fn save_with_input(
+    delivery: Delivery<'_>,
+    pipe: Option<engine::VideoPipe>,
+    stop: &mut watch::Receiver<bool>,
+    progress: impl Fn(f64),
+) -> Result<(), String> {
+    let recode = delivery.needs_encode();
     let Delivery {
         ffmpeg,
         generated,
         original,
-        native,
         output_size,
         protect,
         output,
         timestamps,
         repeats,
         matrix,
+        ..
     } = delivery;
     let mut command = hidden(ffmpeg);
-    command
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-progress",
-            "pipe:1",
-            "-nostats",
-            "-copyts",
-            "-i",
-        ])
-        .arg(generated)
-        .arg("-i")
-        .arg(original);
-    let recode = protect || repeats || native != output_size || timestamps.is_some();
+    command.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        "-copyts",
+    ]);
+    if pipe.is_some() {
+        command.args([
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+        ]);
+    }
+    command.arg("-i").arg(generated).arg("-i").arg(original);
     if recode {
         let clock = timestamps
             .map(|pts| format!("settb=1/1000,setpts='{}',", timestamp_expression(pts, 0)))
@@ -934,14 +1003,19 @@ async fn save_video(
         ]);
     }
     command.arg("-n").arg(output);
-    let status = engine::run(command, stop, |line| {
-        if let Some(micros) = line
-            .strip_prefix("out_time_us=")
-            .and_then(|n| n.parse::<u64>().ok())
-        {
-            progress(micros as f64 / 1_000_000.0);
-        }
-    })
+    let status = engine::run_with_input(
+        command,
+        stop,
+        |line| {
+            if let Some(micros) = line
+                .strip_prefix("out_time_us=")
+                .and_then(|n| n.parse::<u64>().ok())
+            {
+                progress(micros as f64 / 1_000_000.0);
+            }
+        },
+        pipe,
+    )
     .await?;
     if !status.exit.success() {
         return Err(format!(
@@ -1160,5 +1234,68 @@ mod tests {
             assert!(rendered.size == Some(size), "{model:?}");
             assert_eq!(rendered.tracks.len(), video.tracks.len(), "{model:?}");
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the local MKV, Video2X and a 16 GB RTX 5060 Ti"]
+    async fn local_parallel_realcugan_preserves_every_timestamp_and_track() {
+        let sample = std::env::var("MYLE_TEST_SUBTITLE_VIDEO").expect("path to the sample episode");
+        let tool = std::env::var_os("MYLE_TEST_VIDEO2X").expect("path to Video2X");
+        let root = crate::test_dirs::temp_dir("parallel-video-enhancement");
+        let clip = root.join("Wangan Midnight.mkv");
+        ffmpeg_makes(
+            &[
+                "-ss", "307", "-i", &sample, "-t", "38", "-map", "0", "-c", "copy",
+            ],
+            &clip,
+        )
+        .await;
+        let video = media::probe(clip.clone()).await.unwrap();
+        let (_sender, mut stop) = watch::channel(false);
+        let source = probe_stream(&clip, &mut stop).await.unwrap();
+        let size = ImageSize {
+            width: 1704,
+            height: 960,
+        };
+        let reached_parallel = std::sync::atomic::AtomicBool::new(false);
+        let retried = std::sync::atomic::AtomicBool::new(false);
+        let export = render(
+            &video,
+            size,
+            &Options {
+                height: size.height,
+                low_denoise: true,
+                protect_details: true,
+                preview_start: None,
+                model: Model::RealCugan,
+            },
+            tool.into(),
+            &mut stop,
+            |label, _| {
+                use std::sync::atomic::Ordering::Relaxed;
+                if label.contains("2 parallel parts") {
+                    reached_parallel.store(true, Relaxed);
+                }
+                if label.starts_with("Retrying") {
+                    retried.store(true, Relaxed);
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            reached_parallel.into_inner(),
+            "The parallel pipeline did not run"
+        );
+        assert!(!retried.into_inner(), "The parallel pipeline fell back");
+        let exported = validate_stream(&export, size, source.pts.len(), &mut stop)
+            .await
+            .unwrap();
+        assert_eq!(exported.pts, source.pts);
+        assert_eq!(declared_matrix(&export).await, "smpte170m");
+        assert_eq!(
+            media::probe(export).await.unwrap().tracks.len(),
+            video.tracks.len()
+        );
     }
 }

@@ -14,6 +14,7 @@ mod msi_metadata;
 mod obs;
 mod paths;
 mod presentation;
+pub(crate) mod relaunch;
 mod removal;
 mod rules;
 mod shortcuts;
@@ -22,6 +23,7 @@ mod start_menu;
 pub(crate) mod steam_cleanup;
 mod steam_metadata;
 mod store;
+mod successors;
 pub(crate) mod vendor;
 mod vendor_trust;
 
@@ -41,6 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+use successors::Successors;
 use tauri::{AppHandle, State, ipc::Channel};
 use tauri_plugin_opener::OpenerExt;
 
@@ -92,7 +95,7 @@ impl UninstallState {
         let _lock = lock(&self.journal);
         let mut journal = history::load()?;
         let result = update(&mut journal)?;
-        history::save(&journal)?;
+        history::save(&mut journal)?;
         Ok(result)
     }
 }
@@ -522,10 +525,11 @@ fn assemble_inventory(
 #[tauri::command]
 pub async fn uninstall_sizes(
     size_scan_id: String,
+    skip: Option<HashSet<String>>,
     on_measured: Channel<sizes::Measured>,
     state: State<'_, UninstallState>,
 ) -> Result<Vec<sizes::Measured>, String> {
-    let (tasks, claims, cancelled) = {
+    let (mut tasks, claims, cancelled) = {
         let mut scan = lock(&state.installed_sizes);
         if scan.id != size_scan_id {
             return Ok(Vec::new());
@@ -536,6 +540,10 @@ pub async fn uninstall_sizes(
             Arc::clone(&scan.cancelled),
         )
     };
+    // Sizes the page measured recently and still shows.
+    if let Some(skip) = skip {
+        tasks.retain(|task| !skip.contains(task.app_id()));
+    }
     if tasks.is_empty() {
         return Ok(Vec::new());
     }
@@ -759,7 +767,8 @@ async fn launch_plan(record: &Record) -> Result<Option<Launch>, String> {
 }
 
 enum RunResult {
-    Process(i32),
+    /// The exit code, and what the program may have left running.
+    Process(i32, Option<Successors>),
     SteamLocal(steam_cleanup::Removed),
 }
 
@@ -826,22 +835,38 @@ async fn run(launch: Launch) -> Result<RunResult, String> {
                         ElevatedProcessOutcome, run_with_prompt,
                     };
                     let _com = crate::disk_analyzer::delete::Com::init();
-                    match run_with_prompt(&exe, &args, true, work_dir.as_deref(), move || {
-                        drop(held)
-                    })? {
-                        ElevatedProcessOutcome::Exited(code) => Ok(code as i32),
-                        ElevatedProcessOutcome::Cancelled => Ok(process::ERROR_CANCELLED),
-                        ElevatedProcessOutcome::NeedsAdmin => Ok(process::ERROR_ELEVATION_REQUIRED),
+                    let mut successors = None;
+                    let ended = run_with_prompt(&exe, &args, true, work_dir.as_deref(), |pid| {
+                        successors = Some(Successors::of(pid));
+                        drop(held);
+                    })?;
+                    if let Some(successors) = &mut successors {
+                        successors.root_ended();
                     }
+                    let code = match ended {
+                        ElevatedProcessOutcome::Exited(code) => code as i32,
+                        ElevatedProcessOutcome::Cancelled => process::ERROR_CANCELLED,
+                        ElevatedProcessOutcome::NeedsAdmin => process::ERROR_ELEVATION_REQUIRED,
+                    };
+                    Ok(RunResult::Process(code, successors))
                 })
-                .await
-                .map(RunResult::Process);
+                .await;
             }
             // Let the vendor remove its own executable after Windows starts it.
             drop(held);
             let status = match child {
-                Ok(_) if launcher.is_some() => return Ok(RunResult::Process(0)),
-                Ok(mut child) => child.wait().await,
+                Ok(_) if launcher.is_some() => return Ok(RunResult::Process(0, None)),
+                Ok(mut child) => {
+                    let mut successors = child.id().map(Successors::of);
+                    let status = child.wait().await;
+                    if let Some(successors) = &mut successors {
+                        successors.root_ended();
+                    }
+                    if let Ok(status) = &status {
+                        return Ok(RunResult::Process(status.code().unwrap_or(-1), successors));
+                    }
+                    status
+                }
                 Err(error) => Err(error),
             };
             match status {
@@ -856,7 +881,7 @@ async fn run(launch: Launch) -> Result<RunResult, String> {
             }
         }
     }?;
-    Ok(RunResult::Process(code))
+    Ok(RunResult::Process(code, None))
 }
 
 fn outcome(code: i32, verified: Option<bool>) -> (Status, String) {
@@ -1026,10 +1051,27 @@ async fn execute(
             .into(),
         ),
         Some(launch) => match run(launch).await {
-            Ok(result) => {
-                let code = match &result { RunResult::Process(code) => *code, RunResult::SteamLocal(_) => 0 };
+            Ok(mut result) => {
+                let (code, successors) = match &mut result {
+                    RunResult::Process(code, successors) => (*code, successors.take()),
+                    RunResult::SteamLocal(_) => (0, None),
+                };
                 job.code = Some(code);
                 let verified = if code == 0 {
+                    // The window the user answers may belong to a copy the
+                    // uninstaller started before it ended (NSIS).
+                    let handed_over = match successors {
+                        Some(successors) => successors::wait(
+                            successors,
+                            || {
+                                let record = job.record.clone();
+                                async move { verified_gone(&record).await.is_ok_and(|gone| gone) }
+                            },
+                            || options.queued && state.queue_cancelled.load(Ordering::Acquire),
+                        )
+                        .await,
+                        None => false,
+                    };
                     let is_steam = launcher == Some(launchers::Launcher::Steam);
                     let _ = on_event.send(if is_steam {
                         Progress::WaitingForSteam { app_name: job.name().to_owned() }
@@ -1038,7 +1080,7 @@ async fn execute(
                     });
                     // Give a launcher that delegates to another process a bounded
                     // opportunity to update the installed-app inventory.
-                    let attempts = if is_steam { 45 } else { 20 };
+                    let attempts = if is_steam { 45 } else if handed_over { 6 } else { 20 };
                     let mut confirmed = verified_gone(&job.record).await;
                     for _ in 0..attempts {
                         if confirmed.as_ref().is_ok_and(|gone| *gone)
@@ -2284,7 +2326,7 @@ mod tests {
         .await;
         std::fs::remove_file(exe).unwrap();
         std::fs::remove_dir(dir).unwrap();
-        assert!(matches!(outcome.unwrap(), RunResult::Process(17)));
+        assert!(matches!(outcome.unwrap(), RunResult::Process(17, _)));
     }
 
     #[tokio::test]

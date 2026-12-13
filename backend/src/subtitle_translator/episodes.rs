@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::SystemTime;
 
 use regex_lite::Regex;
 
@@ -103,23 +105,79 @@ fn natural(left: &str, right: &str) -> Ordering {
 }
 
 fn generated_video(stem: &str) -> bool {
-    let stem = stem.to_ascii_lowercase();
+    let stem = stem.to_lowercase();
     stem.rsplit_once(".el.burned").is_some_and(|(_, tail)| {
         tail.is_empty()
             || tail.strip_prefix('.').is_some_and(|number| {
                 !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
             })
-    }) || stem.rsplit_once(".enhanced.").is_some_and(|(_, tail)| {
-        let mut fields = tail.split('.');
-        fields
-            .next()
-            .and_then(|height| height.strip_suffix('p'))
-            .is_some_and(|height| !height.is_empty() && height.bytes().all(|c| c.is_ascii_digit()))
-            && fields.next().is_none_or(|number| {
-                !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
-            })
-            && fields.next().is_none()
-    })
+    }) || enhanced_source(&stem).is_some()
+}
+
+/// The episode a finished enhancement was made from: `Show - 01` for
+/// `show - 01.enhanced.1080p.2`. `stem` is already lowercase.
+fn enhanced_source(stem: &str) -> Option<&str> {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
+    let (source, tail) = stem.rsplit_once(".enhanced.")?;
+    let mut fields = tail.split('.');
+    let height = fields.next()?.strip_suffix('p')?;
+    (digits(height) && fields.next().is_none_or(digits) && fields.next().is_none())
+        .then_some(source)
+}
+
+/// The finished enhancements of one episode folder.
+#[derive(Default)]
+pub(super) struct Enhanced(HashMap<String, PathBuf>);
+
+impl Enhanced {
+    /// Reads them from the disk, so exports of an earlier session count too.
+    /// Unfinished ones are in a hidden working folder until they are complete.
+    pub(super) fn find(folder: &Path) -> Self {
+        let mut newest: HashMap<String, (SystemTime, PathBuf)> = HashMap::new();
+        for directory in [media::output_folder(folder), folder.to_owned()] {
+            let Ok(entries) = std::fs::read_dir(directory) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
+                {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().to_lowercase())
+                else {
+                    continue;
+                };
+                let Some(source) = enhanced_source(&stem) else {
+                    continue;
+                };
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if !metadata.is_file() || metadata.len() == 0 {
+                    continue;
+                }
+                let made = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                if newest.get(source).is_none_or(|(at, _)| *at < made) {
+                    newest.insert(source.to_owned(), (made, path));
+                }
+            }
+        }
+        Self(
+            newest
+                .into_iter()
+                .map(|(source, (_, path))| (source, path))
+                .collect(),
+        )
+    }
+
+    /// The newest enhancement of `video`.
+    pub(super) fn of(&self, video: &Path) -> Option<&PathBuf> {
+        self.0
+            .get(&video.file_stem()?.to_string_lossy().to_lowercase())
+    }
 }
 
 pub(super) fn scan(folder: &Path) -> Result<Vec<PathBuf>, String> {
@@ -282,6 +340,40 @@ mod tests {
                 "Wangan Midnight - 10.mkv"
             ]
         );
+    }
+
+    #[test]
+    fn the_newest_finished_enhancement_of_each_episode_is_found_on_disk() {
+        let root = crate::test_dirs::temp_dir("subtitle-enhanced-exports");
+        let output = media::output_folder(&root);
+        std::fs::create_dir_all(output.join(".myle-video-working")).unwrap();
+        let save = |path: PathBuf, seconds: u64| {
+            std::fs::write(&path, b"video").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+            path
+        };
+        save(output.join("Σειρά - 01.enhanced.1440p.mkv"), 100);
+        let newest = save(output.join("Σειρά - 01.enhanced.1080p.2.mkv"), 200);
+        // An older export beside the episode, and things that are not finished exports.
+        let beside = save(root.join("Σειρά - 02.enhanced.1080p.mkv"), 100);
+        save(output.join(".myle-video-working/finished.mkv"), 300);
+        save(output.join("Σειρά - 03.el.burned.mkv"), 300);
+        std::fs::write(output.join("Σειρά - 04.enhanced.1080p.mkv"), []).unwrap();
+
+        let found = Enhanced::find(&root);
+        assert_eq!(found.of(&root.join("ΣΕΙΡΆ - 01.mkv")), Some(&newest));
+        assert_eq!(found.of(&root.join("Σειρά - 02.mkv")), Some(&beside));
+        assert_eq!(found.of(&root.join("Σειρά - 03.mkv")), None);
+        assert_eq!(found.of(&root.join("Σειρά - 04.mkv")), None);
+        // A missing folder has none.
+        assert_eq!(Enhanced::find(&root.join("missing")).of(&newest), None);
+        // They are exports, so importing the folder does not list them as episodes.
+        assert!(scan(&root).unwrap().is_empty());
     }
 
     #[test]

@@ -17,7 +17,8 @@
   import SettingsDialog from "../github-releases/SettingsDialog.svelte";
   import type { AiView } from "../github-releases/api";
   import EnhanceDialog, { type EnhancementFiles, type EnhancementKind, type EnhancementOptions } from "./EnhanceDialog.svelte";
-  import PlayerDialog, { type PlayerSelection } from "./PlayerDialog.svelte";
+  import PlayerDialog, { type PlayerSelection, type PlayerStart } from "./PlayerDialog.svelte";
+  import { dropFinished, enhanceQueue, unfinished } from "./episode-queue";
 
   type Track = {
     index: number; title: string; language: string; codec: string;
@@ -29,6 +30,8 @@
   type Episode = {
     name: string; shortName: string | null; stage: "pending" | "running" | "done" | "skipped" | "failed";
     detail: string | null; renameError: string | null; enhancementStatus: string | null;
+    /** A finished enhancement of it is on the disk. */
+    enhanced: boolean;
   };
   type View = {
     video: { path: string; tracks: Track[]; selected: number | null } | null;
@@ -65,6 +68,7 @@
   let playerOpen = $state(false);
   let playerSelection = $state<PlayerSelection | null>(null);
   let playerEnhancement = $state<EnhancementKind | null>(null);
+  let playerStart = $state<PlayerStart>(null);
   let enhancementSelection = $state<number[] | null>(null);
   let included = $state(new Set<number>());
 
@@ -72,6 +76,13 @@
   const locked = $derived(!view || pending || !!active);
   const source = $derived(view?.video);
   const folder = $derived(view?.folder);
+  const enhancedCount = $derived(folder?.episodes.filter((episode) => episode.enhanced).length ?? 0);
+  /** The checked episodes an enhancement would take, and those it leaves out as enhanced already. */
+  const toEnhance = $derived(enhanceQueue(folder?.episodes ?? [], included));
+  const enhanceLabel = $derived(toEnhance.length < included.size ? `Enhance remaining (${toEnhance.length})`
+    : toEnhance.length && toEnhance.every((index) => folder?.episodes[index]?.enhanced) ? "Enhance again" : "Enhance checked episodes");
+  const enhancementQueue = $derived(enhancementSelection && !view?.progress
+    ? enhanceQueue(folder?.episodes ?? [], enhancementSelection) : enhancementSelection);
   const doneCount = $derived(folder?.episodes.filter((episode) => episode.stage === "done").length ?? 0);
   const remainingIncluded = $derived(folder?.episodes.filter((episode, index) => included.has(index) && episode.stage !== "done").length ?? 0);
   const renameCount = $derived(folder?.episodes.filter((episode) => episode.shortName).length ?? 0);
@@ -102,7 +113,7 @@
     if (problem) return "Action needed";
     if (!view) return "Loading translator…";
     if (view.notice === "Enhanced video ready." || view.notice === "Enhancement preview ready.") return view.notice.replace(/\.$/, "");
-    if (folder && doneCount === folder.episodes.length) return "Folder complete";
+    if (folder && doneCount === folder.episodes.length) return "All episodes translated";
     if (folder) return canRetry ? "Ready to retry" : "Ready to translate folder";
     if (result?.burned) return "Video export ready";
     if (result) return "Subtitles ready";
@@ -129,7 +140,9 @@
   function apply(next: View) {
     if (next.folder?.path !== view?.folder?.path || next.folder?.episodes.length !== view?.folder?.episodes.length) {
       renamePreview = false;
-      included = new Set(next.folder?.episodes.map((_, index) => index));
+      included = unfinished(next.folder?.episodes ?? []);
+    } else {
+      included = dropFinished(included, view?.folder?.episodes ?? [], next.folder?.episodes ?? []);
     }
     if (!view || next.video?.path !== view.video?.path) {
       track = next.output?.track ?? next.video?.selected ?? null;
@@ -224,6 +237,11 @@
     enhanceOpen = true;
   }
 
+  function startEnhancement(options: EnhancementOptions) {
+    enhancementSelection = enhancementQueue;
+    return command("enhance", { options, selected: enhancementSelection ? [...enhancementSelection] : null });
+  }
+
   async function renameFolder() {
     if (!await confirm({
       title: "Rename episodes?",
@@ -290,14 +308,23 @@
     }));
   }
 
-  function showPlayer(kind?: Version) {
+  function showPlayer(kind?: Version, start: PlayerStart = null) {
     playerSelection = kind && track !== null ? { track, version: kind } : null;
     playerEnhancement = null;
+    playerStart = start;
     playerOpen = true;
+  }
+
+  /** The folder in the player, from the first enhanced episode still to watch. Works while more are being enhanced. */
+  function watchEnhanced() {
+    enhanceOpen = false;
+    showPlayer(undefined, "enhanced");
   }
 
   function openEnhancement(kind: EnhancementKind) {
     enhanceOpen = false;
+    if (kind === "video" && folder?.selected != null) return showPlayer(undefined, folder.selected);
+    playerStart = null;
     playerSelection = null;
     playerEnhancement = kind;
     playerOpen = true;
@@ -322,7 +349,7 @@
   const episodeStages: Record<Episode["stage"], string> = {
     pending: "Queued",
     running: "Processing",
-    done: "Complete",
+    done: "Translated",
     skipped: "Skipped",
     failed: "Failed",
   };
@@ -426,6 +453,11 @@
             <button type="button" class="btn danger pill" disabled={pending || active.cancelling} onclick={() => command("cancel")}>
               <X size={17} /> {active.cancelling ? "Canceling…" : "Cancel"}
             </button>
+            {#if sourcePath}
+              <button type="button" class="btn pill" disabled={pending} aria-haspopup="dialog" onclick={() => enhancedCount ? watchEnhanced() : showPlayer()}>
+                <Play size={16} /> {enhancedCount ? `Watch enhanced episodes (${enhancedCount})` : "Open player"}
+              </button>
+            {/if}
           {:else}
             {#if !folder || doneCount < folder.episodes.length}
               <button type="button" class="btn pill" class:primary={!!folder || !result} disabled={locked || !validBudget || (folder ? remainingIncluded === 0 : track === null)}
@@ -438,7 +470,7 @@
             {/if}
             {#if folder}
               <button type="button" class="btn pill" disabled={locked || !included.size} aria-haspopup="dialog" onclick={() => openEnhance([...included])}>
-                <Film size={16} /> Enhance checked episodes
+                <Film size={16} /> {enhanceLabel}
               </button>
             {/if}
             {#if source}
@@ -567,7 +599,7 @@
         <div class="section-head">
           <div>
             <h2 id="subtitle-folder-title">Episodes</h2>
-            <p class="meta">{doneCount} of {folder.episodes.length} complete</p>
+            <p class="meta">{doneCount} of {folder.episodes.length} translated{enhancedCount ? `, ${enhancedCount} enhanced` : ""}</p>
           </div>
           <div class="actions">
             <button type="button" class="btn pill" aria-expanded={renamePreview} disabled={locked || (!renameCount && !renamePreview)}
@@ -611,6 +643,12 @@
                 </span>
                 <span class="episode-stage" class:running={episode.stage === "running"}>{episodeStages[episode.stage]}</span>
               </button>
+              {#if episode.enhanced}
+                <button type="button" class="btn small pill episode-play" disabled={pending} aria-haspopup="dialog"
+                  aria-label={"Play the enhanced version of " + episode.name} onclick={() => showPlayer(undefined, index)}>
+                  <Play size={13} aria-hidden="true" /> Enhanced
+                </button>
+              {/if}
             </li>
           {/each}
         </ol>
@@ -656,16 +694,16 @@
 {/if}
 
 {#if enhanceOpen && (source || enhancementSelection)}
-  <EnhanceDialog name={enhancementSelection ? `${enhancementSelection.length} checked ${enhancementSelection.length === 1 ? "episode" : "episodes"}` : filename(source?.path ?? "")}
-    selected={enhancementSelection} folder={view?.outputFolder ?? null}
-    progress={active ?? null} {pending} error={problem} files={view?.enhancements ?? { preview: null, video: null }}
+  <EnhanceDialog name={enhancementQueue ? `${enhancementQueue.length} ${enhancementQueue.length === 1 ? "episode" : "episodes"}` : filename(source?.path ?? "")}
+    selected={enhancementQueue} skipped={(enhancementSelection?.length ?? 0) - (enhancementQueue?.length ?? 0)} folder={view?.outputFolder ?? null}
+    progress={active ?? null} {pending} error={problem} files={view?.enhancements ?? { preview: null, video: null }} ready={enhancedCount}
     notice={enhancementSelection ? view?.notice ?? null : null}
-    onrun={(options: EnhancementOptions) => command("enhance", { options, selected: enhancementSelection ? [...enhancementSelection] : null })} oncancel={() => command("cancel")}
-    onopen={openEnhancement} onclose={() => enhanceOpen = false} />
+    onrun={startEnhancement} oncancel={() => command("cancel")}
+    onopen={openEnhancement} onwatch={watchEnhanced} onclose={() => enhanceOpen = false} />
 {/if}
 
 {#if playerOpen}
-  <PlayerDialog selection={playerSelection} enhancement={playerEnhancement} onclose={() => playerOpen = false} />
+  <PlayerDialog selection={playerSelection} enhancement={playerEnhancement} start={playerStart} onclose={() => playerOpen = false} />
 {/if}
 
 <style>
@@ -799,7 +837,8 @@
   .episode-list::-webkit-scrollbar-thumb { border-width: 2px; background-color: var(--scroll-thumb-hover); }
   .episode-selection { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px 0 15px; }
   .episode-check { position: relative; display: flex; align-items: center; gap: 9px; min-height: 28px; color: var(--text-2); cursor: pointer; }
-  .episode-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start; }
+  .episode-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: start; }
+  .btn.pill.episode-play { align-self: center; min-height: 28px; margin-right: 10px; padding: 3px 10px; font-size: 12px; }
   .episode-toggle { position: relative; display: grid; place-items: center; height: 42px; cursor: pointer; }
   .batch-checkbox { position: absolute; clip-path: inset(50%); opacity: 0; pointer-events: none; }
   .batch-mark {

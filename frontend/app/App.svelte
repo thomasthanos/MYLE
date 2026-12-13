@@ -113,12 +113,13 @@
       const { gameSavesState } = await import("./pages/game-saves/state.svelte");
       if (!signal.aborted) await gameSavesState.preload();
     });
+    // Reading the installed apps takes seconds (Windows lists the Store's through PowerShell), so it waits until the start is over.
     const cancelUninstallPreload = schedulePreload(async (signal) => {
       const page = pages.find((item) => item.id === "uninstall-apps");
       if (page?.load) void modules.load(page.id, page.load);
       const { uninstallState } = await import("./pages/uninstall-apps/state.svelte");
       await uninstallState.preload(signal);
-    });
+    }, 15_000);
     const cancelNotices = schedulePreload(async (signal) => {
       const { default: Pin } = await import("../lib/components/TaskbarPin.svelte");
       if (signal.aborted) return;

@@ -29,18 +29,23 @@
     source: Size; duration: number; options: Size[]; recommendedHeight: number | null;
     enginePath: string | null; device: string | null; engineError: string | null;
   };
-  let { name, folder, progress, pending, error, files, onrun, oncancel, onopen, onclose, selected, notice }: {
+  let { name, folder, progress, pending, error, files, ready, onrun, oncancel, onopen, onwatch, onclose, selected, skipped, notice }: {
     name: string;
     folder: string | null;
     selected: number[] | null;
+    /** Checked episodes left out because they are enhanced already. */
+    skipped: number;
     notice: string | null;
     progress: { label: string; done: number; total: number | null; cancelling: boolean } | null;
     pending: boolean;
     error: string;
     files: EnhancementFiles;
+    /** Episodes of the folder that are enhanced already. */
+    ready: number;
     onrun: (options: EnhancementOptions) => void;
     oncancel: () => void;
     onopen: (kind: EnhancementKind) => void;
+    onwatch: () => void;
     onclose: () => void;
   } = $props();
 
@@ -213,6 +218,7 @@
         </fieldset>
 
         {#if selected}
+          {#if skipped}<p class="muted">{skipped === 1 ? "1 checked episode is enhanced already and is" : `${skipped} checked episodes are enhanced already and are`} left out.</p>{/if}
           <p class="muted">Resolution options come from the first checked episode. Each episode uses the largest supported size up to this height.</p>
         {:else}
         <div class="preview-field">
@@ -255,6 +261,9 @@
     {/if}
 
     <footer class="actions">
+      {#if selected && ready}
+        <button type="button" class="btn watch" disabled={pending} onclick={onwatch}><Play size={16} /> Watch enhanced episodes ({ready})</button>
+      {/if}
       {#if progress}
         <button type="button" class="btn danger" disabled={pending || progress.cancelling} onclick={oncancel}>Cancel job</button>
       {:else}
@@ -263,7 +272,7 @@
           {#if files.video}<button type="button" class="btn" disabled={pending} onclick={() => onopen("video")}><Play size={16} /> Play export</button>{/if}
           <button type="button" class="btn" disabled={!canRun || !previewValid} onclick={() => run(true)}>Render preview</button>
         {/if}
-        <button type="button" class="btn primary" disabled={!canRun} onclick={() => run(false)}>{selected ? "Enhance checked episodes" : "Enhance episode"}</button>
+        <button type="button" class="btn primary" disabled={!canRun} onclick={() => run(false)}>{!selected ? "Enhance episode" : skipped ? "Enhance remaining episodes" : "Enhance checked episodes"}</button>
       {/if}
     </footer>
   </div>
@@ -322,6 +331,7 @@
   .meter :global(.fill) { min-width: 0; }
   .folder-meter :global(.track) { height: 5px; }
   .actions { justify-content: flex-end; border-top: 1px solid var(--glass-border); }
+  .actions .watch { margin-right: auto; }
   .actions .btn, .buttons .btn { width: auto; min-height: 35px; height: auto; white-space: normal; }
   .save-path { overflow-wrap: anywhere; }
   @media (max-width: 480px) {

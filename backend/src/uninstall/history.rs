@@ -5,6 +5,7 @@ use super::{
     leftovers::Evidence,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -270,7 +271,36 @@ pub fn load() -> Result<Journal, String> {
     read(&file()?)
 }
 
-pub fn save(journal: &Journal) -> Result<(), String> {
+/// How many runs History keeps. Older ones go, unless something of theirs can
+/// still be restored or is not settled: the whole file is read and written for
+/// every item a cleanup changes.
+const KEPT_JOBS: usize = 200;
+
+fn trim(journal: &mut Journal, kept: usize) {
+    let Some(old) = journal.jobs.len().checked_sub(kept).filter(|old| *old > 0) else {
+        return;
+    };
+    let needed: HashSet<&str> = journal
+        .changes
+        .iter()
+        .filter(|change| {
+            ChangeSummary::from(*change).can_restore
+                || matches!(change.status.as_str(), "pending" | "scheduled" | "waitingForFiles")
+        })
+        .map(|change| change.job_id.as_str())
+        .collect();
+    let settled = |job: &Job| matches!(job.status, Status::Removed | Status::Cancelled | Status::Failed | Status::StaleEntry);
+    let gone: HashSet<String> = journal.jobs[..old]
+        .iter()
+        .filter(|job| settled(job) && !needed.contains(job.id.as_str()))
+        .map(|job| job.id.clone())
+        .collect();
+    journal.jobs.retain(|job| !gone.contains(&job.id));
+    journal.changes.retain(|change| !gone.contains(&change.job_id));
+}
+
+pub fn save(journal: &mut Journal) -> Result<(), String> {
+    trim(journal, KEPT_JOBS);
     let path = file()?;
     std::fs::create_dir_all(path.parent().ok_or("Uninstall history has no directory.")?)
         .map_err(|e| e.to_string())?;
@@ -481,6 +511,73 @@ mod tests {
         assert_eq!(desktop_absent(&record), Ok(false));
         hkcu.delete_subkey_all(&key).unwrap();
         assert_eq!(desktop_absent(&record), Ok(true));
+    }
+
+    #[test]
+    fn old_runs_go_unless_something_of_theirs_is_still_open() {
+        let record = Record {
+            identity: crate::uninstall::inventory::Identity::Store { package: "Fixture".into() },
+            name: "Fixture".into(),
+            publisher: String::new(),
+            version: String::new(),
+            location: None,
+            icon: None,
+            command: None,
+            msi: None,
+            winget: None,
+            protected: false,
+            display: Default::default(),
+        };
+        let job = |id: &str, status| Job {
+            id: id.into(),
+            at: 0,
+            status,
+            message: String::new(),
+            code: None,
+            boot_record: None,
+            root_id: None,
+            uninstaller: None,
+            display_name: None,
+            evidence: None,
+            auto_cleanup: false,
+            record: record.clone(),
+        };
+        let change = |job_id: &str, status: &str, restore| Change {
+            id: format!("{job_id}-{status}"),
+            job_id: job_id.into(),
+            label: String::new(),
+            status: status.into(),
+            message: None,
+            backup: None,
+            file: None,
+            restore,
+            boot_record: None,
+        };
+        let mut journal = Journal {
+            jobs: vec![
+                job("settled", Status::Removed),
+                job("restorable", Status::Removed),
+                job("at-restart", Status::Removed),
+                job("open", Status::StillInstalled),
+                job("recent", Status::Removed),
+                job("newest", Status::Removed),
+            ],
+            changes: vec![
+                change("settled", "recycled", None),
+                change("restorable", "backedUp", Some(Restore::MovedFile)),
+                change("restorable", "recycled", None),
+                change("at-restart", "scheduled", None),
+                change("recent", "recycled", None),
+            ],
+            ..Journal::default()
+        };
+        let ids = |journal: &Journal| journal.jobs.iter().map(|job| job.id.clone()).collect::<Vec<_>>();
+        trim(&mut journal, 10);
+        assert_eq!(journal.jobs.len(), 6, "a short history is kept whole");
+        trim(&mut journal, 2);
+        assert_eq!(ids(&journal), ["restorable", "at-restart", "open", "recent", "newest"]);
+        assert_eq!(journal.changes.len(), 4, "a kept run keeps all of its changes");
+        assert!(journal.changes.iter().all(|change| change.job_id != "settled"));
     }
 
     #[test]
