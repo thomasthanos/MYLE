@@ -59,7 +59,8 @@ fn steam_root() -> Option<PathBuf> {
                 winreg::enums::KEY_READ | view.flag(),
             )
             .ok()?;
-        let root = PathBuf::from(key.get_value::<String, _>(value).ok()?);
+        // Steam writes it as `c:/program files (x86)/steam`.
+        let root: PathBuf = Path::new(&key.get_value::<String, _>(value).ok()?).components().collect();
         inventory::plain_path(&root.join("steam.exe"))
             .ok()?
             .is_file()

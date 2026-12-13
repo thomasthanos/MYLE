@@ -231,6 +231,11 @@ fn references_in(windows: &Path, root: Option<&Path>, executables: &[PathBuf], i
 
 /// A company name the file's version resource gives (`CompanyName`).
 fn company_name(path: &Path) -> Option<String> {
+    version_text(path, "CompanyName")
+}
+
+/// One of the texts in a file's version resource (`CompanyName`, `ProductName`).
+pub(in crate::uninstall) fn version_text(path: &Path, name: &str) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -262,7 +267,7 @@ fn company_name(path: &Path) -> Option<String> {
         }
         languages.extend([(0x0409, 0x04B0), (0x0409, 0x04E4), (0x0409, 0)]);
         for (language, code_page) in languages {
-            if let Some((info, length)) = query(&format!(r"\StringFileInfo\{language:04x}{code_page:04x}\CompanyName")) {
+            if let Some((info, length)) = query(&format!(r"\StringFileInfo\{language:04x}{code_page:04x}\{name}")) {
                 let units: Vec<u16> = (0..length as usize).map(|at| std::ptr::read_unaligned(info.cast::<u16>().add(at))).collect();
                 let text = String::from_utf16_lossy(&units);
                 let text = text.trim_end_matches('\0').trim();
@@ -418,7 +423,7 @@ fn services(e: &Evidence, items: &SystemItems, windows: &Path, cx: &Context, out
 /// publisher made it and its service name matches the app's name.
 fn outside_driver(e: &Evidence, name: &str, image: &Path, cx: &Context) -> bool {
     let publisher = normalize(&e.publisher, "");
-    if publisher.is_empty() || name_match(&e.name, &e.publisher, name).is_none() {
+    if publisher.is_empty() || name_match(&e.name, &e.publisher, name).and_then(|found| found.here(false)).is_none() {
         return false;
     }
     (cx.company)(image).is_some_and(|company| normalize(&company, "") == publisher)
@@ -490,7 +495,7 @@ fn task_name_reasons(e: &Evidence, folders: &[&str]) -> Vec<Reason> {
     let mut best: Option<(NameMatch, bool)> = None;
     let mut by_publisher = false;
     for folder in folders {
-        if let Some(found) = name_match(&e.name, &e.publisher, folder) {
+        if let Some(found) = name_match(&e.name, &e.publisher, folder).and_then(|found| found.here(by_publisher)) {
             let candidate = (found, is_generic(folder));
             if best.is_none_or(|(known, _)| found < known) {
                 best = Some(candidate);
@@ -502,8 +507,9 @@ fn task_name_reasons(e: &Evidence, folders: &[&str]) -> Vec<Reason> {
     match (best, by_publisher) {
         (Some((found, generic)), _) => {
             let mut reasons = vec![match found {
-                NameMatch::Exact => Reason::Exact,
+                NameMatch::Exact | NameMatch::UnderPublisher => Reason::Exact,
                 NameMatch::Close => Reason::Close,
+                NameMatch::Short => Reason::ShortName,
                 NameMatch::Dodgy => Reason::Dodgy,
             }];
             if generic {

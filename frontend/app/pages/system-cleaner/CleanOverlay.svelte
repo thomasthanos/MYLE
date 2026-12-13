@@ -117,7 +117,9 @@
                   {#if item.remaining || item.inUse || item.otherSkipped || item.systemFoldersSkipped}
                     <div class="category-notes">
                       {#if item.remaining > 0}<span>{formatSize(item.remaining)} still on disk</span>{/if}
-                      {#if item.inUse > 0}
+                      {#if item.closeFirst.length}
+                        <span class="in-use"><LockKeyhole size={13} /> Close {item.closeFirst.join(", ")} and clean again</span>
+                      {:else if item.inUse > 0}
                         <span class="in-use"><LockKeyhole size={13} />
                           {item.inUse.toLocaleString()} {item.inUse === 1 ? "file" : "files"} in use{#if item.inUseBytes > 0 && item.inUseBytes !== item.remaining} ({formatSize(item.inUseBytes)}){/if}
                         </span>

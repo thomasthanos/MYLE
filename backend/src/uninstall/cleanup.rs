@@ -673,7 +673,7 @@ pub fn prepare_preview(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
 /// its own, so its entry cannot stop another app's folder from being removed —
 /// the same rule that keeps a bad entry from claiming a whole drive elsewhere
 /// in MYLE.
-fn claims_a_whole_place(claimed: &Path) -> bool {
+pub(super) fn claims_a_whole_place(claimed: &Path) -> bool {
     // A drive root holds everything on that drive.
     if claimed.parent().is_none() {
         return true;
@@ -688,21 +688,69 @@ fn shared_roots() -> &'static [PathBuf] {
 }
 
 pub fn owned_by_other(root: &Path, all: &[Record]) -> bool {
-    let overlaps = |p: &Path| inventory::within(p, root) || inventory::within(root, p);
-    let canonical_root = std::fs::canonicalize(root).ok();
-    all.iter().any(|record| {
-        let claimed = record.display.steam_recovered_folder.clone().or_else(|| self::root(record));
-        claimed.is_some_and(|p| {
+    let claims: Vec<Claim> = all
+        .iter()
+        .filter_map(|record| {
+            let folder = record.display.steam_recovered_folder.clone().or_else(|| self::root(record))?;
             // A shared root claims no app's folder: `C:\Program Files (x86)\`
             // does not mean Minecraft Launcher owns everything under it.
-            !claims_a_whole_place(&p)
-                && (overlaps(&p)
-                    || canonical_root.as_ref().is_some_and(|root| {
-                        std::fs::canonicalize(&p)
-                            .is_ok_and(|p| inventory::within(&p, root) || inventory::within(root, &p))
-                    }))
+            (!claims_a_whole_place(&folder)).then(|| Claim::of(record, folder))
         })
-    })
+        .collect();
+    Claim::any_touches(&claims, root)
+}
+
+/// An installed app's folder, as written and as Windows resolves it.
+#[derive(Clone, Debug)]
+pub(super) struct Claim {
+    folder: PathBuf,
+    resolved: Option<PathBuf>,
+    /// Steam's own folder, which is also its first library: a game in it is not Steam's.
+    steam: bool,
+}
+
+impl Claim {
+    pub(super) fn of(record: &Record, folder: PathBuf) -> Self {
+        Self {
+            resolved: std::fs::canonicalize(&folder).ok(),
+            steam: super::launchers::steam_client_folder(record).is_some_and(|client| inventory::same_path(&client, &folder)),
+            folder,
+        }
+    }
+
+    pub(super) fn resolved(&self) -> Option<&Path> {
+        self.resolved.as_deref()
+    }
+
+    /// Whether `path` is in the folder of one of these apps.
+    pub(super) fn any_holds(claims: &[Claim], path: &Path) -> bool {
+        Self::any(claims, path, Self::holds)
+    }
+
+    /// Whether `path` is in the folder of one of these apps, or holds it.
+    pub(super) fn any_touches(claims: &[Claim], path: &Path) -> bool {
+        Self::any(claims, path, |claim, folder, path| claim.holds(folder, path) || inventory::within(folder, path))
+    }
+
+    fn holds(&self, folder: &Path, path: &Path) -> bool {
+        inventory::within(path, folder) && !(self.steam && in_a_steam_game(folder, path))
+    }
+
+    /// As written first; what Windows resolves the path to is asked once for all.
+    fn any(claims: &[Claim], path: &Path, related: impl Fn(&Claim, &Path, &Path) -> bool) -> bool {
+        claims.iter().any(|claim| related(claim, &claim.folder, path))
+            || std::fs::canonicalize(path).is_ok_and(|path| {
+                claims.iter().any(|claim| claim.resolved().is_some_and(|folder| related(claim, folder, &path)))
+            })
+    }
+}
+
+/// Whether `path` is one game's folder in Steam's library, or in it: its files,
+/// its shader cache, or its saved compatibility data.
+fn in_a_steam_game(steam: &Path, path: &Path) -> bool {
+    let mut below = path.components().skip(steam.components().count());
+    let mut next = || below.next().map(|part| part.as_os_str().to_string_lossy().to_lowercase()).unwrap_or_default();
+    next() == "steamapps" && ["common", "shadercache", "compatdata"].contains(&next().as_str()) && !next().is_empty()
 }
 
 pub fn stale(record: &Record) -> Option<Candidate> {
@@ -1101,6 +1149,24 @@ mod tests {
             owned_by_other(&game, &[record(&holder)]),
             "a real containing folder still counts"
         );
+    }
+
+    /// "Asobi" and "Find The Needle Demo" could not be removed: Steam's entry names
+    /// `Steam\uninstall.exe`, so its folder seemed to own every game in it.
+    #[test]
+    fn steam_does_not_own_the_games_in_its_library() {
+        let steam = Path::new(r"C:\Program Files (x86)\Steam");
+        let touches = |steam_client, path: &Path| Claim::any_touches(&[Claim { folder: steam.to_path_buf(), resolved: None, steam: steam_client }], path);
+        for game in [r"steamapps\common\Asobi", r"SteamApps\Common\Asobi\bin\a.dll", r"steamapps\shadercache\4505440"] {
+            assert!(!touches(true, &steam.join(game)), "{game}");
+            // Any other app's folder owns whatever is in it.
+            assert!(touches(false, &steam.join(game)), "{game}");
+        }
+        for own in ["steam.exe", r"userdata\1", "steamapps", r"steamapps\common", r"steamapps\appmanifest_1.acf"] {
+            assert!(touches(true, &steam.join(own)), "{own}");
+        }
+        assert!(touches(true, Path::new(r"C:\Program Files (x86)")), "a folder that holds Steam");
+        assert!(!touches(true, Path::new(r"C:\Program Files (x86)\Steam Deck Tools")));
     }
 
     #[test]

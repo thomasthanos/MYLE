@@ -145,7 +145,7 @@ fn folder_record(records: &[Record]) -> Option<Record> {
     })
 }
 
-fn file_version(path: &Path) -> Option<String> {
+pub(super) fn file_version(path: &Path) -> Option<String> {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
     };

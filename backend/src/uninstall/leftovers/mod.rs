@@ -25,12 +25,29 @@ pub enum Group {
     Firewall,
 }
 
+/// What ties the install folder to the app besides the folder's name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Proof {
+    /// Nothing: the folder has to be named after the app.
+    #[default]
+    Name,
+    /// The app's own uninstaller runs from it.
+    Uninstaller,
+    /// Windows Installer put the app's files in it.
+    Installer,
+    /// WinGet unpacked the app into it.
+    Package,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Evidence {
     pub name: String,
     pub publisher: String,
     pub root: Option<PathBuf>,
+    #[serde(default)]
+    pub proof: Proof,
     pub executables: Vec<PathBuf>,
     pub msi_files: Vec<PathBuf>,
     pub msi_keys: Vec<String>,
@@ -81,11 +98,14 @@ impl Evidence {
     /// Gathers what ties leftovers to this app. Must run before the app's own
     /// uninstaller, which deletes most of this evidence.
     pub fn capture(record: &Record) -> Evidence {
-        let mut evidence = Self::capture_vetting(record, &files::Rules::real());
         // One read of the system's services, drivers, tasks and firewall rules; when the
         // probe fails they stay empty, and the capture never fails.
-        evidence.attach_system(Some(&system::read()));
-        evidence
+        std::thread::scope(|scope| {
+            let items = scope.spawn(system::read);
+            let mut evidence = Self::capture_vetting(record, &files::Rules::real());
+            evidence.attach_system(items.join().ok().as_ref());
+            evidence
+        })
     }
 
     /// Names the services, drivers, tasks and firewall rules that run the app's programs.
@@ -99,8 +119,14 @@ impl Evidence {
     /// trusted (see `files::root_acceptable`) is not kept and contributes no executables.
     fn capture_vetting(record: &Record, rules: &files::Rules) -> Evidence {
         let places = guard::Places::of_this_pc();
-        let root = super::cleanup::root(record)
-            .filter(|root| files::root_acceptable(root, &record.name, &record.publisher, &places, rules).is_some());
+        let product = record.msi.as_ref().and_then(|_| msi_metadata::Product::find(record));
+        let msi_scope = product.as_ref().map(msi_metadata::Product::scope);
+        let (msi_files, msi_keys) = product.map(|product| product.component_paths()).unwrap_or_default();
+        let trusted = |(root, proof): &(PathBuf, Proof)| {
+            files::root_trusted(root, &record.name, &record.publisher, *proof, &places, rules).is_some()
+        };
+        let (root, proof) =
+            install_folders(record, &msi_files).into_iter().find(trusted).map_or((None, Proof::Name), |(root, proof)| (Some(root), proof));
         let mut executables: Vec<PathBuf> = Vec::new();
         // Launchers and installers are shared by many apps; they say nothing about this one.
         // U1: outside the install folder, neither do Windows' programs and hosts.
@@ -131,9 +157,6 @@ impl Evidence {
                 add(path);
             }
         }
-        let product = record.msi.as_ref().and_then(|_| msi_metadata::Product::find(record));
-        let msi_scope = product.as_ref().map(msi_metadata::Product::scope);
-        let (msi_files, msi_keys) = product.map(|product| product.component_paths()).unwrap_or_default();
         let store_family = match &record.identity {
             inventory::Identity::Store { package } => store_family(package),
             _ => None,
@@ -142,6 +165,7 @@ impl Evidence {
             name: record.name.clone(),
             publisher: record.publisher.clone(),
             root,
+            proof,
             executables,
             msi_files,
             msi_keys,
@@ -175,15 +199,9 @@ impl Evidence {
         self.filtered_claims(&claims, places, rules)
     }
 
-    fn filtered_claims(&self, claims: &[(PathBuf, Option<PathBuf>)], places: &guard::Places, rules: &files::Rules) -> Evidence {
+    fn filtered_claims(&self, claims: &[super::cleanup::Claim], places: &guard::Places, rules: &files::Rules) -> Evidence {
         let root = files::vetted_root(self, claims, places, rules).map(|(root, _)| root);
-        let in_another_app = |exe: &Path| {
-            let canonical = std::fs::canonicalize(exe).ok();
-            claims.iter().any(|(raw, canon)| {
-                inventory::within(exe, raw)
-                    || matches!((canon, &canonical), (Some(theirs), Some(ours)) if inventory::within(ours, theirs))
-            })
-        };
+        let in_another_app = |exe: &Path| super::cleanup::Claim::any_holds(claims, exe);
         let mut executables: Vec<PathBuf> = Vec::new();
         for exe in &self.executables {
             let inside = root.as_ref().is_some_and(|root| inventory::within(exe, root));
@@ -244,18 +262,43 @@ fn scan_observed(
     places: &guard::Places,
     roots: &files::Roots,
     reg_roots: &registry::RegRoots,
-    system_items: impl FnOnce() -> Option<system::SystemItems>,
+    system_items: impl FnOnce() -> Option<system::SystemItems> + Send,
     observe: &dyn Fn(&Candidate),
 ) -> Vec<Candidate> {
-    let mut found = Vec::new();
-    files::scan(evidence, others, roots, places, &mut found, observe);
-    registry::scan_in(evidence, others, reg_roots, places, &mut found, observe);
-    if let Some(items) = system_items() {
-        let start = found.len();
-        let e = evidence.filtered(others, places);
-        system::scan_in(&e, &items, places, &mut found);
-        found[start..].iter().for_each(observe);
-    }
+    // The disk, the Registry and Windows' own lists do not wait for each other.
+    // What each finds is passed on from here, as `observe` stays on this thread.
+    let (send, receive) = std::sync::mpsc::channel::<Candidate>();
+    let found = std::thread::scope(|scope| {
+        let (on_disk, in_registry, in_system) = (send.clone(), send.clone(), send);
+        let files = scope.spawn(move || {
+            let mut found = Vec::new();
+            files::scan(evidence, others, roots, places, &mut found, &|c| drop(on_disk.send(c.clone())));
+            found
+        });
+        let registry = scope.spawn(move || {
+            let mut found = Vec::new();
+            registry::scan_in(evidence, others, reg_roots, places, &mut found, &|c| drop(in_registry.send(c.clone())));
+            found
+        });
+        let system = scope.spawn(move || {
+            let mut found = Vec::new();
+            if let Some(items) = system_items() {
+                let e = evidence.filtered(others, places);
+                system::scan_in(&e, &items, places, &mut found);
+                found.iter().for_each(|c| drop(in_system.send(c.clone())));
+            }
+            found
+        });
+        receive.iter().for_each(|candidate| observe(&candidate));
+        let mut found = Vec::new();
+        for scanner in [files, registry, system] {
+            match scanner.join() {
+                Ok(part) => found.extend(part),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        found
+    });
     in_review_order(found)
 }
 
@@ -421,11 +464,152 @@ fn reg_type(kind: u32) -> Option<winreg::enums::RegType> {
     })
 }
 
+/// The names of a key's subkeys, for the scanners. winreg answers Windows' own
+/// error for every index there could be when the key is deleted while it is
+/// read, as an uninstaller still at work does: four billion of them, so a scan
+/// that skipped errors never ended. Here the first of those ends it; only a
+/// name that is not valid text is skipped.
+pub(crate) fn readable_keys(key: &winreg::RegKey) -> impl Iterator<Item = String> + '_ {
+    key.enum_keys().map_while(|name| match name {
+        Ok(name) => Some(Some(name)),
+        Err(error) if not_text(&error) => Some(None),
+        Err(_) => None,
+    })
+    .flatten()
+}
+
+/// winreg's answer for one subkey whose name is not valid text.
+pub(crate) fn not_text(error: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_MORE_DATA};
+    error.raw_os_error().is_some_and(|code| [ERROR_INVALID_DATA, ERROR_MORE_DATA].contains(&(code as u32)))
+}
+
 /// `safe_values` for the scanners (here, in the Cleaner's health scans and in
 /// Debloat): nothing from a refused key, and the values that can be read from
 /// any other.
 pub(crate) fn readable_values(key: &winreg::RegKey) -> impl Iterator<Item = (String, winreg::RegValue<'static>)> + '_ {
     safe_values(key).into_iter().flatten().flatten()
+}
+
+/// Where the app can be installed, the surest first, each with what says so
+/// besides its name. The registered folder comes first. Many apps register none
+/// (NordPass, BlueStacks, FL Studio) and many MSI products neither (7-Zip,
+/// Node.js): there it is where the app's own uninstaller runs, or where Windows
+/// Installer put its files.
+fn install_folders(record: &Record, msi_files: &[PathBuf]) -> Vec<(PathBuf, Proof)> {
+    // A program Windows does not list is the folder it was found as.
+    if let inventory::Identity::Folder { root, .. } = &record.identity {
+        return vec![(root.clone(), Proof::Package)];
+    }
+    // Steam's library says which folder a game is in.
+    if super::launchers::steam_id(record).is_some() {
+        return super::cleanup::root(record).map(|folder| (folder, Proof::Package)).into_iter().collect();
+    }
+    let uninstaller = inventory::desktop_command(record)
+        .filter(|(exe, args, launcher)| launcher.is_none() && !shared_uninstaller(record, exe, args))
+        .and_then(|(exe, ..)| uninstaller_folder(&exe));
+    let name = score::AppName::new(&record.name, &record.publisher);
+    let installer = installer_folder(&name, msi_files);
+    let mut found = Vec::new();
+    if let Some(registered) = super::cleanup::root(record) {
+        let from_winget = inventory::winget_portable_product(record)
+            .is_some_and(|product| registered.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(&product)));
+        let proof = match registered_proof(&registered, uninstaller.as_deref(), installer.as_deref(), msi_files) {
+            Proof::Name if from_winget => Proof::Package,
+            proof => proof,
+        };
+        found.push((registered, proof));
+    }
+    found.extend(uninstaller.map(|folder| (folder, Proof::Uninstaller)));
+    found.extend(installer.map(|folder| (folder, Proof::Installer)));
+    // Registered as its publisher's folder (`Epic Games`): the app's is inside it.
+    if let Some((registered, _)) = found.first()
+        && files::publisher_folders(&record.publisher)
+            .contains(&normalized_folder(registered))
+    {
+        let own = std::fs::read_dir(registered).into_iter().flatten().flatten().find(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && name.find(&entry.file_name().to_string_lossy()).and_then(|found| found.here(true)).is_some_and(score::NameMatch::is_sure)
+        });
+        found.extend(own.map(|entry| (entry.path(), Proof::Name)));
+    }
+    found
+}
+
+/// What ties the folder an app registered to it. An uninstaller further in can be
+/// one of several in a vendor's folder, so only one right there proves it whole.
+fn registered_proof(registered: &Path, uninstaller: Option<&Path>, installer: Option<&Path>, msi_files: &[PathBuf]) -> Proof {
+    let holds = |folder: Option<&Path>| folder.is_some_and(|folder| inventory::within(folder, registered));
+    if uninstaller.is_some_and(|folder| inventory::same_path(folder, registered)) {
+        Proof::Uninstaller
+    } else if holds(uninstaller) || holds(installer) || mostly_inside(msi_files, registered) {
+        Proof::Installer
+    } else {
+        Proof::Name
+    }
+}
+
+/// Whether a folder holds at least half of what an installer put on disk.
+fn mostly_inside(files: &[PathBuf], folder: &Path) -> bool {
+    !files.is_empty() && files.iter().filter(|file| inventory::within(file, folder)).count() * 2 >= files.len()
+}
+
+fn normalized_folder(path: &Path) -> String {
+    path.file_name().map(|name| score::normalize(&name.to_string_lossy(), "").replace(' ', "")).unwrap_or_default()
+}
+
+/// The folder an app's own uninstaller is in, judged by the program's name: one
+/// an installer writes for that app. Setup programs and launchers say nothing.
+fn uninstaller_folder(exe: &Path) -> Option<PathBuf> {
+    let stem = exe.file_stem()?.to_string_lossy().to_lowercase();
+    let written_for_it = stem.starts_with("unins") || stem.contains("uninstall");
+    (written_for_it && stem != "owuninstaller" && !is_shared_program(exe)).then(|| exe.parent().map(Path::to_path_buf)).flatten()
+}
+
+/// The folder that holds what an MSI product put under Program Files or
+/// AppData: the deepest one common to nearly all of it.
+fn installer_folder(name: &score::AppName, msi_files: &[PathBuf]) -> Option<PathBuf> {
+    let folders: Vec<&Path> = msi_files.iter().filter_map(|file| file.parent()).filter(|folder| inventory::is_program_root(folder)).collect();
+    // The app's files can share a few places with others: what counts is the one
+    // folder below Program Files that has most of them.
+    let top = |folder: &Path| -> Option<PathBuf> { folder.ancestors().filter(|a| inventory::is_program_root(a)).last().map(Path::to_path_buf) };
+    let mut groups: Vec<(PathBuf, Vec<&Path>)> = Vec::new();
+    for folder in &folders {
+        let top = top(folder)?;
+        match groups.iter_mut().find(|(known, _)| inventory::same_path(known, &top)) {
+            Some((_, inside)) => inside.push(folder),
+            None => groups.push((top, vec![folder])),
+        }
+    }
+    let (_, inside) = groups.into_iter().max_by_key(|(_, inside)| inside.len())?;
+    if inside.len() * 5 < folders.len() * 4 {
+        return None;
+    }
+    let mut common = inside[0].to_path_buf();
+    while !inside.iter().all(|folder| inventory::within(folder, &common)) {
+        common = common.parent()?.to_path_buf();
+    }
+    // A vendor's folder holds its apps (`Elgato\StreamDeck`) and no file of its own:
+    // then it is the one inside that has this app's files.
+    let is_named = |folder: &Path| {
+        folder.file_name().is_some_and(|leaf| name.find(&leaf.to_string_lossy()).is_some_and(score::NameMatch::is_sure))
+    };
+    while !is_named(&common) {
+        let entries: Vec<_> = std::fs::read_dir(&common).into_iter().flatten().flatten().collect();
+        let (folders, files): (Vec<_>, Vec<_>) =
+            entries.into_iter().partition(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        let mine = |child: &Path| inside.iter().filter(|folder| inventory::within(folder, child)).count();
+        if !files.is_empty() || folders.is_empty() {
+            break;
+        }
+        match folders.iter().map(|entry| entry.path()).find(|child| mine(child) * 5 >= inside.len() * 4) {
+            Some(child) => common = child,
+            // Others' folders beside this app's: no one folder is its own.
+            None if folders.iter().any(|entry| mine(&entry.path()) == 0) => return None,
+            None => break,
+        }
+    }
+    inventory::is_program_root(&common).then_some(common)
 }
 
 /// V2: an uninstaller a launcher adapter recognizes for this record (Adobe's HDBox,
@@ -474,7 +658,7 @@ fn own_program(path: &Path, places: &guard::Places) -> bool {
 /// Helper programs many apps ship under the same name: a trace found by such a
 /// name alone (a crash dump, a Prefetch file, a list entry) says nothing about
 /// which app it belongs to. A match on the full path still counts.
-fn generic_helper(file_name: &str) -> bool {
+pub(super) fn generic_helper(file_name: &str) -> bool {
     const NAMES: &[&str] = &[
         "update.exe",
         "updater.exe",
@@ -954,6 +1138,82 @@ mod evidence_tests {
             )),
             ..record(root)
         }
+    }
+
+    #[test]
+    fn the_install_folder_is_where_the_uninstaller_or_the_installer_put_it() {
+        let folder = |exe: &str| uninstaller_folder(Path::new(exe)).map(|path| path.display().to_string());
+        assert_eq!(folder(r"C:\Program Files\Git\unins000.exe").as_deref(), Some(r"C:\Program Files\Git"));
+        assert_eq!(folder(r"C:\P\nordpass\Uninstall NordPass.exe").as_deref(), Some(r"C:\P\nordpass"));
+        assert_eq!(folder(r"C:\P\BlueStacks_nxt\BlueStacksUninstaller.exe").as_deref(), Some(r"C:\P\BlueStacks_nxt"));
+        // They serve other apps, or are not an uninstaller at all.
+        for exe in [r"C:\P\Overwolf\OWUninstaller.exe", r"C:\Steam\steam.exe", r"C:\P\App\setup.exe", r"C:\P\App\app.exe"] {
+            assert_eq!(folder(exe), None, "{exe}");
+        }
+
+        let files = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let app = score::AppName::new("App", "");
+        let found = |paths: &[&str]| installer_folder(&app, &files(paths)).map(|path| path.display().to_string());
+        assert_eq!(found(&[r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files\7-Zip\Lang\el.txt"]).as_deref(), Some(r"C:\Program Files\7-Zip"));
+        // Deeper than the publisher's folder when everything is in one of its apps.
+        assert_eq!(
+            found(&[r"C:\Program Files\Epic Games\Launcher\Engine\a.dll", r"C:\Program Files\Epic Games\Launcher\Portal\b.exe"]).as_deref(),
+            Some(r"C:\Program Files\Epic Games\Launcher")
+        );
+        // A file or two elsewhere do not hide it; an even split says nothing.
+        let mut mostly: Vec<String> = (0..8).map(|n| format!(r"C:\Program Files\App\f{n}.dll")).collect();
+        mostly.extend([r"C:\Program Files\Other\x.dll".into(), r"C:\Windows\System32\y.dll".into()]);
+        assert_eq!(found(&mostly.iter().map(String::as_str).collect::<Vec<_>>()).as_deref(), Some(r"C:\Program Files\App"));
+        assert_eq!(found(&[r"C:\Program Files\One\a.dll", r"C:\Program Files\Two\b.dll"]), None);
+        assert_eq!(found(&[r"C:\Windows\System32\a.dll"]), None);
+    }
+
+    #[test]
+    fn only_an_uninstaller_in_the_registered_folder_itself_proves_it_whole() {
+        let vendor = Path::new(r"C:\Program Files\Elgato");
+        let proof = |uninstaller: Option<&str>, files: &[&str]| {
+            let files: Vec<PathBuf> = files.iter().map(|file| vendor.join(file)).collect();
+            registered_proof(vendor, uninstaller.map(|folder| vendor.join(folder)).as_deref(), None, &files)
+        };
+        assert_eq!(proof(Some(""), &[]), Proof::Uninstaller);
+        // One of several in there, or only files an installer put there.
+        assert_eq!(proof(Some("StreamDeck"), &[]), Proof::Installer);
+        assert_eq!(proof(None, &["a.dll", r"x\b.dll", r"..\Other\c.dll"]), Proof::Installer);
+        assert_eq!(proof(None, &["a.dll", r"C:\Windows\b.dll", r"C:\Windows\c.dll"]), Proof::Name);
+        assert_eq!(proof(None, &[]), Proof::Name);
+    }
+
+    #[test]
+    fn a_publishers_folder_leads_to_the_apps_own() {
+        let tmp = long_temp_dir().join(format!("myle-vendor-{}", uuid::Uuid::new_v4()));
+        let vendor = tmp.join("Epic Games");
+        for app in ["Launcher", "GameInputRedist"] {
+            std::fs::create_dir_all(vendor.join(app)).unwrap();
+        }
+        let mut record = Record { name: "Epic Games Launcher".into(), publisher: "Epic Games, Inc.".into(), ..record(vendor.clone()) };
+        let folders = install_folders(&record, &[]);
+        record.publisher = "Someone Else".into();
+        let not_its_publisher = install_folders(&record, &[]);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(folders, [(vendor.clone(), Proof::Name), (vendor.join("Launcher"), Proof::Name)]);
+        assert_eq!(not_its_publisher, [(vendor, Proof::Name)]);
+    }
+
+    #[test]
+    fn the_installers_folder_is_the_apps_and_not_its_vendors() {
+        // Anywhere but Program Files and AppData the folder rules refuse it.
+        let Some(local) = crate::storage::known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_UserProgramFiles) else { return };
+        let vendor = local.join(format!("myle-test-{}", uuid::Uuid::new_v4()));
+        let deck = vendor.join("StreamDeck");
+        std::fs::create_dir_all(deck.join("plugins")).unwrap();
+        let name = score::AppName::new("Elgato Stream Deck", "Corsair");
+        let files = [deck.join("a.exe"), deck.join(r"plugins\b.dll"), deck.join(r"plugins\c.dll"), deck.join("d.dll"), deck.join("e.dll"), vendor.join("StreamDeck")];
+        let alone = installer_folder(&name, &files);
+        std::fs::create_dir_all(vendor.join("WaveLink")).unwrap();
+        let beside_another = installer_folder(&name, &files);
+        let _ = std::fs::remove_dir_all(&vendor);
+        assert_eq!(alone.as_deref(), Some(deck.as_path()));
+        assert_eq!(beside_another.as_deref(), Some(deck.as_path()));
     }
 
     // V2

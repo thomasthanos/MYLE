@@ -180,6 +180,9 @@ impl Product {
     /// Key paths of the product's components: (files, registry keys as MSI returns them).
     pub(super) fn component_paths(&self) -> (Vec<PathBuf>, Vec<String>) {
         let (mut files, mut keys) = (Vec::new(), Vec::new());
+        // A large product has thousands of components: what is known is looked up,
+        // not searched for.
+        let mut known = std::collections::HashSet::new();
         let Some(database) = self.open_package() else {
             return (files, keys);
         };
@@ -221,16 +224,12 @@ impl Product {
             };
             let Some(text) = path.to_str() else { continue };
             if is_registry_key_path(text) {
-                if !keys.iter().any(|known| known == text) {
+                if known.insert(text.to_owned()) {
                     keys.push(text.to_owned());
                 }
             } else {
                 let path = PathBuf::from(&path);
-                if path.is_absolute()
-                    && !files
-                        .iter()
-                        .any(|known: &PathBuf| inventory::same_path(known, &path))
-                {
+                if path.is_absolute() && known.insert(text.to_lowercase()) {
                     files.push(path);
                 }
             }

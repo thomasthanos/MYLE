@@ -7,6 +7,7 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import X from "@lucide/svelte/icons/x";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { formatBytes } from "../../../lib/format";
   import { dialogFocus } from "../../../lib/dialog-focus";
   import { portal } from "../../../lib/portal";
@@ -35,6 +36,10 @@
     good: { label: "Good", hint: "Good: very likely left behind by this app." },
     questionable: { label: "Questionable", hint: "Questionable: check it before you remove it." },
   };
+  /** An installer can leave thousands of Registry keys: rows are added this many at a time. */
+  const PAGE = 100;
+  const shown = new SvelteMap<string, number>();
+  const explained = new SvelteSet<string>();
   let revealing = $state(false);
   let closeButton = $state<HTMLButtonElement>();
 
@@ -48,6 +53,15 @@
   const busy = $derived(feature.locked);
   const selected = $derived(new Set(feature.selected));
   const eligible = $derived(preview.findings.filter(finding => finding.eligible));
+  const overview = $derived.by(() => {
+    const total = preview.findings.length;
+    const bytes = bytesOf(preview.findings);
+    return [
+      `${total.toLocaleString()} ${total === 1 ? "item" : "items"} found`,
+      bytes ? formatBytes(bytes) : "",
+      eligible.length ? `${selected.size.toLocaleString()} selected` : "",
+    ].filter(Boolean).join(" · ");
+  });
   const blocks = $derived(preview.apps
     ? preview.apps.map(app => ({ id: app.id, name: app.name, findings: preview.findings.slice(app.firstFinding, app.firstFinding + app.findingCount) }))
     : [{ id: preview.id, name: "", findings: preview.findings }]);
@@ -61,6 +75,21 @@
     })).filter(section => section.findings.length);
   }
 
+  function bytesOf(findings: Finding[]) {
+    return findings.reduce((sum, finding) => sum + (finding.sizeBytes ?? 0), 0);
+  }
+
+  /** How many of each confidence, surest first. */
+  function confidence(findings: Finding[]) {
+    return (Object.keys(levels) as FindingLevel[])
+      .map(id => ({ id, label: levels[id]?.label, count: findings.filter(finding => finding.level === id).length }))
+      .filter(({ count }) => count);
+  }
+
+  function toggleReasons(id: string) {
+    if (explained.has(id)) explained.delete(id); else explained.add(id);
+  }
+
   /** A file or folder on a drive, which File Explorer can show. */
   function locationOf(finding: Finding) {
     const file = !finding.group || finding.group === "files" || finding.group === "cache" || finding.group === "appData";
@@ -68,7 +97,7 @@
   }
 
   function reasonsOf(finding: Finding) {
-    return [levels[finding.level]?.hint, ...(finding.reasons ?? [])].filter(Boolean).join("\n");
+    return [levels[finding.level]?.hint, ...(finding.reasons ?? [])].filter((text): text is string => !!text);
   }
 
   async function reveal(path: string) {
@@ -97,7 +126,7 @@
     <div>
       <h2 id="review-title">{preview.apps ? "Leftovers by app" : `Leftovers from ${preview.name}`}</h2>
       {#if preview.findings.length}
-        <p>{preview.findings.length} {preview.findings.length === 1 ? "item" : "items"} found{#if eligible.length} · {selected.size} selected{/if}</p>
+        <p>{overview}</p>
       {/if}
     </div>
     <button class="icon-btn" type="button" aria-label="Close preview" title="Close preview" disabled={busy}
@@ -126,10 +155,29 @@
         {#each blocks as block (block.id)}
           {#if block.name}<h3 class="review-app">{block.name}</h3>{/if}
           {#each grouped(block.findings) as section (section.id)}
+            {@const key = `${block.id}:${section.id}`}
+            {@const limit = shown.get(key) ?? PAGE}
+            {@const bytes = bytesOf(section.findings)}
+            {@const choices = section.findings.filter(finding => finding.eligible).map(finding => finding.id)}
+            {@const ticked = choices.filter(id => selected.has(id)).length}
             <details class="review-group" open>
-              <summary>{section.label}<span class="count">{section.findings.length}</span></summary>
+              <summary>
+                {#if choices.length > 1}
+                  <input type="checkbox" aria-label={`Select all in ${section.label}`} disabled={busy}
+                    checked={ticked === choices.length} indeterminate={ticked > 0 && ticked < choices.length}
+                    onclick={(event) => event.stopPropagation()}
+                    onchange={(event) => feature.selectMany(choices, event.currentTarget.checked)} />
+                {/if}
+                <span>{section.label}</span><span class="count">{section.findings.length.toLocaleString()}</span>
+                <span class="tally">
+                  {#each confidence(section.findings) as { id, label, count } (id)}
+                    <span data-level={id} title={levels[id]?.hint}>{count.toLocaleString()} {label?.toLowerCase()}</span>
+                  {/each}
+                  {#if bytes}<span>{formatBytes(bytes)}</span>{/if}
+                </span>
+              </summary>
               <ul aria-label={section.label}>
-                {#each section.findings as finding (finding.id)}
+                {#each section.findings.slice(0, limit) as finding (finding.id)}
                   {@const location = locationOf(finding)}
                   {@const level = levels[finding.level]}
                   <li class="finding" class:picked={selected.has(finding.id)}>
@@ -142,7 +190,10 @@
                       </span>
                     </label>
                     <div class="finding-meta">
-                      {#if level}<span class="tag level" data-level={finding.level} title={reasonsOf(finding)}>{level.label}</span>{/if}
+                      {#if level}
+                        <button class="tag level" type="button" data-level={finding.level} title="Why MYLE thinks so"
+                          aria-expanded={explained.has(finding.id)} onclick={() => toggleReasons(finding.id)}>{level.label}</button>
+                      {/if}
                       {#if typeof finding.sizeBytes === "number"}<span class="tag size">{formatBytes(finding.sizeBytes)}</span>{/if}
                       {#if finding.needsAdmin}<span class="tag admin" title="Windows asks for administrator approval to remove this item.">Needs administrator</span>{/if}
                       {#if finding.containsPersonalData}<span class="tag warn">May contain saved data</span>{/if}
@@ -158,9 +209,20 @@
                         </span>
                       {/if}
                     </div>
+                    {#if explained.has(finding.id)}
+                      <ul class="reasons" aria-label="Why MYLE thinks so">
+                        {#each reasonsOf(finding) as reason}<li>{reason}</li>{/each}
+                      </ul>
+                    {/if}
                   </li>
                 {/each}
               </ul>
+              {#if section.findings.length > limit}
+                <div class="more">
+                  <button class="btn small ghost" type="button" onclick={() => shown.set(key, limit + PAGE)}>Show {Math.min(PAGE, section.findings.length - limit)} more</button>
+                  <span>{limit.toLocaleString()} of {section.findings.length.toLocaleString()} shown. Selecting the group covers all of them.</span>
+                </div>
+              {/if}
             </details>
           {/each}
         {/each}
@@ -202,6 +264,9 @@
   .empty { padding: 12px 15px; color: var(--text-2); }
   .review-app { padding: 11px 15px; background: var(--input-fill); color: var(--text-1); font-size: .94rem; overflow-wrap: anywhere; border-top: 1px solid var(--glass-border); }
   .review-group summary {
+    display: flex;
+    align-items: center;
+    gap: 7px;
     cursor: pointer;
     padding: 9px 15px 7px;
     border-top: 1px solid var(--glass-border);
@@ -211,7 +276,16 @@
     letter-spacing: .02em;
     text-transform: uppercase;
   }
-  .review-group summary .count { margin-inline-start: 7px; }
+  .review-group summary::-webkit-details-marker { display: none; }
+  .review-group summary::before { content: ""; flex: none; width: 6px; height: 6px; margin-inline: 1px 3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur-fast); }
+  .review-group[open] summary::before { transform: rotate(45deg); }
+  .review-group summary input { margin: 0; }
+  .tally { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 10px; margin-inline-start: auto; font-size: .74rem; font-weight: 600; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+  .tally [data-level="veryGood"] { color: var(--ok); }
+  .tally [data-level="good"] { color: rgb(var(--accent-soft-rgb)); }
+  .tally [data-level="questionable"] { color: var(--warn); }
+  .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 15px 11px; border-top: 1px solid var(--glass-border); color: var(--text-2); font-size: .8rem; }
+  .reasons { display: grid; gap: 3px; margin-inline-start: 27px; padding: 7px 10px; border-radius: 7px; background: var(--input-fill); color: var(--text-2); font-size: .8rem; }
   .count { padding: 0 6px; border-radius: 5px; background: var(--hover); font-size: .75rem; font-variant-numeric: tabular-nums; letter-spacing: 0; }
   ul { margin: 0; padding: 0; list-style: none; }
   .finding { display: grid; gap: 6px; padding: 9px 15px 10px; border-top: 1px solid var(--glass-border); }
@@ -235,7 +309,8 @@
     white-space: nowrap;
   }
   .tag.size { font-variant-numeric: tabular-nums; }
-  .tag.level { cursor: help; }
+  .tag.level { border: 0; font-family: inherit; cursor: pointer; }
+  .tag.level:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .tag.level[data-level="veryGood"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
   .tag.level[data-level="good"] { color: rgb(var(--accent-soft-rgb)); background: rgb(var(--accent-rgb) / .14); }
   .tag.level[data-level="questionable"], .tag.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }

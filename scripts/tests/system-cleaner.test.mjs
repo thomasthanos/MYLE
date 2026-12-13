@@ -241,6 +241,37 @@ test("confirming Downloads cleanup sends only the scanned candidates", async () 
   assert.deepEqual(deletedPaths, [path]);
   assert.equal(state.celebration.freed, 1024);
 });
+test("a category that costs the user something is ticked only from its card", async () => {
+  const withCaches = [...categories, { id: "shader-cache", title: "Graphics Shader Cache", description: "", hint: "NVIDIA", icon: "shader-cache", mayNeedAdmin: false, adminOnly: false, optIn: true }];
+  await scanAll([], { deferScan: true });
+  cleanerApi.categories = async () => withCaches;
+  cleanerApi.scan = async (onEvent) => {
+    answer(onEvent, [measureEvent("temp"), { event: "category", data: { id: "shader-cache", bytes: 9_000, files: 3, locked: false } }]);
+    return { bytes: 10_000, locked: [] };
+  };
+  await state.load();
+  await state.scan();
+  assert.deepEqual([...state.selected], ["temp"], "the scan leaves it unticked");
+  state.toggleAll();
+  state.toggleAll();
+  assert.equal(state.isTicked("shader-cache"), false, "and so does Select all");
+  state.toggle("shader-cache");
+  assert.equal(state.selectedBytes, 10_000);
+});
+test("the result names the programs to close before their cache can go", async () => {
+  await scanAll();
+  cleanerApi.clean = async (ids, onEvent) => {
+    answer(onEvent, [{ event: "category", data: { id: "temp", bytes: 0, files: 0, skipped: 4, skippedBytes: 1_000, inUse: 4, inUseBytes: 1_000, adminSkipped: 0, adminSkippedBytes: 0, locked: false, closeFirst: ["Discord", "Steam"] } }]);
+    return { freed: 0, files: 0, skipped: 4, skippedBytes: 1_000, adminSkipped: 0, adminSkippedBytes: 0, locked: [] };
+  };
+  const cleaning = state.clean();
+  await settle();
+  confirmState.answer(true);
+  await cleaning;
+  const item = state.celebration.items.find(({ id }) => id === "temp");
+  assert.deepEqual([...item.closeFirst], ["Discord", "Steam"]);
+  assert.equal(item.inUse, 4);
+});
 test("Downloads can be selected only from its card, including a zero-byte candidate", async () => {
   await scanAll([{ path: "D:\\Downloads\\old.zip", name: "old.zip", size: 0, changed: 0, isDir: false }]);
   const downloads = state.categories.find(({ id }) => id === "downloads");
@@ -397,7 +428,7 @@ test("what stays in use is told in bytes, without counting the admin pass twice"
   assert.deepEqual(state.celebration.items.map(({ id }) => id), ["recycle-bin", "prefetch", "temp"]);
   assert.deepEqual(state.celebration.items.find(({ id }) => id === "temp"), {
     id: "temp", title: "Temporary Files", freed: 600, remaining: 400,
-    inUse: 1, inUseBytes: 400, otherSkipped: 0, systemFoldersSkipped: false,
+    inUse: 1, inUseBytes: 400, otherSkipped: 0, systemFoldersSkipped: false, closeFirst: [],
   });
 });
 test("a category with nothing freed still reports which bytes are confirmed in use", async () => {
@@ -415,7 +446,7 @@ test("a category with nothing freed still reports which bytes are confirmed in u
   await running;
   assert.deepEqual(state.celebration.items, [{
     id: "temp", title: "Temporary Files", freed: 0, remaining: 400,
-    inUse: 1, inUseBytes: 250, otherSkipped: 1, systemFoldersSkipped: true,
+    inUse: 1, inUseBytes: 250, otherSkipped: 1, systemFoldersSkipped: true, closeFirst: [],
   }]);
 });
 test("cleanup measures only the categories it cleaned in each pass", async () => {

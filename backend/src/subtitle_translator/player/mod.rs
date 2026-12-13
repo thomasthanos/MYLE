@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -103,7 +103,11 @@ impl Surface {
                         return Err("Couldn't create the video surface.".into());
                     }
                     let hide_cursor = Arc::new(AtomicBool::new(false));
-                    pointer::follow(handle, owner.clone(), hide_cursor.clone());
+                    let page = owner.clone();
+                    let tell = move |what| {
+                        let _ = page.emit_to(page.label(), pointer::EVENT, what);
+                    };
+                    pointer::follow(handle, tell, hide_cursor.clone());
                     Ok(Self {
                         handle: handle as usize,
                         parent: parent as usize,
@@ -780,6 +784,118 @@ mod tests {
         };
         assert_ne!(got_region, 0);
         assert_eq!((outside, corner, menu, controls), (1, 1, 0, 0));
+    }
+
+    /// A page's window with the video's surface in it, as `Surface::create` makes it.
+    fn surface_in_a_window(visible: bool) -> (HWND, HWND) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        };
+        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        let make = |extended, style, parent| unsafe {
+            CreateWindowExW(
+                extended,
+                class.as_ptr(),
+                std::ptr::null(),
+                style | if visible { WS_VISIBLE } else { 0 },
+                0,
+                0,
+                320,
+                180,
+                parent,
+                null_mut(),
+                null_mut(),
+                std::ptr::null(),
+            )
+        };
+        let window = make(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_POPUP | WS_CLIPCHILDREN,
+            null_mut(),
+        );
+        let surface = make(
+            WS_EX_NOACTIVATE,
+            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | 4,
+            window,
+        );
+        assert!(!window.is_null() && !surface.is_null());
+        (window, surface)
+    }
+
+    #[test]
+    fn the_page_hears_of_clicks_and_moves_over_the_video() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HTCLIENT, SendMessageW, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+            WM_NCHITTEST,
+        };
+        let (window, surface) = surface_in_a_window(false);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let hear = heard.clone();
+        pointer::follow(
+            surface,
+            move |what| hear.borrow_mut().push(what),
+            Arc::default(),
+        );
+        let send = |message, at| unsafe { SendMessageW(surface, message, 0, at) };
+        assert_eq!(send(WM_NCHITTEST, 0), HTCLIENT as isize);
+        // A move that goes nowhere comes when only the picture changed.
+        for at in [5, 5, 6] {
+            send(WM_MOUSEMOVE, at);
+        }
+        assert_eq!(heard.take(), ["move", "move"]);
+        // Windows sends a double click as press, release, double, release.
+        for message in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP] {
+            send(message, 6);
+        }
+        assert_eq!(heard.take(), ["click", "double"]);
+        // A button pressed elsewhere and released here is not a click.
+        send(WM_LBUTTONUP, 6);
+        assert!(heard.take().is_empty());
+        unsafe { DestroyWindow(window) };
+        assert_eq!(Rc::strong_count(&heard), 1, "freed with the window");
+    }
+
+    #[test]
+    #[ignore = "shows a small window with the installed VLC and a local MKV for a moment"]
+    fn the_mouse_reaches_the_surface_through_vlcs_window() {
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, GW_CHILD, GetWindow, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+            WindowFromPoint,
+        };
+        let video =
+            PathBuf::from(std::env::var_os("MYLE_TEST_SUBTITLE_VIDEO").expect("sample MKV"));
+        let (window, surface) = surface_in_a_window(true);
+        pointer::follow(surface, |_| {}, Arc::default());
+        let pump = |until: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !until() && Instant::now() < deadline {
+                let mut message = MSG::default();
+                unsafe {
+                    while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            until()
+        };
+        let engine = Engine::new(&vlc_library().unwrap(), surface as usize).unwrap();
+        engine.volume(0);
+        engine.load(&video, 60_000).unwrap();
+        assert!(pump(&|| engine.position() > 60_000
+            && !unsafe { GetWindow(surface, GW_CHILD) }.is_null()));
+        let under = unsafe { WindowFromPoint(POINT { x: 160, y: 90 }) };
+        let reached = under == surface;
+        let close = std::thread::spawn(move || drop(engine));
+        pump(&|| close.is_finished());
+        close.join().unwrap();
+        unsafe { DestroyWindow(window) };
+        assert!(reached, "VLC's window kept the mouse");
     }
 
     #[test]

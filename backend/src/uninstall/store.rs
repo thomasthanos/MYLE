@@ -221,7 +221,7 @@ pub fn registered_family(full_name: &str) -> Result<bool, String> {
         Err(error) => return Err(format!("Windows' package list could not be read: {error}")),
     };
     let (prefix, suffix) = (format!("{name}_").to_lowercase(), format!("_{publisher}").to_lowercase());
-    Ok(repository.enum_keys().flatten().any(|key| {
+    Ok(crate::uninstall::readable_keys(&repository).any(|key| {
         let key = key.to_lowercase();
         key.starts_with(&prefix) && key.ends_with(&suffix) && key.matches('_').count() == parts.len() - 1
     }))

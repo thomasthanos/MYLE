@@ -3,6 +3,7 @@ pub mod downloads;
 pub mod health;
 pub(crate) mod elevated;
 mod recycle_bin;
+mod rules;
 mod targets;
 pub use elevated::run_helper_from_args as run_elevated_helper_from_args;
 use serde::Serialize;
@@ -22,22 +23,41 @@ pub struct CategoryInfo {
     may_need_admin: bool,
     /// The category has no user folders to scan before administrator approval.
     admin_only: bool,
+    /// Ticked only by the user, never by a scan.
+    opt_in: bool,
 }
 /// Static card data, so the page can draw before any scanning happens.
 #[tauri::command]
 pub fn cleaner_categories() -> Vec<CategoryInfo> {
     targets::CATEGORIES
         .iter()
-        .map(|c| CategoryInfo {
+        .filter_map(|c| Some((c, hint(c)?)))
+        .map(|(c, hint)| CategoryInfo {
             id: c.id.into(),
             title: c.title.into(),
             description: c.description.into(),
-            hint: c.hint.into(),
+            hint,
             icon: c.icon.into(),
             may_need_admin: c.targets().iter().any(|t| t.admin),
             admin_only: !c.targets().is_empty() && c.targets().iter().all(|t| t.admin),
+            opt_in: c.opt_in,
         })
         .collect()
+}
+
+/// What a category's card says it covers: for the caches of known programs, the
+/// ones found on this PC, and `None` when there are none to show a card for.
+fn hint(category: &Category) -> Option<String> {
+    if !category.hint.is_empty() {
+        return Some(category.hint.into());
+    }
+    let mut programs: Vec<&str> = Vec::new();
+    for target in category.targets() {
+        if !programs.contains(&target.program) && !target.paths().is_empty() {
+            programs.push(target.program);
+        }
+    }
+    (!programs.is_empty()).then(|| programs.join(", "))
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "event", content = "data", rename_all = "camelCase")]
@@ -72,6 +92,8 @@ pub enum CleanEvent {
         /// Of `skipped_bytes`, the part the administrator pass tries again.
         admin_skipped_bytes: u64,
         locked: bool,
+        /// Programs whose cache was left alone because they are running.
+        close_first: Vec<String>,
     },
 }
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -238,7 +260,7 @@ pub async fn cleaner_clean(
                 total,
                 current: category.title.into(),
             });
-            let cleaned = clean(category);
+            let (cleaned, close_first) = clean(category);
             summary.freed += cleaned.bytes;
             summary.files += cleaned.files;
             summary.skipped += cleaned.skipped;
@@ -259,6 +281,7 @@ pub async fn cleaner_clean(
                 admin_skipped: cleaned.admin_skipped,
                 admin_skipped_bytes: cleaned.admin_skipped_bytes,
                 locked: cleaned.locked,
+                close_first,
             });
         }
         let _ = on_event.send(CleanEvent::Progress {
@@ -301,6 +324,7 @@ pub async fn cleaner_clean_elevated(
             admin_skipped: 0,
             admin_skipped_bytes: 0,
             locked: false,
+            close_first: Vec::new(),
         });
     }
     Ok(summary)
@@ -311,8 +335,10 @@ fn reserve(jobs: &Jobs) -> Result<crate::apps::JobHandle, String> {
     jobs.start_exclusive(&format!("system-cleaner-{}", uuid::Uuid::new_v4().simple()))
         .map_err(|_| "Wait for the running app installs or updates to finish, then clean.".to_string())
 }
-fn clean(category: &Category) -> targets::Cleaned {
-    match category.kind {
+/// Cleans a category, and names the programs that have to be closed first.
+fn clean(category: &Category) -> (targets::Cleaned, Vec<String>) {
+    let mut close_first: Vec<String> = Vec::new();
+    let cleaned = match category.kind {
         Kind::RecycleBin => {
             let (bytes, files) = recycle_bin::query().unwrap_or_default();
             match recycle_bin::empty() {
@@ -335,6 +361,18 @@ fn clean(category: &Category) -> targets::Cleaned {
                     acc.locked = true;
                     return acc;
                 }
+                // Asked again for each folder: a program can start meanwhile.
+                if !target.running.is_empty() && is_running(target, targets::running_programs().as_ref()) {
+                    let kept = targets::measure(target);
+                    acc.skipped += kept.files;
+                    acc.skipped_bytes += kept.bytes;
+                    acc.in_use += kept.files;
+                    acc.in_use_bytes += kept.bytes;
+                    if kept.files > 0 && !close_first.iter().any(|name| name == target.program) {
+                        close_first.push(target.program.to_owned());
+                    }
+                    return acc;
+                }
                 let one = targets::clean(target);
                 acc.bytes += one.bytes;
                 acc.files += one.files;
@@ -345,7 +383,13 @@ fn clean(category: &Category) -> targets::Cleaned {
                 acc.locked |= one.locked;
                 acc
             }),
-    }
+    };
+    (cleaned, close_first)
+}
+
+/// Whether the program whose cache this is runs. When Windows does not say, it might.
+fn is_running(target: &targets::Target, running: Option<&std::collections::HashSet<String>>) -> bool {
+    running.is_none_or(|running| target.running.iter().any(|name| running.contains(&name.to_lowercase())))
 }
 #[cfg(test)]
 mod tests {
@@ -364,7 +408,9 @@ mod tests {
     #[test]
     fn cards_describe_every_category_and_flag_the_admin_ones() {
         let cards = cleaner_categories();
-        assert_eq!(cards.len(), targets::CATEGORIES.len());
+        // A card for every place of Windows, and for the caches of programs that are here.
+        assert!(cards.len() >= 6 && cards.len() <= targets::CATEGORIES.len());
+        assert!(cards.iter().all(|card| !card.hint.is_empty()));
         let by_id = |id: &str| cards.iter().find(|c| c.id == id).unwrap();
         assert!(by_id("prefetch").admin_only);
         assert!(by_id("windows-update").admin_only);
@@ -389,14 +435,42 @@ mod tests {
             dir: path,
             patterns: &[],
             admin: true,
+            program: "",
+            running: &[],
         }]));
         let category = Category {
             kind: Kind::Folders(list),
             ..*targets::find("windows-update").unwrap()
         };
         assert_eq!(measure(&category), targets::Measured { locked: true, ..Default::default() });
-        assert_eq!(clean(&category), targets::Cleaned { locked: true, ..Default::default() });
+        assert_eq!(clean(&category), (targets::Cleaned { locked: true, ..Default::default() }, Vec::new()));
         assert!(file.exists());
+    }
+    #[test]
+    fn a_running_programs_cache_is_left_alone_and_the_program_named() {
+        let dir = std::env::temp_dir().join(format!("myle-cleaner-running-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Cache")).unwrap();
+        std::fs::write(dir.join("Cache").join("page"), b"data").unwrap();
+        let own: &'static str = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned().leak();
+        let with = |running: Vec<&'static str>| Category {
+            kind: Kind::Folders(Box::leak(Box::new([targets::Target {
+                dir: format!(r"{}\Cache", dir.display()).leak(),
+                patterns: &[],
+                admin: false,
+                program: "Browser",
+                running: running.leak(),
+            }]))),
+            ..*targets::find("temp").unwrap()
+        };
+        let (kept, close_first) = clean(&with(vec!["nothing.exe", own]));
+        assert_eq!((kept.files, kept.in_use, kept.in_use_bytes), (0, 1, 4));
+        assert_eq!(close_first, ["Browser"]);
+        let (cleaned, close_first) = clean(&with(vec!["nothing.exe"]));
+        assert_eq!((cleaned.files, cleaned.in_use), (1, 0));
+        assert!(close_first.is_empty());
+        // Windows does not say what runs: nothing is touched.
+        assert!(is_running(&with(vec!["nothing.exe"]).targets()[0], None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn unknown_ids_are_dropped_rather_than_guessed() {
@@ -435,8 +509,10 @@ mod tests {
             admin_skipped: 1,
             admin_skipped_bytes: 1024,
             locked: false,
+            close_first: vec!["Discord".into()],
         })
         .unwrap();
+        assert_eq!(cleaned["data"]["closeFirst"], serde_json::json!(["Discord"]));
         assert_eq!(cleaned["data"]["adminSkipped"], 1);
         assert_eq!(cleaned["data"]["skippedBytes"], 2048);
         assert_eq!(cleaned["data"]["inUse"], 1);

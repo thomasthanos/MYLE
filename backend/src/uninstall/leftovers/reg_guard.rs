@@ -449,16 +449,25 @@ fn software_key(c: &Ctx, s: &[String]) -> bool {
     let Some(first) = s.first() else { return false };
     match first.as_str() {
         "microsoft" => {
-            s.len() >= 5
+            (s.len() >= 5
                 && s[1] == "windows"
                 && s[2] == "currentversion"
-                && (s[3] == "app paths" || s[3] == "uninstall")
+                && (s[3] == "app paths" || s[3] == "uninstall"))
+                // What Windows' networking logs about one program, never the component keys beside it.
+                || (s.len() == 3 && s[1] == "tracing" && tracing_program(&s[2]).is_some())
         }
         "policies" | "windows" | "registeredapplications" => false,
         "clients" => s.len() >= 3,
         "classes" => classes_key(c, &s[1..]),
         _ => true,
     }
+}
+
+/// The program a key of `Microsoft\Tracing` is about (`wand` for
+/// `wand_RASAPI32`); `None` for the parts of Windows listed beside them.
+/// Judged on the case-folded name.
+pub(super) fn tracing_program(name: &str) -> Option<&str> {
+    ["_rasapi32", "_rasmancs"].iter().find_map(|end| name.strip_suffix(end)).filter(|program| !program.is_empty())
 }
 
 /// Whether deleting this whole key is allowed, reading the Registry as needed.
@@ -515,6 +524,7 @@ pub fn check_value_with(
             | ["microsoft", "windows", "currentversion", "shareddlls"]
             | ["microsoft", "windows", "currentversion", "shell extensions", "approved"]
             | ["registeredapplications"]
+            | ["microsoft", "windows", "currentversion", "explorer", "startupapproved", "run" | "run32" | "startupfolder"]
     ) || matches!(
         s.as_slice(),
         ["microsoft", "windows", "currentversion", "explorer", "userassist", guid, "count"] if braced(guid)
@@ -622,6 +632,11 @@ mod tests {
         assert!(ck(Scope::Machine, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\wand.exe").is_ok());
         assert!(ck(Scope::Machine, &format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{GUID}")).is_ok());
         assert!(ck(Scope::Machine, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths").is_err());
+        assert!(ck(Scope::Machine, r"SOFTWARE\Microsoft\Tracing\wand_RASAPI32").is_ok());
+        assert!(ck(Scope::Machine, r"SOFTWARE\WOW6432Node\Microsoft\Tracing\wand_RASMANCS").is_ok());
+        for key in [r"Microsoft\Tracing", r"Microsoft\Tracing\IpHlpSvc", r"Microsoft\Tracing\_RASAPI32", r"Microsoft\Tracing\wand_RASAPI32\x"] {
+            assert!(ck(Scope::Machine, &format!(r"SOFTWARE\{key}")).is_err(), "{key}");
+        }
         assert!(ck(Scope::Machine, r"SYSTEM\CurrentControlSet\Services\WandSvc").is_ok());
         assert!(ck(Scope::Machine, r"SYSTEM\CurrentControlSet\Services\EventLog").is_err());
         assert!(ck(Scope::Machine, r"SYSTEM\CurrentControlSet\Services\EventLog\Application\Wand").is_ok());

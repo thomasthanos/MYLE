@@ -11,6 +11,8 @@ export interface CleanerCategory {
   /** Includes system folders handled by the administrator scan. */
   mayNeedAdmin: boolean;
   adminOnly: boolean;
+  /** Ticked only from its card: removing it costs a slower start or a download. */
+  optIn?: boolean;
 }
 export type ScanEvent = {
   event: "category";
@@ -33,6 +35,8 @@ export type CleanEvent =
         adminSkipped: number;
         adminSkippedBytes: number;
         locked: boolean;
+        /** Programs whose cache was left alone because they are running. */
+        closeFirst?: string[];
       };
     };
 export interface ScanSummary {

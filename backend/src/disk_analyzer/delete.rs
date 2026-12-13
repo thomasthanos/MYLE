@@ -230,6 +230,8 @@ fn remove(path: &Path, mode: Mode, progress: Option<OnProgress>, check: Option<B
     let shown = display_path(path);
     // The shell takes the usual form; `\\?\` only past MAX_PATH.
     let parse = if shown.as_os_str().len() < 260 { shown } else { long_path(path) };
+    // Files open with either slash, but the shell finds nothing at `c:/a`.
+    let parse: std::path::PathBuf = parse.components().collect();
     let mut wide: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(parse.as_os_str()).collect();
     wide.push(0);
     let watch = Arc::new(Watch::default());
@@ -363,6 +365,25 @@ mod tests {
             }
         }
     }
+    /// Steam writes its own folder as `c:/program files (x86)/steam`.
+    #[test]
+    fn a_path_written_with_forward_slashes_goes_to_the_recycle_bin() {
+        let _com = Com::init();
+        let temp = Temp::new("slashes");
+        let game = temp.0.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("a.txt"), b"x").unwrap();
+        let written = PathBuf::from(format!(r"{}\game", temp.0.to_string_lossy().replace('\\', "/")));
+        match recycle_checked(&written, Arc::new(|| true)) {
+            Ok(()) => {
+                assert!(!game.exists());
+                purge_from_bin(&game);
+            }
+            // The bin may not take it here, but it must have been found.
+            Err(reason) => assert!(reason != GONE && game.exists(), "{reason}"),
+        }
+    }
+
     #[test]
     fn checked_recycle_rechecks_the_target_and_records_its_destination() {
         let temp = Temp::new("checked");

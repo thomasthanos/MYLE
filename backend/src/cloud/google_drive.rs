@@ -203,7 +203,7 @@ fn on_com_thread<T: Send>(apartment: COINIT, work: impl FnOnce() -> Result<T, St
 fn handler() -> Option<GUID> {
     let root = RegKey::predef(HKEY_CLASSES_ROOT);
     let handlers = root.open_subkey(r"Directory\shellex\ContextMenuHandlers").ok()?;
-    handlers.enum_keys().flatten().find_map(|name| {
+    crate::uninstall::readable_keys(&handlers).find_map(|name| {
         let clsid = handlers
             .open_subkey(&name)
             .ok()?

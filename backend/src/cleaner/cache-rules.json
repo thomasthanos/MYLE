@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "groups": [
+    {
+      "id": "browser-cache",
+      "title": "Browser Caches",
+      "description": "Remove saved copies of pages and images. Passwords, cookies, history and open tabs stay.",
+      "icon": "browser"
+    },
+    {
+      "id": "app-cache",
+      "title": "App Caches",
+      "description": "Remove files apps download again when they need them. Sign-ins and settings stay.",
+      "icon": "app-cache"
+    },
+    {
+      "id": "shader-cache",
+      "title": "Graphics Shader Cache",
+      "description": "Remove compiled shaders. Games rebuild them, so their next start is slower.",
+      "icon": "shader-cache",
+      "optIn": true
+    },
+    {
+      "id": "developer-cache",
+      "title": "Developer Caches",
+      "description": "Remove packages that developer tools keep. The next install downloads them again.",
+      "icon": "developer-cache",
+      "optIn": true
+    }
+  ],
+  "layouts": {
+    "chromium": ["Cache", "Code Cache", "GPUCache", "GPUPersistentCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "ShaderCache", "GraphiteDawnCache"],
+    "chromiumProfiles": ["*\\Cache", "*\\Code Cache", "*\\GPUCache", "*\\GPUPersistentCache", "*\\DawnCache", "*\\DawnGraphiteCache", "*\\DawnWebGPUCache", "GPUPersistentCache", "GrShaderCache", "ShaderCache", "GraphiteDawnCache"]
+  },
+  "rules": [
+    { "program": "Google Chrome", "group": "browser-cache", "running": ["chrome.exe"], "root": "%LOCALAPPDATA%\\Google\\Chrome\\User Data", "layout": "chromiumProfiles" },
+    { "program": "Microsoft Edge", "group": "browser-cache", "running": ["msedge.exe"], "root": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", "layout": "chromiumProfiles" },
+    { "program": "Brave", "group": "browser-cache", "running": ["brave.exe"], "root": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data", "layout": "chromiumProfiles" },
+    { "program": "Vivaldi", "group": "browser-cache", "running": ["vivaldi.exe"], "root": "%LOCALAPPDATA%\\Vivaldi\\User Data", "layout": "chromiumProfiles" },
+    { "program": "Opera", "group": "browser-cache", "running": ["opera.exe"], "root": "%LOCALAPPDATA%\\Opera Software", "layout": "chromiumProfiles" },
+    { "program": "Firefox", "group": "browser-cache", "running": ["firefox.exe"], "root": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles", "folders": ["*\\cache2", "*\\startupCache", "*\\jumpListCache"] },
+
+    { "program": "Discord", "group": "app-cache", "running": ["Discord.exe"], "root": "%APPDATA%\\discord", "layout": "chromium" },
+    { "program": "Discord PTB", "group": "app-cache", "running": ["DiscordPTB.exe"], "root": "%APPDATA%\\discordptb", "layout": "chromium" },
+    { "program": "Discord Canary", "group": "app-cache", "running": ["DiscordCanary.exe"], "root": "%APPDATA%\\discordcanary", "layout": "chromium" },
+    { "program": "Slack", "group": "app-cache", "running": ["slack.exe"], "root": "%APPDATA%\\Slack", "layout": "chromium" },
+    { "program": "Visual Studio Code", "group": "app-cache", "running": ["Code.exe"], "root": "%APPDATA%\\Code", "layout": "chromium", "folders": ["CachedData"] },
+    { "program": "GitHub Desktop", "group": "app-cache", "running": ["GitHubDesktop.exe"], "root": "%APPDATA%\\GitHub Desktop", "layout": "chromium" },
+    { "program": "Steam", "group": "app-cache", "running": ["steam.exe", "steamwebhelper.exe"], "root": "%LOCALAPPDATA%\\Steam\\htmlcache", "layout": "chromiumProfiles" },
+    { "program": "Epic Games Launcher", "group": "app-cache", "running": ["EpicGamesLauncher.exe", "EpicWebHelper.exe"], "root": "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved", "layout": "chromiumProfiles" },
+    { "program": "Riot Client", "group": "app-cache", "running": ["RiotClientServices.exe", "Riot Client.exe"], "root": "%APPDATA%\\Riot Client", "layout": "chromium" },
+    { "program": "Adobe media", "group": "app-cache", "running": ["Adobe Premiere Pro.exe", "AfterFX.exe", "Adobe Media Encoder.exe", "Adobe Audition.exe"], "root": "%APPDATA%\\Adobe\\Common", "folders": ["Media Cache Files"] },
+
+    { "program": "DirectX", "group": "shader-cache", "root": "%LOCALAPPDATA%", "folders": ["D3DSCache"] },
+    { "program": "NVIDIA", "group": "shader-cache", "root": "%LOCALAPPDATA%\\NVIDIA", "folders": ["DXCache", "GLCache"] },
+    { "program": "NVIDIA", "group": "shader-cache", "root": "%USERPROFILE%\\AppData\\LocalLow\\NVIDIA", "folders": ["DXCache", "PerDriverVersion\\DXCache"] },
+    { "program": "AMD", "group": "shader-cache", "root": "%LOCALAPPDATA%\\AMD", "folders": ["DxCache", "DxcCache", "Dx9Cache", "GLCache", "VkCache"] },
+    { "program": "Intel", "group": "shader-cache", "root": "%USERPROFILE%\\AppData\\LocalLow\\Intel", "folders": ["ShaderCache"] },
+
+    { "program": "npm", "group": "developer-cache", "root": "%LOCALAPPDATA%\\npm-cache", "folders": ["_cacache"] },
+    { "program": "Yarn", "group": "developer-cache", "root": "%LOCALAPPDATA%\\Yarn", "folders": ["Cache"] },
+    { "program": "pip", "group": "developer-cache", "root": "%LOCALAPPDATA%\\pip", "folders": ["cache"] },
+    { "program": "uv", "group": "developer-cache", "running": ["uv.exe"], "root": "%LOCALAPPDATA%\\uv", "folders": ["cache"] },
+    { "program": "NuGet", "group": "developer-cache", "running": ["nuget.exe", "devenv.exe"], "root": "%LOCALAPPDATA%\\NuGet", "folders": ["v3-cache", "plugins-cache"] },
+    { "program": "Cargo", "group": "developer-cache", "running": ["cargo.exe"], "root": "%USERPROFILE%\\.cargo\\registry", "folders": ["cache"] },
+    { "program": "Electron", "group": "developer-cache", "root": "%LOCALAPPDATA%\\electron", "folders": ["Cache"] },
+    { "program": "electron-builder", "group": "developer-cache", "root": "%LOCALAPPDATA%\\electron-builder", "folders": ["Cache"] }
+  ]
+}

@@ -28,6 +28,7 @@ interface Outcome {
   inUseBytes: number;
   adminSkipped: number;
   adminSkippedBytes: number;
+  closeFirst: string[];
 }
 /** The step the running clean is on. */
 interface CleanProgress { step: number; total: number; current: string }
@@ -41,6 +42,8 @@ interface CleanedCategorySummary {
   inUseBytes: number;
   otherSkipped: number;
   systemFoldersSkipped: boolean;
+  /** Programs to close before their cache can be cleaned. */
+  closeFirst: string[];
 }
 /** Result of a completed cleanup. */
 export interface CelebrationSummary {
@@ -99,7 +102,7 @@ class CleanerState {
   }
   readonly scanning = $derived(this.phase === "scanning" || this.phase === "scanning-all" || this.phase === "scanning-admin");
   readonly selectable = $derived(this.categories.filter((category) => this.canSelectCategory(category)));
-  readonly bulkSelectable = $derived(this.selectable.filter(({ id }) => id !== DOWNLOADS));
+  readonly bulkSelectable = $derived(this.selectable.filter(({ optIn }) => !optIn));
   readonly selection = $derived(this.selectable.filter(({ id }) => this.selected.has(id)));
   readonly total = $derived(Object.values(this.sizes).reduce((sum, measured) => sum + measured.bytes, 0));
   readonly selectedBytes = $derived(this.selection.reduce((sum, { id }) => sum + this.sizes[id].bytes, 0));
@@ -367,7 +370,7 @@ class CleanerState {
         const otherSkipped = (outcome?.skipped ?? 0) - inUse - (outcome?.adminSkipped ?? 0);
         const systemFoldersSkipped = mayNeedAdmin && (!withAdmin || adminNote !== null);
         if (freed || remaining || inUse || otherSkipped || systemFoldersSkipped) {
-          items.push({ id, title, freed, remaining, inUse, inUseBytes, otherSkipped, systemFoldersSkipped });
+          items.push({ id, title, freed, remaining, inUse, inUseBytes, otherSkipped, systemFoldersSkipped, closeFirst: outcome?.closeFirst ?? [] });
         }
       }
       items.sort((a, b) => b.freed - a.freed || b.remaining - a.remaining);
@@ -393,7 +396,7 @@ class CleanerState {
   /** Updates the card's size and collects the data needed for the result popup. */
   #applyCleaned(
     outcomes: Map<string, Outcome>,
-    { id, bytes, files, skipped, skippedBytes, inUse = 0, inUseBytes = 0, adminSkipped, adminSkippedBytes }: CategoryResult,
+    { id, bytes, files, skipped, skippedBytes, inUse = 0, inUseBytes = 0, adminSkipped, adminSkippedBytes, closeFirst = [] }: CategoryResult,
     retry = false,
   ) {
     const seen = outcomes.get(id);
@@ -406,6 +409,7 @@ class CleanerState {
       inUseBytes: (seen?.inUseBytes ?? 0) + inUseBytes,
       adminSkipped: retry ? 0 : (seen?.adminSkipped ?? 0) + adminSkipped,
       adminSkippedBytes: retry ? 0 : (seen?.adminSkippedBytes ?? 0) + adminSkippedBytes,
+      closeFirst: [...(seen?.closeFirst ?? []), ...closeFirst],
     });
     const before = this.sizes[id];
     if (!before) return;

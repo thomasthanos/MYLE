@@ -348,7 +348,7 @@ pub async fn boot_record() -> Option<u64> {
 /// behind. Keep checking Windows Installer for MSI products and the launcher
 /// inventory for Steam.
 pub fn desktop_absent(record: &Record) -> Result<bool, String> {
-    if let inventory::Identity::ObsFolder { root } = &record.identity {
+    if let inventory::Identity::ObsFolder { root } | inventory::Identity::Folder { root, .. } = &record.identity {
         return Ok(inventory::missing_on_local_drive(root));
     }
     if super::launchers::steam_id(record).is_some() {

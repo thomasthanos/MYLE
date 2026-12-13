@@ -20,7 +20,7 @@ pub(crate) fn read() -> Option<SteamState> {
     let (_, active_user) = active_login(&steam)?;
     let mut running = Vec::new();
     if let Ok(apps) = steam.open_subkey("Apps") {
-        for name in apps.enum_keys().flatten() {
+        for name in crate::uninstall::readable_keys(&apps) {
             let is_running = apps.open_subkey(&name).ok().and_then(|app| app.get_value::<u32, _>("Running").ok());
             if is_running == Some(1)
                 && let Ok(appid) = name.parse()

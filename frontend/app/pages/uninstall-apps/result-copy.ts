@@ -38,7 +38,7 @@ export function uninstallOutcomeCopy({ status, message }: Pick<Job, "status" | "
     }
     case "stillInstalled":
       if (message === "The selected installation still appears to be present.") {
-        message = "Windows still listed this app at the last check.";
+        message = "Its uninstaller closed without removing it. Unless you cancelled it, try again with this app alone.";
       }
       break;
     case "rebootRequired":

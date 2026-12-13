@@ -1,9 +1,9 @@
 //! The filesystem part of the leftover scan: what is still on disk after an
 //! app's own uninstaller ran, each item rated by `score`.
 use super::guard::{self, Places};
-use super::score::{Level, NameMatch, Reason, Score, is_generic, name_match, normalize};
-use super::{Evidence, Group};
-use crate::uninstall::cleanup::{self, Candidate, Target, file_identity};
+use super::score::{AppName, COMPANY_WORDS, Level, NameMatch, Reason, Score, is_generic, name_match, normalize};
+use super::{Evidence, Group, Proof};
+use crate::uninstall::cleanup::{self, Candidate, Claim, Target, file_identity};
 use crate::uninstall::inventory::{self, Record};
 use std::collections::HashSet;
 use std::fs::Metadata;
@@ -78,6 +78,8 @@ fn is_link(meta: &Metadata) -> bool {
 /// Folders of this many levels below a root are looked at (0 = directly inside).
 const MAX_DEPTH: u8 = 2;
 const MANY_FILES: usize = 200;
+/// Fewer installer files than this are listed one by one.
+const FEW_FILES: usize = 12;
 /// Entries all the walks of one `scan` may look at together.
 const SCAN_BUDGET: usize = 500_000;
 /// Time one finding's walk may take.
@@ -208,19 +210,6 @@ fn children(dir: &Path) -> Children {
     found
 }
 
-/// The publisher as a whole and its first word, normalized.
-pub(super) fn publisher_keys(publisher: &str) -> Vec<String> {
-    let publisher = normalize(publisher, "");
-    let mut keys: Vec<String> = Vec::new();
-    if let Some(first) = publisher.split(' ').next().filter(|w| !w.is_empty()) {
-        keys.push(first.to_string());
-    }
-    if !publisher.is_empty() && !keys.contains(&publisher) {
-        keys.push(publisher);
-    }
-    keys
-}
-
 /// The tests a registered install folder goes through, and the scan's limits;
 /// tests swap them. `real()` is what the app uses.
 pub(super) struct Rules<'a> {
@@ -296,11 +285,45 @@ pub(super) enum Trust {
     ByName,
 }
 
-/// Words that only carry a version in an install name (Inno Setup's
-/// `<AppName> version <AppVersion>`), so a folder named after the app's first
-/// word still names the app. Deliberately short: every extra word here would
-/// let more folders be trusted by a weaker match.
-const VERSION_NOISE: &[&str] = &["version", "ver"];
+/// Folders that only say which build of an app is in them.
+const RELEASE_FOLDERS: &[&str] = &["live", "current", "release", "stable", "latest", "app", "bin", "x64", "win64"];
+
+/// The names a publisher's own folder can have: the whole name, the name
+/// without "Inc.", and its first word. Such a folder holds its other apps too.
+pub(super) fn publisher_folders(publisher: &str) -> Vec<String> {
+    let whole = normalize(publisher, "");
+    let mut words: Vec<&str> = whole.split(' ').filter(|word| !word.is_empty()).collect();
+    let first = words.first().map(|word| word.to_string());
+    while words.len() > 1 && words.last().is_some_and(|word| COMPANY_WORDS.contains(word)) {
+        words.pop();
+    }
+    let mut names = vec![words.concat(), whole.replace(' ', "")];
+    names.extend(first);
+    names.retain(|name| !name.is_empty());
+    names.dedup();
+    names
+}
+
+/// Whether another installed app is by the same publisher, so a folder or key of
+/// that name can hold its things too.
+pub(super) fn publisher_has_others(publisher: &str, others: &[Record]) -> bool {
+    let own = publisher_folders(publisher);
+    others.iter().any(|other| publisher_folders(&other.publisher).first().is_some_and(|name| own.first() == Some(name)))
+}
+
+/// `%LOCALAPPDATA%\Microsoft\WinGet\Packages\<id>`, where WinGet unpacks an
+/// app that has no installer: one folder for each, named by its identifier.
+fn winget_package(path: &Path) -> bool {
+    let n = names_of(path);
+    n.len() == 8 && n[0] == "users" && n[2..7] == ["appdata", "local", "microsoft", "winget", "packages"]
+}
+
+/// Two or more levels below `Common Files`: a vendor's shared folder, then the
+/// app's own.
+fn own_folder_in_common_files(path: &Path) -> bool {
+    let n = names_of(path);
+    n.len() >= 4 && n[0].starts_with("program files") && n[1] == "common files"
+}
 
 /// Whether a registered install folder can be trusted to say what is the app's.
 /// The guard must allow it, and either it is an app folder under Program Files or
@@ -314,51 +337,73 @@ const VERSION_NOISE: &[&str] = &["version", "ver"];
 /// "Dropbox, Inc."); one that only matches once the publisher is stripped from the
 /// name does not when the folder is just the publisher's first word (`Adobe` for
 /// "Adobe Photoshop 2024" by "Adobe Inc."). The publisher counts only in full.
-pub(super) fn root_acceptable(root: &Path, name: &str, publisher: &str, places: &Places, rules: &Rules) -> Option<Trust> {
+#[cfg(test)]
+fn root_acceptable(root: &Path, name: &str, publisher: &str, places: &Places, rules: &Rules) -> Option<Trust> {
+    root_trusted(root, name, publisher, Proof::Name, places, rules)
+}
+
+/// `proof` is what ties the folder to the app besides its name: with it, a
+/// folder directly inside a shared one may be called anything (`Voicemod V3`,
+/// `BlueStacks_nxt`) except the publisher's own name or a generic one.
+pub(super) fn root_trusted(root: &Path, name: &str, publisher: &str, proof: Proof, places: &Places, rules: &Rules) -> Option<Trust> {
     if guard::check_path(root, places, None).is_err() {
         return None;
     }
-    let folder = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let folder = naming_folder(root);
     let folder_name = normalize(&folder, "");
     let full_publisher = normalize(publisher, "");
-    let first_word = full_publisher.split(' ').next().unwrap_or_default();
-    let close = |found: Option<NameMatch>| matches!(found, Some(NameMatch::Exact | NameMatch::Close));
-    // With no publisher given, `name_match` compares the full names only.
-    let by_full_name = close(name_match(name, "", &folder));
-    // Inno Setup names an install "<AppName> version <AppVersion>", and
-    // `normalize` only drops the version numbers, leaving "<name> version".
-    // A short name (`RHI`) then never reaches the four characters `compare`
-    // needs, so the app's own folder under Program Files was never trusted and
-    // its leftovers came one file at a time. Trust it when the folder is
-    // exactly the app's first word and everything after that word is only
-    // version noise — `EA Sports FC` must never make `C:\Program Files\EA` the
-    // app's own folder.
-    let by_short_first_word = {
-        let normalized = normalize(name, "");
-        let mut words = normalized.split(' ').filter(|word| !word.is_empty());
-        let head = words.next().unwrap_or_default();
-        let rest: Vec<&str> = words.collect();
-        !folder.is_empty()
-            && head == folder_name
-            && !rest.is_empty()
-            && rest.iter().all(|word| VERSION_NOISE.contains(word))
-            && folder_name != first_word
-            && folder_name != full_publisher
-            && !is_generic(&folder)
-    };
-    let by_name = !folder.is_empty()
-        && (by_full_name
-            || by_short_first_word
-            || (close(name_match(name, publisher, &folder)) && (first_word.is_empty() || folder_name != first_word)));
+    let by_name = has_apps_name(root, name, publisher);
     let by_publisher = !folder.is_empty() && !full_publisher.is_empty() && folder_name == full_publisher;
     let shared_parent = directly_in_a_shared_folder(root);
+    let proven = proof != Proof::Name
+        && !folder.is_empty()
+        && !is_generic(&folder)
+        && !publisher_folders(publisher).contains(&folder_name.replace(' ', ""));
     if (rules.is_program_root)(root) {
-        return (!shared_parent || by_name).then_some(Trust::ProgramRoot);
+        return (!shared_parent || by_name || proven).then_some(Trust::ProgramRoot);
+    }
+    if (proof == Proof::Package && winget_package(root)) || (proof != Proof::Name && by_name && own_folder_in_common_files(root)) {
+        return Some(Trust::ProgramRoot);
     }
     // V1: `X:\ProgramData\<leaf>` is no app folder by the rules above, but the publisher
     // alone still never vouches for a folder directly inside a shared one.
     let named = by_name || (by_publisher && !shared_parent);
     (!(rules.excluded_tree)(root) && names_of(root).len() >= 2 && named).then_some(Trust::ByName)
+}
+
+fn last_name(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The folder whose name says whose an install folder is: itself, or the one
+/// above it when it only names a release (`Teamfight Tactics\Live`).
+fn naming_folder(root: &Path) -> String {
+    let folder = last_name(root);
+    if RELEASE_FOLDERS.contains(&folder.to_lowercase().as_str()) && names_of(root).len() > 2 {
+        return root.parent().map(last_name).unwrap_or(folder);
+    }
+    folder
+}
+
+/// Whether an install folder is called like the app.
+fn has_apps_name(root: &Path, name: &str, publisher: &str) -> bool {
+    let folder = naming_folder(root);
+    let folder_name = normalize(&folder, "");
+    let full_publisher = normalize(publisher, "");
+    let first_word = full_publisher.split(' ').next().unwrap_or_default();
+    let close = |found: Option<NameMatch>| found.is_some_and(NameMatch::is_sure);
+    let in_publisher = root.parent().is_some_and(|parent| publisher_folders(publisher).contains(&normalize(&last_name(parent), "").replace(' ', "")));
+    // With no publisher given, `name_match` compares the full names only. Three
+    // letters (`Git`, `RHI`) are enough here: Windows registered this folder for the
+    // app, and `EA` is still not "EA Sports FC".
+    let by_full_name = match name_match(name, "", &folder) {
+        Some(NameMatch::Short) => !is_generic(&folder) && folder_name != full_publisher && folder_name != first_word,
+        found => close(found),
+    };
+    !folder.is_empty()
+        && (by_full_name
+            || (close(name_match(name, publisher, &folder).and_then(|found| found.here(in_publisher)))
+                && (first_word.is_empty() || folder_name != first_word)))
 }
 
 /// The folders Windows keeps for every user, where changing things needs administrator rights.
@@ -379,6 +424,7 @@ fn admin_places(roots: &Roots) -> Vec<PathBuf> {
 
 struct Scanner<'a> {
     e: &'a Evidence,
+    name: AppName,
     roots: &'a Roots,
     places: &'a Places,
     /// The install folder once vetted, whether or not it is still there.
@@ -387,15 +433,20 @@ struct Scanner<'a> {
     root_dir: Option<PathBuf>,
     /// The folder was trusted by its name alone, so media in it may be the user's.
     root_media: bool,
-    /// Other installed apps' folders, as written and as resolved.
-    claims: Vec<(PathBuf, Option<PathBuf>)>,
+    /// Other installed apps' folders.
+    claims: Vec<Claim>,
     executables: Vec<PathBuf>,
     /// Lowercase file names of the captured executables, once each, without
     /// generic helper names (`update.exe`…), which say nothing by name alone.
     exe_names: HashSet<String>,
-    publisher_keys: Vec<String>,
+    /// What the publisher's own folder can be called, without spaces.
+    publisher_folders: Vec<String>,
     /// Normalized names of the other installed apps, with and without their publisher.
     other_names: Vec<String>,
+    /// Their full names alone, without spaces.
+    other_apps: HashSet<String>,
+    /// The app's publisher made another app that is installed.
+    publisher_has_others: bool,
     admin: Vec<PathBuf>,
     budget: usize,
     walk_time: Duration,
@@ -461,10 +512,7 @@ impl Scanner<'_> {
     }
 
     fn used_by_other(&self, path: &Path) -> bool {
-        let canonical = std::fs::canonicalize(path).ok();
-        self.claims.iter().any(|(raw, canon)| {
-            overlaps(raw, path) || matches!((canon, &canonical), (Some(theirs), Some(ours)) if overlaps(theirs, ours))
-        })
+        Claim::any_touches(&self.claims, path)
     }
 
     fn install_folder(&mut self) {
@@ -483,6 +531,10 @@ impl Scanner<'_> {
         }
         if self.used_by_other(&root) {
             reasons.push(Reason::StillUsed);
+        }
+        // What is left there may be another product's, unless the app's own uninstaller was in it.
+        if matches!(self.e.proof, Proof::Name | Proof::Installer) && !has_apps_name(&root, &self.e.name, &self.e.publisher) {
+            reasons.push(Reason::OtherName);
         }
         self.add(&root, true, reasons, "The app's install folder, still on disk", Some(stats.size));
     }
@@ -504,7 +556,16 @@ impl Scanner<'_> {
             if self.root_dir.as_ref().is_some_and(|root| inventory::within(&path, root)) {
                 continue;
             }
-            let matched = name_match(&self.e.name, &self.e.publisher, &name);
+            let matched = self
+                .name
+                .find(&name)
+                .and_then(|found| found.here(parent.is_some_and(|parent| self.data_publisher(parent))))
+                // Microsoft's folder holds Windows' and every other product's: only the app's own name counts there.
+                .filter(|found| *found != NameMatch::Dodgy || !parent.is_some_and(|parent| parent.eq_ignore_ascii_case("Microsoft")));
+            // A folder that has another installed app's name is that app's, with all that is in it.
+            if !matched.is_some_and(NameMatch::is_sure) && self.names_other_app(&name) {
+                continue;
+            }
             let holds_root = self.root_dir.as_ref().is_some_and(|root| inventory::within(root, &path));
             let app_data = data && self.owns_data_folder(&name, parent);
             if app_data && !holds_root && !self.used_by_other(&path) {
@@ -534,11 +595,12 @@ impl Scanner<'_> {
     }
 
     fn data_publisher(&self, name: &str) -> bool {
-        let directory = normalize(name, "").replace(' ', "");
-        let publisher = normalize(&self.e.publisher, "");
-        let vendor = publisher.trim_end_matches(" inc").trim_end_matches(" ltd").trim_end_matches(" corporation");
-        !directory.is_empty() && (self.publisher_keys.iter().any(|key| key.replace(' ', "") == directory)
-            || vendor.replace(' ', "") == directory)
+        self.publisher_folders.contains(&normalize(name, "").replace(' ', ""))
+    }
+
+    fn names_other_app(&self, name: &str) -> bool {
+        let name = normalize(name, "").replace(' ', "");
+        name.chars().count() >= 4 && self.other_apps.contains(&name)
     }
 
     fn cache_folders(&mut self, folder: &Path, depth: u8) {
@@ -572,7 +634,7 @@ impl Scanner<'_> {
     }
 
     fn rate_folder(&mut self, path: &Path, name: &str, depth: u8, parent: Option<&str>, matched: Option<NameMatch>, profile: bool) {
-        let publisher_named = !self.publisher_keys.is_empty() && self.publisher_keys.contains(&normalize(name, ""));
+        let publisher_named = self.data_publisher(name);
         if matched.is_none() && !publisher_named && !profile {
             return;
         }
@@ -587,7 +649,7 @@ impl Scanner<'_> {
         }
         let inside = children(path);
         let names_match =
-            !inside.files && !inside.incomplete && inside.dirs.iter().all(|d| name_match(&self.e.name, &self.e.publisher, d).is_some());
+            !inside.files && !inside.incomplete && inside.dirs.iter().all(|d| self.name.find(d).is_some());
         // A publisher's folder goes only when the app's folders are all it holds.
         if matched.is_none() && !(publisher_named && !inside.dirs.is_empty() && names_match) {
             return;
@@ -599,16 +661,18 @@ impl Scanner<'_> {
         }
         let mut reasons = Vec::new();
         reasons.push(match matched {
-            Some(NameMatch::Exact) => Reason::Exact,
+            Some(NameMatch::Exact | NameMatch::UnderPublisher) => Reason::Exact,
             Some(NameMatch::Close) => Reason::Close,
+            Some(NameMatch::Short) => Reason::ShortName,
             Some(NameMatch::Dodgy) => Reason::Dodgy,
             None => Reason::NameIsPublisher,
         });
-        if matched.is_some() && publisher_named {
+        // An app called like its maker (Dropbox, Spotify) is meant, unless the maker has others here.
+        if matched.is_some() && publisher_named && !(self.name.is_whole(name) && !self.publisher_has_others) {
             reasons.push(Reason::NameIsPublisher);
         }
         reasons.push(Reason::Depth(depth));
-        if parent.is_some_and(|parent| self.publisher_keys.contains(&normalize(parent, ""))) {
+        if parent.is_some_and(|parent| self.data_publisher(parent)) {
             reasons.push(Reason::PublisherParent);
         }
         if all_matched {
@@ -621,9 +685,11 @@ impl Scanner<'_> {
             reasons.push(Reason::StillUsed);
         }
         if stats.unknown_executable {
-            reasons.push(Reason::Executables);
+            // Updaters and plugins live in an app's data folder: its name says whose they are.
+            let named = matched.is_some_and(NameMatch::is_sure) && !self.used_by_other(path);
+            reasons.push(if named { Reason::ProgramsInside } else { Reason::Executables });
         }
-        if stats.files > MANY_FILES {
+        if stats.files > MANY_FILES && !matched.is_some_and(NameMatch::is_sure) {
             reasons.push(Reason::ManyFiles);
         }
         if is_generic(name) {
@@ -647,13 +713,32 @@ impl Scanner<'_> {
         let root_listed = self.root.clone().filter(|root| {
             self.found.iter().any(|(_, _, c)| matches!(&c.target, Some(Target::Path { path, .. }) if inventory::same_path(path, root)))
         });
-        for path in self.e.msi_files.clone() {
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            // Folders count only inside the app's own folder, which covers them.
-            if is_link(&meta) || meta.is_dir() {
-                continue;
+        // Folders count only inside the app's own folder, which covers them.
+        let files: Vec<(PathBuf, Metadata)> = self
+            .e
+            .msi_files
+            .iter()
+            .filter(|path| !root_listed.as_ref().is_some_and(|root| inventory::within(path, root)))
+            .filter_map(|path| Some((path.clone(), std::fs::symlink_metadata(path).ok()?)))
+            .filter(|(_, meta)| !is_link(meta) && !meta.is_dir())
+            .collect();
+        let whole = self.whole_folders(&files);
+        for folder in &whole {
+            let stats = self.walk(folder, true);
+            let mut reasons = vec![Reason::Explicit, Reason::SharedMsiFile];
+            if stats.personal {
+                reasons.push(Reason::PersonalFiles);
             }
-            if root_listed.as_ref().is_some_and(|root| inventory::within(&path, root)) {
+            if stats.incomplete {
+                reasons.push(Reason::Incomplete);
+            }
+            if self.used_by_other(folder) {
+                reasons.push(Reason::StillUsed);
+            }
+            self.add(folder, true, reasons, "A folder of files the app's installer put on disk", Some(stats.size));
+        }
+        for (path, meta) in files {
+            if whole.iter().any(|folder| inventory::within(&path, folder)) {
                 continue;
             }
             let mut reasons = vec![Reason::Explicit, Reason::SharedMsiFile];
@@ -668,6 +753,50 @@ impl Scanner<'_> {
         }
     }
 
+    /// The folders that hold nothing but these files: each is one finding instead
+    /// of one for every file. Never a place many apps put things in.
+    fn whole_folders(&self, files: &[(PathBuf, Metadata)]) -> Vec<PathBuf> {
+        let key = |path: &Path| path.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase();
+        let known: HashSet<String> = files.iter().map(|(path, _)| key(path)).collect();
+        let mut seen: std::collections::HashMap<PathBuf, bool> = std::collections::HashMap::new();
+        fn only_known(dir: &Path, known: &HashSet<String>, key: &dyn Fn(&Path) -> String, seen: &mut std::collections::HashMap<PathBuf, bool>) -> bool {
+            if let Some(answer) = seen.get(dir) {
+                return *answer;
+            }
+            let answer = std::fs::read_dir(dir).is_ok_and(|entries| {
+                entries.into_iter().all(|entry| {
+                    let Ok(entry) = entry else { return false };
+                    match entry.metadata() {
+                        Ok(meta) if is_link(&meta) => false,
+                        Ok(meta) if meta.is_dir() => only_known(&entry.path(), known, key, seen),
+                        Ok(_) => known.contains(&key(&entry.path())),
+                        Err(_) => false,
+                    }
+                })
+            });
+            seen.insert(dir.to_path_buf(), answer);
+            answer
+        }
+        let mut whole: Vec<PathBuf> = Vec::new();
+        // A few files are clearer one by one.
+        if files.len() < FEW_FILES {
+            return whole;
+        }
+        for (path, _) in files {
+            if whole.iter().any(|folder| inventory::within(path, folder)) {
+                continue;
+            }
+            let highest = path
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| names_of(dir).len() > 2 && guard::check_path(dir, self.places, None).is_ok())
+                .take_while(|dir| only_known(dir, &known, &key, &mut seen))
+                .last();
+            whole.extend(highest.map(Path::to_path_buf));
+        }
+        whole
+    }
+
     fn shortcut_is_the_apps(&self, path: &Path) -> bool {
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
             return false;
@@ -676,6 +805,22 @@ impl Scanner<'_> {
         let Some(target) = crate::uninstall::shortcuts::link_target(&link) else { return false };
         self.executables.iter().any(|exe| inventory::same_path(exe, &target))
             || self.root.as_ref().is_some_and(|root| inventory::within(&target, root))
+    }
+
+    /// A shortcut to something its uninstaller took from the publisher's shared
+    /// folder beside the app's (`Image-Line\Shared`).
+    fn shortcut_leads_nowhere(&self, path: &Path) -> bool {
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
+            return false;
+        }
+        let Some(shared) = self.root.as_deref().and_then(Path::parent).filter(|folder| self.data_publisher(&last_name(folder))) else {
+            return false;
+        };
+        crate::uninstall::shortcuts::load_link(path)
+            .and_then(|link| crate::uninstall::shortcuts::link_target(&link))
+            .is_some_and(|target| {
+                inventory::within(&target, shared) && !Claim::any_holds(&self.claims, &target) && inventory::missing_on_local_drive(&target)
+            })
     }
 
     fn shortcuts(&mut self) {
@@ -704,7 +849,9 @@ impl Scanner<'_> {
     fn start_menu_folder(&mut self, dir: &Path, level: u8, is_root: bool) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         let mut mine = Vec::new();
+        let mut dead = Vec::new();
         let mut folders = Vec::new();
+        let publishers = !is_root && self.data_publisher(&last_name(dir));
         let mut others = 0usize;
         for entry in entries.flatten() {
             let path = entry.path();
@@ -714,10 +861,17 @@ impl Scanner<'_> {
                     folders.push(path);
                     others += 1;
                 }
+                Ok(meta) if publishers && meta.is_file() && !is_link(&meta) && self.shortcut_leads_nowhere(&path) => {
+                    dead.push((path, meta.len()));
+                    others += 1;
+                }
                 _ => others += 1,
             }
         }
-        let named = dir.file_name().is_some_and(|name| name_match(&self.e.name, &self.e.publisher, &name.to_string_lossy()).is_some());
+        for (path, size) in dead {
+            self.add(&path, false, vec![Reason::DeadShortcut], "A shortcut of the app's publisher to something that is gone", Some(size));
+        }
+        let named = dir.file_name().is_some_and(|name| self.name.find(&name.to_string_lossy()).is_some());
         if !is_root && named && others == 0 && !mine.is_empty() {
             let stats = self.walk(dir, true);
             let mut reasons = vec![Reason::Explicit];
@@ -884,7 +1038,7 @@ impl Trace {
     }
 }
 
-fn trace_names(executables: &[PathBuf], others: &[Record]) -> HashSet<String> {
+pub(super) fn trace_names(executables: &[PathBuf], others: &[Record]) -> HashSet<String> {
     let basename = |path: &Path| path.file_name().map(|name| name.to_string_lossy().to_lowercase());
     let mut names: HashSet<String> = executables.iter()
         .filter_map(|path| basename(path))
@@ -904,37 +1058,32 @@ fn trace_names(executables: &[PathBuf], others: &[Record]) -> HashSet<String> {
     names
 }
 
-/// Every other installed app's registered folder, as written and as Windows resolves it.
-pub(super) fn claimed_folders(others: &[Record], places: &Places) -> Vec<(PathBuf, Option<PathBuf>)> {
+/// Every other installed app's registered folder.
+pub(in crate::uninstall) fn claimed_folders(others: &[Record], places: &Places) -> Vec<Claim> {
     let shared = |path: &Path| places.protected_roots.iter().any(|root| inventory::same_path(path, root));
     others
         .iter()
         .filter_map(|record| {
-            let raw = record.display.steam_recovered_folder.clone().or_else(|| cleanup::root(record))?;
+            let raw = record.display.steam_recovered_folder.clone().or_else(|| cleanup::root(record)).or_else(|| {
+                let command = record.command.as_deref().and_then(inventory::parse_registered_command);
+                super::uninstaller_folder(&command?.0)
+            })?;
             inventory::local_path(&raw)?;
             if shared(&raw) {
                 return None;
             }
-            let canonical = std::fs::canonicalize(&raw).ok();
-            (!canonical.as_deref().is_some_and(shared)).then_some((raw, canonical))
+            let claim = Claim::of(record, raw);
+            (!claim.resolved().is_some_and(shared)).then_some(claim)
         })
         .collect()
 }
 
-fn overlaps(a: &Path, b: &Path) -> bool {
-    inventory::within(a, b) || inventory::within(b, a)
-}
-
 /// The install folder as far as it can be trusted (see `root_acceptable`), also
 /// refused when it is, holds, or sits inside another installed app's folder.
-pub(super) fn vetted_root(e: &Evidence, claimed: &[(PathBuf, Option<PathBuf>)], places: &Places, rules: &Rules) -> Option<(PathBuf, Trust)> {
+pub(super) fn vetted_root(e: &Evidence, claimed: &[Claim], places: &Places, rules: &Rules) -> Option<(PathBuf, Trust)> {
     let root = e.root.as_ref()?;
-    let trust = root_acceptable(root, &e.name, &e.publisher, places, rules)?;
-    let canonical = std::fs::canonicalize(root).ok();
-    let taken = claimed.iter().any(|(raw, canon)| {
-        overlaps(raw, root) || matches!((canon, &canonical), (Some(theirs), Some(ours)) if overlaps(theirs, ours))
-    });
-    (!taken).then(|| (root.clone(), trust))
+    let trust = root_trusted(root, &e.name, &e.publisher, e.proof, places, rules)?;
+    (!Claim::any_touches(claimed, root)).then(|| (root.clone(), trust))
 }
 
 /// Everything on disk that belongs to the app, rated. Findings the guard
@@ -964,6 +1113,7 @@ fn scan_observed(e: &Evidence, others: &[Record], roots: &Roots, places: &Places
     let root_dir = root.clone().filter(|root| std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir() && !is_link(&m)));
     let mut scanner = Scanner {
         e,
+        name: AppName::new(&e.name, &e.publisher),
         roots,
         places,
         root,
@@ -971,8 +1121,10 @@ fn scan_observed(e: &Evidence, others: &[Record], roots: &Roots, places: &Places
         root_media,
         executables,
         exe_names,
-        publisher_keys: publisher_keys(&e.publisher),
+        publisher_folders: publisher_folders(&e.publisher),
         claims,
+        other_apps: others.iter().map(|r| normalize(&r.name, "").replace(' ', "")).collect(),
+        publisher_has_others: publisher_has_others(&e.publisher, others),
         other_names: others
             .iter()
             .flat_map(|r| [normalize(&r.name, ""), normalize(&r.name, &r.publisher)])
@@ -1286,6 +1438,31 @@ mod tests {
         assert!(inventory::same_path(&paths(&found)[0], &menu.join("Wand.lnk")));
     }
 
+    /// FL Studio left "More…" behind: its uninstaller took what it led to, in the
+    /// folder Image-Line's apps share.
+    #[test]
+    fn a_publishers_shortcut_to_something_gone_is_offered_but_never_automatic() {
+        let tmp = temp("files-dead-shortcut");
+        let (menu, vendor) = (tmp.join("menu"), tmp.join("pf").join("Image-Line"));
+        let in_menu = menu.join("Image-Line");
+        std::fs::create_dir_all(&in_menu).unwrap();
+        std::fs::create_dir_all(vendor.join("Shared")).unwrap();
+        std::fs::write(vendor.join("Shared").join("kept.dll"), b"x").unwrap();
+        make_shortcut(&in_menu.join("More.lnk"), &vendor.join("Shared").join("Start"));
+        make_shortcut(&in_menu.join("Kept.lnk"), &vendor.join("Shared").join("kept.dll"));
+        make_shortcut(&in_menu.join("Elsewhere.lnk"), &tmp.join("gone").join("a.exe"));
+        make_shortcut(&in_menu.join("Other app.lnk"), &vendor.join("Other").join("gone.exe"));
+        // Not in the publisher's own Start Menu folder.
+        make_shortcut(&menu.join("Loose.lnk"), &vendor.join("Shared").join("Start"));
+        let mut e = evidence("FL Studio 2026", "Image-Line");
+        e.root = Some(vendor.join("FL Studio 2026"));
+        let roots = Roots { start_menu: vec![menu.clone()], ..Default::default() };
+        let found = run(&e, &[record("Other", "Image-Line", &vendor.join("Other"))], &roots);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(paths(&found), [in_menu.join("More.lnk")]);
+        assert_eq!(found[0].view.level, Level::Good);
+    }
+
     #[test]
     fn a_start_menu_folder_of_only_such_shortcuts_goes_whole_and_desktop_links_inside_root_match() {
         let tmp = temp("files-menu-folder");
@@ -1317,7 +1494,7 @@ mod tests {
     #[test]
     fn installation_and_package_folders_are_stronger_evidence_than_windows_traces() {
         let tmp = temp("files-explicit");
-        let root = tmp.join("pf").join("Anything");
+        let root = tmp.join("pf").join("Wand");
         let prefetch = tmp.join("prefetch");
         let dumps = tmp.join("dumps");
         let packages = tmp.join("packages");
@@ -1349,6 +1526,26 @@ mod tests {
         assert_eq!(level_of(&found, &packages.join("Wand.App_abc")), Some(Level::VeryGood));
         assert_eq!(level_of(&found, &prefetch.join("WAND.EXE-1A2B3C4D.pf")), Some(Level::Good));
         assert_eq!(level_of(&found, &dumps.join("wand.exe.1234.dmp")), Some(Level::Good));
+    }
+
+    #[test]
+    fn an_install_folder_with_another_name_waits_for_the_user_unless_its_uninstaller_was_there() {
+        let tmp = temp("files-other-name");
+        let shared = tmp.join("Kits").join("Facade");
+        let release = tmp.join("Wand").join("x64");
+        for folder in [&shared, &release] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("a.dll"), b"x").unwrap();
+        }
+        let level = |root: &Path, proof: Proof| {
+            let e = Evidence { root: Some(root.to_path_buf()), proof, ..evidence("Wand", "Acme") };
+            level_of(&run(&e, &[], &Roots::default()), root)
+        };
+        let levels = [Proof::Name, Proof::Installer, Proof::Uninstaller, Proof::Package].map(|proof| level(&shared, proof));
+        let named = level(&release, Proof::Installer);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(levels, [Some(Level::Good), Some(Level::Good), Some(Level::VeryGood), Some(Level::VeryGood)]);
+        assert_eq!(named, Some(Level::VeryGood), "the name is one folder up");
     }
 
     #[test]
@@ -1580,7 +1777,8 @@ mod tests {
         // Only the first word plus version noise: a name with real words after
         // it must not make a publisher-named folder the app's own.
         assert_eq!(check(r"C:\Program Files\EA", "EA Sports FC 24", "Electronic Arts"), None);
-        assert_eq!(check(r"C:\Program Files\Adobe", "Adobe version 1.0", "Adobe"), None, "the publisher's word is guarded");
+        // An app that has its publisher's name is in the folder of that name.
+        assert_eq!(check(r"C:\Program Files\Dropbox", "Dropbox version 1.0", "Dropbox, Inc."), Some(Trust::ProgramRoot));
     }
 
     // T2: Program Files roots still go by the app-folder rule and the full publisher
@@ -1620,6 +1818,103 @@ mod tests {
         assert_eq!(check(r"C:\Games\Adobe", "Photoshop", "Adobe"), Some(Trust::ByName));
     }
 
+    // Folders of real apps that were refused because they are not called like the app.
+    #[test]
+    fn what_proves_a_folder_lets_it_have_another_name() {
+        let places = places();
+        let real = Rules::real();
+        let check = |root: &str, name: &str, publisher: &str, proof| root_trusted(Path::new(root), name, publisher, proof, &places, &real);
+        for (root, name, publisher, proof) in [
+            (r"C:\Program Files\Voicemod V3", "Voicemod", "Voicemod Inc., Sucursal en España", Proof::Uninstaller),
+            (r"C:\Program Files\BlueStacks_nxt", "BlueStacks", "now.gg, Inc.", Proof::Uninstaller),
+            (r"C:\Program Files\Process Hacker 2", "Process Hacker 2.39 (r124)", "wj32", Proof::Uninstaller),
+            (r"C:\Program Files\nodejs", "Node.js", "Node.js Foundation", Proof::Installer),
+        ] {
+            assert_eq!(check(root, name, publisher, proof), Some(Trust::ProgramRoot), "{root}");
+        }
+        // A publisher's folder holds its other apps, whoever's uninstaller is in it.
+        for root in [r"C:\Program Files\Epic Games", r"C:\Program Files\Epic"] {
+            assert_eq!(check(root, "Unreal Tournament", "Epic Games, Inc.", Proof::Uninstaller), None, "{root}");
+        }
+        assert_eq!(check(r"C:\Program Files\Common", "Wand", "Acme", Proof::Uninstaller), None, "a generic name");
+        assert_eq!(check(r"C:\Tools", "Wand", "Acme", Proof::Uninstaller), None, "outside Program Files the name still counts");
+        // WinGet's own folder for one portable app, and not its parent.
+        let packages = r"C:\Users\Someone\AppData\Local\Microsoft\WinGet\Packages";
+        assert_eq!(check(&format!(r"{packages}\Gyan.FFmpeg_Source"), "FFmpeg", "Gyan", Proof::Package), Some(Trust::ProgramRoot));
+        assert_eq!(check(packages, "FFmpeg", "Gyan", Proof::Package), None);
+        // A vendor's folder in Common Files, and the app's own inside it.
+        let shared = r"C:\Program Files\Common Files\Apple";
+        assert_eq!(check(&format!(r"{shared}\Mobile Device Support"), "Apple Mobile Device Support", "Apple Inc.", Proof::Installer), Some(Trust::ProgramRoot));
+        assert_eq!(check(shared, "Apple Mobile Device Support", "Apple Inc.", Proof::Installer), None);
+    }
+
+    #[test]
+    fn installer_files_come_as_the_folders_they_fill() {
+        let tmp = temp("files-msi-folders");
+        let shared = tmp.join("shared");
+        let plugin = shared.join("Vendor").join("Plugin");
+        std::fs::create_dir_all(plugin.join("locale")).unwrap();
+        let mut files = Vec::new();
+        for n in 0..14 {
+            files.push(plugin.join("locale").join(format!("{n}.ini")));
+        }
+        files.extend([plugin.join("plugin.dll"), shared.join("own.dll")]);
+        for file in &files {
+            std::fs::write(file, b"x").unwrap();
+        }
+        std::fs::write(shared.join("theirs.dll"), b"x").unwrap();
+        let mut e = evidence("Deck", "Acme");
+        e.msi_files = files;
+        let found = run(&e, &[], &Roots::default());
+        let mut shown = paths(&found);
+        shown.sort();
+        // One folder for the fifteen files it holds, and the file that sits beside another's.
+        assert_eq!(shown, [shared.join("Vendor"), shared.join("own.dll")]);
+        assert!(found.iter().all(|c| c.view.level == Level::Good), "never automatic");
+
+        // A file that is not the installer's keeps its folder, not the others, from going whole.
+        std::fs::write(plugin.join("settings.ini"), b"x").unwrap();
+        let found = run(&e, &[], &Roots::default());
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut shown = paths(&found);
+        shown.sort();
+        assert_eq!(shown, [plugin.join("locale"), plugin.join("plugin.dll"), shared.join("own.dll")]);
+    }
+
+    #[test]
+    fn an_app_called_like_its_publisher_owns_the_folder_unless_the_publisher_has_others() {
+        let tmp = temp("files-publisher-app");
+        let data = tmp.join("data");
+        std::fs::create_dir_all(data.join("Dropbox")).unwrap();
+        std::fs::write(data.join("Dropbox").join("a.cfg"), b"x").unwrap();
+        let roots = Roots { data: vec![data.clone()], ..Default::default() };
+        let app = evidence("Dropbox", "Dropbox, Inc.");
+        let alone = run(&app, &[], &roots);
+        let others = [record("Paper", "Dropbox Inc", Path::new(r"C:\Nowhere\Paper"))];
+        let shared = run(&app, &others, &roots);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(level_of(&alone, &data.join("Dropbox")), Some(Level::VeryGood));
+        assert_eq!(level_of(&shared, &data.join("Dropbox")), Some(Level::Good));
+    }
+
+    #[test]
+    fn a_folder_named_like_another_installed_app_is_left_alone() {
+        let tmp = temp("files-other-app");
+        let data = tmp.join("data");
+        for folder in [r"Wandering\Wand Data", "WandPlus", r"BlueStacks_nxt\Engine"] {
+            std::fs::create_dir_all(data.join(folder)).unwrap();
+            std::fs::write(data.join(folder).join("a.cfg"), b"x").unwrap();
+        }
+        let roots = Roots { data: vec![data.clone()], ..Default::default() };
+        let others = [record("Wandering", "Other", Path::new(r"C:\Nowhere\Wandering"))];
+        let found = run(&evidence("Wand Data", "Acme"), &others, &roots);
+        assert!(at(&found, &data.join(r"Wandering\Wand Data")).is_none(), "inside another app's folder");
+        // What is left of "Wallpaper Engine" without its publisher names nothing.
+        let found = run(&evidence("Wallpaper Engine", "Wallpaper Engine Team"), &[], &roots);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(found.is_empty(), "{:?}", found.iter().map(|c| &c.view.label).collect::<Vec<_>>());
+    }
+
     // V4: the K1 clause still refuses a folder that only matches once the publisher is
     // stripped from the name and is just the publisher's first word.
     #[test]
@@ -1632,7 +1927,9 @@ mod tests {
             assert_eq!(check(root, "Acme Acme", "Acme Corp"), None, "{root}");
         }
         // The same stripped match is trusted when the folder is not the publisher's first word.
-        assert_eq!(check(r"C:\Program Files\Tools", "Acme Tools", "Acme Corp"), Some(Trust::ProgramRoot));
+        assert_eq!(check(r"C:\Program Files\Widgets", "Acme Widgets", "Acme Corp"), Some(Trust::ProgramRoot));
+        // Any app could have made a folder called Tools.
+        assert_eq!(check(r"C:\Program Files\Tools", "Acme Tools", "Acme Corp"), None);
         assert_eq!(check(r"C:\Program Files\Acme Acme", "Acme Acme", "Acme Corp"), Some(Trust::ProgramRoot));
     }
 
@@ -1974,9 +2271,12 @@ mod tests {
         let found = run(&evidence("Wandx", "Other"), &[], &roots);
         assert_eq!(level_of(&found, &deep), Some(Level::Questionable));
         let found = run(&evidence("Wandaa", "Acme"), &[], &roots);
-        assert!(has(&found, &data.join("Wandaa"), Reason::Executables));
+        // The app's name on it: the program in it is most likely the app's, and asked about.
+        assert!(has(&found, &data.join("Wandaa"), Reason::ProgramsInside));
+        assert_eq!(level_of(&found, &data.join("Wandaa")), Some(Level::Good));
+        // However many files: the folder has the app's name.
         let found = run(&evidence("Wandbb", "Acme"), &[], &roots);
-        assert!(has(&found, &data.join("Wandbb"), Reason::ManyFiles));
+        assert_eq!(level_of(&found, &data.join("Wandbb")), Some(Level::VeryGood));
         let found = run(&evidence("Data", "Acme"), &[], &roots);
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(has(&found, &data.join("Data"), Reason::Generic));

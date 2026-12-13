@@ -140,7 +140,7 @@
     </div>
     <div class="action-group" role="group" aria-label="Selection and cleanup">
       {#if cleanerState.scanned}
-        <button class="btn select-all" type="button" disabled={locked || !cleanerState.bulkSelectable.length} title="Select Downloads from its card." onclick={() => cleanerState.toggleAll()}>
+        <button class="btn select-all" type="button" disabled={locked || !cleanerState.bulkSelectable.length} title="Downloads, shader and developer caches are selected from their cards." onclick={() => cleanerState.toggleAll()}>
           <CheckCheck size={15} />
           {cleanerState.allTicked ? "Deselect all" : "Select all"}
         </button>

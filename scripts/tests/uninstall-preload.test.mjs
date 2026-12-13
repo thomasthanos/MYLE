@@ -527,6 +527,32 @@ test("mixed selection shows failed apps, accounts for later removals, and preser
   assert.match(state.result, /See cleanup details for 1 app in History/);
 });
 
+test("ticking a group takes every eligible item in it and leaves the rest of the selection", async () => {
+  const { state } = harness();
+  state.preview = { id: "p", name: "App", findings: [
+    { id: "a", eligible: true }, { id: "b", eligible: false }, { id: "c", eligible: true }, { id: "d", eligible: true },
+  ] };
+  state.select("d", true);
+  state.selectMany(["a", "b", "c"], true);
+  assert.deepEqual([...state.selected].sort(), ["a", "c", "d"]);
+  state.selectMany(["a", "c"], false);
+  assert.deepEqual([...state.selected], ["d"]);
+});
+
+test("a program without a Windows entry says its folder goes to the Recycle Bin, OBS keeps its own words", async () => {
+  const { state } = harness();
+  const folder = { id: "folder:c:\\tool:00", name: "Tool", canUninstall: true, localFolderRemoval: true };
+  const obs = { id: "obs-folder:c:\\obs:00", name: "OBS Studio", canUninstall: true, localFolderRemoval: true };
+  state.start(folder);
+  assert.equal(state.operation.request.label, "Remove files");
+  assert.match(state.operation.request.notices.join(" "), /no uninstaller for this program.*Recycle Bin/);
+  assert.doesNotMatch(state.operation.request.notices.join(" "), /OBS/);
+  state.dismissOperation();
+  state.start(obs);
+  assert.match(state.operation.request.notices.join(" "), /Shared OBS settings are kept/);
+  assert.equal(state.operation.request.notices.length, 1);
+});
+
 test("leftover cleanup details name each app, item and reason from the backend's answer", async () => {
   const { state } = harness({
     previewAll: async () => ({ id: "history", name: "History leftovers", findings: [{ id: "cache", eligible: true, level: "veryGood" }, { id: "drv", eligible: true }] }),

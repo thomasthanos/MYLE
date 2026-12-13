@@ -1,18 +1,23 @@
 // ! What the System Cleaner is allowed to touch. ! ! Every path is fixed here in the code: the page sends a category id and ! nothing else, and each file is checked against these roots before it is ! deleted. Only the *contents* of a folder are removed, never the folder.
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 use crate::apps::custom::expand_env;
 /// One folder to clean, with an optional file-name filter.
 #[derive(Debug, Clone, Copy)]
 pub struct Target {
-    /// May contain `%VAR%`.
+    /// May contain `%VAR%` and, from a rule, `*` for any one folder.
     pub dir: &'static str,
     /// Empty means everything in the folder; otherwise `name_*.ext` patterns.
     pub patterns: &'static [&'static str],
     /// A system folder handled by the administrator helper.
     pub admin: bool,
+    /// The program a rule's folder belongs to; empty for Windows' own places.
+    pub program: &'static str,
+    /// While one of these programs runs, the folder is left alone.
+    pub running: &'static [&'static str],
 }
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
@@ -28,6 +33,8 @@ pub struct Category {
     pub hint: &'static str,
     /// Icon name the page maps to a Lucide icon.
     pub icon: &'static str,
+    /// Not ticked after a scan: removing it costs the user something.
+    pub opt_in: bool,
     pub kind: Kind,
 }
 const fn folder(dir: &'static str) -> Target {
@@ -35,6 +42,8 @@ const fn folder(dir: &'static str) -> Target {
         dir,
         patterns: &[],
         admin: false,
+        program: "",
+        running: &[],
     }
 }
 const fn admin_folder(dir: &'static str) -> Target {
@@ -42,15 +51,22 @@ const fn admin_folder(dir: &'static str) -> Target {
         dir,
         patterns: &[],
         admin: true,
+        program: "",
+        running: &[],
     }
 }
-pub const CATEGORIES: &[Category] = &[
+/// Windows' own places, then the caches of known programs.
+pub static CATEGORIES: LazyLock<Vec<Category>> =
+    LazyLock::new(|| WINDOWS.iter().copied().chain(super::rules::categories()).collect());
+
+const WINDOWS: &[Category] = &[
     Category {
         id: "temp",
         title: "Temporary Files",
         description: "Remove system and user temporary files.",
         hint: "Windows + user temp folders",
         icon: "temp",
+        opt_in: false,
         kind: Kind::Folders(&[folder(r"%TEMP%"), admin_folder(r"C:\Windows\Temp")]),
     },
     Category {
@@ -59,6 +75,7 @@ pub const CATEGORIES: &[Category] = &[
         description: "Clear the app start-up cache. Windows rebuilds it.",
         hint: r"C:\Windows\Prefetch",
         icon: "prefetch",
+        opt_in: false,
         kind: Kind::Folders(&[admin_folder(r"C:\Windows\Prefetch")]),
     },
     Category {
@@ -67,6 +84,7 @@ pub const CATEGORIES: &[Category] = &[
         description: "Delete everything in the Recycle Bin for good.",
         hint: "All drives",
         icon: "recycle-bin",
+        opt_in: false,
         kind: Kind::RecycleBin,
     },
     Category {
@@ -75,6 +93,7 @@ pub const CATEGORIES: &[Category] = &[
         description: "Remove downloaded update files that are already installed.",
         hint: r"SoftwareDistribution\Download",
         icon: "update",
+        opt_in: false,
         kind: Kind::Folders(&[admin_folder(r"C:\Windows\SoftwareDistribution\Download")]),
     },
     Category {
@@ -83,10 +102,13 @@ pub const CATEGORIES: &[Category] = &[
         description: "Clear File Explorer's thumbnail and icon cache.",
         hint: "Explorer thumbcache",
         icon: "thumbnails",
+        opt_in: false,
         kind: Kind::Folders(&[Target {
             dir: r"%LOCALAPPDATA%\Microsoft\Windows\Explorer",
             patterns: &["thumbcache_*.db", "iconcache_*.db"],
             admin: false,
+            program: "",
+            running: &[],
         }]),
     },
     Category {
@@ -95,6 +117,7 @@ pub const CATEGORIES: &[Category] = &[
         description: "Delete crash dumps and Windows error reports.",
         hint: "CrashDumps, WER, Minidump",
         icon: "errors",
+        opt_in: false,
         kind: Kind::Folders(&[
             folder(r"%LOCALAPPDATA%\CrashDumps"),
             folder(r"%LOCALAPPDATA%\Microsoft\Windows\WER\ReportArchive"),
@@ -117,9 +140,55 @@ impl Category {
     }
 }
 impl Target {
-    pub fn path(&self) -> PathBuf {
-        PathBuf::from(expand_env(self.dir))
+    /// The folders there are now. A `*` becomes every folder in its place; a
+    /// link is never followed into a rule's folder.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let text = expand_env(self.dir);
+        if self.program.is_empty() {
+            return vec![PathBuf::from(text)];
+        }
+        let is_folder = |path: &PathBuf| path.symlink_metadata().is_ok_and(|meta| meta.is_dir() && !meta.is_symlink());
+        let mut pieces = text.split(r"\*\");
+        let mut found: Vec<PathBuf> = pieces.next().map(PathBuf::from).into_iter().collect();
+        for piece in pieces {
+            found = found
+                .iter()
+                .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+                .map(|entry| entry.path())
+                .filter(is_folder)
+                .map(|dir| dir.join(piece))
+                .collect();
+        }
+        found.retain(is_folder);
+        found
     }
+}
+
+/// The programs running now, by file name in lower case; `None` when Windows
+/// does not say.
+pub fn running_programs() -> Option<std::collections::HashSet<String>> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let mut names = std::collections::HashSet::new();
+    // SAFETY: plain calls; `entry` says its own size and the snapshot handle is closed below.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot.is_null() || snapshot as isize == -1 {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let length = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            names.insert(String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase());
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    Some(names)
 }
 /// The folders listed above, resolved once. Every delete is checked against
 /// them, so a bug elsewhere still cannot reach the rest of the disk.
@@ -130,7 +199,8 @@ impl Allowed {
             CATEGORIES
                 .iter()
                 .flat_map(Category::targets)
-                .map(|t| normalize(&t.path()))
+                .flat_map(Target::paths)
+                .map(|path| normalize(&path))
                 .collect(),
         )
     }
@@ -240,19 +310,17 @@ pub struct Measured {
 /// Adds up what a target holds, without touching anything.
 pub fn measure(target: &Target) -> Measured {
     let mut out = Measured::default();
-    let dir = target.path();
-    if !dir.exists() {
-        return out;
+    for dir in target.paths().into_iter().filter(|dir| dir.exists()) {
+        walk(
+            &dir,
+            target.patterns,
+            &mut |_path, size| {
+                out.bytes += size;
+                out.files += 1;
+            },
+            &mut out.locked,
+        );
     }
-    walk(
-        &dir,
-        target.patterns,
-        &mut |_path, size| {
-            out.bytes += size;
-            out.files += 1;
-        },
-        &mut out.locked,
-    );
     out
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -275,15 +343,22 @@ pub struct Cleaned {
 /// Deletes the contents of a target. The folder itself stays.
 pub fn clean(target: &Target) -> Cleaned {
     let mut out = Cleaned::default();
-    let dir = target.path();
-    if !dir.exists() {
+    let dirs: Vec<PathBuf> = target.paths().into_iter().filter(|dir| dir.exists()).collect();
+    if dirs.is_empty() {
         return out;
     }
     let allowed = Allowed::new();
+    for dir in dirs {
+        clean_folder(&dir, target, &allowed, &mut out);
+    }
+    out
+}
+
+fn clean_folder(dir: &Path, target: &Target, allowed: &Allowed, out: &mut Cleaned) {
     let mut folders = std::collections::HashMap::new();
     let mut files = Vec::new();
     walk(
-        &dir,
+        dir,
         target.patterns,
         &mut |path, size| files.push((path, size)),
         &mut out.locked,
@@ -327,7 +402,7 @@ pub fn clean(target: &Target) -> Cleaned {
     // Then the directories that are now empty, deepest first. Only when the whole folder was in scope: a filtered target leaves the structure alone.
     if target.patterns.is_empty() {
         let mut dirs = Vec::new();
-        collect_dirs(&dir, &mut dirs, &mut out.locked);
+        collect_dirs(dir, &mut dirs, &mut out.locked);
         dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
         for path in dirs {
             if allowed.contains(&path) {
@@ -335,7 +410,6 @@ pub fn clean(target: &Target) -> Cleaned {
             }
         }
     }
-    out
 }
 pub(super) fn is_in_use(error: &std::io::Error) -> bool {
     matches!(
@@ -396,24 +470,22 @@ mod tests {
     use super::*;
     #[test]
     fn every_category_has_usable_targets() {
-        assert_eq!(CATEGORIES.len(), 6);
-        for category in CATEGORIES {
-            assert!(
-                !category.title.is_empty()
-                    && !category.description.is_empty()
-                    && !category.hint.is_empty()
-            );
+        assert_eq!(WINDOWS.len(), 6);
+        for category in CATEGORIES.iter() {
+            assert!(!category.title.is_empty() && !category.description.is_empty());
             for target in category.targets() {
-                let path = target.path();
-                let text = path.to_string_lossy();
+                let text = expand_env(target.dir);
                 assert!(
                     !text.contains('%'),
                     "{} still has an unexpanded variable: {text}",
                     category.id
                 );
-                assert!(path.is_absolute(), "{text} is not absolute");
+                assert!(Path::new(&text).is_absolute(), "{text} is not absolute");
             }
         }
+        assert!(WINDOWS.iter().all(|category| !category.hint.is_empty() && !category.opt_in));
+        let ids: std::collections::HashSet<_> = CATEGORIES.iter().map(|category| category.id).collect();
+        assert_eq!(ids.len(), CATEGORIES.len());
         assert!(matches!(
             find("recycle-bin").unwrap().kind,
             Kind::RecycleBin
@@ -485,6 +557,8 @@ mod tests {
             dir: Box::leak(root.to_string_lossy().into_owned().into_boxed_str()),
             patterns: &[],
             admin: false,
+            program: "",
+            running: &[],
         };
         let cleaned = clean(&target);
         assert_eq!(cleaned.skipped, 0, "{cleaned:?}");
@@ -495,6 +569,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&elsewhere);
         let _ = std::fs::remove_dir_all(&sibling);
+    }
+    /// A rule's `*` is every profile folder; only the caches in them are its
+    /// own, and a link in the place of one is left alone.
+    #[test]
+    fn a_rule_reaches_the_cache_of_every_profile_and_nothing_beside_it() {
+        let root = PathBuf::from(expand_env("%TEMP%")).join(format!("myle-clean-rule-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for file in [r"Default\Cache\a", r"Profile 1\Cache\b", r"Default\Cookies", r"Default\Login Data", r"elsewhere\c", r"Cache\d"] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), b"xx").unwrap();
+        }
+        std::fs::create_dir_all(root.join("Profile 2")).unwrap();
+        let linked = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(root.join(r"Profile 2\Cache"))
+            .arg(root.join("elsewhere"))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(linked.success());
+        let target = Target {
+            dir: Box::leak(format!(r"{}\*\Cache", root.display()).into_boxed_str()),
+            patterns: &[],
+            admin: false,
+            program: "Browser",
+            running: &[],
+        };
+        assert_eq!(measure(&target).files, 2);
+        let cleaned = clean(&target);
+        assert_eq!((cleaned.files, cleaned.skipped), (2, 0));
+        for kept in [r"Default\Cache", r"Default\Cookies", r"Default\Login Data", r"elsewhere\c", r"Cache\d"] {
+            assert!(root.join(kept).exists(), "{kept}");
+        }
+        let _ = std::fs::remove_dir(root.join(r"Profile 2\Cache"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn running_programs_include_this_one() {
+        let own = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase();
+        assert!(running_programs().unwrap().contains(&own));
     }
     #[test]
     fn patterns_match_like_a_file_filter() {
@@ -528,6 +642,8 @@ mod tests {
             dir: Box::leak(root.to_string_lossy().into_owned().into_boxed_str()),
             patterns: &[],
             admin: false,
+            program: "",
+            running: &[],
         };
         let measured = measure(&target);
         assert_eq!((measured.bytes, measured.files), (1502, 3));

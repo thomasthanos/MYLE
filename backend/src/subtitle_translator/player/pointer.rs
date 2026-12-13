@@ -7,7 +7,6 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{Emitter, WebviewWindow};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -17,27 +16,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SETCURSOR, WindowFromPoint,
 };
 
-const EVENT: &str = "subtitle-player-pointer";
+pub(super) const EVENT: &str = "subtitle-player-pointer";
 const ID: usize = 1;
 
 struct Pointer {
-    window: WebviewWindow,
+    tell: Box<dyn Fn(&'static str)>,
     at: Cell<Option<LPARAM>>,
     /// The button went down here: its release is a click.
     pressed: Cell<bool>,
     hide_cursor: Arc<AtomicBool>,
 }
 
-impl Pointer {
-    fn tell(&self, what: &str) {
-        let _ = self.window.emit_to(self.window.label(), EVENT, what);
-    }
-}
-
-/// Call on the thread that made `surface`.
-pub(super) fn follow(surface: HWND, window: WebviewWindow, hide_cursor: Arc<AtomicBool>) {
+/// Call on the thread that made `surface`. `tell` gets "move", "click" and "double".
+pub(super) fn follow(
+    surface: HWND,
+    tell: impl Fn(&'static str) + 'static,
+    hide_cursor: Arc<AtomicBool>,
+) {
     let pointer = Box::into_raw(Box::new(Pointer {
-        window,
+        tell: Box::new(tell),
         at: Cell::new(None),
         pressed: Cell::new(false),
         hide_cursor,
@@ -105,15 +102,17 @@ unsafe extern "system" fn messages(
             return 1;
         }
         // Windows also sends a move when something changes under a still pointer.
-        WM_MOUSEMOVE if pointer.at.replace(Some(lparam)) != Some(lparam) => pointer.tell("move"),
+        WM_MOUSEMOVE if pointer.at.replace(Some(lparam)) != Some(lparam) => {
+            (pointer.tell)("move");
+        }
         WM_LBUTTONDOWN => {
             pointer.pressed.set(true);
             // SAFETY: the surface and its parent belong to this thread.
             unsafe { focus_page(surface) };
         }
-        WM_LBUTTONUP if pointer.pressed.replace(false) => pointer.tell("click"),
+        WM_LBUTTONUP if pointer.pressed.replace(false) => (pointer.tell)("click"),
         // Comes in place of the second press; its release is not another click.
-        WM_LBUTTONDBLCLK => pointer.tell("double"),
+        WM_LBUTTONDBLCLK => (pointer.tell)("double"),
         WM_NCDESTROY => {
             // SAFETY: nothing comes after this message, so the box has one owner again.
             unsafe {

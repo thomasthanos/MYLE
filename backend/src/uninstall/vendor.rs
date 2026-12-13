@@ -38,6 +38,11 @@ enum Request {
         id: cleanup::FileIdentity,
         expected: String,
     },
+    /// A program Windows does not list, in Program Files.
+    Folder {
+        id: cleanup::FileIdentity,
+        expected: String,
+    },
 }
 
 enum Target {
@@ -374,6 +379,10 @@ pub(super) async fn remove_obs_folder(
     ask(Request::ObsFolder { id, expected }).await
 }
 
+pub(super) async fn remove_folder(id: cleanup::FileIdentity, expected: String) -> Result<i32, String> {
+    ask(Request::Folder { id, expected }).await
+}
+
 async fn ask(request: Request) -> Result<i32, String> {
     match Session::start(&HELPER).await {
         Ok(mut helper) => helper
@@ -482,6 +491,7 @@ fn handle(request: Request, caller: u32) -> Result<i32, String> {
             expected,
         } => (leaf, view, expected),
         Request::ObsFolder { id, expected } => return super::obs::recycle(id, &expected),
+        Request::Folder { id, expected } => return super::unlisted::recycle(&id, &expected),
     };
     let key = format!("{}\\{}", inventory::UNINSTALL, name);
     if leaf(&key).is_none() {

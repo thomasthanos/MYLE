@@ -15,7 +15,13 @@ type KnownSize = Pick<MeasuredSize, "sizeBytes" | "sizeSource"> & { at: number }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const steamLocalNotice = "MYLE moves any identified leftover Steam installation folder to the Recycle Bin, including saves kept inside it. If the app has a matching Windows uninstall entry, MYLE removes that entry too.";
 const steamEntryNotice = "MYLE found no local game files. It will remove the outdated Windows entry for this Steam app.";
-const folderNotice = "MYLE moves this installation folder to the Recycle Bin. Shared OBS settings are kept.";
+const obsNotice = "MYLE moves this installation folder to the Recycle Bin. Shared OBS settings are kept.";
+const folderNotice = "Windows has no uninstaller for this program. MYLE moves its folder to the Recycle Bin, then looks for leftovers.";
+const folderNotices = (apps: InstalledApp[]) => {
+  const folders = apps.filter(app => app.localFolderRemoval);
+  return [folders.some(isObsFolder) ? obsNotice : "", folders.some(app => !isObsFolder(app)) ? folderNotice : ""];
+};
+const isObsFolder = (app: InstalledApp) => app.id.startsWith("obs-folder:");
 const steamEntryOnly = (app: InstalledApp) => app.steamLocalRemoval === true && app.steamStatus === "noFiles";
 // The page passes the remembered choices (options.ts); these are the agreed defaults.
 const defaultOptions = (): UninstallOptions => ({ restorePoint: false, autoCleanup: true });
@@ -348,7 +354,7 @@ class UninstallState {
       notices: [
         app.quietUninstaller ? "The registered uninstaller may run without showing a window." : "",
         steamEntryOnly(app) ? steamEntryNotice : app.steamLocalRemoval ? steamLocalNotice : app.steamStatus ? "Steam may ask for confirmation to remove this app." : "",
-        app.localFolderRemoval ? folderNotice : "",
+        ...folderNotices([app]),
       ].filter(Boolean), queued: false, options,
     });
   }
@@ -389,7 +395,7 @@ class UninstallState {
         includesSteamClient ? "Steam may ask for confirmation to remove its apps." : "",
         queued.some(steamEntryOnly) ? "Outdated Windows entries for Steam apps with no local game files will be removed." : "",
         queued.some(app => app.steamLocalRemoval && !steamEntryOnly(app)) ? steamLocalNotice : "",
-        queued.some(app => app.localFolderRemoval) ? folderNotice : "",
+        ...folderNotices(queued),
       ].filter(Boolean), queued: true, options,
     });
   }
@@ -623,6 +629,18 @@ class UninstallState {
     const item = this.preview?.findings.find(f => f.id === id);
     if (this.locked || !item?.eligible) return;
     this.selected = checked ? [...new Set([...this.selected, id])] : this.selected.filter(value => value !== id);
+  }
+
+  /** Ticks or unticks several items at once, such as one kind of them. */
+  selectMany(ids: string[], checked: boolean) {
+    if (this.locked || !this.preview) return;
+    const eligible = new Set(this.preview.findings.filter(finding => finding.eligible).map(finding => finding.id));
+    const next = new Set(this.selected);
+    for (const id of ids) {
+      if (!checked) next.delete(id);
+      else if (eligible.has(id)) next.add(id);
+    }
+    this.selected = [...next];
   }
 
   selectUserItems() {

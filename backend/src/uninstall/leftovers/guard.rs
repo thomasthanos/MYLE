@@ -140,8 +140,7 @@ fn profile_list() -> Vec<PathBuf> {
         .open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList", KEY_READ);
     let Ok(list) = list else { return Vec::new() };
     profile_paths(
-        list.enum_keys()
-            .flatten()
+        super::readable_keys(&list)
             .filter_map(|name| list.open_subkey_with_flags(&name, KEY_READ).ok())
             .filter_map(|sub| sub.get_value::<String, _>("ProfileImagePath").ok()),
     )

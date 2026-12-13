@@ -11,4 +11,5 @@ export const DOWNLOADS_CATEGORY = {
   icon: "downloads",
   mayNeedAdmin: false,
   adminOnly: false,
+  optIn: true,
 };

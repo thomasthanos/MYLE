@@ -20,7 +20,7 @@ pub fn open(hive: &str, path: &str) -> Option<RegKey> {
         .ok()
 }
 pub fn subkeys(key: &RegKey) -> Vec<String> {
-    key.enum_keys().flatten().collect()
+    crate::uninstall::readable_keys(key).collect()
 }
 pub fn string(key: &RegKey, name: &str) -> Option<String> {
     key.get_value::<String, _>(name)

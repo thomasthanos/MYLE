@@ -152,7 +152,7 @@ fn delete_values(key: &str, doomed: impl Fn(&str, Option<&str>) -> bool) {
     };
     let names: Vec<String> = key
         .enum_values()
-        .flatten()
+        .map_while(Result::ok)
         .map(|(name, _)| name)
         .filter(|name| {
             let command = key.get_value::<String, _>(name).ok();
@@ -175,13 +175,13 @@ fn feature_usage_tree(dir: &Path) {
     ) else {
         return;
     };
-    for activity in usage.enum_keys().flatten() {
+    for activity in usage.enum_keys().map_while(Result::ok) {
         let Ok(activity_key) = usage.open_subkey_with_flags(&activity, KEY_READ | KEY_WRITE) else {
             continue;
         };
         let names: Vec<String> = activity_key
             .enum_values()
-            .flatten()
+            .map_while(Result::ok)
             .map(|(name, _)| name)
             .filter(|name| refers_to_us(name, dir))
             .collect();
@@ -197,13 +197,13 @@ fn delete_user_assist(dir: &Path) {
     let Ok(assist) = hkcu().open_subkey_with_flags(USER_ASSIST, KEY_READ | KEY_WRITE) else {
         return;
     };
-    for id in assist.enum_keys().flatten().filter(|id| id.starts_with('{')) {
+    for id in assist.enum_keys().map_while(Result::ok).filter(|id| id.starts_with('{')) {
         let Ok(count) = assist.open_subkey_with_flags(format!("{id}\\Count"), KEY_READ | KEY_WRITE) else {
             continue;
         };
         let names: Vec<String> = count
             .enum_values()
-            .flatten()
+            .map_while(Result::ok)
             .map(|(name, _)| name)
             .filter(|name| refers_to_us(&rot13(name), dir))
             .collect();
@@ -225,7 +225,7 @@ fn delete_startup_approved() {
     ];
     let names: Vec<String> = key
         .enum_values()
-        .flatten()
+        .map_while(Result::ok)
         .map(|(name, _)| name)
         .filter(|name| {
             let name = name.to_lowercase();
@@ -251,7 +251,7 @@ fn delete_app_paths() {
     ];
     let names: Vec<String> = key
         .enum_keys()
-        .flatten()
+        .map_while(Result::ok)
         .filter(|name| ours.contains(&name.to_lowercase()))
         .collect();
     for name in names {

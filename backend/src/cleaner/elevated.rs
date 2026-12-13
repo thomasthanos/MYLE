@@ -716,6 +716,8 @@ mod tests {
                 dir,
                 patterns: &[],
                 admin: true,
+                program: "",
+                running: &[],
             },
         )
     }

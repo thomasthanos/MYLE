@@ -77,6 +77,8 @@ pub enum Identity {
         library: PathBuf,
     },
     ObsFolder { root: PathBuf },
+    /// A program Windows does not list (`unlisted`).
+    Folder { scope: Scope, root: PathBuf },
 }
 
 impl Identity {
@@ -88,6 +90,7 @@ impl Identity {
             Self::Store { package } => format!("store:{}", package.to_lowercase()),
             Self::Steam { app_id, .. } => format!("steam:{app_id}"),
             Self::ObsFolder { root } => format!("obs-folder:{}", root.to_string_lossy().to_lowercase()),
+            Self::Folder { root, .. } => format!("folder:{}", root.to_string_lossy().to_lowercase()),
         }
     }
 }
@@ -233,7 +236,7 @@ impl Record {
             Identity::Store { .. } => (Scope::User, "store"),
             Identity::Steam { .. } | Identity::ObsFolder { .. } => (Scope::User, "win32"),
             Identity::Desktop { scope, .. } if self.msi.is_some() => (scope, "msi"),
-            Identity::Desktop { scope, .. } => (scope, "win32"),
+            Identity::Desktop { scope, .. } | Identity::Folder { scope, .. } => (scope, "win32"),
         };
         InstalledApp {
             id: self.identity.id(),
@@ -269,6 +272,7 @@ impl Record {
                 Identity::Store { package } => package.clone(),
                 Identity::Steam { app_id, .. } => format!("Steam · App ID {app_id}"),
                 Identity::ObsFolder { .. } => "OBS installation folder".into(),
+                Identity::Folder { .. } => "Not in Windows' installed apps".into(),
             },
             start_menu_only: false,
             protected: self.protected,
@@ -359,8 +363,10 @@ fn scan_view(root: &RegKey, scope: Scope, view: View, path: &str, scan: &mut Des
         let name = match name {
             Ok(name) => name,
             Err(error) => {
+                let only_this_one = super::leftovers::not_text(&error);
                 scan.unreadable(scope, view, error);
-                continue;
+                // Windows' error for the list itself comes again for every index.
+                if only_this_one { continue } else { break }
             }
         };
         let identity = Identity::Desktop {
@@ -1123,7 +1129,7 @@ pub async fn winget_command(record: &Record) -> Option<(PathBuf, Vec<OsString>)>
     Some((executable, args.into_iter().map(OsString::from).collect()))
 }
 
-fn winget_portable_product(record: &Record) -> Option<String> {
+pub(super) fn winget_portable_product(record: &Record) -> Option<String> {
     use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
     const SOURCE: &str = "Microsoft.Winget.Source_8wekyb3d8bbwe";
     let Identity::Desktop {

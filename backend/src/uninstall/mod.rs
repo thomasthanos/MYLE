@@ -24,13 +24,14 @@ pub(crate) mod steam_cleanup;
 mod steam_metadata;
 mod store;
 mod successors;
+mod unlisted;
 pub(crate) mod vendor;
 mod vendor_trust;
 
 /// Uninstall Apps' safe enumeration of a key's values, for the rest of MYLE:
 /// winreg's `enum_values` writes past a fixed 2048-character buffer for a
 /// longer value name.
-pub(crate) use leftovers::{readable_values, safe_values};
+pub(crate) use leftovers::{readable_keys, readable_values, safe_values};
 
 use crate::apps::{Jobs, process};
 use cleanup::{Candidate, FileIdentity, Finding};
@@ -276,7 +277,7 @@ fn row(record: &Record) -> InstalledApp {
         }
     }
     row.can_uninstall &= !row.can_review_stale && !row.component;
-    if matches!(record.identity, Identity::ObsFolder { .. }) {
+    if matches!(record.identity, Identity::ObsFolder { .. } | Identity::Folder { .. }) {
         row.local_folder_removal = true;
         row.can_uninstall = true;
     }
@@ -339,7 +340,15 @@ async fn selected(id: &str) -> Result<Record, String> {
     let (records, error) = if id.starts_with("store:") {
         (store::installed().await?, None)
     } else {
-        let scan = background(|| Ok(inventory::scan_desktop())).await?;
+        let unlisted = id.starts_with("folder:");
+        let scan = background(move || {
+            let mut scan = inventory::scan_desktop();
+            if unlisted && scan.error.is_none() {
+                scan.records = unlisted::records(&scan.records);
+            }
+            Ok(scan)
+        })
+        .await?;
         (scan.records, scan.error)
     };
     find_selected(&records, id).cloned().ok_or_else(|| {
@@ -362,6 +371,10 @@ async fn current(record: &Record) -> Result<Option<Record>, String> {
             let identity = record.identity.clone();
             background(move || inventory::read_desktop(&identity)).await
         }
+        Identity::Folder { .. } => {
+            let identity = record.identity.clone();
+            background(move || Ok(unlisted::records(&inventory::desktop()?).into_iter().find(|r| r.identity == identity))).await
+        }
         Identity::Store { .. } => Ok(store::list()
             .await?
             .into_iter()
@@ -374,7 +387,7 @@ async fn current(record: &Record) -> Result<Option<Record>, String> {
 async fn verified_gone(record: &Record) -> Result<bool, String> {
     match &record.identity {
         Identity::Store { .. } => Ok(current(record).await?.is_none()),
-        Identity::Desktop { .. } | Identity::Steam { .. } | Identity::ObsFolder { .. } => {
+        Identity::Desktop { .. } | Identity::Steam { .. } | Identity::ObsFolder { .. } | Identity::Folder { .. } => {
             let record = record.clone();
             background(move || history::desktop_absent(&record)).await
         }
@@ -412,7 +425,16 @@ impl GoneCheck {
 
 #[tauri::command]
 pub async fn uninstall_list(state: State<'_, UninstallState>) -> Result<Inventory, String> {
-    let (desktop, store) = tokio::join!(background(|| Ok(inventory::scan_desktop())), store::installed());
+    let desktop = background(|| {
+        let mut scan = inventory::scan_desktop();
+        // Only against a complete list: a folder must not look unclaimed because its app could not be read.
+        if scan.error.is_none() {
+            let unlisted = unlisted::records(&scan.records);
+            scan.records.extend(unlisted);
+        }
+        Ok(scan)
+    });
+    let (desktop, store) = tokio::join!(desktop, store::installed());
     let inventory::DesktopScan { mut records, error: desktop_error, .. } = desktop?;
     let store_error = match store {
         Ok(packages) => {
@@ -664,6 +686,8 @@ enum Launch {
     Vendor(Record),
     SteamLocal { record: Record, folder: Option<FileIdentity> },
     ObsFolder { id: FileIdentity, expected: String },
+    /// An unlisted program's folder; one for all users goes through the administrator helper.
+    Folder { scope: inventory::Scope, id: FileIdentity, expected: String },
 }
 
 fn direct_launch(record: &Record) -> Option<Launch> {
@@ -712,6 +736,9 @@ async fn launch_plan(record: &Record) -> Result<Option<Launch>, String> {
         Identity::Store { package } => Ok(Some(Launch::Store(package.clone()))),
         Identity::Steam { .. } => unreachable!("Steam records have an App ID"),
         Identity::ObsFolder { root } => Ok(Some(Launch::ObsFolder { id: cleanup::file_identity(root)?, expected: revision(record) })),
+        Identity::Folder { scope, root } => {
+            Ok(Some(Launch::Folder { scope: *scope, id: cleanup::file_identity(root)?, expected: revision(record) }))
+        }
         Identity::Desktop { scope, .. } => {
             if let Some(product) = &record.msi {
                 let selected = record.clone();
@@ -777,6 +804,8 @@ async fn run(launch: Launch) -> Result<RunResult, String> {
         Launch::Store(package) => store::remove(&package).await,
         Launch::Vendor(record) => vendor::run(record).await,
         Launch::ObsFolder { id, expected } => vendor::remove_obs_folder(id, expected).await,
+        Launch::Folder { scope: inventory::Scope::Machine, id, expected } => vendor::remove_folder(id, expected).await,
+        Launch::Folder { scope: inventory::Scope::User, id, expected } => background(move || unlisted::recycle(&id, &expected)).await,
         Launch::SteamLocal { record, folder } => match steam_cleanup::remove(record, folder).await {
             Ok(removed) => return Ok(RunResult::SteamLocal(removed)),
             Err(error) if error == crate::elevated_pipe::DECLINED => Ok(process::ERROR_CANCELLED),
@@ -980,7 +1009,8 @@ async fn execute(
     let launch = launch_plan(&record).await.map_err(ExecuteError::BeforeStart)?;
     let local_steam = matches!(launch, Some(Launch::SteamLocal { .. }));
     let obs_folder = matches!(launch, Some(Launch::ObsFolder { .. }));
-    if (local_steam || obs_folder) != options.local_removal {
+    let program_folder = matches!(launch, Some(Launch::Folder { .. }));
+    if (local_steam || obs_folder || program_folder) != options.local_removal {
         return Err(ExecuteError::BeforeStart("The local installation changed. Refresh Installed Apps and confirm the current uninstall action.".into()));
     }
     if options.steam_entry_only && !matches!(launch, Some(Launch::SteamLocal { folder: None, .. })) {
@@ -1025,7 +1055,7 @@ async fn execute(
     let action = match &launch {
         Some(Launch::Desktop { launcher: Some(launchers::Launcher::Steam), .. }) => UninstallAction::Steam,
         Some(Launch::SteamLocal { folder: None, .. }) => UninstallAction::SteamEntry,
-        Some(Launch::SteamLocal { .. } | Launch::ObsFolder { .. }) => UninstallAction::LocalFiles,
+        Some(Launch::SteamLocal { .. } | Launch::ObsFolder { .. } | Launch::Folder { .. }) => UninstallAction::LocalFiles,
         _ => UninstallAction::Uninstall,
     };
     let _ = on_event.send(Progress::Started {
@@ -1109,6 +1139,9 @@ async fn execute(
     };
     if obs_folder && job.status == Status::Removed {
         job.message = "MYLE moved this OBS installation folder to the Recycle Bin.".into();
+    }
+    if program_folder && job.status == Status::Removed {
+        job.message = "MYLE moved this program's folder to the Recycle Bin.".into();
     }
     if job.status == Status::StillInstalled
         && let Some(launcher) = launcher
@@ -2410,7 +2443,7 @@ mod gone_check_tests {
         let installed = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
             .open_subkey(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")
             .ok()
-            .and_then(|key| key.enum_keys().flatten().find(|name| name.split('_').count() == 5));
+            .and_then(|key| crate::uninstall::readable_keys(&key).find(|name| name.split('_').count() == 5));
         if let Some(full_name) = installed {
             assert_eq!(store::registered_family(&full_name), Ok(true));
             // Another version of the same package still counts as installed.
@@ -2420,5 +2453,84 @@ mod gone_check_tests {
         }
         assert_eq!(store::registered_family("MYLE.Fixture_1.0.0.0_x64__0000000000000"), Ok(false));
         assert!(store::registered_family("not a package").is_err());
+    }
+
+    /// Writes what the list and the leftover scan make of this PC to the JSON
+    /// file named by `MYLE_AUDIT_OUT`: every app is scanned as if it was being
+    /// uninstalled. Two such files show what a change to the scan did. Reads only.
+    #[tokio::test]
+    #[ignore = "scans this PC for every installed app, without changing anything"]
+    async fn audit_of_this_pc() {
+        use serde_json::{Value, json};
+        use std::time::Instant;
+        let out = std::env::var("MYLE_AUDIT_OUT").expect("where to write the audit");
+        let timed = Instant::now();
+        let desktop = inventory::scan_desktop();
+        let desktop_ms = timed.elapsed().as_millis();
+        let mut records = desktop.records;
+        let timed = Instant::now();
+        let unlisted = unlisted::records(&records);
+        let unlisted_ms = timed.elapsed().as_millis();
+        records.extend(store::installed().await.unwrap_or_default());
+        inventory::mark_identity_packages(&mut records);
+
+        let scan = |record: &Record| -> Value {
+            eprintln!("AUDIT {}", record.display_name());
+            let others = cleanup_flow::others_than(&records, record);
+            let timed = Instant::now();
+            let evidence = leftovers::Evidence::capture(record);
+            let capture_ms = timed.elapsed().as_millis();
+            let timed = Instant::now();
+            let found = leftovers::scan(&evidence, &others, &|_| {});
+            json!({
+                "app": record.display_name(), "id": record.identity.id(), "publisher": record.publisher,
+                "root": evidence.root, "location": record.location, "command": record.command,
+                "captureMs": capture_ms, "scanMs": timed.elapsed().as_millis(),
+                "found": found.iter().map(|c| json!({
+                    "label": c.view.label, "detail": c.view.detail, "group": c.view.group,
+                    "level": c.view.level, "reasons": c.view.reasons, "size": c.view.size_bytes,
+                    "target": c.view.eligible,
+                })).collect::<Vec<_>>(),
+            })
+        };
+        let queue: Vec<&Record> = records.iter().filter(|r| !r.display.component && !r.protected).collect();
+        let (next, scans) = (std::sync::atomic::AtomicUsize::new(0), Mutex::new(Vec::new()));
+        let timed = Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    while let Some(record) = queue.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let one = scan(record);
+                        lock(&scans).push(one);
+                    }
+                });
+            }
+        });
+        let scans_ms = timed.elapsed().as_millis();
+        let scans = scans.into_inner().unwrap();
+        records.extend(unlisted);
+        let (apps, _, _) = assemble_inventory(records);
+        let audit = json!({
+            "desktopMs": desktop_ms, "unlistedMs": unlisted_ms, "scansMs": scans_ms,
+            "desktopError": desktop.error, "apps": apps, "scans": scans,
+        });
+        std::fs::write(out, serde_json::to_vec_pretty(&audit).unwrap()).unwrap();
+    }
+
+    /// One app's capture and scan, the way an uninstall runs them.
+    #[test]
+    #[ignore = "times the leftover scan on this PC"]
+    fn audit_timing() {
+        use std::time::Instant;
+        let records = inventory::desktop().unwrap();
+        for record in records.iter().filter(|r| ["Discord", "Git", "iTunes", "Spotify"].contains(&r.display_name())) {
+            let others = cleanup_flow::others_than(&records, record);
+            let timed = Instant::now();
+            let evidence = leftovers::Evidence::capture(record);
+            let capture = timed.elapsed();
+            let timed = Instant::now();
+            let found = leftovers::scan(&evidence, &others, &|_| {});
+            eprintln!("TIME {:10} capture {:5} ms, scan {:5} ms, {} found", record.display_name(), capture.as_millis(), timed.elapsed().as_millis(), found.len());
+        }
     }
 }

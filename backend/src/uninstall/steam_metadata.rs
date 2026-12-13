@@ -38,9 +38,8 @@ pub(super) fn installed_markers() -> HashMap<u32, String> {
     else {
         return HashMap::new();
     };
-    root.enum_keys()
+    crate::uninstall::readable_keys(&root)
         .take(16384)
-        .flatten()
         .filter_map(|leaf| {
             let id = super::launchers::decimal_app_id(&leaf)?;
             let key = root.open_subkey_with_flags(&leaf, KEY_READ).ok()?;

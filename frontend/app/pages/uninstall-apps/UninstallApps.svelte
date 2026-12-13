@@ -824,7 +824,7 @@
         <dl class="detail-list">
           {#if selectedApp.version}<div><dt>Version</dt><dd>{selectedApp.version}</dd></div>{/if}
           <div><dt>Installed for</dt><dd>{selectedApp.scope === "machine" ? "All users" : "Current user"}</dd></div>
-          <div><dt>App type</dt><dd>{selectedApp.startMenuOnly ? "Detected from Start Menu" : selectedApp.steamStatus ? "Steam app" : installTypes[selectedApp.kind]}</dd></div>
+          <div><dt>App type</dt><dd>{selectedApp.startMenuOnly ? "Detected from Start Menu" : selectedApp.localFolderRemoval ? "Program folder without a Windows entry" : selectedApp.steamStatus ? "Steam app" : installTypes[selectedApp.kind]}</dd></div>
         </dl>
         <div class="install-path">
           <h3>{noLocalSteamFiles(selectedApp) ? "Last known installation location" : "Installation location"}</h3>

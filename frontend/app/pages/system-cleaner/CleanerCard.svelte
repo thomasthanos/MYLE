@@ -1,8 +1,12 @@
 <script lang="ts">
+  import AppWindow from "@lucide/svelte/icons/app-window";
+  import Boxes from "@lucide/svelte/icons/boxes";
   import FileClock from "@lucide/svelte/icons/file-clock";
   import FolderDown from "@lucide/svelte/icons/folder-down";
+  import Globe from "@lucide/svelte/icons/globe";
   import HardDrive from "@lucide/svelte/icons/hard-drive";
   import ImageIcon from "@lucide/svelte/icons/image";
+  import Layers from "@lucide/svelte/icons/layers";
   import Lock from "@lucide/svelte/icons/lock";
   import Radar from "@lucide/svelte/icons/radar";
   import Recycle from "@lucide/svelte/icons/recycle";
@@ -22,6 +26,7 @@
 
   const icons: Record<string, typeof HardDrive> = {
     temp: FileClock, prefetch: Zap, "recycle-bin": Recycle, update: RefreshCw, thumbnails: ImageIcon, errors: TriangleAlert, downloads: FolderDown,
+    browser: Globe, "app-cache": AppWindow, "shader-cache": Layers, "developer-cache": Boxes,
   };
   const Icon = $derived(icons[category.icon] ?? HardDrive);
   const measured = $derived(cleanerState.sizes[category.id]);

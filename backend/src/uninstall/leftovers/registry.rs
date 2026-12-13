@@ -4,13 +4,13 @@
 use super::files::{self, Rules};
 use super::guard::{self, Places};
 use super::reg_guard::{braced, named_file};
-use super::score::{Level, NameMatch, Reason, Score, is_generic, name_match, normalize};
+use super::score::{AppName, Level, NameMatch, Reason, Score, is_generic, name_match, normalize};
 use super::{Evidence, Group};
 use crate::uninstall::cleanup::{Candidate, StoredValue, Target};
 use crate::uninstall::inventory::{self, Identity, Record, Scope, View};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use winreg::enums::{KEY_READ, RegType};
-use winreg::types::FromRegValue;
 use winreg::{RegKey, RegValue};
 
 /// The `Software` keys searched by name; tests build their own.
@@ -149,20 +149,24 @@ fn open_list(hive: Scope, view: View, key: &str) -> Option<RegKey> {
     Some(list)
 }
 
-/// A value's text, when it is text.
+/// A value's text, when it is text. Read byte by byte: winreg's own conversion
+/// takes the bytes for an aligned `u16` slice, which an empty value's are not,
+/// and Rust then ends the whole program where it checks for that.
 fn text(value: &RegValue) -> Option<String> {
-    matches!(value.vtype, RegType::REG_SZ | RegType::REG_EXPAND_SZ)
-        .then(|| String::from_reg_value(value).ok())
-        .flatten()
+    if !matches!(value.vtype, RegType::REG_SZ | RegType::REG_EXPAND_SZ) {
+        return None;
+    }
+    let units: Vec<u16> = value.bytes.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes).collect();
+    Some(String::from_utf16_lossy(&units).trim_end_matches('\0').to_owned())
 }
 
-fn string_value(key: &RegKey, name: &str) -> Option<String> {
+pub(in crate::uninstall) fn string_value(key: &RegKey, name: &str) -> Option<String> {
     key.get_raw_value(name).ok().as_ref().and_then(text)
 }
 
 /// The file or folder a value names once Windows expands it; never one whose
 /// path keeps a variable or takes a `..` step.
-fn file_named(text: &str) -> Option<PathBuf> {
+pub(in crate::uninstall) fn file_named(text: &str) -> Option<PathBuf> {
     let file = if text.contains('%') { named_file(&guard::expand_windows(text)?)? } else { named_file(text)? };
     (!file.to_string_lossy().contains('%')).then_some(file)
 }
@@ -302,9 +306,7 @@ pub(crate) struct Hit {
 /// `App Paths\<exe>` entries whose program `owns` claims.
 pub(crate) fn app_path_hits(hive: Scope, view: View, list: &str, owns: &dyn Fn(&Path) -> bool) -> Vec<Hit> {
     let Some(paths) = open_list(hive, view, list) else { return Vec::new() };
-    paths
-        .enum_keys()
-        .flatten()
+    super::readable_keys(&paths)
         .filter(|name| {
             child(&paths, view, name)
                 .and_then(|entry| string_value(&entry, ""))
@@ -378,12 +380,20 @@ impl At<'_> {
 
 struct Scanner<'a> {
     e: &'a Evidence,
+    name: AppName,
     deny: &'a dyn Deny,
     /// Other installed apps' folders, as written and as resolved.
-    claims: Vec<(PathBuf, Option<PathBuf>)>,
-    publisher_keys: Vec<String>,
+    claims: Vec<crate::uninstall::cleanup::Claim>,
+    /// What the publisher's own key can be called, without spaces.
+    publisher_folders: Vec<String>,
     /// Normalized names of the other installed apps, with and without their publisher.
     other_names: Vec<String>,
+    /// File names of the app's programs that no other installed app has.
+    exe_names: HashSet<String>,
+    /// The app's publisher made another app that is installed.
+    publisher_has_others: bool,
+    /// The same without spaces, to recognize a key that is another app's.
+    other_apps: std::collections::HashSet<String>,
     /// The app's COM classes accepted so far (offered, so past the deny list), braced and lowercase.
     classes: Vec<String>,
     /// Each hive's `Software\Classes`, where an MSI `HKCR` key path is looked for.
@@ -413,15 +423,11 @@ impl Scanner<'_> {
     }
 
     fn in_other_app(&self, path: &Path) -> bool {
-        if self.claims.iter().any(|(raw, _)| inventory::within(path, raw)) {
-            return true;
-        }
-        let Ok(real) = std::fs::canonicalize(path) else { return false };
-        self.claims.iter().any(|(_, canonical)| canonical.as_ref().is_some_and(|theirs| inventory::within(&real, theirs)))
+        crate::uninstall::cleanup::Claim::any_holds(&self.claims, path)
     }
 
     fn publisher_named(&self, name: &str) -> bool {
-        !self.publisher_keys.is_empty() && self.publisher_keys.contains(&normalize(name, ""))
+        self.publisher_folders.contains(&normalize(name, "").replace(' ', ""))
     }
 
     fn similar_app(&self, name: &str) -> bool {
@@ -432,8 +438,8 @@ impl Scanner<'_> {
 
     /// Named exactly like another installed app.
     fn names_other_app(&self, name: &str) -> bool {
-        let name = normalize(name, "");
-        name.chars().count() >= 4 && self.other_names.contains(&name)
+        let name = normalize(name, "").replace(' ', "");
+        name.chars().count() >= 4 && self.other_apps.contains(&name)
     }
 
     /// Rates and records one key or value, and says whether it was. Anything the
@@ -494,7 +500,7 @@ impl Scanner<'_> {
         let mut walk = Walk::default();
         let allowance = WALK_BUDGET.min(self.budget);
         let mut left = allowance;
-        for name in key.enum_keys().flatten() {
+        for name in super::readable_keys(key) {
             walk.used_by_other |= self.names_other_app(&name);
         }
         self.walk_into(view, key, 0, &mut left, &mut walk);
@@ -547,7 +553,7 @@ impl Scanner<'_> {
     }
 
     fn visit(&mut self, hive: Scope, view: View, path: &str, key: &RegKey, depth: u8, under_publisher: bool) {
-        let names: Vec<String> = key.enum_keys().flatten().collect();
+        let names: Vec<String> = super::readable_keys(key).collect();
         for name in &names {
             // A key named like another installed app is that app's, with everything in it,
             // whatever its values point to (a mod manager's record of a game, say).
@@ -562,7 +568,7 @@ impl Scanner<'_> {
                 name,
                 depth,
                 under_publisher,
-                matched: name_match(&self.e.name, &self.e.publisher, name),
+                matched: self.name.find(name).and_then(|found| found.here(under_publisher)),
                 publisher_named: self.publisher_named(name),
                 explicit: self.records_app(&sub),
             };
@@ -576,9 +582,9 @@ impl Scanner<'_> {
     }
 
     fn rate_key(&mut self, seen: &Seen, key: &RegKey) {
-        let subkeys: Vec<String> = key.enum_keys().flatten().collect();
+        let subkeys: Vec<String> = super::readable_keys(key).collect();
         let values = key.query_info().map_or(1, |info| info.values);
-        let names_match = values == 0 && subkeys.iter().all(|sub| name_match(&self.e.name, &self.e.publisher, sub).is_some());
+        let names_match = values == 0 && subkeys.iter().all(|sub| self.name.find(sub).is_some());
         // A publisher's key goes only when the app's keys are all it holds.
         let named = seen.matched.is_some() || seen.explicit;
         if !named && !(seen.publisher_named && !subkeys.is_empty() && names_match) {
@@ -594,12 +600,14 @@ impl Scanner<'_> {
             reasons.push(Reason::Explicit);
         }
         reasons.extend(match seen.matched {
-            Some(NameMatch::Exact) => Some(Reason::Exact),
+            Some(NameMatch::Exact | NameMatch::UnderPublisher) => Some(Reason::Exact),
             Some(NameMatch::Close) => Some(Reason::Close),
+            Some(NameMatch::Short) => Some(Reason::ShortName),
             Some(NameMatch::Dodgy) => Some(Reason::Dodgy),
             None => None,
         });
-        if seen.publisher_named {
+        // An app called like its maker (Dropbox, Spotify) is meant, unless the maker has others here.
+        if seen.publisher_named && !(self.name.is_whole(seen.name) && !self.publisher_has_others) {
             reasons.push(Reason::NameIsPublisher);
         }
         // Found by its name: how deep it sits and what holds it count too.
@@ -627,9 +635,9 @@ impl Scanner<'_> {
         // U4, V3: a top-level key that records the app but is not named after it, and
         // holds keys that neither name the app (a partial match does not) nor record it,
         // is a vendor's key: never automatic. The app's own key keeps its settings.
-        let close = |found: Option<NameMatch>| matches!(found, Some(NameMatch::Exact | NameMatch::Close));
+        let close = |found: Option<NameMatch>| found.is_some_and(NameMatch::is_sure);
         let foreign = |sub: &String| {
-            !close(name_match(&self.e.name, &self.e.publisher, sub))
+            !close(self.name.find(sub).and_then(|found| found.here(seen.publisher_named)))
                 && !child(key, seen.view, sub).is_some_and(|sub| self.records_app(&sub))
         };
         let named_after_app = close(name_match(&self.e.name, "", seen.name));
@@ -733,11 +741,51 @@ impl Scanner<'_> {
         let folders = path_name_hits(hive, view, &at(&format!(r"{current}\Installer\Folders")), &in_root);
         let shared = path_name_hits(hive, view, &at(&format!(r"{current}\SharedDLLs")), &gone);
         self.add_hits(hive, app_paths, "The app's entry in Windows' program paths");
+        let started: Vec<String> = startup.iter().filter_map(|hit| hit.name.clone()).collect();
         self.add_hits(hive, startup, "A startup entry of the removed app");
+        self.startup_approvals(hive, view, &at(current), &started);
         self.add_hits(hive, compatibility, "Compatibility settings Windows kept for the removed app");
         self.add_hits(hive, folders, "A folder Windows Installer recorded for the app");
         self.add_hits(hive, shared, "A shared-file count for a file the app removed");
         self.user_assist(hive, view, &at(&format!(r"{current}\Explorer\UserAssist")));
+        self.tracing(hive, view, &at(r"Microsoft\Tracing"));
+    }
+
+    /// The log settings Windows' networking keeps for each program that used it.
+    fn tracing(&mut self, hive: Scope, view: View, list: &str) {
+        if self.exe_names.is_empty() {
+            return;
+        }
+        let Some(keys) = open_list(hive, view, list) else { return };
+        for name in super::readable_keys(&keys) {
+            let lower = name.to_lowercase();
+            if super::reg_guard::tracing_program(&lower).is_some_and(|program| self.exe_names.contains(&format!("{program}.exe"))) {
+                let key = format!(r"{list}\{name}");
+                self.add_key(At { hive, view, key: &key }, vec![Reason::TraceExecutableName], "Windows' network log settings for the app's program");
+            }
+        }
+    }
+
+    /// Whether Windows may start each entry of `Run` and of the Startup folder. The
+    /// uninstaller removes the entry and forgets this: what is left has the name
+    /// of an entry that is the app's, or of the app itself.
+    fn startup_approvals(&mut self, hive: Scope, view: View, current: &str, started: &[String]) {
+        for kind in ["Run", "Run32", "StartupFolder"] {
+            let key = format!(r"{current}\Explorer\StartupApproved\{kind}");
+            let Some(values) = open_list(hive, view, &key) else { continue };
+            let names: Vec<String> = super::readable_values(&values).map(|(name, _)| name).collect();
+            for name in names {
+                let entry = name.strip_suffix(".lnk").unwrap_or(&name);
+                let reasons = if started.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
+                    vec![Reason::Explicit]
+                } else if self.name.is_whole(entry) && !self.names_other_app(entry) && !still_started(hive, current, &name) {
+                    vec![Reason::Exact, Reason::Depth(0)]
+                } else {
+                    continue;
+                };
+                self.add_value(At { hive, view, key: &key }, &name, &name, reasons, "Windows' startup setting for the removed app");
+            }
+        }
     }
 
     fn mui_names_app(&self, name: &str) -> bool {
@@ -783,7 +831,7 @@ impl Scanner<'_> {
 
     fn user_assist(&mut self, hive: Scope, view: View, list: &str) {
         let Some(lists) = open_list(hive, view, list) else { return };
-        let ids: Vec<String> = lists.enum_keys().flatten().filter(|id| braced(id)).collect();
+        let ids: Vec<String> = super::readable_keys(&lists).filter(|id| braced(id)).collect();
         for id in ids {
             let count = format!(r"{list}\{id}\Count");
             let Some(values) = open(hive, view, &count) else { continue };
@@ -802,9 +850,9 @@ impl Scanner<'_> {
 
     fn event_log(&mut self, hive: Scope, view: View, list: &str) {
         let Some(logs) = open(hive, view, list) else { return };
-        for log in logs.enum_keys().flatten() {
+        for log in super::readable_keys(&logs) {
             let Some(sources) = child(&logs, view, &log) else { continue };
-            for source in sources.enum_keys().flatten() {
+            for source in super::readable_keys(&sources) {
                 let Some(files) = child(&sources, view, &source).and_then(|key| string_value(&key, "EventMessageFile")) else {
                     continue;
                 };
@@ -826,7 +874,7 @@ impl Scanner<'_> {
         for kind in ["CLSID", r"WOW6432Node\CLSID"] {
             let list_path = format!(r"{classes}\{kind}");
             let Some(list) = open(hive, view, &list_path) else { continue };
-            let ids: Vec<String> = list.enum_keys().flatten().filter(|id| braced(id)).collect();
+            let ids: Vec<String> = super::readable_keys(&list).filter(|id| braced(id)).collect();
             for id in ids {
                 let Some(class) = child(&list, view, &id) else { continue };
                 let servers: Vec<String> = ["InprocServer32", "LocalServer32"]
@@ -870,14 +918,14 @@ impl Scanner<'_> {
         }
         let mut roots: Vec<String> = SHARED_ROOTS.iter().map(|root| root.to_string()).collect();
         if let Some(types) = open(hive, view, &format!(r"{classes}\SystemFileAssociations")) {
-            roots.extend(types.enum_keys().flatten().map(|name| format!(r"SystemFileAssociations\{name}")));
+            roots.extend(super::readable_keys(&types).map(|name| format!(r"SystemFileAssociations\{name}")));
         }
         for root in roots {
             let shellex = format!(r"{classes}\{root}\shellex");
             let Some(extensions) = open(hive, view, &shellex) else { continue };
-            for kind in extensions.enum_keys().flatten().filter(|kind| kind.to_lowercase().ends_with("handlers")) {
+            for kind in super::readable_keys(&extensions).filter(|kind| kind.to_lowercase().ends_with("handlers")) {
                 let Some(handlers) = child(&extensions, view, &kind) else { continue };
-                for name in handlers.enum_keys().flatten() {
+                for name in super::readable_keys(&handlers) {
                     let value = child(&handlers, view, &name).and_then(|handler| string_value(&handler, ""));
                     let named: Vec<String> = [Some(name.clone()), value]
                         .into_iter()
@@ -909,19 +957,77 @@ impl Scanner<'_> {
         }
     }
 
-    /// ProgIDs whose every verb is the app's (U2), with at least one verb.
+    /// ProgIDs whose every verb is the app's (U2), with at least one verb, and the
+    /// programs Windows offers under "Open with" (`Applications\<exe>`) likewise.
     fn progids(&mut self, hive: Scope, view: View, classes: &str) {
+        self.handlers_in(hive, view, classes, "A file type or link handler of the removed app");
+        self.handlers_in(hive, view, &format!(r"{classes}\Applications"), "The removed app under Open with");
+    }
+
+    fn handlers_in(&mut self, hive: Scope, view: View, classes: &str, detail: &str) {
         let Some(list) = open(hive, view, classes) else { return };
-        let names: Vec<String> = list.enum_keys().flatten().filter(|name| !name.starts_with('.') && name != "*").collect();
+        let names: Vec<String> = super::readable_keys(&list).filter(|name| !name.starts_with('.') && name != "*").collect();
         for name in names {
             let Some(shell) = child(&list, view, &format!(r"{name}\shell")) else { continue };
-            let verbs: Vec<String> = shell.enum_keys().flatten().collect();
+            let verbs: Vec<String> = super::readable_keys(&shell).collect();
             let own = !verbs.is_empty()
                 && verbs.iter().all(|verb| child(&shell, view, verb).is_some_and(|verb| self.verb_is_own(&verb, view)));
             if own {
                 let key = format!(r"{classes}\{name}");
                 let at = At { hive, view, key: &key };
-                self.add_key(at, vec![Reason::Explicit], "A file type or link handler of the removed app");
+                self.add_key(at, vec![Reason::Explicit], detail);
+            }
+        }
+    }
+
+    /// The keys offered so far directly below `parent`, by name.
+    fn found_below(&self, hive: Scope, parent: &str) -> Vec<String> {
+        let parent = format!(r"{}\", parent.to_lowercase());
+        self.found
+            .iter()
+            .filter(|((known, _, _, value), ..)| *known == hive && value.is_none())
+            .filter_map(|((_, _, key, _), ..)| key.strip_prefix(&parent))
+            .filter(|name| !name.contains('\\'))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// File types that still offer one of the app's handlers (`.mp3\OpenWithProgids`).
+    fn open_with(&mut self, hive: Scope, view: View, classes: &str) {
+        let handlers = self.found_below(hive, classes);
+        if handlers.is_empty() {
+            return;
+        }
+        let Some(list) = open(hive, view, classes) else { return };
+        for extension in super::readable_keys(&list).filter(|name| name.starts_with('.')) {
+            let key = format!(r"{classes}\{extension}\OpenWithProgids");
+            let Some(values) = open(hive, view, &key) else { continue };
+            let names: Vec<String> = super::readable_values(&values)
+                .map(|(name, _)| name)
+                .filter(|name| handlers.contains(&name.to_lowercase()))
+                .collect();
+            for name in names {
+                let shown = format!("{extension} · {name}");
+                self.add_value(At { hive, view, key: &key }, &name, &shown, vec![Reason::Explicit], "A file type that still offers the removed app");
+            }
+        }
+    }
+
+    /// Windows' list of apps that can be defaults names, for each, the key with
+    /// what it can do: the app's when that key is offered here, or is gone and the
+    /// entry has the app's name.
+    fn registered_applications(&mut self, hive: Scope, view: View, software: &str) {
+        let key = format!(r"{software}\RegisteredApplications");
+        let Some(values) = open_list(hive, view, &key) else { return };
+        let entries: Vec<(String, String)> =
+            super::readable_values(&values).filter_map(|(name, value)| Some((name, text(&value)?.to_lowercase()))).collect();
+        for (name, capabilities) in entries {
+            let offered = self.found.iter().any(|((known, _, found, value), ..)| {
+                *known == hive && value.is_none() && capabilities.starts_with(&format!(r"{found}\"))
+            });
+            let orphaned = || self.name.is_whole(&name) && !self.names_other_app(&name) && is_gone(hive, &capabilities);
+            if offered || orphaned() {
+                self.add_value(At { hive, view, key: &key }, &name, &name, vec![Reason::Explicit], "The removed app among the default apps");
             }
         }
     }
@@ -972,6 +1078,26 @@ impl Scanner<'_> {
     }
 }
 
+/// Whether a key is in neither Registry view. One that cannot be opened is there.
+fn is_gone(hive: Scope, path: &str) -> bool {
+    [View::Registry64, View::Registry32].into_iter().all(|view| {
+        hive.key().open_subkey_with_flags(path, KEY_READ | view.flag()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+/// Whether an entry of this name still starts something: a value of `Run` in either
+/// view, or a file in a Startup folder.
+fn still_started(hive: Scope, current: &str, name: &str) -> bool {
+    let listed = [View::Registry64, View::Registry32]
+        .into_iter()
+        .any(|view| open(hive, view, &format!(r"{current}\Run")).is_some_and(|run| run.get_raw_value(name).is_ok()));
+    listed
+        || ["APPDATA", "ProgramData"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .any(|data| Path::new(&data).join(r"Microsoft\Windows\Start Menu\Programs\Startup").join(name).exists())
+}
+
 /// Every file a type library names, or `None` when part of it cannot be read.
 fn library_files(library: &RegKey, view: View) -> Option<Vec<String>> {
     let mut files = Vec::new();
@@ -997,7 +1123,7 @@ pub fn scan(e: &Evidence, others: &[Record], roots: &RegRoots, out: &mut Vec<Can
 }
 
 /// `scan` with the deny list's places the caller already gathered.
-pub(super) fn scan_in(e: &Evidence, others: &[Record], roots: &RegRoots, places: &Places, out: &mut Vec<Candidate>, observe: &dyn Fn(&Candidate)) {
+pub(in crate::uninstall) fn scan_in(e: &Evidence, others: &[Record], roots: &RegRoots, places: &Places, out: &mut Vec<Candidate>, observe: &dyn Fn(&Candidate)) {
     let rules = Rules::real();
     let context = Context { places, deny: &Live(places), rules: &rules };
     scan_observed(e, others, roots, &Branches::of_this_pc(), &context, out, observe);
@@ -1020,9 +1146,17 @@ fn scan_observed(e: &Evidence, others: &[Record], roots: &RegRoots, branches: &B
         .collect();
     let mut scanner = Scanner {
         e,
+        name: AppName::new(&e.name, &e.publisher),
         deny: context.deny,
         claims,
-        publisher_keys: files::publisher_keys(&e.publisher),
+        publisher_folders: files::publisher_folders(&e.publisher),
+        publisher_has_others: files::publisher_has_others(&e.publisher, others),
+        exe_names: files::trace_names(&e.executables, others),
+        other_apps: others
+            .iter()
+            .flat_map(|r| [normalize(&r.name, ""), normalize(&r.name, &r.publisher)])
+            .map(|name| name.replace(' ', ""))
+            .collect(),
         other_names: others
             .iter()
             .flat_map(|r| [normalize(&r.name, ""), normalize(&r.name, &r.publisher)])
@@ -1053,6 +1187,10 @@ fn scan_observed(e: &Evidence, others: &[Record], roots: &RegRoots, branches: &B
     for (hive, view, classes) in &classes {
         scanner.handlers(*hive, *view, classes);
         scanner.progids(*hive, *view, classes);
+        scanner.open_with(*hive, *view, classes);
+    }
+    for (hive, view, software) in &branches.software {
+        scanner.registered_applications(*hive, *view, software);
     }
     for (hive, view, software) in &branches.software {
         let list = format!(r"{software}\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved");
@@ -1259,6 +1397,33 @@ mod tests {
 
     // AB3: a value name too long for winreg's buffer is never enumerated; the
     // key is still found by its name, and its walk counts as incomplete.
+    // An empty text value ended the whole program: its bytes are not aligned for u16.
+    #[test]
+    fn an_empty_or_odd_value_is_read_safely() {
+        let value = |bytes: &[u8]| RegValue { bytes: bytes.to_vec().into(), vtype: RegType::REG_SZ };
+        assert_eq!(text(&value(&[])).as_deref(), Some(""));
+        assert_eq!(text(&value(&[65, 0, 0, 0])).as_deref(), Some("A"));
+        assert_eq!(text(&value(&[65, 0, 66])).as_deref(), Some("A"));
+        assert_eq!(text(&RegValue { bytes: vec![1, 0, 0, 0].into(), vtype: RegType::REG_DWORD }), None);
+    }
+
+    /// An uninstaller that still deletes its keys while they are read: the scan
+    /// went on for hours, with one processor core at full load.
+    #[test]
+    fn listing_a_key_that_is_deleted_meanwhile_ends() {
+        use super::super::{not_text, readable_keys};
+        let fx = Fixture::new();
+        let key = fx.key("Gone");
+        fx.key(r"Gone\One");
+        fx.key(r"Gone\Two");
+        assert_eq!(readable_keys(&key).collect::<Vec<_>>(), ["One", "Two"]);
+        Scope::User.key().delete_subkey_all(fx.path("Gone")).unwrap();
+        // What winreg does by itself: the same error again and again.
+        let errors: Vec<_> = key.enum_keys().take(1000).collect();
+        assert!(errors.len() == 1000 && errors.iter().all(|one| one.as_ref().is_err_and(|e| !not_text(e))));
+        assert_eq!(readable_keys(&key).count(), 0);
+    }
+
     #[test]
     fn a_value_name_too_long_to_read_is_skipped_safely() {
         let fx = Fixture::new();
@@ -1515,7 +1680,7 @@ mod tests {
         // U7: Windows always lists programs in both views; finding none is a failure, not a pass.
         for (prefix, view, bits) in [("02", View::Registry32, true), ("22", View::Registry64, false)] {
             let list = open(Scope::Machine, view, uninstall).expect("Windows' uninstall list");
-            let leaf = list.enum_keys().flatten().next().expect("an entry to check");
+            let leaf = crate::uninstall::readable_keys(&list).next().expect("an entry to check");
             let e = Evidence { name: "Zzqx".into(), msi_keys: vec![format!(r"{prefix}:\{uninstall}\{leaf}\")], ..Default::default() };
             let places = places();
             let yes = Rules::new(&|_| true, &|_| false);
@@ -1749,6 +1914,80 @@ mod tests {
         assert_eq!(found.len(), 3, "{:#?}", labels(&found));
     }
 
+    #[test]
+    fn what_windows_kept_about_a_removed_handler_goes_with_it() {
+        let fx = Fixture::new();
+        let root = root();
+        let run_app = format!(r#""{}" "%1""#, root.join("wand.exe").display());
+        fx.set(r"Classes\Wand.File\shell\open\command", "", &run_app);
+        fx.set(r"Classes\Applications\wand.exe\shell\open\command", "", &run_app);
+        fx.set(r"Classes\Applications\other.exe\shell\open\command", "", r#""C:\Other\other.exe" "%1""#);
+        fx.set(r"Classes\.wnd\OpenWithProgids", "Wand.File", "");
+        fx.set(r"Classes\.wnd\OpenWithProgids", "Other.File", "");
+        fx.set(r"Wand\Capabilities", "ApplicationName", "Wand");
+        fx.set(r"Wander\Capabilities", "ApplicationName", "Wander");
+        for (name, key) in [("Wand Files", "Wand"), ("Wander", "Wander"), ("Wand", "Gone"), ("Wandb", "Gone too")] {
+            fx.set("RegisteredApplications", name, &fx.path(&format!(r"{key}\Capabilities")));
+        }
+        let found = run(&fx, &wand(&root), &[]);
+        assert!(key_at(&found, &fx.path(r"Classes\Applications\wand.exe")).is_some(), "{:#?}", labels(&found));
+        assert!(key_at(&found, &fx.path(r"Classes\Applications\other.exe")).is_none());
+        let types = fx.path(r"Classes\.wnd\OpenWithProgids");
+        assert!(value_at(&found, &types, "Wand.File").is_some(), "{:#?}", labels(&found));
+        assert!(value_at(&found, &types, "Other.File").is_none());
+        let defaults = fx.path("RegisteredApplications");
+        // The key is offered here, or it is gone and the entry has the app's name.
+        assert!(value_at(&found, &defaults, "Wand Files").is_some(), "{:#?}", labels(&found));
+        assert!(value_at(&found, &defaults, "Wand").is_some(), "{:#?}", labels(&found));
+        assert!(value_at(&found, &defaults, "Wander").is_none());
+        assert!(value_at(&found, &defaults, "Wandb").is_none());
+    }
+
+    #[test]
+    fn network_log_settings_go_with_the_program_they_are_for() {
+        let fx = Fixture::new();
+        let root = root();
+        for name in ["wand_RASAPI32", "wand_RASMANCS", "wandb_RASAPI32", "update_RASAPI32", "IpHlpSvc"] {
+            fx.set(&format!(r"Microsoft\Tracing\{name}"), "FileDirectory", r"%windir%\tracing");
+        }
+        let mut e = wand(&root);
+        e.executables = vec![root.join("wand.exe"), root.join("update.exe")];
+        let found = run(&fx, &e, &[]);
+        let key = |name: &str| fx.path(&format!(r"Microsoft\Tracing\{name}"));
+        assert!(key_at(&found, &key("wand_RASAPI32")).is_some(), "{:#?}", labels(&found));
+        assert!(key_at(&found, &key("wand_RASMANCS")).is_some());
+        // A name many apps share, another program's, and a part of Windows.
+        for name in ["wandb_RASAPI32", "update_RASAPI32", "IpHlpSvc"] {
+            assert!(key_at(&found, &key(name)).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_startup_setting_goes_with_the_entry_it_was_for() {
+        let fx = Fixture::new();
+        let root = root();
+        let cv = r"Microsoft\Windows\CurrentVersion";
+        let approved = format!(r"{cv}\Explorer\StartupApproved\Run");
+        fx.set(&format!(r"{cv}\Run"), "WandTray", &root.join("wand.exe").display().to_string());
+        fx.set(&format!(r"{cv}\Run"), "Wand", r"C:\Other\other.exe");
+        for name in ["WandTray", "Wand", "Wander"] {
+            fx.set(&approved, name, "");
+        }
+        let key = fx.path(&approved);
+        let found = run(&fx, &wand(&root), &[]);
+        assert!(value_at(&found, &key, "WandTray").is_some(), "{:#?}", labels(&found));
+        // Another program still starts under this name.
+        assert!(value_at(&found, &key, "Wand").is_none());
+        assert!(value_at(&found, &key, "Wander").is_none());
+
+        fx.key(&format!(r"{cv}\Run")).delete_value("Wand").unwrap();
+        let found = run(&fx, &wand(&root), &[]);
+        assert!(value_at(&found, &key, "Wand").is_some(), "{:#?}", labels(&found));
+        // Unless another installed app has the name.
+        let found = run(&fx, &wand(&root), &[record("Wand", "Other", Path::new(r"C:\Other"))]);
+        assert!(value_at(&found, &key, "Wand").is_none());
+    }
+
     // K2: the scanner works from the filtered evidence.
     #[test]
     fn programs_in_another_apps_folder_are_not_the_apps() {
@@ -1812,7 +2051,11 @@ mod tests {
             e,
             deny,
             claims: Vec::new(),
-            publisher_keys: Vec::new(),
+            name: AppName::new("", ""),
+            publisher_folders: Vec::new(),
+            publisher_has_others: false,
+            exe_names: HashSet::new(),
+            other_apps: Default::default(),
             other_names: Vec::new(),
             classes: Vec::new(),
             classes_roots: Vec::new(),

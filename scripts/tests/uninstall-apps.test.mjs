@@ -83,6 +83,9 @@ test("review findings start unchecked and are grouped by kind", () => {
   assert.match(review, /role="dialog"/);
   assert.match(review, /\{@attach portal\}/);
   assert.doesNotMatch(source("frontend/app/pages/uninstall-apps/UninstallApps.svelte"), /kind: "review"/);
+  // Thousands of rows are never drawn at once, and why an item is listed can be read without a mouse.
+  assert.match(review, /section\.findings\.slice\(0, limit\)/);
+  assert.match(review, /aria-expanded=\{explained\.has\(finding\.id\)\}/);
   // "Open location" uses MYLE's shared reveal command, which refuses network paths.
   assert.match(source("frontend/app/pages/uninstall-apps/api.ts"), /"cleaner_health_reveal", \{ path \}/);
   assert.match(source("backend/src/lib.rs"), /cleaner::health::cleaner_health_reveal,/);
