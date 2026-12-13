@@ -45,7 +45,7 @@
     onrun: (options: EnhancementOptions) => void;
     oncancel: () => void;
     onopen: (kind: EnhancementKind) => void;
-    onwatch: () => void;
+    onwatch: (preferEnhanced: boolean) => void;
     onclose: () => void;
   } = $props();
 
@@ -71,6 +71,7 @@
   const previewValid = $derived(start !== undefined && start >= 0 && start <= maxStart);
   const locked = $derived(loading || pending || !!progress);
   const canRun = $derived(!locked && !!plan?.device && !!resolution);
+  const canWatchEnhanced = $derived(selected !== null && ready > 0);
   const total = $derived(progress?.total ?? 0);
   const batch = $derived(total > 1);
   const done = $derived(Math.min(total, Math.max(0, progress?.done ?? 0)));
@@ -261,8 +262,10 @@
     {/if}
 
     <footer class="actions">
-      {#if selected && ready}
-        <button type="button" class="btn watch" disabled={pending} onclick={onwatch}><Play size={16} /> Watch enhanced episodes ({ready})</button>
+      {#if progress || canWatchEnhanced}
+        <button type="button" class="btn watch" disabled={pending} aria-haspopup="dialog" onclick={() => onwatch(canWatchEnhanced)}>
+          <Play size={16} /> {canWatchEnhanced ? `Watch enhanced episodes (${ready})` : "Open player"}
+        </button>
       {/if}
       {#if progress}
         <button type="button" class="btn danger" disabled={pending || progress.cancelling} onclick={oncancel}>Cancel job</button>

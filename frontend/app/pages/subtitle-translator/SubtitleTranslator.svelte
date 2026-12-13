@@ -309,16 +309,11 @@
   }
 
   function showPlayer(kind?: Version, start: PlayerStart = null) {
+    enhanceOpen = false;
     playerSelection = kind && track !== null ? { track, version: kind } : null;
     playerEnhancement = null;
     playerStart = start;
     playerOpen = true;
-  }
-
-  /** The folder in the player, from the first enhanced episode still to watch. Works while more are being enhanced. */
-  function watchEnhanced() {
-    enhanceOpen = false;
-    showPlayer(undefined, "enhanced");
   }
 
   function openEnhancement(kind: EnhancementKind) {
@@ -454,7 +449,8 @@
               <X size={17} /> {active.cancelling ? "Canceling…" : "Cancel"}
             </button>
             {#if sourcePath}
-              <button type="button" class="btn pill" disabled={pending} aria-haspopup="dialog" onclick={() => enhancedCount ? watchEnhanced() : showPlayer()}>
+              <button type="button" class="btn pill" disabled={pending} aria-haspopup="dialog"
+                onclick={() => showPlayer(undefined, enhancedCount ? "enhanced" : null)}>
                 <Play size={16} /> {enhancedCount ? `Watch enhanced episodes (${enhancedCount})` : "Open player"}
               </button>
             {/if}
@@ -699,7 +695,8 @@
     progress={active ?? null} {pending} error={problem} files={view?.enhancements ?? { preview: null, video: null }} ready={enhancedCount}
     notice={enhancementSelection ? view?.notice ?? null : null}
     onrun={startEnhancement} oncancel={() => command("cancel")}
-    onopen={openEnhancement} onwatch={watchEnhanced} onclose={() => enhanceOpen = false} />
+    onopen={openEnhancement} onwatch={(preferEnhanced) => showPlayer(undefined, preferEnhanced ? "enhanced" : null)}
+    onclose={() => enhanceOpen = false} />
 {/if}
 
 {#if playerOpen}
