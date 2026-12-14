@@ -320,6 +320,7 @@ pub async fn account_pull(
         sync_ai_keys_from_cloud_data(data);
     }
     crate::discord_quests::account_pulled(&app, row.as_ref());
+    crate::subtitle_translator::watched::account_pulled(&app, row.as_ref());
     Ok(row.and_then(settings_sync::read))
 }
 /// Saves this app's settings to the cloud, keeping the rest of the row.

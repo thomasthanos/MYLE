@@ -1,7 +1,7 @@
 <script module lang="ts">
   export type PlayerSelection = { track: number; version: "original" | "reviewed" | "burned" };
-  /** The episode to open on: its place in the folder, or the first enhanced one still to watch. */
-  export type PlayerStart = number | "enhanced" | null;
+  /** The episode to open on: its place in the folder, the one to go on with, or the first enhanced one still to watch. */
+  export type PlayerStart = number | "continue" | "enhanced" | null;
 </script>
 
 <script lang="ts">
@@ -28,6 +28,8 @@
   import Select from "../../../lib/components/Select.svelte";
   import { portal } from "../../../lib/portal";
   import { dialogFocus } from "../../../lib/dialog-focus";
+  import { formatRelative } from "../../../lib/format";
+  import { clock as time, nextEpisode, percentOf, playerKey, WATCH_EVENT, watchApi, type Watch, type WatchList } from "./watched";
   import type { EnhancementKind } from "./EnhanceDialog.svelte";
 
   type Playlist = { token: string; paths: string[]; index: number; enhanced: boolean[] };
@@ -40,17 +42,16 @@
   /** The mouse over the video, which is a window of its own in front of the page. */
   type Pointer = "move" | "click" | "double";
   type Control = { type: "pause" | "play" } | { type: "seek" | "speed" | "volume" | "audio" | "subtitle"; value: number };
-  type SavedPlayer = {
-    speed: number; volume: number; autoNext: boolean; preferEnhanced: boolean;
-    positions: Record<string, number>; progress: Record<string, number>;
-  };
+  type SavedPlayer = { speed: number; volume: number; autoNext: boolean; preferEnhanced: boolean };
 
-  const savedKey = "myle.subtitle-player.v1";
   const controlsDelay = 3000;
   /** How long the engine may still answer with the state from before Play or Pause. */
   const toggleDelay = 900;
   /** How often the list looks for enhancements that finished since. */
   const enhancedEvery = 3000;
+  /** How often the place in the episode is kept on this PC, and sent to the account. */
+  const saveEvery = 5000;
+  const sendEvery = 60_000;
   const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   const speedOptions = speeds.map((value) => ({ value: String(value), label: value + "×" }));
   let { selection, enhancement, start = null, onclose }: {
@@ -72,7 +73,9 @@
   let issue = $state("");
   let scrubbing = $state<number | null>(null);
   const saved = readSaved();
-  let savedProgress = $state(saved.progress);
+  let watches = $state<Watch[]>([]);
+  /** Where the user was before this, offered while another episode plays. */
+  let goOn = $state<number | null>(null);
   let speed = $state(saved.speed);
   let volume = $state(saved.volume);
   let autoNext = $state(saved.autoNext);
@@ -91,6 +94,8 @@
   let toggled: { mode: "playing" | "paused"; until: number } | null = null;
   let lastLayout = "";
   let lastSave = 0;
+  let lastSend = Date.now();
+  let watchReads = 0;
   let handledEnd = false;
 
   const selectedPath = $derived(playlist?.paths[current]);
@@ -101,7 +106,7 @@
   const audioOptions = $derived(playback?.audio.filter((track) => track.id !== -1).map(trackOption) ?? []);
   const activeAudio = $derived(audioOptions.find(({ value }) => value === String(playback?.audioId))?.label);
   const activeSubtitle = $derived(playback?.subtitleFile || subtitleOptions.find(({ value }) => value === String(playback?.subtitleId))?.label);
-  const enhancedCount = $derived(enhanced.filter(Boolean).length);
+  const watchedCount = $derived(watches.filter((watch) => watch.watched).length);
   const versionTip = $derived(playingEnhanced ? "Playing the enhanced version\nSwitch to the original" : "Enhanced version ready\nSwitch to it");
   const mode = $derived(playback?.mode);
   const playable = $derived(!busy && !!playback && ["playing", "paused", "ended"].includes(playback.mode));
@@ -110,58 +115,66 @@
 
   function readSaved(): SavedPlayer {
     try {
-      const state = JSON.parse(localStorage.getItem(savedKey) ?? "{}") as Partial<SavedPlayer>;
+      const state = JSON.parse(localStorage.getItem(playerKey) ?? "{}") as Partial<SavedPlayer>;
       return {
         speed: state.speed && speeds.includes(state.speed) ? state.speed : 1,
         volume: typeof state.volume === "number" && Number.isFinite(state.volume) ? Math.min(100, Math.max(0, state.volume)) : 75,
         autoNext: state.autoNext !== false,
         preferEnhanced: state.preferEnhanced !== false,
-        positions: state.positions && typeof state.positions === "object" ? state.positions : {},
-        progress: state.progress && typeof state.progress === "object" ? state.progress : {},
       };
-    } catch { return { speed: 1, volume: 75, autoNext: true, preferEnhanced: true, positions: {}, progress: {} }; }
+    } catch { return { speed: 1, volume: 75, autoNext: true, preferEnhanced: true }; }
   }
 
-  function watchedPercent(status: Playback) {
-    if (status.mode === "ended" || (status.position > 0 && status.duration - status.position < 3000)) return 100;
-    return Math.max(0, Math.min(99, Math.round(100 * status.position / status.duration)));
-  }
-
-  function episodeProgress(path: string, index: number) {
-    if (index === current && playback && (playback.duration > 0 || mode === "ended")) return watchedPercent(playback);
-    return savedProgress[path] ?? 0;
-  }
-
-  function record() {
-    const path = selectedPath;
-    if (path && playback && (mode === "ended" || (playback.duration > 0 && (mode === "playing" || mode === "paused")))) {
-      const percent = watchedPercent(playback);
-      delete saved.positions[path];
-      if (percent < 100 && playback.position > 3000) saved.positions[path] = playback.position;
-      delete savedProgress[path];
-      savedProgress[path] = percent;
-    }
+  /** Keeps the choices on this PC, next to earlier progress that was not taken over yet. */
+  function keepChoices() {
     try {
-      const positions = Object.fromEntries(Object.entries(saved.positions).slice(-200));
-      const progress = Object.fromEntries(Object.entries(savedProgress).slice(-200));
-      localStorage.setItem(savedKey, JSON.stringify({ speed, volume, autoNext, preferEnhanced, positions, progress }));
-    } catch { /* Reopening playback still works if local storage is unavailable. */ }
-    lastSave = Date.now();
+      const before = JSON.parse(localStorage.getItem(playerKey) ?? "{}") as object;
+      localStorage.setItem(playerKey, JSON.stringify({ ...before, speed, volume, autoNext, preferEnhanced }));
+    } catch { /* Playback still works if local storage is unavailable. */ }
   }
 
+  /** These two follow the account. */
+  function keepPreferences() {
+    keepChoices();
+    void watchApi.preferences(speed, autoNext).catch(() => {});
+  }
+
+  /** Keeps the place in this episode. A preview is a short sample, not the episode. */
+  async function save(send = false, ended = false) {
+    const path = selectedPath;
+    if (!path || !playback || enhancement === "preview") return;
+    if (!ended && (!playback.duration || (mode !== "playing" && mode !== "paused"))) return;
+    lastSave = Date.now();
+    if (send) lastSend = lastSave;
+    try { await watchApi.save(path, playback.position, playback.duration, ended, send); }
+    catch { /* The next save tries again. */ }
+  }
+
+  async function readWatched(): Promise<WatchList | undefined> {
+    if (!playlist) return;
+    const read = ++watchReads;
+    try {
+      const list = await watchApi.list(playlist.paths);
+      if (live && read === watchReads) watches = list.episodes;
+      return list;
+    } catch { /* The list keeps what it knew. */ }
+  }
+
+  async function mark(index: number) {
+    if (!playlist) return;
+    try { await watchApi.mark(playlist.paths[index], !watches[index]?.watched); }
+    catch (error) { if (live) issue = String(error); }
+  }
+
+  function title(path: string) { return filename(path).replace(/\.[^.]+$/, ""); }
   function filename(path: string) { return path.split(/[\\/]/).at(-1) ?? path; }
   function trackOption(track: Track) { return { value: String(track.id), label: track.name }; }
-  function time(ms: number) {
-    const seconds = Math.floor(ms / 1000);
-    const hours = Math.floor(seconds / 3600);
-    const minute = String(Math.floor(seconds / 60) % 60);
-    return (hours ? hours + ":" + minute.padStart(2, "0") : minute) + ":" + String(seconds % 60).padStart(2, "0");
-  }
 
-  async function load(index: number, beginning = false) {
+  /** Plays an episode from where it was left, or from `from`. */
+  async function load(index: number, from?: number) {
     if (!playlist?.paths[index] || !live) return;
     const generation = ++episodeGeneration;
-    record();
+    const kept = save(true);
     busy = true;
     issue = "";
     playback = undefined;
@@ -169,10 +182,14 @@
     handledEnd = false;
     toggled = null;
     current = index;
-    const resume = saved.positions[playlist.paths[index]];
+    if (goOn === index) goOn = null;
     try {
+      await kept;
+      if (enhancement === "preview") from = 0;
+      from ??= (await readWatched())?.episodes[index]?.resume ?? 0;
+      if (!live || generation !== episodeGeneration) return;
       const opened = await invoke<{ enhanced: boolean }>("subtitle_translator_player_load", {
-        token: playlist.token, index, start: !beginning && Number.isSafeInteger(resume) && resume > 0 ? resume : 0,
+        token: playlist.token, index, start: Math.round(from),
         enhanced: preferEnhanced,
       });
       if (live && generation === episodeGeneration) playingEnhanced = opened.enhanced;
@@ -198,14 +215,16 @@
   function switchVersion() {
     if (busy || (!playingEnhanced && !enhanced[current])) return;
     preferEnhanced = !playingEnhanced;
-    void load(current);
+    keepChoices();
+    void load(current, playable && mode !== "ended" ? playback?.position : undefined);
   }
 
   function firstEpisode(opened: Playlist) {
     if (typeof start === "number") return opened.paths[start] ? start : opened.index;
+    if (start === "continue") return nextEpisode(watches) ?? opened.index;
     if (start !== "enhanced") return opened.index;
     const ready = opened.paths.map((_, index) => index).filter((index) => opened.enhanced[index]);
-    return ready.find((index) => (savedProgress[opened.paths[index]] ?? 0) < 100) ?? ready[0] ?? opened.index;
+    return ready.find((index) => !watches[index]?.watched) ?? ready[0] ?? opened.index;
   }
 
   async function poll() {
@@ -218,10 +237,10 @@
       const settled = status.mode !== "playing" && status.mode !== "paused";
       if (toggled && (settled || status.mode === toggled.mode || Date.now() > toggled.until)) toggled = null;
       playback = toggled ? { ...status, mode: toggled.mode } : status;
-      if (Date.now() - lastSave >= 4000) record();
+      if (playback.mode === "playing" && Date.now() - lastSave >= saveEvery) void save(Date.now() - lastSend >= sendEvery);
       if (status.mode === "ended" && !handledEnd) {
         handledEnd = true;
-        record();
+        await save(true, true);
         if (autoNext && current + 1 < playlist.paths.length) await load(current + 1);
       }
     } catch (error) {
@@ -237,11 +256,12 @@
 
   function toggle() {
     if (!playable) return;
-    if (!playback || playback.mode === "ended") return void load(current, true);
+    if (!playback || playback.mode === "ended") return void load(current, 0);
     const next = playback.mode === "playing" ? "paused" : "playing";
     toggled = { mode: next, until: Date.now() + toggleDelay };
     playback = { ...playback, mode: next };
     void control({ type: next === "paused" ? "pause" : "play" });
+    if (next === "paused") void save(true);
   }
 
   function pointer(what: Pointer) {
@@ -265,7 +285,6 @@
     if (!playback?.duration) return;
     const next = Math.max(0, Math.min(playback.duration, value));
     playback = { ...playback, position: next };
-    record();
     void control({ type: "seek", value: next });
   }
 
@@ -413,7 +432,9 @@
     const timer = window.setInterval(poll, 300);
     const enhancedTimer = window.setInterval(findEnhanced, enhancedEvery);
     window.addEventListener("resize", scheduleLayout);
-    window.addEventListener("pagehide", record);
+    const leave = () => void save(true);
+    window.addEventListener("pagehide", leave);
+    const changes = listen(WATCH_EVENT, () => void readWatched());
     const pointers = listen<Pointer>("subtitle-player-pointer", ({ payload }) => { if (live) pointer(payload); });
     void (async () => {
       try {
@@ -425,17 +446,27 @@
         playlist = opened;
         enhanced = opened.enhanced;
         // Asked for an enhanced episode: an earlier switch to the originals does not count.
-        if (start !== null) preferEnhanced = true;
+        if (start === "enhanced" || (typeof start === "number" && opened.enhanced[start])) preferEnhanced = true;
+        const preferences = (await readWatched())?.preferences;
+        if (!live) return;
+        if (preferences) {
+          if (speeds.includes(preferences.speed)) speed = preferences.speed;
+          autoNext = preferences.autoNext;
+        }
+        keepChoices();
         await control({ type: "volume", value: volume });
         await control({ type: "speed", value: speed });
-        await load(firstEpisode(opened));
+        const first = firstEpisode(opened);
+        const next = nextEpisode(watches);
+        if (next !== first) goOn = next;
+        await load(first);
       } catch (error) {
         if (live) { issue = String(error); busy = false; }
       }
     })();
     return () => {
       live = false;
-      record();
+      void save(true);
       observer.disconnect();
       menus.disconnect();
       tooltips.disconnect();
@@ -446,7 +477,8 @@
       window.clearTimeout(hoverTimer);
       void pointers.then((stop) => stop()).catch(() => {});
       window.removeEventListener("resize", scheduleLayout);
-      window.removeEventListener("pagehide", record);
+      window.removeEventListener("pagehide", leave);
+      void changes.then((stop) => stop()).catch(() => {});
       if (playlist) void invoke("subtitle_translator_player_close", { token: playlist.token }).catch(() => {});
     };
   });
@@ -472,34 +504,47 @@
         <aside class="episode-rail" aria-label="Episodes">
           <div class="rail-heading">
             <h3>Episodes</h3>
-            <span>{enhancedCount ? `${enhancedCount} of ${playlist.paths.length} enhanced` : playlist.paths.length}</span>
+            <span>{watchedCount} of {playlist.paths.length} watched</span>
           </div>
+          {#if goOn !== null && playlist.paths[goOn]}
+            {@const index = goOn}
+            {@const resume = watches[index]?.resume}
+            <button class="btn small primary go-on" type="button" disabled={busy} title={filename(playlist.paths[index])} onclick={() => load(index)}>
+              <Play size={13} aria-hidden="true" /><span>Continue {title(playlist.paths[index])}{resume ? " at " + time(resume) : ""}</span>
+            </button>
+          {/if}
           <ol class="episode-list" bind:this={episodeList}>
             {#each playlist.paths as path, index (path)}
-              {@const percent = episodeProgress(path, index)}
-              {@const resume = !percent ? saved.positions[path] : 0}
-              <li>
-                <button class="episode" class:current={current === index} aria-current={current === index ? "true" : undefined}
+              {@const watch = watches[index]}
+              {@const playing = index === current && playback && playback.duration > 0 && mode !== "ended" ? playback : null}
+              {@const position = playing?.position ?? watch?.resume ?? 0}
+              {@const duration = playing?.duration ?? watch?.duration ?? 0}
+              {@const status = position ? time(position) + (duration ? " / " + time(duration) : "")
+                : watch?.watched ? "Watched" + (watch.marked > 1 ? " · " + formatRelative(watch.marked) : "") : "Not started"}
+              <li class:current={current === index}>
+                <button class="episode" aria-current={current === index ? "true" : undefined}
                   type="button" disabled={busy} title={filename(path)}
-                  aria-label={`${filename(path)}, ${enhanced[index] ? "enhanced, " : ""}${resume ? "resume at " + time(resume) : percent + "% watched"}`}
+                  aria-label={`${filename(path)}, ${enhanced[index] ? "enhanced, " : ""}${watch?.watched && position ? "watched, " : ""}${status}`}
                   onclick={() => { if (index !== current) void load(index); }}>
                   <span class="episode-heading">
-                    <span class="episode-title">{filename(path).replace(/\.[^.]+$/, "")}</span>
+                    <span class="episode-title" class:seen={watch?.watched}>{title(path)}</span>
+                    {#if enhanced[index]}<Sparkles size={12} aria-hidden="true" />{/if}
                   </span>
-                  {#if enhanced[index]}<span class="enhanced-mark" aria-hidden="true"><Sparkles size={11} /> Enhanced</span>{/if}
-                  <span class="watch-status" aria-hidden="true">
-                    <span class="watch-track"><span class="watch-fill" style:width={percent + "%"}></span></span>
-                    {#if percent === 100}<Check size={12} />
-                    {:else if resume}<span>{time(resume)}</span>
-                    {:else}<span>{percent}%</span>{/if}
-                  </span>
+                  {#if position}<span class="watch-track" aria-hidden="true"><span class="watch-fill" style:width={percentOf(position, duration) + "%"}></span></span>{/if}
+                  <span class="watch-status" aria-hidden="true">{status}</span>
                 </button>
+                {#if enhancement !== "preview"}
+                  <button class="mark" type="button" aria-pressed={!!watch?.watched} aria-label={"Watched: " + title(path)}
+                    data-tip={watch?.watched ? "Mark as not watched" : "Mark as watched"} onclick={() => mark(index)}>
+                    <Check size={13} strokeWidth={2.6} aria-hidden="true" />
+                  </button>
+                {/if}
               </li>
             {/each}
           </ol>
           {#if playlist.paths.length > 1}
             <label class="next-option">
-              <input type="checkbox" checked={autoNext} onchange={(event) => { autoNext = event.currentTarget.checked; record(); }} />
+              <input type="checkbox" checked={autoNext} onchange={(event) => { autoNext = event.currentTarget.checked; keepPreferences(); }} />
               Auto-play next episode
             </label>
           {/if}
@@ -555,7 +600,7 @@
                   data-tip={versionTip} disabled={busy} onclick={switchVersion}><Sparkles size={14} aria-hidden="true" /> {playingEnhanced ? "Enhanced" : "Original"}</button>
               {/if}
               <Select value={String(speed)} options={speedOptions} placement="top" animate={false} ariaLabel="Playback speed"
-                tip={`Playback speed · ${speed}×`} onchange={(value) => { speed = Number(value); record(); void control({ type: "speed", value: speed }); }}>
+                tip={`Playback speed · ${speed}×`} onchange={(value) => { speed = Number(value); keepPreferences(); void control({ type: "speed", value: speed }); }}>
                 {#snippet icon()}<Gauge size={18} aria-hidden="true" />{/snippet}
               </Select>
               {#if audioOptions.length > 1}
@@ -573,7 +618,7 @@
               <button class="icon-btn" type="button" disabled={!playable || mode === "ended"} aria-label="Import subtitles"
                 data-tip="Import subtitles" onclick={importSubtitles}><FileUp size={17} /></button>
               <label class="volume" data-tip="Volume"><Volume2 size={17} /><input type="range" min="0" max="100" step="1" bind:value={volume} aria-label="Volume"
-                oninput={(event) => { volume = Number(event.currentTarget.value); record(); void control({ type: "volume", value: volume }); }} /></label>
+                oninput={(event) => { volume = Number(event.currentTarget.value); keepChoices(); void control({ type: "volume", value: volume }); }} /></label>
               <button class="icon-btn" type="button" aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
                 data-tip={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen (F)"}
                 aria-keyshortcuts={fullscreen ? "Escape F" : "F"} disabled={!playlist || switchingFullscreen} onclick={() => changeFullscreen(!fullscreen)}>
@@ -604,19 +649,25 @@
   .episode-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; list-style: none; margin: 0; padding: 0 7px; }
   .episode-list::-webkit-scrollbar, .transport :global(.select-menu::-webkit-scrollbar) { width: 9px; }
   .episode-list::-webkit-scrollbar-thumb, .transport :global(.select-menu::-webkit-scrollbar-thumb) { border-width: 2px; background-color: var(--scroll-thumb-hover); }
-  .episode { display: grid; gap: 5px; width: 100%; padding: 8px 7px 8px 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-1); text-align: left; font-size: 12px; cursor: pointer; }
-  .episode:hover:not(:disabled) { background: var(--hover); }
-  .episode.current, .episode.current:hover:not(:disabled) { background: var(--selected); border-color: rgb(var(--accent-rgb) / 0.26); }
-  .episode:focus-visible { outline: 2px solid rgb(var(--accent-rgb)); outline-offset: -2px; }
+  .episode-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border: 1px solid transparent; border-radius: 8px; }
+  .episode-list li:hover { background: var(--hover); }
+  .episode-list li.current { background: var(--selected); border-color: rgb(var(--accent-rgb) / 0.26); }
+  .episode { display: grid; gap: 5px; min-width: 0; padding: 8px 4px 8px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--text-1); text-align: left; font-size: 12px; cursor: pointer; }
+  .episode:focus-visible, .mark:focus-visible { outline: 2px solid rgb(var(--accent-rgb)); outline-offset: -2px; }
   .episode-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .episode-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .enhanced-mark { display: flex; align-items: center; gap: 4px; color: rgb(var(--accent-soft-rgb)); font-size: 11px; }
+  .episode-heading :global(svg) { flex: none; color: rgb(var(--accent-soft-rgb)); }
+  .episode-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .episode-title.seen { color: var(--text-2); }
+  .mark { display: grid; place-items: center; width: 22px; height: 22px; margin-right: 6px; padding: 0; border: 1px solid var(--text-3); border-radius: 50%; background: transparent; color: transparent; cursor: pointer; }
+  .mark:hover { border-color: rgb(var(--accent-soft-rgb)); color: var(--text-2); }
+  .mark[aria-pressed="true"] { border-color: transparent; background: rgb(var(--accent-rgb)); color: #fff; }
+  .btn.go-on { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; margin: 0 10px 9px; }
+  .go-on span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .playing-version { display: flex; flex: none; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid rgb(var(--accent-rgb) / 0.4); border-radius: 999px; background: var(--selected); color: var(--text-1); font-size: 12px; }
   .playing-version.original { border-color: var(--glass-border); background: transparent; color: var(--text-2); }
   .version-toggle { min-height: 30px; border-radius: 999px; }
   .version-toggle[aria-pressed="true"] { background: var(--selected); border-color: rgb(var(--accent-rgb) / 0.4); color: var(--text-1); }
-  .watch-status { display: grid; grid-template-columns: minmax(0, 1fr) 4ch; align-items: center; gap: 8px; color: var(--text-3); text-align: right; font-size: 10px; font-variant-numeric: tabular-nums; }
-  .watch-status :global(svg) { justify-self: end; color: rgb(var(--accent-soft-rgb)); }
+  .watch-status { color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
   .watch-track { display: block; height: 3px; border-radius: 999px; overflow: hidden; background: var(--glass-border); }
   .watch-fill { display: block; height: 100%; border-radius: inherit; background: rgb(var(--accent-soft-rgb)); }
   .next-option { display: flex; align-items: center; gap: 7px; padding: 10px; border-top: 1px solid var(--glass-border); color: var(--text-2); font-size: 12px; }

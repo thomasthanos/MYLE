@@ -6,6 +6,7 @@ pub(crate) mod player;
 pub(crate) mod queue;
 pub(crate) mod resume;
 mod translate;
+pub(crate) mod watched;
 mod worker;
 
 use std::collections::HashSet;

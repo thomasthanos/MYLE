@@ -59,6 +59,35 @@ fn episode_name(path: &Path) -> Option<EpisodeName> {
     None
 }
 
+/// What an episode is known by in the list of watched ones: its series, season
+/// and number, so it stays the same one when it is renamed, on another PC, or
+/// as an export made from it. Any other video goes by its folder and name.
+pub(super) fn watch_key(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let source = enhanced_source(&stem)
+        .or_else(|| stem.rsplit_once(".el.burned").map(|(source, _)| source))
+        .unwrap_or(&stem);
+    if let Some(name) = episode_name(Path::new(&format!("{source}.mkv")))
+        && !matches!(name.series.as_str(), "episode" | "ep")
+    {
+        let season = name.season.map(|season| season.to_string()).unwrap_or_default();
+        return format!("{}|{season}|{}", name.series, name.number);
+    }
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.ends_with("MYLE Output"))
+        .or_else(|| path.parent()?.parent())
+        .and_then(Path::file_name)
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    format!("{folder}/{source}")
+}
+
 pub(super) fn short_path(path: &Path) -> Option<PathBuf> {
     let EpisodeName {
         series,
@@ -340,6 +369,26 @@ mod tests {
                 "Wangan Midnight - 10.mkv"
             ]
         );
+    }
+
+    #[test]
+    fn an_episode_is_known_by_the_same_key_wherever_and_whatever_it_is_called() {
+        let key = |path: &str| watch_key(Path::new(path));
+        let episode = key(r"C:\Anime\Wangan Midnight - 07.mkv");
+        for same in [
+            r"D:\Other\Wangan_Midnight_[07_of_2x]_[ru_jp].mkv",
+            r"C:\Anime\[Group] wangan midnight - 07 - Title [x].mkv",
+            r"C:\Anime\MYLE Output\Wangan Midnight - 07.enhanced.1080p.2.mkv",
+            r"C:\Anime\Wangan Midnight - 07.el.burned.mkv",
+        ] {
+            assert_eq!(key(same), episode, "{same}");
+        }
+        assert_ne!(key(r"C:\Anime\Wangan Midnight - 08.mkv"), episode);
+        assert_ne!(key(r"C:\A\Show S01E02.mkv"), key(r"C:\A\Show S02E02.mkv"));
+        // A name that says nothing about the series needs its folder.
+        assert_ne!(key(r"C:\One\Episode - 01.mkv"), key(r"C:\Two\Episode - 01.mkv"));
+        assert_ne!(key(r"C:\One\01.mkv"), key(r"C:\Two\01.mkv"));
+        assert_eq!(key(r"C:\One\Film.mkv"), key(r"D:\One\MYLE Output\Film.enhanced.1080p.mkv"));
     }
 
     #[test]

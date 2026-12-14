@@ -1,6 +1,8 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { onMount, tick } from "svelte";
+  import Check from "@lucide/svelte/icons/check";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Film from "@lucide/svelte/icons/film";
@@ -19,6 +21,7 @@
   import EnhanceDialog, { type EnhancementFiles, type EnhancementKind, type EnhancementOptions } from "./EnhanceDialog.svelte";
   import PlayerDialog, { type PlayerSelection, type PlayerStart } from "./PlayerDialog.svelte";
   import { dropFinished, enhanceQueue, unfinished } from "./episode-queue";
+  import { bringEarlierProgress, clock, nextEpisode, WATCH_EVENT, watchApi, type Watch } from "./watched";
 
   type Track = {
     index: number; title: string; language: string; codec: string;
@@ -73,6 +76,8 @@
   let playerStart = $state<PlayerStart>(null);
   let enhancementSelection = $state<number[] | null>(null);
   let included = $state(new Set<number>());
+  let watches = $state<Watch[]>([]);
+  let watchReads = 0;
 
   const active = $derived(view?.progress);
   const locked = $derived(!view || pending || !!active);
@@ -92,6 +97,10 @@
   const supported = $derived(source?.tracks.some((item) => item.format) ?? false);
   const result = $derived(view?.output && view.output.track === track ? view.output : null);
   const path = $derived(version === "reviewed" ? result?.reviewed : result?.original);
+  /** One text, so that looking again at the same episodes does not read their progress again. */
+  const watchPaths = $derived((folder ? folder.episodes.map((episode) => folder.path.replace(/[\\/]+$/, "") + "\\" + episode.name) : source ? [source.path] : []).join("\n"));
+  const watchedCount = $derived(watches.filter((watch) => watch.watched).length);
+  const next = $derived(nextEpisode(watches));
   const sourcePath = $derived(folder?.path ?? source?.path);
   const selectedEpisode = $derived(folder?.selected == null ? null : folder.episodes[folder.selected]);
   const canRetry = $derived(folder?.episodes.some((episode) => episode.stage === "failed" || episode.stage === "skipped"));
@@ -156,6 +165,16 @@
     view = next;
   }
 
+  async function readWatched(paths: string) {
+    const read = ++watchReads;
+    try {
+      const list = paths ? (await watchApi.list(paths.split("\n"))).episodes : [];
+      if (read === watchReads) watches = list;
+    } catch { if (read === watchReads) watches = []; }
+  }
+
+  $effect(() => void readWatched(watchPaths));
+
   async function finishJob(next: View) {
     const showReview = reviewOnCompletion;
     reviewOnCompletion = false;
@@ -188,7 +207,16 @@
     }
     void refresh(true);
     const timer = setInterval(() => void refresh(), 450);
-    return () => { alive = false; clearInterval(timer); };
+    const changes = listen(WATCH_EVENT, () => { if (alive) void readWatched(watchPaths); });
+    const otherPcs = () => void watchApi.refresh().catch(() => {});
+    void bringEarlierProgress().then(otherPcs);
+    window.addEventListener("focus", otherPcs);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", otherPcs);
+      void changes.then((stop) => stop()).catch(() => {});
+    };
   });
 
   async function action(run: () => Promise<void>) {
@@ -462,11 +490,16 @@
             </button>
             {#if sourcePath}
               <button type="button" class="btn pill" disabled={pending} aria-haspopup="dialog"
-                onclick={() => showPlayer(undefined, enhancedCount ? "enhanced" : null)}>
+                onclick={() => showPlayer(undefined, enhancedCount ? "enhanced" : "continue")}>
                 <Play size={16} /> {enhancedCount ? `Watch enhanced episodes (${enhancedCount})` : "Open player"}
               </button>
             {/if}
           {:else}
+            {#if sourcePath && next !== null}
+              <button type="button" class="btn pill" class:primary={!folder || doneCount === folder.episodes.length} disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer(undefined, "continue")}>
+                <Play size={16} /> Continue{folder ? " " + filename(folder.episodes[next]?.name ?? "").replace(/\.[^.]+$/, "") : ""}{watches[next]?.resume ? " at " + clock(watches[next].resume) : ""}
+              </button>
+            {/if}
             {#if !folder || doneCount < folder.episodes.length}
               <button type="button" class="btn pill" class:primary={!!folder || !result} disabled={locked || !validBudget || (folder ? remainingIncluded === 0 : track === null)}
                 onclick={() => folder ? runFolder() : translate()}>
@@ -486,7 +519,7 @@
                 <Film size={16} /> Enhance video
               </button>
             {/if}
-            {#if sourcePath}
+            {#if sourcePath && next === null}
               <button type="button" class="btn pill" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer()}>
                 <Play size={16} /> Open player
               </button>
@@ -607,7 +640,7 @@
         <div class="section-head">
           <div>
             <h2 id="subtitle-folder-title">Episodes</h2>
-            <p class="meta">{doneCount} of {folder.episodes.length} translated{enhancedCount ? `, ${enhancedCount} enhanced` : ""}</p>
+            <p class="meta">{doneCount} of {folder.episodes.length} translated{watchedCount ? `, ${watchedCount} watched` : ""}{enhancedCount ? `, ${enhancedCount} enhanced` : ""}</p>
           </div>
           <div class="actions">
             <button type="button" class="btn pill" aria-expanded={renamePreview} disabled={locked || (!renameCount && !renamePreview)}
@@ -633,6 +666,7 @@
         </div>
         <ol class="episode-list">
           {#each folder.episodes as episode, index (index)}
+            {@const watch = watches[index]}
             <li class:current={folder.selected === index}>
               <label class="episode-toggle">
                 <input type="checkbox" class="batch-checkbox" aria-label={"Include " + episode.name} checked={included.has(index)}
@@ -645,18 +679,22 @@
                 <span class="episode-info">
                   <span class="one-line" title={episode.name}>{episode.name}</span>
                   {#if renamePreview && episode.shortName}<span class="proposed-name">{episode.shortName}</span>{/if}
+                  {#if watch?.watched || watch?.resume}
+                    <span class="meta watch-state">
+                      {#if watch.watched}<Check size={13} strokeWidth={2.6} aria-hidden="true" /> Watched{/if}
+                      {#if watch.resume}<span class="metric">{watch.watched ? "· " : ""}Left at {clock(watch.resume)}{watch.duration ? " of " + clock(watch.duration) : ""}</span>{/if}
+                    </span>
+                  {/if}
                   {#if episode.detail}<span class="meta">{message(episode.detail)}</span>{/if}
                   {#if episode.renameError}<span class="meta">{episode.renameError}</span>{/if}
                   {#if episode.enhancementStatus}<span class="meta">{episode.enhancementStatus}</span>{/if}
                 </span>
                 <span class="episode-stage" class:running={episode.stage === "running"}>{episodeStages[episode.stage]}</span>
               </button>
-              {#if episode.enhanced}
-                <button type="button" class="btn small pill episode-play" disabled={pending} aria-haspopup="dialog"
-                  aria-label={"Play the enhanced version of " + episode.name} onclick={() => showPlayer(undefined, index)}>
-                  <Play size={13} aria-hidden="true" /> Enhanced
-                </button>
-              {/if}
+              <button type="button" class="btn small pill episode-play" disabled={pending} aria-haspopup="dialog"
+                aria-label={(episode.enhanced ? "Play the enhanced version of " : "Play ") + episode.name} onclick={() => showPlayer(undefined, index)}>
+                <Play size={13} aria-hidden="true" /> {episode.enhanced ? "Enhanced" : "Play"}
+              </button>
             </li>
           {/each}
         </ol>
@@ -707,7 +745,7 @@
     progress={active ?? null} {pending} error={problem} files={view?.enhancements ?? { preview: null, video: null }} ready={enhancedCount}
     notice={enhancementSelection ? view?.notice ?? null : null}
     onrun={startEnhancement} oncancel={() => command("cancel")}
-    onopen={openEnhancement} onwatch={(preferEnhanced) => showPlayer(undefined, preferEnhanced ? "enhanced" : null)}
+    onopen={openEnhancement} onwatch={(preferEnhanced) => showPlayer(undefined, preferEnhanced ? "enhanced" : "continue")}
     onclose={() => enhanceOpen = false} />
 {/if}
 
@@ -889,6 +927,8 @@
   .episode-list li:not(.current):hover, .cue:hover { background: var(--hover); }
   .episode-index, .episode-stage { font-size: 12px; color: var(--text-2); }
   .episode-info { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  .watch-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .watch-state :global(svg) { color: rgb(var(--accent-soft-rgb)); }
   .proposed-name, .running, .flag { color: var(--accent-2); font-size: 13px; }
   .review-panel { margin-top: 16px; }
   .filter { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 5px; }
