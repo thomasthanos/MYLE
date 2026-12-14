@@ -571,7 +571,7 @@
             <!-- The keyboard has Space and the button below for this. -->
             <button class="center-toggle" type="button" tabindex="-1" aria-hidden="true" bind:this={center}
               onclick={() => { toggle(); hover(); }} onpointermove={hover}>
-              {#if mode === "playing"}<Pause size={38} />{:else}<Play size={38} />{/if}
+              {#if mode === "playing"}<Pause size={48} />{:else}<Play size={48} />{/if}
             </button>
           {/if}
         </div>
@@ -597,17 +597,17 @@
               {/if}
               <button class="icon-btn" type="button" aria-label="Back 10 seconds" data-tip="Back 10 seconds" disabled={!playable} onclick={() => seek((playback?.position ?? 0) - 10000, -1)}>
                 <span class="seek-icon" aria-hidden="true">
-                  {#key seekPulse?.id ?? 0}<span class="seek-glyph" class:seek-back={seekPulse?.direction === -1}><RotateCcw size={17} /></span>{/key}
+                  {#key seekPulse?.id ?? 0}<span class="seek-glyph" class:seek-back={seekPulse?.direction === -1}><RotateCcw size={20} /></span>{/key}
                   {#if seekPulse?.direction === -1}<span class="seek-seconds">10</span>{/if}
                 </span>
               </button>
               <button class="btn primary play-toggle" type="button" aria-label={mode === "playing" ? "Pause" : "Play"}
                 data-tip={mode === "playing" ? "Pause" : "Play"} disabled={!playable} onclick={toggle}>
-                {#if mode === "playing"}<Pause size={18} />{:else}<Play size={18} />{/if}
+                {#if mode === "playing"}<Pause size={21} />{:else}<Play size={21} />{/if}
               </button>
               <button class="icon-btn" type="button" aria-label="Forward 10 seconds" data-tip="Forward 10 seconds" disabled={!playable} onclick={() => seek((playback?.position ?? 0) + 10000, 1)}>
                 <span class="seek-icon" aria-hidden="true">
-                  {#key seekPulse?.id ?? 0}<span class="seek-glyph" class:seek-forward={seekPulse?.direction === 1}><RotateCw size={17} /></span>{/key}
+                  {#key seekPulse?.id ?? 0}<span class="seek-glyph" class:seek-forward={seekPulse?.direction === 1}><RotateCw size={20} /></span>{/key}
                   {#if seekPulse?.direction === 1}<span class="seek-seconds">10</span>{/if}
                 </span>
               </button>
@@ -698,16 +698,16 @@
   .stage { position: relative; min-height: 130px; aspect-ratio: 16 / 9; max-height: min(68dvh, 760px); background: #06070a; color: #e8eaf1; display: grid; place-items: center; }
   .stage p { max-width: 48ch; margin: 14px; padding: 9px 13px; border: 1px solid rgb(255 255 255 / 0.12); border-radius: 12px; background: rgb(13 15 20 / 0.82); text-align: center; }
   /* The native video is cut out around this button so it stays above the picture. */
-  .center-toggle { position: absolute; inset: 0; width: 72px; height: 72px; margin: auto; display: grid; place-items: center; padding: 0; border: 1px solid rgb(255 255 255 / 0.3); border-radius: 50%; background: linear-gradient(145deg, rgb(var(--accent-rgb) / 0.82), rgb(25 31 50 / 0.9)); box-shadow: 0 8px 28px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.22); color: #fff; cursor: pointer; transition: filter 180ms ease, box-shadow 180ms ease, opacity 180ms ease; }
+  .center-toggle { position: absolute; inset: 0; width: 92px; height: 92px; margin: auto; display: grid; place-items: center; padding: 0; border: 1px solid rgb(255 255 255 / 0.3); border-radius: 50%; background: linear-gradient(145deg, rgb(var(--accent-rgb) / 0.82), rgb(25 31 50 / 0.9)); box-shadow: 0 8px 28px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.22); color: #fff; cursor: pointer; transition: filter 180ms ease, box-shadow 180ms ease, opacity 180ms ease; }
   .center-toggle:hover { filter: brightness(1.1); box-shadow: 0 12px 34px rgb(0 0 0 / 0.48), 0 0 0 8px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.26); }
-  .transport { position: absolute; inset: auto 0 16px; z-index: 1; display: grid; width: min(740px, calc(100% - 32px)); margin-inline: auto; gap: 10px; padding: 12px 15px 13px; border: 1px solid rgb(255 255 255 / 0.17); border-radius: 19px; background: linear-gradient(145deg, rgb(27 30 39 / 0.88), rgb(13 15 20 / 0.92)); box-shadow: 0 14px 40px rgb(0 0 0 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.08); color: var(--text-1); backdrop-filter: blur(20px) saturate(1.3); }
+  .transport { position: absolute; inset: auto 0 22px; z-index: 1; display: grid; width: min(1120px, calc(100% - 64px)); margin-inline: auto; gap: 13px; padding: 16px 21px 17px; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 23px; background: linear-gradient(145deg, rgb(27 30 39 / 0.9), rgb(13 15 20 / 0.94)); box-shadow: 0 18px 48px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.09); color: var(--text-1); backdrop-filter: blur(22px) saturate(1.35); }
   .timeline, .transport-controls, .playback-buttons, .playback-options, .volume { display: flex; align-items: center; gap: 8px; }
   .timeline input { flex: 1; min-width: 0; }
-  .time { min-width: 4ch; color: rgb(255 255 255 / 0.66); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
+  .time { min-width: 5ch; color: rgb(255 255 255 / 0.72); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
   .transport-controls, .playback-options { flex-wrap: wrap; }
   .transport-controls { justify-content: space-between; }
   .playback-buttons { gap: 5px; }
-  .playback-buttons .icon-btn { width: 36px; height: 36px; border: 1px solid transparent; border-radius: 50%; background: rgb(255 255 255 / 0.045); color: rgb(255 255 255 / 0.78); }
+  .playback-buttons .icon-btn { width: 44px; height: 44px; border: 1px solid transparent; border-radius: 50%; background: rgb(255 255 255 / 0.045); color: rgb(255 255 255 / 0.82); }
   .playback-buttons .icon-btn:hover:not(:disabled) { border-color: rgb(255 255 255 / 0.1); background: rgb(255 255 255 / 0.1); color: #fff; }
   .playback-buttons .icon-btn:disabled { opacity: 0.32; }
   .transport .icon-btn:not(:disabled), .transport .play-toggle:not(:disabled) { transition: opacity 150ms ease, transform 150ms ease; }
@@ -717,21 +717,21 @@
   .seek-glyph { display: grid; place-items: center; }
   .seek-glyph.seek-back { animation: seek-back 420ms ease-out; }
   .seek-glyph.seek-forward { animation: seek-forward 420ms ease-out; }
-  .seek-seconds { position: absolute; top: 50%; left: 50%; color: currentColor; font-size: 7px; font-weight: 700; line-height: 1; transform: translate(-50%, -50%); }
+  .seek-seconds { position: absolute; top: 50%; left: 50%; color: currentColor; font-size: 8px; font-weight: 700; line-height: 1; transform: translate(-50%, -50%); }
   @keyframes seek-back { 35% { opacity: 0.65; transform: rotate(-35deg) scale(1.12); } 100% { opacity: 1; transform: rotate(0) scale(1); } }
   @keyframes seek-forward { 35% { opacity: 0.65; transform: rotate(35deg) scale(1.12); } 100% { opacity: 1; transform: rotate(0) scale(1); } }
   .playback-options { margin-inline-start: auto; padding-inline-start: 10px; border-inline-start: 1px solid rgb(255 255 255 / 0.12); gap: 5px; }
   .playback-options { --select-menu-width: 132px; }
   .transport :global(.select-menu) { gap: 2px; padding: 5px; max-height: min(310px, 48dvh, var(--popover-space, 310px)); }
   .transport :global(.select-menu .menu-item) { min-height: 30px; padding: 5px 8px; }
-  .play-toggle { min-width: 44px; width: 44px; height: 44px; border-radius: 50%; padding: 0; justify-content: center; box-shadow: 0 5px 18px rgb(var(--accent-rgb) / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.2); }
-  .volume { gap: 7px; padding: 0 4px; color: rgb(255 255 255 / 0.7); }
-  .volume input { width: clamp(48px, 8vw, 82px); }
-  .timeline input[type="range"], .volume input[type="range"] { height: 4px; padding: 0; border: 0; border-radius: 999px; outline: none; background: linear-gradient(to right, rgb(var(--accent-rgb)) 0 var(--progress, 0%), rgb(255 255 255 / 0.2) var(--progress, 0%) 100%); cursor: pointer; appearance: none; }
-  .timeline input[type="range"]::-webkit-slider-runnable-track, .volume input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; background: transparent; }
-  .timeline input[type="range"]::-webkit-slider-thumb, .volume input[type="range"]::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.18); appearance: none; }
-  .timeline input[type="range"]::-moz-range-track, .volume input[type="range"]::-moz-range-track { height: 4px; border-radius: 999px; background: transparent; }
-  .timeline input[type="range"]::-moz-range-thumb, .volume input[type="range"]::-moz-range-thumb { width: 8px; height: 8px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.18); }
+  .play-toggle { min-width: 56px; width: 56px; height: 56px; border-radius: 50%; padding: 0; justify-content: center; box-shadow: 0 6px 21px rgb(var(--accent-rgb) / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.22); }
+  .volume { gap: 9px; padding: 0 6px; color: rgb(255 255 255 / 0.76); }
+  .volume input { width: clamp(64px, 9vw, 112px); }
+  .timeline input[type="range"], .volume input[type="range"] { height: 5px; padding: 0; border: 0; border-radius: 999px; outline: none; background: linear-gradient(to right, rgb(var(--accent-rgb)) 0 var(--progress, 0%), rgb(255 255 255 / 0.2) var(--progress, 0%) 100%); cursor: pointer; appearance: none; }
+  .timeline input[type="range"]::-webkit-slider-runnable-track, .volume input[type="range"]::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: transparent; }
+  .timeline input[type="range"]::-webkit-slider-thumb, .volume input[type="range"]::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -5px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.18); appearance: none; }
+  .timeline input[type="range"]::-moz-range-track, .volume input[type="range"]::-moz-range-track { height: 5px; border-radius: 999px; background: transparent; }
+  .timeline input[type="range"]::-moz-range-thumb, .volume input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.18); }
   .timeline input[type="range"]:focus-visible, .volume input[type="range"]:focus-visible { outline: 2px solid rgb(var(--accent-soft-rgb)); outline-offset: 5px; }
   .timeline input[type="range"]:disabled { cursor: default; opacity: 0.45; }
   input[type="checkbox"] { accent-color: rgb(var(--accent-rgb)); }
@@ -741,7 +741,10 @@
     .player { max-height: calc(100dvh - 16px); border-radius: 17px; }
     .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow: auto; }
     .episode-rail { grid-row: 2; contain: none; max-height: 220px; border-right: 0; border-top: 1px solid var(--glass-border); }
-    .transport { bottom: 8px; width: calc(100% - 16px); padding: 9px 10px 10px; border-radius: 15px; }
+    .transport { bottom: 10px; width: calc(100% - 20px); padding: 12px 13px 13px; border-radius: 17px; }
+    .playback-buttons .icon-btn { width: 38px; height: 38px; }
+    .play-toggle { min-width: 48px; width: 48px; height: 48px; }
+    .center-toggle { width: 76px; height: 76px; }
     .transport-controls { justify-content: center; }
     .playback-options { margin-inline-start: 0; padding-inline-start: 0; border-inline-start: 0; justify-content: center; }
     .playing-version { display: none; }
