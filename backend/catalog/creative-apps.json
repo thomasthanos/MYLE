@@ -23,7 +23,7 @@
     {
         "id": "creative.characteranimator.2026",
         "name": "Character Animator 2027",
-        "description": "Real-time 2D character animation.",
+        "description": "Animate characters in real time.",
         "category": "Creative",
         "icon": "/icons/Adobe-Character-Animator.svg",
         "sizeHint": 0,
@@ -44,7 +44,7 @@
     {
         "id": "creative.illustrator.2026",
         "name": "Illustrator 2027",
-        "description": "Vector graphics & illustration.",
+        "description": "Vector logos & illustration.",
         "category": "Creative",
         "icon": "/icons/Adobe-Illustrator.svg",
         "sizeHint": 0,
@@ -65,7 +65,7 @@
     {
         "id": "creative.indesign.2026",
         "name": "InDesign 2027",
-        "description": "Page layout & digital publishing.",
+        "description": "Page layout & print publishing.",
         "category": "Creative",
         "icon": "/icons/Adobe-InDesign.svg",
         "sizeHint": 0,
@@ -86,7 +86,7 @@
     {
         "id": "creative.lightroomclassic.2026",
         "name": "Lightroom Classic 2027",
-        "description": "RAW photo editing & organization.",
+        "description": "Edit & organize RAW photos.",
         "category": "Creative",
         "icon": "/icons/Adobe-Lightroom-Classic.svg",
         "sizeHint": 0,
@@ -107,7 +107,7 @@
     {
         "id": "creative.photoshop.2026",
         "name": "Photoshop 2027",
-        "description": "Image editing & digital design.",
+        "description": "Photo editing & digital art.",
         "category": "Creative",
         "icon": "/icons/Adobe-Photoshop.svg",
         "sizeHint": 0,
@@ -128,7 +128,7 @@
     {
         "id": "creative.premierepro.2026",
         "name": "Premiere Pro 2027",
-        "description": "Professional video editing.",
+        "description": "Edit video like a pro.",
         "category": "Creative",
         "icon": "/icons/Adobe-Premiere-Pro.svg",
         "sizeHint": 0,
@@ -149,7 +149,7 @@
     {
         "id": "creative.clipstudiopaint.5.1.4",
         "name": "Clip Studio Paint EX",
-        "description": "Illustration, comics & animation.",
+        "description": "Draw manga, comics & animation.",
         "category": "Creative",
         "icon": "/icons/Clip-Studio-Paint-EX.svg",
         "sizeHint": 0,
@@ -169,8 +169,8 @@
     },
     {
         "id": "office.professionalplus.2021-2024",
-        "name": "Office Pro Plus",
-        "description": "Word, Excel, PowerPoint & more.",
+        "name": "Office Pro Plus 2024",
+        "description": "Word, Excel, PowerPoint & Outlook.",
         "category": "Productivity",
         "icon": "/icons/Office-Professional-Plus.svg",
         "sizeHint": 0,
@@ -191,7 +191,7 @@
     {
         "id": "creative.impulse",
         "name": "Impulse",
-        "description": "Modern UI and tools for the Wand (WeMod) app.",
+        "description": "Modern interface for the Wand (WeMod) app.",
         "category": "Tools",
         "icon": "/icons/Impulse.svg",
         "sizeHint": 20351246,
@@ -208,7 +208,7 @@
     {
         "id": "creative.flstudio.2026",
         "name": "FL Studio 2026",
-        "description": "Music production: the full package, set up with the files its licence helper prepares.",
+        "description": "Beat making, mixing & recording.",
         "category": "Creative",
         "icon": "/icons/FL-Studio.svg",
         "sizeHint": 0,
