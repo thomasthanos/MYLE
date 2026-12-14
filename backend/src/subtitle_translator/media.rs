@@ -13,7 +13,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
 
-use super::{Encoding, SourceLanguage, document::Format, worker};
+use super::{Encoding, audio::Spoken, SourceLanguage, document::Format, worker};
 use crate::apps::process::hidden;
 
 const PROBE_FIELDS: &str = "format=duration:stream=index,codec_type,codec_name,extradata_size,width,height:stream_tags=language,title:stream_disposition=default,forced,attached_pic";
@@ -87,6 +87,7 @@ pub(super) struct Video {
     pub duration: f64,
     pub size: Option<ImageSize>,
     pub tracks: Vec<Track>,
+    pub spoken: Spoken,
     fonts: Vec<(u32, &'static str)>,
 }
 
@@ -100,6 +101,17 @@ pub(super) struct ImageSize {
 struct Probe {
     streams: Vec<Stream>,
     format: Option<Container>,
+}
+
+impl Probe {
+    fn spoken(&self) -> Spoken {
+        Spoken::of(
+            self.streams
+                .iter()
+                .filter(|stream| stream.codec_type == "audio")
+                .map(|stream| (stream.tags.language.as_str(), stream.tags.title.as_str())),
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -200,8 +212,12 @@ async fn fingerprint(path: &Path) -> Result<String, String> {
     Ok(crate::download::to_hex(&hash.finalize()))
 }
 
-pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
-    ffmpeg()?;
+/// The language a video is spoken in, without the rest of what `probe` reads.
+pub(super) async fn spoken(path: &Path) -> Result<Spoken, String> {
+    Ok(inspect(path).await?.spoken())
+}
+
+async fn inspect(path: &Path) -> Result<Probe, String> {
     let ffprobe = ffmpeg_tool("ffprobe.exe")
         .ok_or("ffprobe was not found. Install FFmpeg from Install & Update Apps.")?;
     if !path.is_absolute()
@@ -212,7 +228,6 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
     {
         return Err("Choose a local MKV video.".into());
     }
-    let fingerprint = fingerprint(&path).await?;
     let mut command = hidden(ffprobe);
     command
         .args([
@@ -228,9 +243,16 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
             "json",
             "-i",
         ])
-        .arg(&path);
+        .arg(path);
     let bytes = capture(command, 1024 * 1024, "Inspecting this MKV").await?;
-    let probe: Probe = serde_json::from_slice(&bytes).map_err(error)?;
+    serde_json::from_slice(&bytes).map_err(error)
+}
+
+pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
+    ffmpeg()?;
+    let probe = inspect(&path).await?;
+    let fingerprint = fingerprint(&path).await?;
+    let spoken = probe.spoken();
     let stream = probe
         .streams
         .iter()
@@ -282,6 +304,7 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
         duration,
         size,
         tracks,
+        spoken,
         fonts,
     })
 }

@@ -357,6 +357,7 @@ pub(crate) fn subtitle_translator_run_folder(
     off_peak_only: Option<bool>,
     russian_fallback: Option<bool>,
     selected: Option<Vec<usize>>,
+    agreed: bool,
 ) -> Result<View, String> {
     check_budget(budget_cents)?;
     let root = root()?;
@@ -391,7 +392,7 @@ pub(crate) fn subtitle_translator_run_folder(
             resume: true,
         };
         let result = job
-            .run_folder(indices, stop, &options, russian_fallback)
+            .run_folder(indices, stop, &options, russian_fallback, agreed)
             .await;
         if result.is_ok() {
             job.lock().notice = Some(
@@ -452,6 +453,7 @@ impl SubtitleTranslator {
         mut stop: watch::Receiver<bool>,
         options: &JobOptions<'_>,
         russian_fallback: bool,
+        agreed: bool,
     ) -> Result<(), String> {
         for index in indices {
             let path = {
@@ -477,6 +479,10 @@ impl SubtitleTranslator {
                 }
             };
             self.lock().video = Some(video.clone());
+            if let Err(detail) = video.spoken.check(agreed) {
+                self.finish_episode(Stage::Skipped, Some(detail));
+                continue;
+            }
             let Some(track) = video.preferred_track(russian_fallback) else {
                 let languages = if russian_fallback {
                     "English or Russian"
@@ -827,7 +833,7 @@ mod tests {
             off_peak_only: true,
             resume: true,
         };
-        job.run_folder(vec![0, 1], stop, &options, true)
+        job.run_folder(vec![0, 1], stop, &options, true, true)
             .await
             .unwrap();
         let mut session = job.lock();

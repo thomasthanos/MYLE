@@ -21,6 +21,7 @@
   import EnhanceDialog, { type EnhancementFiles, type EnhancementKind, type EnhancementOptions } from "./EnhanceDialog.svelte";
   import PlayerDialog, { type PlayerSelection, type PlayerStart } from "./PlayerDialog.svelte";
   import { dropFinished, enhanceQueue, unfinished } from "./episode-queue";
+  import { spokenQuestion, type SpokenVideo } from "./spoken";
   import { bringEarlierProgress, clock, nextEpisode, WATCH_EVENT, watchApi, type Watch } from "./watched";
 
   type Track = {
@@ -59,6 +60,7 @@
   let version = $state<"original" | "reviewed">("original");
   let pending = $state(false);
   let importing = $state<"file" | "folder" | null>(null);
+  let checkingAudio = $state(false);
   let error = $state("");
   let offerReview = $state(false);
   let reviewOnCompletion = false;
@@ -120,6 +122,7 @@
     if (active?.cancelling) return "Canceling…";
     if (active?.waitingUntil) return "Waiting for off-peak pricing";
     if (active) return active.label;
+    if (checkingAudio) return "Checking the audio language…";
     if (importing) return importing === "folder" ? "Choosing a folder…" : "Choosing a video…";
     if (problem) return "Action needed";
     if (!view) return "Loading translator…";
@@ -243,16 +246,40 @@
     });
   }
 
+  /**
+   * Starts `run` for Japanese videos, and for English ones if the user agrees.
+   * The backend checks each video again, and skips those in other languages.
+   */
+  async function ifSpokenFits(selected: number[] | null, run: (agreed: boolean) => Promise<void>) {
+    let agreed: boolean | null = null;
+    checkingAudio = true;
+    await action(async () => {
+      const { refusal, question } = spokenQuestion(await invoke<SpokenVideo[]>("subtitle_translator_spoken", { selected }));
+      checkingAudio = false;
+      if (refusal) throw refusal;
+      if (!question) agreed = false;
+      else if (await confirm(question)) agreed = true;
+    });
+    checkingAudio = false;
+    if (agreed !== null) await run(agreed);
+  }
+
   function translate() {
-    reviewing = false;
-    reviewOnCompletion = offerReview;
-    return command("translate", { track, budgetCents: cents, offPeakOnly });
+    return ifSpokenFits(null, (agreed) => {
+      reviewing = false;
+      reviewOnCompletion = offerReview;
+      return command("translate", { track, budgetCents: cents, offPeakOnly, agreed });
+    });
   }
 
   function runFolder() {
-    reviewing = false;
-    reviewOnCompletion = false;
-    return command("run_folder", { budgetCents: cents, offPeakOnly, russianFallback, selected: [...included] });
+    const selected = [...included];
+    const left = selected.filter((index) => folder?.episodes[index]?.stage !== "done");
+    return ifSpokenFits(left, (agreed) => {
+      reviewing = false;
+      reviewOnCompletion = false;
+      return command("run_folder", { budgetCents: cents, offPeakOnly, russianFallback, selected, agreed });
+    });
   }
 
   function chooseEpisode(index: number, checked: boolean) {
@@ -268,8 +295,11 @@
   }
 
   function startEnhancement(options: EnhancementOptions) {
-    enhancementSelection = enhancementQueue;
-    return command("enhance", { options, selected: enhancementSelection ? [...enhancementSelection] : null });
+    const selected = enhancementQueue ? [...enhancementQueue] : null;
+    return ifSpokenFits(selected, (agreed) => {
+      enhancementSelection = selected;
+      return command("enhance", { options: { ...options, agreed }, selected });
+    });
   }
 
   async function renameFolder() {

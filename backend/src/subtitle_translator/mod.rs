@@ -1,3 +1,4 @@
+pub(crate) mod audio;
 mod document;
 pub(crate) mod enhance;
 mod episodes;
@@ -501,6 +502,7 @@ pub(crate) fn subtitle_translator_translate(
     track: u32,
     budget_cents: u32,
     off_peak_only: Option<bool>,
+    agreed: bool,
 ) -> Result<View, String> {
     check_budget(budget_cents)?;
     let off_peak_only = off_peak_only.unwrap_or(false);
@@ -508,6 +510,7 @@ pub(crate) fn subtitle_translator_translate(
     let (video, track, previous, mut stop) = {
         let mut session = state.lock();
         let video = session.video.clone().ok_or("Import a video first.")?;
+        video.spoken.check(agreed)?;
         let track = video
             .tracks
             .iter()

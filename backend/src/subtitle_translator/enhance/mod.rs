@@ -179,6 +179,10 @@ pub(crate) struct Options {
     protect_details: bool,
     preview_start: Option<f64>,
     model: Model,
+    /// The user agreed to videos that are not Japanese. Kept with the run, so
+    /// that going on with it does not ask again.
+    #[serde(default)]
+    agreed: bool,
 }
 
 /// What Video2X upscales with.
@@ -234,6 +238,7 @@ pub(crate) fn subtitle_translator_enhance(
     let (video, size, mut stop) = {
         let mut session = state.lock();
         let video = session.video.clone().ok_or("Choose an episode first.")?;
+        video.spoken.check(options.agreed)?;
         let source = video
             .size
             .ok_or("This video's resolution could not be read.")?;
@@ -354,6 +359,7 @@ async fn enhance_episodes(
                 result = media::probe(path) => result?,
             };
             job.lock().video = Some(video.clone());
+            video.spoken.check(options.agreed)?;
             let size = video
                 .size
                 .and_then(|source| {
@@ -1226,6 +1232,7 @@ mod tests {
             low_denoise: true,
             protect_details: true,
             preview_start: Some(0.0),
+            agreed: true,
             model: Model::RealCugan,
         };
         let preview = render(&video, size, &options, engine.clone(), &mut stop, |_, _| {})
@@ -1277,6 +1284,7 @@ mod tests {
                 low_denoise: true,
                 protect_details: true,
                 preview_start: None,
+                agreed: true,
                 model: Model::RealCugan,
             },
             tool.into(),

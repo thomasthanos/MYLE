@@ -520,6 +520,7 @@ pub fn run() {
             subtitle_translator::queue::subtitle_translator_pick_episode,
             subtitle_translator::queue::subtitle_translator_run_folder,
             subtitle_translator::queue::subtitle_translator_rename_folder,
+            subtitle_translator::audio::subtitle_translator_spoken,
             subtitle_translator::subtitle_translator_translate,
             subtitle_translator::subtitle_translator_cues,
             subtitle_translator::subtitle_translator_recheck,
