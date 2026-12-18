@@ -85,20 +85,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
-          key: release
+          key: setup-fast
 
       - run: npm ci
 
-      - name: Build the setup (unsigned)
+      - name: Build the setup for smoke tests (unsigned)
         shell: pwsh
         run: |
-          npm run build
+          npm run build:fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install, update and uninstall it
         shell: pwsh
         run: |
-          $setup = Get-ChildItem "backend/target/release/bundle/setup/MYLE.exe" | Select-Object -First 1
+          $setup = Get-ChildItem "backend/target/fast/bundle/setup/MYLE.exe" | Select-Object -First 1
           if (-not $setup) { throw "The setup was not produced." }
           ./scripts/smoke-test-setup.ps1 -Setup $setup.FullName
 
@@ -106,7 +106,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: setup-${{ github.sha }}
-          path: backend/target/release/bundle/setup/MYLE.exe
+          path: backend/target/fast/bundle/setup/MYLE.exe
           retention-days: 7
 
   # MYLE Passwords' Android-only code (the Keystore, the update installer)

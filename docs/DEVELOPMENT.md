@@ -74,7 +74,7 @@ Tauri's `beforeDevCommand` and `beforeBuildCommand` (in `backend/tauri.conf.json
 
 | File | Runs on | Does |
 |---|---|---|
-| `ci.yml` | every push and pull request | frontend checks, Rust lint and tests, a Windows install smoke test. Each run's setup is kept as an artifact for 7 days |
+| `ci.yml` | pushes to `main` and pull requests | frontend checks, Rust lint and tests, and Windows install, upgrade and uninstall smoke tests using `npm run build:fast`. The test installer is kept for 7 days |
 | `release.yml` | a `v*` tag, or by hand | the signed release (see <a href="#8-updates-and-releases"><img alt="Updates and releases" src="https://img.shields.io/static/v1?label=&message=Updates%20and%20releases&color=8b83ff&labelColor=151c31&style=flat-square" /></a>) |
 | `mobile.yml` | a `mobile/…` branch, a tag, or by hand | the Android and iOS builds |
 | `keepalive.yml` | a schedule | keeps the workflows' storage alive |
