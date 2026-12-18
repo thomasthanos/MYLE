@@ -238,7 +238,8 @@
     about: showing.about,
   });
 
-  const nothingFound = $derived(terms.length > 0 && !Object.values(sectionShown).some(Boolean));
+  const resultCount = $derived(Object.values(sectionShown).filter(Boolean).length);
+  const nothingFound = $derived(terms.length > 0 && resultCount === 0);
   const hiddenSection = (id: SectionId) => !sectionShown[id];
 
   function onKey(event: KeyboardEvent) {
@@ -284,246 +285,250 @@
     </div>
   {/if}
 
-  <div class="content" class:filtered={terms.length > 0} hidden={nothingFound}>
-    <section id="settings-account" class="group" hidden={hiddenSection("account")} aria-labelledby="account-heading">
-      <header class="group-head">
-        <h2 id="account-heading">Account &amp; sync</h2>
-      </header>
-      <div class="stack">
-        <AccountCard />
-        <div class="more" class:open={showSyncedData}>
-          <button
-            type="button"
-            class="more-summary"
-            aria-expanded={showSyncedData}
-            onclick={() => (showSyncedData = !showSyncedData)}
-          >
-            <span class="more-label">
-              <FolderSync size={13} />
-              <span>What is saved in your account vs. this PC</span>
-            </span>
-            <span class="more-chevron" aria-hidden="true">
-              <ChevronDown size={13} />
-            </span>
-          </button>
-          {#if showSyncedData}
-            <div
-              class="more-body"
-              transition:slide={{ duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180, easing: cubicOut }}
+  <div class="content" class:filtered={terms.length > 0} class:multiple-results={resultCount > 1} hidden={nothingFound}>
+    <div class="column">
+      <section id="settings-account" class="group" hidden={hiddenSection("account")} aria-labelledby="account-heading">
+        <header class="group-head">
+          <h2 id="account-heading">Account &amp; sync</h2>
+        </header>
+        <div class="stack">
+          <AccountCard />
+          <div class="more" class:open={showSyncedData}>
+            <button
+              type="button"
+              class="more-summary"
+              aria-expanded={showSyncedData}
+              onclick={() => (showSyncedData = !showSyncedData)}
             >
-              <SyncedData />
-            </div>
+              <span class="more-label">
+                <FolderSync size={13} />
+                <span>What is saved in your account vs. this PC</span>
+              </span>
+              <span class="more-chevron" aria-hidden="true">
+                <ChevronDown size={13} />
+              </span>
+            </button>
+            {#if showSyncedData}
+              <div
+                class="more-body"
+                transition:slide={{ duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180, easing: cubicOut }}
+              >
+                <SyncedData />
+              </div>
+            {/if}
+          </div>
+        </div>
+      </section>
+
+      <section id="settings-startup" class="group" hidden={hiddenSection("startup")} aria-labelledby="startup-heading">
+        <header class="group-head">
+          <h2 id="startup-heading">Startup &amp; tray</h2>
+        </header>
+        <div class="panel rows">
+          {#if showing.startWindows}
+            <label class="row">
+              <span class="row-icon"><Power size={13} /></span>
+              <span class="text">
+                <strong>Start with Windows</strong>
+                <small>{startup.canChange ? "Opens MYLE when you sign in to Windows." : "Available in installed app."}</small>
+              </span>
+              <input type="checkbox" class="switch" checked={startup.enabled} disabled={!startup.canChange || startupBusy} onchange={(e) => void setStartup("enabled", e.currentTarget.checked)} />
+            </label>
+          {/if}
+          {#if showing.startMinimized && startup.enabled}
+            <label class="row">
+              <span class="row-icon"><Minimize2 size={13} /></span>
+              <span class="text">
+                <strong>Start minimized</strong>
+                <small>
+                  {startup.enabled
+                    ? "Waits in system tray instead of opening on screen."
+                    : "Turn on “Start with Windows” first."}
+                </small>
+              </span>
+              <input type="checkbox" class="switch" checked={startup.minimized} disabled={!startup.enabled || startupBusy} onchange={(e) => void setStartup("minimized", e.currentTarget.checked)} />
+            </label>
+          {/if}
+          {#if showing.tray}
+            <label class="row">
+              <span class="row-icon"><PanelBottomClose size={13} /></span>
+              <span class="text">
+                <strong>Keep running in the tray</strong>
+                <small>
+                  {keepInTray
+                    ? "Closing window keeps MYLE in tray (Ctrl+Shift+L works)."
+                    : "Closing window quits MYLE completely."}
+                </small>
+              </span>
+              <input type="checkbox" class="switch" checked={keepInTray} onchange={(e) => void setKeepInTray(e.currentTarget.checked)} />
+            </label>
           {/if}
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section id="settings-appearance" class="group" hidden={hiddenSection("appearance")} aria-labelledby="appearance-heading">
-      <header class="group-head">
-        <h2 id="appearance-heading">Appearance</h2>
-      </header>
-      <div class="panel">
-        <div class="theme-setting" hidden={!showing.theme}>
-          <div class="setting-head">
-            <span class="row-icon"><Moon size={13} /></span>
-            <span class="text">
-              <strong>Theme</strong>
-              <small>Drag the handle to compare themes.</small>
-            </span>
-          </div>
-          <ThemeComparison />
-        </div>
-        <div class="sidebar-setting" hidden={!showing.discordQuests}>
-          <label class="row">
-            <span class="row-icon"><Gift size={13} aria-hidden="true" /></span>
-            <span class="text">
-              <strong id="discord-quests-label">Show Discord Quests</strong>
-              <small id="discord-quests-hint">Add a shortcut to Quest Home to the sidebar on this PC.</small>
-            </span>
-            <input
-              type="checkbox"
-              class="switch"
-              aria-labelledby="discord-quests-label"
-              aria-describedby="discord-quests-hint"
-              checked={settings.showDiscordQuests}
-              onchange={(event) => settings.setShowDiscordQuests(event.currentTarget.checked)}
-            />
-          </label>
-        </div>
-      </div>
-    </section>
-
-    <section id="settings-startup" class="group" hidden={hiddenSection("startup")} aria-labelledby="startup-heading">
-      <header class="group-head">
-        <h2 id="startup-heading">Startup &amp; tray</h2>
-      </header>
-      <div class="panel rows">
-        {#if showing.startWindows}
-          <label class="row">
-            <span class="row-icon"><Power size={13} /></span>
-            <span class="text">
-              <strong>Start with Windows</strong>
-              <small>{startup.canChange ? "Opens MYLE when you sign in to Windows." : "Available in installed app."}</small>
-            </span>
-            <input type="checkbox" class="switch" checked={startup.enabled} disabled={!startup.canChange || startupBusy} onchange={(e) => void setStartup("enabled", e.currentTarget.checked)} />
-          </label>
-        {/if}
-        {#if showing.startMinimized && startup.enabled}
-          <label class="row">
-            <span class="row-icon"><Minimize2 size={13} /></span>
-            <span class="text">
-              <strong>Start minimized</strong>
-              <small>
-                {startup.enabled
-                  ? "Waits in system tray instead of opening on screen."
-                  : "Turn on “Start with Windows” first."}
-              </small>
-            </span>
-            <input type="checkbox" class="switch" checked={startup.minimized} disabled={!startup.enabled || startupBusy} onchange={(e) => void setStartup("minimized", e.currentTarget.checked)} />
-          </label>
-        {/if}
-        {#if showing.tray}
-          <label class="row">
-            <span class="row-icon"><PanelBottomClose size={13} /></span>
-            <span class="text">
-              <strong>Keep running in the tray</strong>
-              <small>
-                {keepInTray
-                  ? "Closing window keeps MYLE in tray (Ctrl+Shift+L works)."
-                  : "Closing window quits MYLE completely."}
-              </small>
-            </span>
-            <input type="checkbox" class="switch" checked={keepInTray} onchange={(e) => void setKeepInTray(e.currentTarget.checked)} />
-          </label>
-        {/if}
-      </div>
-    </section>
-
-    <section id="settings-cleanup" class="group" hidden={hiddenSection("cleanup")} aria-labelledby="cleanup-heading">
-      <header class="group-head">
-        <h2 id="cleanup-heading">Uninstall cleanup</h2>
-      </header>
-      <div class="panel rows">
-        <div class="row">
-          <span class="row-icon"><ShieldCheck size={13} /></span>
-          <span class="text">
-            <strong>Cleanup permissions</strong>
-            <small>Cleanup uses your Windows account. Administrator approval from that account can be reused in Uninstall Apps for up to five minutes.</small>
-          </span>
-        </div>
-        {#if legacyCleanupService}
+      <section id="settings-cleanup" class="group" hidden={hiddenSection("cleanup")} aria-labelledby="cleanup-heading">
+        <header class="group-head">
+          <h2 id="cleanup-heading">Uninstall cleanup</h2>
+        </header>
+        <div class="panel rows">
           <div class="row">
+            <span class="row-icon"><ShieldCheck size={13} /></span>
             <span class="text">
-              <strong>Old cleanup service</strong>
-              <small>Windows asks for approval to remove this service.</small>
+              <strong>Cleanup permissions</strong>
+              <small>Cleanup uses your Windows account. Administrator approval from that account can be reused in Uninstall Apps for up to five minutes.</small>
             </span>
-            <button type="button" class="btn" disabled={removingCleanupService} onclick={removeCleanupService}>
-              {removingCleanupService ? "Removing…" : "Remove service"}
-            </button>
           </div>
-        {/if}
-      </div>
-    </section>
-
-    <section id="settings-extension" class="group" hidden={hiddenSection("extension")} aria-labelledby="extension-heading">
-      <header class="group-head">
-        <h2 id="extension-heading">Browser extension</h2>
-      </header>
-      <div class="panel extension-panel">
-        <div class="extension-row">
-          <span class="row-icon"><Puzzle size={13} /></span>
-          <span class="text">
-            <strong>{extensionState.title}</strong>
-            {#if extensionState.detail}<small>{extensionState.detail}</small>{/if}
-          </span>
-          <div class="extension-actions">
-            <button class="btn small" onclick={() => (showBrowserSetup = true)}>Browser Setup</button>
-            {#if showChromeInstall}
-              <button class="btn small primary" onclick={() => open(EXTENSION_URL)}>
-                <Download size={12} /> Install from Chrome Web Store
-              </button>
-            {/if}
-            {#if showFirefoxInstall}
-              <button class="btn small primary" onclick={() => open(FIREFOX_EXTENSION_URL)}>
-                <Download size={12} /> Install from Firefox Add-ons
-              </button>
-            {/if}
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="settings-updates" class="group" hidden={hiddenSection("updates")} aria-labelledby="updates-heading">
-      <header class="group-head">
-        <h2 id="updates-heading">Updates</h2>
-      </header>
-      <LocalExtensionUpdate />
-      <UpdateAction {version} />
-    </section>
-
-    <section id="settings-about" class="group" hidden={hiddenSection("about")} aria-labelledby="about-heading">
-      <header class="group-head">
-        <h2 id="about-heading">About</h2>
-      </header>
-      <div class="panel about-panel">
-        <div class="about-main">
-          <div class="about-row">
-            <span class="brand-mark"><Logo size={26} /></span>
-            <div class="text">
-              <strong class="brand">MYLE</strong>
-              <small>© 2026 ThomasThanos</small>
-            </div>
-          </div>
-          <div class="links">
-            <button class="btn small" disabled={whatsNew.loading} onclick={() => void whatsNew.showCurrent()}>
-              {#if whatsNew.loading}<LoaderCircle size={12} class="spin" />{:else}<Sparkles size={12} />{/if} What's new
-            </button>
-            <button class="btn small" onclick={() => open(`${REPO_URL}/releases`)}>
-              <ExternalLink size={12} /> Releases
-            </button>
-            <button class="btn small" onclick={() => open(REPO_URL)}>
-              <ExternalLink size={12} /> GitHub
-            </button>
-          </div>
-        </div>
-        {#if publisher}
-          {#if publisher.machine}
-            <p class="publisher-note"><ShieldCheck size={13} /> Windows shows {publisher.name} as MYLE's publisher, in administrator prompts too.</p>
-          {:else if publisher.trusted}
-            <p class="publisher-note"><ShieldCheck size={13} /> Windows shows {publisher.name} as MYLE's publisher.</p>
-            <div class="publisher-offer">
+          {#if legacyCleanupService}
+            <div class="row">
               <span class="text">
-                <strong>In administrator prompts too</strong>
-                <small>
-                  Windows' administrator prompt only reads what every account on this PC trusts. Trusting
-                  {publisher.name} for every account needs administrator rights once; uninstalling MYLE takes it back
-                  the same way.
-                </small>
+                <strong>Old cleanup service</strong>
+                <small>Windows asks for approval to remove this service.</small>
               </span>
-              <button class="btn small" disabled={trusting} onclick={() => void trustMachine()}>
-                {#if trusting}<LoaderCircle size={12} class="spin" />{:else}<ShieldCheck size={12} />{/if}
-                {trusting ? "Waiting for Windows…" : "Trust for every account"}
-              </button>
-            </div>
-          {:else}
-            <div class="publisher-offer">
-              <span class="text">
-                <strong>Show {publisher.name} as the publisher</strong>
-                <small>
-                  MYLE is signed with {publisher.name}'s own certificate, so Windows calls its publisher unknown.
-                  Trust it for your Windows account and Windows shows {publisher.name} instead. Windows asks you to
-                  confirm; no administrator rights are needed, and uninstalling MYLE takes it back.
-                </small>
-              </span>
-              <button class="btn small" disabled={trusting} onclick={() => void trustPublisher()}>
-                {#if trusting}<LoaderCircle size={12} class="spin" />{:else}<ShieldCheck size={12} />{/if}
-                {trusting ? "Waiting for Windows…" : `Trust ${publisher.name}`}
+              <button type="button" class="btn" disabled={removingCleanupService} onclick={removeCleanupService}>
+                {removingCleanupService ? "Removing…" : "Remove service"}
               </button>
             </div>
           {/if}
-        {/if}
-      </div>
-    </section>
+        </div>
+      </section>
+
+      <section id="settings-extension" class="group" hidden={hiddenSection("extension")} aria-labelledby="extension-heading">
+        <header class="group-head">
+          <h2 id="extension-heading">Browser extension</h2>
+        </header>
+        <div class="panel extension-panel">
+          <div class="extension-row">
+            <span class="row-icon"><Puzzle size={13} /></span>
+            <span class="text">
+              <strong>{extensionState.title}</strong>
+              {#if extensionState.detail}<small>{extensionState.detail}</small>{/if}
+            </span>
+            <div class="extension-actions">
+              <button class="btn small" onclick={() => (showBrowserSetup = true)}>Browser Setup</button>
+              {#if showChromeInstall}
+                <button class="btn small primary" onclick={() => open(EXTENSION_URL)}>
+                  <Download size={12} /> Install from Chrome Web Store
+                </button>
+              {/if}
+              {#if showFirefoxInstall}
+                <button class="btn small primary" onclick={() => open(FIREFOX_EXTENSION_URL)}>
+                  <Download size={12} /> Install from Firefox Add-ons
+                </button>
+              {/if}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="column">
+      <section id="settings-appearance" class="group" hidden={hiddenSection("appearance")} aria-labelledby="appearance-heading">
+        <header class="group-head">
+          <h2 id="appearance-heading">Appearance</h2>
+        </header>
+        <div class="panel">
+          <div class="theme-setting" hidden={!showing.theme}>
+            <div class="setting-head">
+              <span class="row-icon"><Moon size={13} /></span>
+              <span class="text">
+                <strong>Theme</strong>
+                <small>Drag the handle to compare themes.</small>
+              </span>
+            </div>
+            <ThemeComparison />
+          </div>
+          <div class="sidebar-setting" hidden={!showing.discordQuests}>
+            <label class="row">
+              <span class="row-icon"><Gift size={13} aria-hidden="true" /></span>
+              <span class="text">
+                <strong id="discord-quests-label">Show Discord Quests</strong>
+                <small id="discord-quests-hint">Add a shortcut to Quest Home to the sidebar on this PC.</small>
+              </span>
+              <input
+                type="checkbox"
+                class="switch"
+                aria-labelledby="discord-quests-label"
+                aria-describedby="discord-quests-hint"
+                checked={settings.showDiscordQuests}
+                onchange={(event) => settings.setShowDiscordQuests(event.currentTarget.checked)}
+              />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section id="settings-updates" class="group" hidden={hiddenSection("updates")} aria-labelledby="updates-heading">
+        <header class="group-head">
+          <h2 id="updates-heading">Updates</h2>
+        </header>
+        <LocalExtensionUpdate />
+        <UpdateAction {version} />
+      </section>
+
+      <section id="settings-about" class="group" hidden={hiddenSection("about")} aria-labelledby="about-heading">
+        <header class="group-head">
+          <h2 id="about-heading">About</h2>
+        </header>
+        <div class="panel about-panel">
+          <div class="about-main">
+            <div class="about-row">
+              <span class="brand-mark"><Logo size={26} /></span>
+              <div class="text">
+                <strong class="brand">MYLE</strong>
+                <small>© 2026 ThomasThanos</small>
+              </div>
+            </div>
+            <div class="links">
+              <button class="btn small" disabled={whatsNew.loading} onclick={() => void whatsNew.showCurrent()}>
+                {#if whatsNew.loading}<LoaderCircle size={12} class="spin" />{:else}<Sparkles size={12} />{/if} What's new
+              </button>
+              <button class="btn small" onclick={() => open(`${REPO_URL}/releases`)}>
+                <ExternalLink size={12} /> Releases
+              </button>
+              <button class="btn small" onclick={() => open(REPO_URL)}>
+                <ExternalLink size={12} /> GitHub
+              </button>
+            </div>
+          </div>
+          {#if publisher}
+            {#if publisher.machine}
+              <p class="publisher-note"><ShieldCheck size={13} /> Windows shows {publisher.name} as MYLE's publisher, in administrator prompts too.</p>
+            {:else if publisher.trusted}
+              <p class="publisher-note"><ShieldCheck size={13} /> Windows shows {publisher.name} as MYLE's publisher.</p>
+              <div class="publisher-offer">
+                <span class="text">
+                  <strong>In administrator prompts too</strong>
+                  <small>
+                    Windows' administrator prompt only reads what every account on this PC trusts. Trusting
+                    {publisher.name} for every account needs administrator rights once; uninstalling MYLE takes it back
+                    the same way.
+                  </small>
+                </span>
+                <button class="btn small" disabled={trusting} onclick={() => void trustMachine()}>
+                  {#if trusting}<LoaderCircle size={12} class="spin" />{:else}<ShieldCheck size={12} />{/if}
+                  {trusting ? "Waiting for Windows…" : "Trust for every account"}
+                </button>
+              </div>
+            {:else}
+              <div class="publisher-offer">
+                <span class="text">
+                  <strong>Show {publisher.name} as the publisher</strong>
+                  <small>
+                    MYLE is signed with {publisher.name}'s own certificate, so Windows calls its publisher unknown.
+                    Trust it for your Windows account and Windows shows {publisher.name} instead. Windows asks you to
+                    confirm; no administrator rights are needed, and uninstalling MYLE takes it back.
+                  </small>
+                </span>
+                <button class="btn small" disabled={trusting} onclick={() => void trustPublisher()}>
+                  {#if trusting}<LoaderCircle size={12} class="spin" />{:else}<ShieldCheck size={12} />{/if}
+                  {trusting ? "Waiting for Windows…" : `Trust ${publisher.name}`}
+                </button>
+              </div>
+            {/if}
+          {/if}
+        </div>
+      </section>
+    </div>
   </div>
 </div>
 
@@ -553,33 +558,23 @@
   .clear:hover { background: var(--hover); color: var(--text-1); }
 
   .content {
+    --section-gap: clamp(14px, 1.5cqw, 20px);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
-    gap: clamp(14px, 1.5cqw, 20px) clamp(16px, 1.85cqw, 26px);
+    gap: var(--section-gap) clamp(16px, 1.85cqw, 26px);
   }
+
+  .column { display: grid; min-width: 0; gap: var(--section-gap); }
+  .filtered .column { display: contents; }
 
   @container settings-page (min-width: 840px) {
     .content:not(.filtered) {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-      grid-template-areas:
-        "account   appearance"
-        "startup   appearance"
-        "cleanup   appearance"
-        "extension appearance"
-        "updates   about";
     }
 
-    .content:not(.filtered) #settings-account { grid-area: account; }
-    .content:not(.filtered) #settings-appearance { grid-area: appearance; }
-    .content:not(.filtered) #settings-startup { grid-area: startup; }
-    .content:not(.filtered) #settings-cleanup { grid-area: cleanup; }
-    .content:not(.filtered) #settings-extension { grid-area: extension; }
-    .content:not(.filtered) #settings-updates { grid-area: updates; }
-    .content:not(.filtered) #settings-about { grid-area: about; }
-
     .filtered { grid-template-columns: minmax(0, 700px); }
-    .filtered:has(> .group:not([hidden]) ~ .group:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .filtered.multiple-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 
   .group { min-width: 0; display: grid; gap: 7px; scroll-margin-top: 10px; }
