@@ -117,10 +117,10 @@ opt-level = 2
 
 # Size-optimized release build.
 [profile.release]
-# Parallel codegen and thin LTO keep release binaries close to their previous
-# size while cutting the mostly single-threaded link that fat LTO needs.
+# Parallel codegen and no LTO keep the signed Windows build fast. The setup's
+# XZ payload keeps the larger binary's download close to the previous size.
 codegen-units = 16
-lto = "thin"
+lto = "off"
 opt-level = "s"
 # A panic ends only the command or thread it happened in, and the cleanup guards on the way
 # (rollbacks, zeroized keys) still run; `crash_log` writes it down first.

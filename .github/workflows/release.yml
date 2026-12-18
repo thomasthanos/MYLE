@@ -60,6 +60,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
+          # Keep the release target separate from CI's debug/test target.
+          shared-key: release
 
       - name: Read the app version and update feed
         shell: pwsh
@@ -118,18 +120,6 @@ jobs:
           }
           # Windows PowerShell, as `npm run build` runs it.
           powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-setup.ps1 -Phase binaries
-
-      # The unit tests, as CI runs them, before anything is signed or sent.
-      # The build above made the app's frontend and the Ludusavi files.
-      - name: Tests
-        if: env.SKIP_CHECKS != 'true'
-        shell: pwsh
-        run: |
-          npx vite build --mode mobile
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path backend/Cargo.toml --workspace
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test "scripts/tests/*.test.mjs"
 
       - name: Sign the app and the uninstaller
         if: env.HAS_CERT == 'true'
@@ -204,8 +194,93 @@ jobs:
           path: out/*
           retention-days: 7
 
-      - name: Publish to Cloudflare R2
+      - name: Share the installer for publishing
         if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer
+          path: out/*
+          retention-days: 1
+
+  # Runs alongside the build: the debug/test cache is CI's, so this job is
+  # warm while the release job compiles its optimized artifacts.
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.99.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          shared-key: windows-tests
+          save-if: false
+
+      - name: Read the skip-checks tag note
+        shell: pwsh
+        run: |
+          $skip = $false
+          if ("${{ github.ref_type }}" -eq "tag") {
+            git fetch --force --depth=1 origin "refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}" 2>$null
+            $notes = @(git for-each-ref '--format=%(contents)' "refs/tags/${{ github.ref_name }}")
+            $skip = $notes -contains "Checks: skip"
+          }
+          "SKIP_CHECKS=$($skip.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - run: npm ci
+
+      - run: node scripts/prepare-extension.mjs && npx vite build
+
+      - run: npx vite build --mode setup
+
+      - run: npx vite build --mode mobile
+
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/bootstrap-game-saves.ps1
+
+      - name: Tests
+        if: env.SKIP_CHECKS != 'true'
+        run: cargo test --locked --manifest-path backend/Cargo.toml --workspace
+
+      - name: Script tests
+        if: env.SKIP_CHECKS != 'true'
+        run: node --test "scripts/tests/*.test.mjs"
+
+  publish:
+    needs: [windows, tests]
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download the installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer
+          path: out
+
+      - name: Read the app version and update feed
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $feed = (Select-String -Path backend/src/updater.rs -Pattern 'UPDATE_FEED: &str = "([^"]+)"').Matches[0].Groups[1].Value
+          $base = $feed.Substring(0, $feed.LastIndexOf('/'))
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "FEED_URL=$feed" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "FEED_BASE=$base" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SETUP_NAME=MYLE.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Publish to Cloudflare R2
         shell: pwsh
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -272,7 +347,6 @@ jobs:
           Assert-Served "latest.json" (Get-FileHash $feedFile -Algorithm SHA256).Hash.ToLowerInvariant()
 
       - name: Publish the GitHub release
-        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
