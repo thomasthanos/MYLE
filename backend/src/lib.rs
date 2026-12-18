@@ -1,4 +1,5 @@
 mod account;
+mod boot;
 mod autoclicker;
 mod apps;
 mod uninstall;
@@ -107,11 +108,14 @@ fn create_splash(app: &mut tauri::App) -> tauri::Result<()> {
     .data_directory(data_dir)
     .build()?;
     window_sizing::center_splash(&splash, monitor)?;
-    webview_policy::harden(&splash)
+    webview_policy::harden(&splash)?;
+    splash.show()
 }
 /// The main window, hidden until the hand-over. Once only.
-fn create_main(app: &AppHandle) -> tauri::Result<()> {
+async fn create_main(app: &AppHandle) -> tauri::Result<()> {
     use tauri::window::Color;
+    static CREATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _creating = CREATING.lock().await;
     if app.get_webview_window("main").is_some() {
         return Ok(());
     }
@@ -129,7 +133,10 @@ fn create_main(app: &AppHandle) -> tauri::Result<()> {
         .background_color(Color(0, 0, 0, 0))
         .data_directory(data_dir)
         .build()?;
-    webview_policy::harden(&main)?;
+    if let Err(error) = webview_policy::harden(&main) {
+        let _ = main.destroy();
+        return Err(error);
+    }
     Ok(())
 }
 /// The splash and shell each report when they are ready to hand over.
@@ -138,44 +145,45 @@ static MAIN_READY: AtomicBool = AtomicBool::new(false);
 static HANDED_OVER: AtomicBool = AtomicBool::new(false);
 /// The main page has drawn behind the splash; the update lookup listens for it.
 pub(crate) static MAIN_DRAWN: tokio::sync::Notify = tokio::sync::Notify::const_new();
-fn hand_over(app: &AppHandle) -> tauri::Result<()> {
+async fn hand_over(app: &AppHandle) -> tauri::Result<()> {
     if SPLASH_DONE.load(Ordering::SeqCst) && MAIN_READY.load(Ordering::SeqCst) {
-        show_main_once(app)?;
-    }
-    Ok(())
-}
-fn show_main_once(app: &AppHandle) -> tauri::Result<()> {
-    if !HANDED_OVER.swap(true, Ordering::SeqCst) && let Err(error) = show_main(app) {
-        HANDED_OVER.store(false, Ordering::SeqCst);
-        return Err(error);
+        static HANDOVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _handover = HANDOVER.lock().await;
+        if !HANDED_OVER.load(Ordering::SeqCst) {
+            show_main(app)?;
+            HANDED_OVER.store(true, Ordering::SeqCst);
+        }
     }
     Ok(())
 }
 /// Called by the splash once it is on screen: now the main window loads.
 /// Async: a window created from a sync command deadlocks on Windows.
 #[tauri::command]
-async fn splash_shown(app: AppHandle) -> Result<(), String> {
-    create_main(&app).map_err(|e| e.to_string())
+async fn splash_shown(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "splash" {
+        return Err("Only the splash can acknowledge its first frame.".into());
+    }
+    create_main(window.app_handle()).await.map_err(|e| e.to_string())
 }
 /// Called once the splash is ready to make way for the main window.
 #[tauri::command]
-async fn finish_startup(app: AppHandle) -> Result<(), String> {
+async fn finish_startup(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "splash" {
+        return Err("Only the splash can finish startup.".into());
+    }
     SPLASH_DONE.store(true, Ordering::SeqCst);
-    hand_over(&app).map_err(|e| e.to_string())
+    hand_over(window.app_handle()).await.map_err(|e| e.to_string())
 }
 /// Called by the main page once it has drawn.
 #[tauri::command]
-async fn main_ready(app: AppHandle) -> Result<(), String> {
-    MAIN_READY.store(true, Ordering::SeqCst);
-    MAIN_DRAWN.notify_one();
-    hand_over(&app).map_err(|e| e.to_string())
-}
-/// The page to open on start: the Password Manager when the browser extension
-/// started the app (`--open-passwords`), Game Saves from a scheduled backup's notice, Steam
-/// Game Helper from its own.
-#[tauri::command]
-fn start_page() -> Option<&'static str> {
-    page_asked(&std::env::args().collect::<Vec<_>>())
+async fn main_ready(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the main window can report readiness.".into());
+    }
+    if !MAIN_READY.swap(true, Ordering::SeqCst) {
+        MAIN_DRAWN.notify_one();
+    }
+    hand_over(window.app_handle()).await.map_err(|e| e.to_string())
 }
 fn page_asked(args: &[String]) -> Option<&'static str> {
     if args.iter().any(|a| a == passwords::browser::OPEN_FLAG) {
@@ -289,7 +297,7 @@ pub fn run_game_saves_notice() -> Option<i32> {
 }
 fn show_main(app: &AppHandle) -> tauri::Result<()> {
     let Some(main) = app.get_webview_window("main") else {
-        return Ok(());
+        return Err(std::io::Error::other("The main window is unavailable.").into());
     };
     let splash = app.get_webview_window("splash");
     if !main.is_visible()? {
@@ -341,13 +349,6 @@ pub fn run() {
     if running && !running_copy_listens() {
         return;
     }
-    if !running {
-        if let Err(error) = storage::prepare() {
-            eprintln!("Application-data migration failed: {error}");
-        }
-        // Before any window creates the web view profile.
-        whats_new::note_previous_install();
-    }
     let account_state = account::AccountState::default();
     let cleanup = apps::Cleanup::default();
     let jobs = apps::Jobs::default();
@@ -376,21 +377,8 @@ pub fn run() {
             // The browser extension (or a myle: link) wants the vault.
             if args.iter().any(|a| a == passwords::browser::OPEN_FLAG) {
                 passwords::browser::ask_to_unlock(app);
-            }
-            // A scheduled backup's notice was clicked: go to Game Saves.
-            if args.iter().any(|a| a == game_saves::notice::OPEN_FLAG) {
-                let _ = app.emit("myle-navigate", "game-saves");
-            }
-            // Something became free on Steam and its notice was clicked.
-            if args.iter().any(|a| a == game_saves::notice::OPEN_STEAM_HELPER_FLAG) {
-                let _ = app.emit("myle-navigate", "steam-helper");
-            }
-            if args.iter().any(|a| a == "--open-system-cleaner") {
-                let _ = app.emit("myle-navigate", "system-cleaner");
-            }
-            // A finished Discord quest's notice was clicked.
-            if args.iter().any(|a| a == game_saves::notice::OPEN_DISCORD_QUESTS_FLAG) {
-                let _ = app.emit("myle-navigate", "discord-quests");
+            } else if let Some(page) = page_asked(&args) {
+                boot::navigate(app, page);
             }
         }))
         .plugin(tauri_plugin_opener::init())
@@ -419,6 +407,12 @@ pub fn run() {
         .setup({
             let cleanup = cleanup.clone();
             move |app| {
+                // The single-instance plugin has claimed the process before any migration.
+                if let Err(error) = storage::prepare() {
+                    eprintln!("Application-data preparation failed: {error}");
+                }
+                whats_new::note_previous_install();
+                boot::start(app);
                 create_splash(app)?;
                 passwords::watch(app.handle().clone(), passwords_state.clone());
                 passwords::serve_browser(app.handle().clone(), passwords_state.clone());
@@ -434,12 +428,17 @@ pub fn run() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     handle.state::<apps::creative::GithubTools>().clear_stale();
-                    if let Ok(file) = storage::roaming_item("pending-cleanup.json") {
+                    if let Ok(file) = storage::cleanup_file() {
                         cleanup.init(file);
                     }
                 });
-                // The installer of the last update, if any. This runs before the splash can start a new download into the same folder. An installer still exiting after relaunching us stays locked and goes on a later start.
-                let _ = std::fs::remove_dir_all(updater::update_dir());
+                tauri::async_runtime::spawn_blocking(updater::clear_previous_stage);
+                tauri::async_runtime::spawn_blocking(|| {
+                    // This moves the sealed files without opening the vault or reading its cache.
+                    if let Err(error) = storage::passwords_dir() {
+                        eprintln!("{error}");
+                    }
+                });
                 updater::sweep_leftovers_later();
                 temp_leftovers::sweep_later();
                 // While MYLE runs, whoever has opened Steam Game Helper hears about games that have just become free.
@@ -449,20 +448,29 @@ pub fn run() {
                 discord_quests::prepare(app.handle());
                 // Auto-Pilot, if the owner asked for it to start by itself.
                 discord_quests::start_pilot_if_wanted(app.handle().clone());
-                // If the splash never gets to call finish_startup (a failed update check, a broken page), show the window anyway.
+                // Recover a failed splash module without exposing a main window that never mounted.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                     loop {
-                        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
                         if HANDED_OVER.load(Ordering::SeqCst) {
                             return;
                         }
-                        // A verified update installation still owns the splash.
-                        if updater::is_updating() {
-                            continue;
+                        if !updater::is_updating() {
+                            let _ = create_main(&handle).await;
                         }
-                        if create_main(&handle).is_ok() && show_main_once(&handle).is_ok() {
+                        tokio::time::sleep(std::time::Duration::from_secs(9)).await;
+                        if HANDED_OVER.load(Ordering::SeqCst) {
                             return;
+                        }
+                        if !updater::is_updating() {
+                            SPLASH_DONE.store(true, Ordering::SeqCst);
+                            if MAIN_READY.load(Ordering::SeqCst) && hand_over(&handle).await.is_ok() {
+                                return;
+                            }
+                            if let Some(splash) = handle.get_webview_window("splash") {
+                                let _ = splash.eval("document.getElementById('startup-recovery')?.removeAttribute('hidden')");
+                            }
                         }
                     }
                 });
@@ -513,7 +521,7 @@ pub fn run() {
             taskbar::taskbar_pin,
             taskbar::taskbar_pin_dismiss,
             taskbar::taskbar_open_notification_settings,
-            start_page,
+            boot::bootstrap_app,
             subtitle_translator::subtitle_translator_status,
             subtitle_translator::subtitle_translator_import,
             subtitle_translator::queue::subtitle_translator_import_folder,

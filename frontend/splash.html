@@ -5,10 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <title>MYLE</title>
-    <style>html { background: #0a0c12; }</style>
+    <style>
+      html { background: #0a0c12; color: #f3f3f3; }
+      #startup-placeholder, #startup-recovery:not([hidden]) {
+        position: fixed;
+        z-index: 20;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        padding: 24px;
+        background: #0a0c12;
+      }
+    </style>
   </head>
   <body>
     <div id="splash"></div>
+    <div id="startup-placeholder" role="status"><strong>MYLE</strong><span>Starting…</span></div>
+    <div id="startup-recovery" role="alert" hidden>
+      <strong>MYLE is taking longer than expected to start.</strong>
+      <span>If it does not open, press Alt+F4 and reopen MYLE.</span>
+    </div>
     <script type="module" src="/splash.ts"></script>
   </body>
 </html>

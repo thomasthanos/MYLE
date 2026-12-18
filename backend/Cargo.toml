@@ -1,6 +1,6 @@
 [package]
 name = "make-your-life-easier"
-version = "13.1.4"
+version = "13.1.5"
 description = "MYLE — Make Your Life Easier"
 authors = ["ThomasThanos"]
 edition = "2024"
@@ -149,6 +149,13 @@ opt-level = 3
 
 [profile.release.package.sha2]
 opt-level = 3
+
+# Local installer builds keep release behavior and reuse compiled code across edits.
+[profile.fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
 
 [dev-dependencies]
 qrcode = { version = "0.14.1", default-features = false }

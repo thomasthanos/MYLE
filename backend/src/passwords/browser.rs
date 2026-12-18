@@ -1452,8 +1452,7 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
                     .then_with(|| a.username.to_lowercase().cmp(&b.username.to_lowercase()))
             });
             // Only what the app already has: the browser never makes it fetch.
-            if vault.prefs().website_icons {
-                let cache = vault.icons()?;
+            if vault.prefs().website_icons && let Some(cache) = vault.loaded_icons() {
                 let mut budget = ICONS_PER_ANSWER;
                 for login in &mut logins {
                     let icon = super::icons::icon_host(&login.site)
@@ -1971,7 +1970,7 @@ pub fn open_vault(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
-    let _ = app.emit("myle-navigate", "password-manager");
+    crate::boot::navigate(app, "password-manager");
 }
 #[cfg(test)]
 mod tests {

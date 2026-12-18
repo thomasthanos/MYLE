@@ -1,4 +1,5 @@
 // ! Where the app keeps its data: next to the install, the way the old app did. ! ! - settings, the account and Game Saves: `%APPDATA%\ThomasThanos\MakeYourLifeEasier` ! - caches and the web view's profile (local storage): ! `%LOCALAPPDATA%\ThomasThanos\MakeYourLifeEasier\data`, inside the install ! folder (`%LOCALAPPDATA%\ThomasThanos\MakeYourLifeEasier`) ! ! Versions up to 7.0.x used Tauri's identifier-named folders; a development ! build used "Make Your Life Easier". Those move over once, and only whole: ! half a web view profile loses the settings kept in its local storage. When ! the move is not possible yet (the previous version still runs during an ! update and holds its profile), this run keeps using the old folder and the ! next start tries again.
+mod migration;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use crate::download::err;
@@ -21,7 +22,6 @@ const TIDIED: [(&str, &str, &str); 9] = [
 ];
 const ROAMING_TIDIED: &[&str] = &[
     "github-releases.json",
-    "pending-cleanup.json",
     "project-backups.json",
     "whats-new.json",
 ];
@@ -40,6 +40,15 @@ static DIRS: OnceLock<Dirs> = OnceLock::new();
 pub fn roaming_dir() -> Result<PathBuf, String> {
     dirs().map(|dirs| dirs.roaming.clone())
 }
+pub(crate) fn passwords_dir() -> Result<PathBuf, String> {
+    migration::passwords_dir()
+}
+pub(crate) fn account_dir() -> Result<PathBuf, String> {
+    migration::account_dir()
+}
+pub(crate) fn cleanup_file() -> Result<PathBuf, String> {
+    migration::cleanup_file()
+}
 /// Where an internal roaming item is, including one that could not be moved yet.
 pub fn roaming_item(name: &str) -> Result<PathBuf, String> {
     let root = roaming_dir()?;
@@ -57,7 +66,7 @@ pub fn roaming_item(name: &str) -> Result<PathBuf, String> {
 pub fn has_roaming_data_except(marker: &str) -> bool {
     roaming_dir().is_ok_and(|root| {
         contains_data(&root, &[INTERNAL, marker])
-            || contains_data(&root.join(INTERNAL), &[marker])
+            || contains_data(&root.join(INTERNAL), &[marker, migration::JOURNALS])
     })
 }
 fn contains_data(dir: &Path, excluded: &[&str]) -> bool {
@@ -151,7 +160,7 @@ fn tidy_roaming(root: &Path) {
     // Health restore entries store absolute paths to their backups.
     hide(&root.join("software-health"));
     let internal = root.join(INTERNAL);
-    if std::fs::create_dir_all(&internal).is_err() {
+    if migration::ensure_directory(&internal).is_err() {
         return;
     }
     hide(&internal);

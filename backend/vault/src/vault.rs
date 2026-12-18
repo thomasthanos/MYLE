@@ -787,6 +787,11 @@ impl Vault {
         Ok(unlocked.icons.as_mut().expect("read above"))
     }
 
+    /// Icons already loaded by the UI. Browser autofill can use them without disk I/O.
+    pub fn loaded_icons(&self) -> Option<&IconCache> {
+        self.unlocked.as_ref()?.icons.as_ref()
+    }
+
     pub fn save_icons(&self) -> Result<(), String> {
         let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
         let Some(cache) = &unlocked.icons else { return Ok(()) };

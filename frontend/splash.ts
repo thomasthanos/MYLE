@@ -18,4 +18,6 @@ hardenWebview();
 mount(ContextMenuHost, { target: document.body });
 // Its tooltips are drawn by the app, as in every other window.
 mount(TooltipHost, { target: document.body });
-export default mount(Splash, { target: document.getElementById("splash")! });
+const splash = mount(Splash, { target: document.getElementById("splash")! });
+document.getElementById("startup-placeholder")?.remove();
+export default splash;

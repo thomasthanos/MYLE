@@ -63,6 +63,12 @@ pub fn update_dir() -> std::path::PathBuf {
         .join("MakeYourLifeEasier")
         .join("update")
 }
+pub(crate) fn clear_previous_stage() {
+    static CLEAR: std::sync::Once = std::sync::Once::new();
+    CLEAR.call_once(|| {
+        let _ = std::fs::remove_dir_all(update_dir());
+    });
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateAsset {
     pub name: String,
@@ -330,7 +336,10 @@ pub async fn install_update(
     }
     UPDATING.store(true, std::sync::atomic::Ordering::Relaxed);
     let _reset = ResetUpdating;
-    let (stage, slot) = tauri::async_runtime::spawn_blocking(|| StagedUpdate::create(&update_dir()))
+    let (stage, slot) = tauri::async_runtime::spawn_blocking(|| {
+        clear_previous_stage();
+        StagedUpdate::create(&update_dir())
+    })
         .await
         .map_err(err)??;
     let mut started = false;

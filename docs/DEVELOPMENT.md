@@ -36,6 +36,7 @@ For what the app does, see the <a href="../README.md"><img alt="README" src="htt
 npm install
 npm run dev       # the app, with hot reload
 npm run build     # the whole Windows setup
+npm run build:fast # a Windows setup for local testing, with quicker builds
 npm run check     # site check, svelte-check and TypeScript
 npm test          # Rust tests (workspace), then the script tests
 npm run lint      # cargo clippy -D warnings
@@ -43,6 +44,10 @@ npm run lint      # cargo clippy -D warnings
 
 `npm run check` is `node scripts/check-site.mjs && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json`.
 `npm test` is `cargo test --workspace` followed by `node --test "scripts/tests/*.test.mjs"`.
+
+`npm run build:fast` uses an incremental Cargo profile without LTO and a faster XZ preset. The first run populates its own Cargo cache. Use `npm run build` for the size-optimized installer intended for distribution. Both commands print the time spent in each build step.
+
+On Windows, startup migrates the Passwords vault and its icon cache, the account session and access verdict, and the pending cleanup list into the hidden `internal/` folder under the MYLE Roaming AppData directory. Each group uses a journal in `internal/.storage-layout-v1/`. The next start resumes an interrupted move before opening that group. If MYLE reports conflicting or incomplete files, close it and back up both locations before resolving the conflict. Keep the vault and icon cache together. Older releases expect those files in the AppData root. To downgrade, close MYLE and restore a matching pre-upgrade backup or move the current files back together after backing them up. Preserve the journal with the newer layout if switching back.
 
 Everything else runs directly:
 
@@ -85,6 +90,7 @@ Everything goes under `backend/target/`, which is ignored by git:
 | `vite build --mode setup` | `backend/target/web-setup/` |
 | `vite build --mode mobile` | `backend/target/web-mobile/` |
 | `npm run build` | `backend/target/release/bundle/setup/` |
+| `npm run build:fast` | `backend/target/fast/bundle/setup/` |
 
 ---
 

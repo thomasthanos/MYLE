@@ -16,6 +16,10 @@ pub fn keep_running() -> bool {
 }
 /// Brings the main window back, from the tray or from hiding.
 pub fn show_window(app: &AppHandle) {
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.set_focus();
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

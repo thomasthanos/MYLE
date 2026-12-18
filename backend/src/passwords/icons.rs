@@ -13,7 +13,9 @@ pub async fn passwords_icons(
     state: State<'_, PasswordsState>,
     skip: Vec<String>,
 ) -> Result<HashMap<String, String>, String> {
-    let (known, pending) = lookup(&state.cell, skip)?;
+    let cell = state.cell.clone();
+    let (known, pending) = tauri::async_runtime::spawn_blocking(move || lookup(&cell, skip))
+        .await.map_err(|error| error.to_string())??;
     if let Some(pending) = pending {
         let cell = state.cell.clone();
         tauri::async_runtime::spawn(async move {

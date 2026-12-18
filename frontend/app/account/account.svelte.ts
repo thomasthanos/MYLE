@@ -45,7 +45,7 @@ export class AccountState {
   #pushTimer: ReturnType<typeof setTimeout> | undefined;
   readonly signedIn = $derived(this.profile !== null);
   /** Once per run, from the app shell: restores the session and syncs. */
-  async init(afterShown?: Promise<void>) {
+  async init(afterShown?: Promise<void>, initial?: Promise<{ profile: Profile | null } | undefined>) {
     if (!isTauri() || this.#started) return;
     this.#started = true;
     const epoch = this.#authEpoch;
@@ -60,12 +60,15 @@ export class AccountState {
       if (this.accessKnown && this.profile) void this.refreshAccess();
     });
     try {
-      const profile = await accountApi.profile();
+      const snapshot = await initial;
+      const profile = snapshot ? snapshot.profile : await accountApi.profile();
       if (epoch !== this.#authEpoch) return;
       this.profile = profile;
-    } catch {
+    } catch (error) {
       if (epoch !== this.#authEpoch) return;
       this.profile = null;
+      this.error = message(error);
+      toast.error({ title: "Couldn't read the saved account", detail: this.error });
     }
     if (this.profile) {
       const userId = this.profile.id;

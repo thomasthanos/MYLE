@@ -1,7 +1,7 @@
 {
   "name": "make-your-life-easier",
   "private": true,
-  "version": "13.1.4",
+  "version": "13.1.5",
   "type": "module",
   "myle": {
     "extensionUrl": "https://chromewebstore.google.com/detail/mifjffbnaeeljjfboiglbcoaokgdilca",
@@ -12,6 +12,7 @@
     "dev": "tauri dev",
     "web:mobile": "vite build --mode mobile",
     "build": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-setup.ps1",
+    "build:fast": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-setup.ps1 -Fast",
     "check": "node scripts/check-site.mjs && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "cargo test --manifest-path backend/Cargo.toml --locked --workspace && node --test \"scripts/tests/*.test.mjs\"",
     "lint": "cargo clippy --manifest-path backend/Cargo.toml --locked --workspace --all-targets -- -D warnings"

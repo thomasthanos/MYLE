@@ -14,8 +14,6 @@ use serde::{Deserialize, Serialize};
 const MAGIC: &[u8; 8] = b"MYLEPAY1";
 /// A header bigger than this is not ours.
 const MAX_HEADER: u32 = 1024 * 1024;
-/// XZ preset for packing: the smallest download; unpacking stays fast.
-const PRESET: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Header {
@@ -86,6 +84,15 @@ pub fn open(bytes: &[u8]) -> io::Result<(Header, impl Read + '_)> {
 
 /// Packs every file under `dir` (build time only).
 pub fn pack(dir: &Path, version: &str, out: impl Write) -> io::Result<Header> {
+    pack_with_preset(dir, version, out, 9)
+}
+
+pub fn pack_with_preset(
+    dir: &Path,
+    version: &str,
+    out: impl Write,
+    preset: u32,
+) -> io::Result<Header> {
     let mut paths = Vec::new();
     collect(dir, dir, &mut paths)?;
     paths.sort();
@@ -104,7 +111,7 @@ pub fn pack(dir: &Path, version: &str, out: impl Write) -> io::Result<Header> {
     };
     let json = serde_json::to_vec(&header).map_err(io::Error::other)?;
 
-    let options = lzma_rust2::XzOptions::with_preset(PRESET);
+    let options = lzma_rust2::XzOptions::with_preset(preset);
     let mut writer = lzma_rust2::XzWriter::new(out, options)?;
     writer.write_all(MAGIC)?;
     writer.write_all(
@@ -153,8 +160,15 @@ mod tests {
         std::fs::write(root.join("App.exe"), vec![7u8; 70_000]).unwrap();
         std::fs::write(root.join("ludusavi").join("manifest.yaml"), b"games: {}").unwrap();
 
+        for preset in [3, 9] {
+            assert_round_trip(&root, preset);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn assert_round_trip(root: &Path, preset: u32) {
         let mut packed = Vec::new();
-        let header = pack(&root, "7.1.0", &mut packed).unwrap();
+        let header = pack_with_preset(root, "7.1.0", &mut packed, preset).unwrap();
         assert_eq!(header.files.len(), 2);
         assert!(packed.len() < 70_000, "solid XZ compresses");
 
@@ -172,7 +186,6 @@ mod tests {
         let (first, second) = rest.split_at(opened.files[0].size as usize);
         let app_bytes = if app == 0 { first } else { second };
         assert_eq!(app_bytes, vec![7u8; 70_000].as_slice());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

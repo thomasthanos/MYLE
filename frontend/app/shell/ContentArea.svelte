@@ -16,16 +16,17 @@
   // An unavailable page gives way to the first one. Keep owner destinations pending until account access is known.
   const asked = $derived(pages.find((p) => p.id === nav.current));
   const allowed = $derived(!!asked && canOpen(asked, account.owner, settings.showDiscordQuests));
-  const def = $derived(allowed && asked ? asked : pages[0]);
+  const waitingForAccess = $derived(!!asked?.ownerOnly && !account.accessKnown);
+  const def = $derived(asked && (allowed || waitingForAccess) ? asked : pages[0]);
   $effect(() => {
-    if (launchKnown && !allowed && (!asked?.ownerOnly || account.accessKnown)) nav.go(pages[0].id);
+    if (launchKnown && !allowed && !waitingForAccess) nav.go(pages[0].id);
   });
-  const loadError = $derived(modules.errors[def.id]);
+  const loadError = $derived(waitingForAccess ? undefined : modules.errors[def.id]);
   $effect(() => {
     const { id, load } = def;
-    if (launchKnown && load) untrack(() => void modules.load(id, load));
+    if (launchKnown && !waitingForAccess && load) untrack(() => void modules.load(id, load));
   });
-  const Page = $derived(launchKnown ? modules.loaded[def.id] : undefined);
+  const Page = $derived(launchKnown && !waitingForAccess ? modules.loaded[def.id] : undefined);
   let scroller = $state<HTMLDivElement>();
   // Ignore the scroll events caused by swapping pages.
   let restoring = false;

@@ -1,21 +1,24 @@
 // Reading a site's 2FA QR code with the phone's camera. The camera shows behind the page (`windowed`), so the page draws the frame and the Cancel button itself (`Scanner.svelte`); everything else goes see-through.
 import { isTauri } from "@tauri-apps/api/core";
-import { cancel, checkPermissions, Format, openAppSettings, requestPermissions, scan } from "@tauri-apps/plugin-barcode-scanner";
 import { toast } from "../lib/toast.svelte";
 class Scanner {
   active = $state(false);
+  #cancel: (() => Promise<void>) | undefined;
   /** The otpauth:// link in the QR code; null when the user cancels. */
   async readTotp(): Promise<string | null> {
     if (!isTauri()) {
       // In a plain browser: a stand-in, to work on the page.
       return "otpauth://totp/GitHub:thomas?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=GitHub";
     }
+    const { cancel, checkPermissions, Format, openAppSettings, requestPermissions, scan } =
+      await import("@tauri-apps/plugin-barcode-scanner");
     let permission = await checkPermissions();
     if (permission !== "granted") permission = await requestPermissions();
     if (permission !== "granted") {
       toast.error("MYLE Passwords may not use the camera.", { label: "Settings", run: () => void openAppSettings() });
       return null;
     }
+    this.#cancel = cancel;
     this.active = true;
     document.documentElement.classList.add("scanning");
     try {
@@ -27,12 +30,13 @@ class Scanner {
       if (/cancel/i.test(String(error))) return null;
       throw error;
     } finally {
+      this.#cancel = undefined;
       this.active = false;
       document.documentElement.classList.remove("scanning");
     }
   }
   stop() {
-    void cancel().catch(() => {});
+    void this.#cancel?.().catch(() => {});
   }
 }
 export const scanner = new Scanner();

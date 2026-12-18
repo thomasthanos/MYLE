@@ -3,7 +3,7 @@
   import TooltipHost from "../lib/components/TooltipHost.svelte";
   import ContextMenuHost from "../lib/components/ContextMenuHost.svelte";
   import { whatsNew } from "../lib/whats-new.svelte";
-  import { onMount, type Component } from "svelte";
+  import { onMount, tick, type Component } from "svelte";
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { pages, type PageId } from "./pages/registry";
@@ -11,11 +11,11 @@
   import { nav } from "../lib/nav.svelte";
   import { settings } from "../lib/settings.svelte";
   import { account } from "./account/account.svelte";
+  import type { Profile } from "./account/api";
   import type { WindowsTarget } from "./pages/password-manager/state.svelte";
   import { mainReady, whenShown } from "../lib/startup";
   import { toast } from "../lib/toast.svelte";
   import { schedulePreload } from "./preload";
-  import { warmUp } from "./warm-up";
   import ContentArea from "./shell/ContentArea.svelte";
   import { PageModules } from "./shell/page-modules.svelte";
   import Sidebar from "./shell/Sidebar.svelte";
@@ -26,6 +26,12 @@
   let NotesHost = $state<Component>();
   let PinOffer = $state<Component>();
   const modules = new PageModules();
+  interface Bootstrap {
+    page: PageId | null;
+    profileReady: boolean;
+    profile: Profile | null;
+    accountError: string | null;
+  }
   // Modals cover the frame, or the whole window while it is maximized (tokens.css, lib/portal.ts).
   $effect(() => {
     document.documentElement.classList.toggle("maximized", maximized);
@@ -89,19 +95,26 @@
         if (!disposed) passwords.windowsTarget = event.payload;
       }).catch(() => {});
     });
-    // Select the launch destination before mounting any page. A newer IPC navigation takes precedence.
-    void invoke<PageId | null>("start_page").then((page) => {
+    // Rust can release queued navigation once these listeners are registered.
+    const boot = Promise.allSettled([unlisten, unlistenUnlock, unlistenWindows])
+      .then(() => disposed ? undefined : invoke<Bootstrap>("bootstrap_app")).catch(() => undefined);
+    void boot.then((data) => {
+      const page = data?.page;
       if (disposed || navigated || nav.current !== initialPage || !page) return;
       if (page === "password-manager") openVault();
       else navigate(page);
-    }).catch(() => {}).finally(() => {
+    }).finally(async () => {
       if (disposed) return;
       launchKnown = true;
-      mainReady();
+      await tick();
+      if (!disposed) mainReady();
     });
 
     const shown = whenShown();
-    void account.init(shown);
+    void account.init(shown, boot.then((data) => {
+      if (data?.accountError) throw new Error(data.accountError);
+      return data?.profileReady ? { profile: data.profile } : undefined;
+    }));
     // Save-change notifications also work when MYLE starts directly in the tray.
     void shown.then(async () => {
       if (disposed) return;
@@ -113,17 +126,16 @@
     const cancelGamePreload = schedulePreload(async (signal) => {
       const { gameSavesState } = await import("./pages/game-saves/state.svelte");
       if (!signal.aborted) await gameSavesState.preload();
-    });
-    // Every other page, quietly, once the one that is open has settled.
-    const cancelWarmUp = schedulePreload((signal) => warmUp(
-      pages,
-      (id, load) => modules.load(id, load),
-      (id) => {
-        const page = pages.find((item) => item.id === id);
+    }, 5_000);
+    const cancelWarmUp = schedulePreload(async (signal) => {
+      const { warmUp } = await import("./warm-up");
+      if (signal.aborted) return;
+      const candidates = pages.filter(({ id }) => id !== "password-manager" && id !== "uninstall-apps");
+      await warmUp(candidates, (id, load) => modules.load(id, load), (id) => {
+        const page = candidates.find((item) => item.id === id);
         return !!page && canOpen(page, account.owner, settings.showDiscordQuests);
-      },
-      signal,
-    ), 3_000);
+      }, signal);
+    }, 20_000);
     // Reading the installed apps takes seconds (Windows lists the Store's through PowerShell), so it waits until the start is over.
     const cancelUninstallPreload = schedulePreload(async (signal) => {
       const page = pages.find((item) => item.id === "uninstall-apps");

@@ -22,11 +22,16 @@
   setup     steps 3 and 4: the payload and the setup around it
   release.yml runs the two halves with no certificate in the environment and
   signs in steps of its own in between, so no build tool can read it.
+
+.PARAMETER Fast
+  Uses the incremental Cargo profile and XZ preset 3 for local installer tests.
+  Output: backend/target/fast/bundle/setup/MYLE.exe.
 #>
 [CmdletBinding()]
 param(
   [ValidateSet("all", "binaries", "setup")]
-  [string]$Phase = "all"
+  [string]$Phase = "all",
+  [switch]$Fast
 )
 
 Set-StrictMode -Version Latest
@@ -35,12 +40,26 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $tauriDir = Join-Path $root "backend"
 $manifest = Join-Path $tauriDir "Cargo.toml"
-$release = Join-Path $tauriDir "target\release"
+$targetDir = Join-Path $tauriDir "target"
+$buildProfile = "release"
+$workFolder = "setup"
+$tauriArgs = @("--no-bundle")
+$packArgs = @()
+if ($Fast) {
+  $buildProfile = "fast"
+  $workFolder = "setup-fast"
+  $tauriArgs += @("--", "--profile", $buildProfile)
+  $packArgs += "--fast"
+}
+$binaries = Join-Path $targetDir $buildProfile
+$totalTime = [System.Diagnostics.Stopwatch]::StartNew()
 
 function Invoke-Step([string]$Title, [scriptblock]$Command) {
   Write-Host "==> $Title"
+  $stepTime = [System.Diagnostics.Stopwatch]::StartNew()
   & $Command
   if ($LASTEXITCODE -ne 0) { throw "$Title failed (exit code $LASTEXITCODE)" }
+  Write-Host ("    {0} in {1:N1}s" -f $Title, $stepTime.Elapsed.TotalSeconds)
 }
 
 function Set-Signature([string]$Path) {
@@ -57,17 +76,18 @@ $binary = $config.mainBinaryName
 
 Push-Location $root
 try {
-  $appExe = Join-Path $release "$binary.exe"
-  $uninstaller = Join-Path $release "uninstall.exe"
+  $appExe = Join-Path $binaries "$binary.exe"
+  $uninstaller = Join-Path $binaries "uninstall.exe"
+  $packer = Join-Path $binaries "myle-pack.exe"
   if ($Phase -ne "setup") {
     # 1. The app. Tauri's build hook prepares and verifies the bundled resources.
-    Invoke-Step "App $version" { npx tauri build --no-bundle }
+    Invoke-Step "App $version ($buildProfile)" { npx tauri build @tauriArgs }
     Set-Signature $appExe
 
     # 2. The uninstaller, which the setup carries inside it.
     Invoke-Step "Setup window" { npx vite build --mode setup }
     Invoke-Step "Uninstaller" {
-      cargo build --release --locked --manifest-path $manifest -p myle-setup --bin uninstall --bin myle-pack
+      cargo build --profile $buildProfile --locked --manifest-path $manifest -p myle-setup --bin uninstall --bin myle-pack
     }
     Set-Signature $uninstaller
   }
@@ -75,14 +95,21 @@ try {
     Write-Host "==> Built: $appExe, $uninstaller"
     return
   }
-  foreach ($built in @($appExe, $uninstaller)) {
+  foreach ($built in @($appExe, $uninstaller, $packer)) {
     if (-not (Test-Path -LiteralPath $built)) { throw "Missing ${built}: run the binaries phase first." }
   }
 
   # 3. The install folder, as it will look on the user's PC.
-  $work = Join-Path $tauriDir "target\setup"
+  $work = Join-Path $targetDir $workFolder
   $stage = Join-Path $work "payload"
-  if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+  if (Test-Path -LiteralPath $stage) {
+    foreach ($directory in @($targetDir, $work, $stage)) {
+      if ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Cannot replace the staging folder through a reparse point: $directory"
+      }
+    }
+    Remove-Item -LiteralPath (Resolve-Path -LiteralPath $stage).Path -Recurse -Force
+  }
   New-Item -ItemType Directory -Force $stage | Out-Null
   Copy-Item $appExe (Join-Path $stage "$binary.exe")
   Copy-Item $uninstaller (Join-Path $stage "uninstall.exe")
@@ -98,17 +125,17 @@ try {
 
   # 4. Pack it and build the setup around it.
   $payload = Join-Path $work "payload.xz"
-  Invoke-Step "Payload" { & (Join-Path $release "myle-pack.exe") $stage $version $payload }
+  Invoke-Step "XZ payload" { & $packer $stage $version $payload @packArgs }
   $env:MYLE_PAYLOAD = $payload
   try {
     Invoke-Step "Setup" {
-      cargo build --release --locked --manifest-path $manifest -p myle-setup --bin setup
+      cargo build --profile $buildProfile --locked --manifest-path $manifest -p myle-setup --bin setup
     }
   } finally {
     Remove-Item Env:MYLE_PAYLOAD -ErrorAction SilentlyContinue
   }
 
-  $out = Join-Path $release "bundle\setup"
+  $out = Join-Path $binaries "bundle\setup"
   # Only this build's setup in there, under the product's plain name.
   if (Test-Path $out) {
     try {
@@ -119,11 +146,13 @@ try {
   }
   New-Item -ItemType Directory -Force $out | Out-Null
   $setup = Join-Path $out "$binary.exe"
-  Copy-Item (Join-Path $release "setup.exe") $setup -Force
-  Remove-Item (Join-Path $release "setup.exe"), (Join-Path $release "uninstall.exe"), (Join-Path $release "myle-pack.exe"), (Join-Path $release "myle_pack.exe") -Force -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $binaries "setup.exe") $setup -Force
+  if (-not $Fast) {
+    Remove-Item -LiteralPath (Join-Path $binaries "setup.exe"), $uninstaller, $packer, (Join-Path $binaries "myle_pack.exe") -Force -ErrorAction SilentlyContinue
+  }
   Set-Signature $setup
   $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
-  Write-Host "==> Done: $setup ($size MB)"
+  Write-Host ("==> Done: {0} ({1} MB) in {2:N1}s" -f $setup, $size, $totalTime.Elapsed.TotalSeconds)
 } finally {
   Pop-Location
 }

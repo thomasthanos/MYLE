@@ -20,7 +20,12 @@
   <PageHeader title="Password Manager" subtitle="Your logins, encrypted on this {DEVICE} before they are saved or synced." />
 {/if}
 
-{#if p.status === null || (p.status === "new" && (!p.checkedAccount || p.sync.kind === "syncing"))}
+{#if p.status === null && p.error}
+  <div class="loading" role="alert">
+    <span>{p.error}</span>
+    <button class="btn" onclick={() => { p.error = null; void p.load(); }}>Try again</button>
+  </div>
+{:else if p.status === null || (p.status === "new" && (!p.checkedAccount || p.sync.kind === "syncing"))}
   <div class="loading">
     <LoaderCircle size={20} class="spin" />
     {#if p.status === "new"}<span>Checking your account for a vault…</span>{/if}

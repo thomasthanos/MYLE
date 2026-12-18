@@ -142,7 +142,7 @@ fn stop_owner_only_work(app: &AppHandle) {
     }
 }
 fn access_path() -> Result<PathBuf, String> {
-    Ok(crate::storage::roaming_dir()?.join(ACCESS_FILE))
+    Ok(crate::storage::account_dir()?.join(ACCESS_FILE))
 }
 fn remove_verdict() {
     if let Ok(path) = access_path() {
@@ -151,7 +151,7 @@ fn remove_verdict() {
 }
 fn vault_path(app: &AppHandle) -> Result<PathBuf, String> {
     let _ = app;
-    Ok(crate::storage::roaming_dir()?.join(VAULT_FILE))
+    Ok(crate::storage::account_dir()?.join(VAULT_FILE))
 }
 fn client() -> Result<reqwest::Client, String> {
     crate::download::http_client(USER_AGENT)
@@ -241,8 +241,9 @@ pub async fn account_access(
 }
 /// The signed-in profile, if any. Reads the saved session; no network.
 #[tauri::command(async)]
-pub fn account_profile(app: AppHandle, state: State<'_, AccountState>) -> Option<Profile> {
-    state.session(&app).map(|session| session.profile)
+pub fn account_profile(app: AppHandle, state: State<'_, AccountState>) -> Result<Option<Profile>, String> {
+    crate::storage::account_dir()?;
+    Ok(state.session(&app).map(|session| session.profile))
 }
 /// Signs in with the provider in the browser and returns who signed in.
 #[tauri::command]

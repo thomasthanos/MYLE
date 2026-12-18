@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { isTauri } from "@tauri-apps/api/core";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { afterPaint } from "../lib/startup";
   import {
     checkForUpdate,
@@ -64,8 +63,8 @@
       }
       return;
     }
-    // Show the window only after the first frame is painted (no blank flash), and only then let the main window load, so the two don't compete.
-    afterPaint(() => void getCurrentWindow().show().catch(() => {}).then(splashShown).catch(() => {}));
+    // Rust already showed the static splash. Load the second WebView once this frame is ready.
+    afterPaint(() => void splashShown().catch(() => {}));
     void getVersion().then((v) => (version = v));
     void run();
   });

@@ -113,7 +113,7 @@ fn secret_aad(name: &str, vault_id: &str) -> String {
     format!("myle-secret|{name}|{vault_id}")
 }
 fn vault_path() -> Result<PathBuf, String> {
-    Ok(storage::roaming_dir()?.join("passwords.vault"))
+    Ok(storage::passwords_dir()?.join("passwords.vault"))
 }
 /// Locks the vault after the chosen idle time and whenever Windows locks,
 /// and syncs it every few minutes.

@@ -16,7 +16,6 @@
   import { account } from "./account.svelte";
   import Scanner from "./Scanner.svelte";
   import { scanner } from "./camera.svelte";
-  import SettingsSheet from "./SettingsSheet.svelte";
   import { shell } from "./shell.svelte";
   import UpdateBanner from "./UpdateBanner.svelte";
   import { updater } from "./updater.svelte";
@@ -26,8 +25,19 @@
   let hasVault = $state<boolean | null>(null);
   /* Out of sight: the page is covered. On iPhone this blur comes after the app switcher's picture, so the native side covers the window first; Android keeps the app out of Recents. */
   let away = $state(false);
+  let settingsSheet = $state<Promise<typeof import("./SettingsSheet.svelte")> | null>(null);
 
   const welcome = $derived(account.loaded && !account.profile);
+
+  function openSettings() {
+    settingsSheet ??= import("./SettingsSheet.svelte").catch((error: unknown) => {
+      settingsSheet = null;
+      shell.settingsOpen = false;
+      toast.error({ title: "Couldn't open Settings", detail: String(error) });
+      throw error;
+    });
+    shell.settingsOpen = true;
+  }
 
   $effect(() => {
     if (account.resetVersion) {
@@ -115,7 +125,7 @@
       <button class="icon-btn" title="Lock now" aria-label="Lock the vault" onclick={() => p.lock()}><Lock size={18} /></button>
     {/if}
     {#if !welcome}
-      <button class="icon-btn account" class:signed-in={!!account.profile} aria-label="Settings" onclick={() => (shell.settingsOpen = true)}>
+      <button class="icon-btn account" class:signed-in={!!account.profile} aria-label="Settings" onclick={openSettings}>
         <Settings size={18} />
       </button>
     {/if}
@@ -134,7 +144,13 @@
   </main>
 </div>
 
-<SettingsSheet />
+{#if settingsSheet}
+  {#await settingsSheet then { default: SettingsSheet }}
+    <SettingsSheet />
+  {:catch}
+    <!-- The click handler reports the error and restores the closed state. -->
+  {/await}
+{/if}
 <Toaster />
 <ConfirmHost />
 <Scanner />
