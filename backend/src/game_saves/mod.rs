@@ -17,6 +17,7 @@ mod undo;
 pub use headless::run_headless_auto_backup;
 pub(crate) use state::GameSavesReservation;
 pub use state::GameSavesState;
+pub(crate) use settings::configured;
 /// Ludusavi's manifest (where thousands of games keep their saves), as Game
 /// Saves reads it: its updated copy, else the one shipped with MYLE.
 pub(crate) fn manifest_path() -> Option<std::path::PathBuf> {

@@ -5,10 +5,13 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import PageHeader from "../../../lib/components/PageHeader.svelte";
   import { schedulePreload } from "../../preload";
+  import { nav } from "../../../lib/nav.svelte";
+  import { warmBundledIcons } from "../../../lib/bundled-icons";
   import AppCard from "./AppCard.svelte";
   import SelectionBar from "./SelectionBar.svelte";
   import Toolbar from "./Toolbar.svelte";
   import { appsState, type AppEntry } from "./state.svelte";
+  import { iconSources } from "./icons";
 
   const desktop = isTauri();
   let preparing = $state(desktop && !appsState.checkedOnce && !appsState.wingetError);
@@ -29,6 +32,11 @@
   const nothingShown = $derived(appsState.shownCount === 0 && !appsState.showCatalog);
   const waitingForApps = $derived(nothingShown && (appsState.checking || preparing));
   const updatesFilter = $derived(appsState.filter === "updates");
+  $effect(() => {
+    if (nav.scrollOf("install-apps") > 160) return;
+    const first = [...appsState.visiblePinned, ...appsState.groups.slice(0, 2).flatMap(group => group.apps.slice(0, 12))];
+    warmBundledIcons(first.slice(0, 12).map(app => iconSources(app)[0]));
+  });
 </script>
 
 {#snippet apps(list: AppEntry[])}

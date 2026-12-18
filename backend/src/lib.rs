@@ -522,6 +522,7 @@ pub fn run() {
             taskbar::taskbar_pin_dismiss,
             taskbar::taskbar_open_notification_settings,
             boot::bootstrap_app,
+            boot::feature_readiness,
             subtitle_translator::subtitle_translator_status,
             subtitle_translator::subtitle_translator_import,
             subtitle_translator::queue::subtitle_translator_import_folder,

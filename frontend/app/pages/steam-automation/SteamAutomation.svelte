@@ -48,8 +48,9 @@
   const time = (at: number) => new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(new Date(at * 1000));
 
   onMount(() => {
-    page.start();
-    return () => page.stop();
+    const session = page;
+    session.start();
+    return () => session.stop();
   });
 </script>
 

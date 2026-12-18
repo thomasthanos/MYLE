@@ -43,6 +43,19 @@ pub fn roaming_dir() -> Result<PathBuf, String> {
 pub(crate) fn passwords_dir() -> Result<PathBuf, String> {
     migration::passwords_dir()
 }
+/// Probe both layouts without opening the vault or running its migration.
+pub(crate) fn has_passwords_vault() -> Result<bool, String> {
+    let root = roaming_dir()?;
+    for path in [root.join("passwords.vault"), root.join(INTERNAL).join("passwords.vault")] {
+        match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_file() => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(false)
+}
 pub(crate) fn account_dir() -> Result<PathBuf, String> {
     migration::account_dir()
 }

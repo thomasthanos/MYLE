@@ -68,9 +68,6 @@ impl PasswordsState {
         self.cell.with_quiet(f)
     }
     /// Whether this PC has a vault (made here or taken from the account).
-    pub fn has_vault(&self) -> bool {
-        self.cell.has_vault()
-    }
     pub(crate) fn vault_id(&self) -> Option<String> {
         self.with_quiet(|vault| Ok(vault.vault_id())).ok().flatten()
     }
@@ -122,7 +119,7 @@ pub fn watch(app: AppHandle, state: PasswordsState) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(SYNC_EVERY).await;
-            let exists = sync_state.has_vault();
+            let exists = storage::has_passwords_vault().unwrap_or(false);
             if exists && let Ok(result) = sync_once(&sync_app, &sync_state).await {
                 let _ = sync_app.emit(SYNCED_EVENT, result);
             }
@@ -525,11 +522,19 @@ pub fn passwords_open_extension_dir(app: AppHandle) -> Result<(), String> {
 /// Starts answering the browser extension, and keeps the browsers pointed
 /// at this program while filling is on.
 pub fn serve_browser(app: AppHandle, state: PasswordsState) {
-    // On by default now: a vault made before that gets it once.
-    let _ = state.with_quiet(|vault| vault.apply_filling_default());
-    // Read errors are passed on: they leave the browsers' registration alone.
-    let enabled = state.with_quiet(|vault| Ok(vault.prefs().browser_filling));
-    browser::serve(app, state, enabled);
+    tauri::async_runtime::spawn_blocking(move || {
+        // A new installation still answers explicit browser requests, without
+        // instantiating a vault or changing any existing browser registrations.
+        let enabled = match storage::has_passwords_vault() {
+            Ok(true) => {
+                let _ = state.with_quiet(|vault| vault.apply_filling_default());
+                state.with_quiet(|vault| Ok(vault.prefs().browser_filling))
+            }
+            Ok(false) => Err("No local vault".into()),
+            Err(error) => Err(error),
+        };
+        browser::serve(app, state, enabled);
+    });
 }
 /// After an unlock: makes sure the browsers can still reach this program
 /// (a manifest deleted meanwhile, say), off the caller's thread.
@@ -537,11 +542,13 @@ pub fn serve_browser(app: AppHandle, state: PasswordsState) {
 fn vault_opened(app: &AppHandle, state: &PasswordsState) {
     mend_browser_registration(state);
     crate::discord_quests::vault_opened(app);
+    let _ = app.emit("myle-feature-readiness", ());
 }
 fn mend_browser_registration(state: &PasswordsState) {
     if state.with_quiet(|vault| Ok(vault.prefs().browser_filling)).unwrap_or(false) {
         std::thread::spawn(|| {
             let _ = browser::ensure_registered();
+            let _ = browser::register_protocol();
         });
     }
 }

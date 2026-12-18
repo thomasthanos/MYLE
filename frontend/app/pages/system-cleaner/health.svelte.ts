@@ -1,5 +1,6 @@
 // Software Health: the eight scans in backend/src/cleaner/health/, their findings, and the reversible changes offered for them.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { healthActivity } from "./health-activity.svelte";
 import { confirm } from "../../../lib/confirm.svelte";
 import { toast } from "../../../lib/toast.svelte";
 import type { CleanupDetail, CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
@@ -80,11 +81,13 @@ export const healthApi = {
 };
 export class HealthState {
   reports = $state<Record<string, ModuleReport>>({});
-  scanning = $state(false);
+  get scanning() { return healthActivity.scanning; }
+  set scanning(value: boolean) { healthActivity.scanning = value; }
   current = $state("");
   done = $state(0);
   total = $state(0);
-  busy = $state(false);
+  get busy() { return healthActivity.busy; }
+  set busy(value: boolean) { healthActivity.busy = value; }
   selected = $state<Set<string>>(new Set());
   restore = $state<RestoreEntry[]>([]);
   failures = $state<Record<string, string>>({});

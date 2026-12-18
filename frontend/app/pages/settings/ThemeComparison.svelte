@@ -7,6 +7,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import Shield from "@lucide/svelte/icons/shield";
   import Logo from "../../../lib/components/Logo.svelte";
+  import { bundledIconUrl } from "../install-apps/icons";
   import { settings } from "../../../lib/settings.svelte";
 
   let split = $state(50);
@@ -73,7 +74,7 @@
         <div class="sample-apps">
           {#each previewApps as app (app.icon)}
             <div class="sample-card">
-              <img src="/icons/installapps/{app.icon}.svg" alt="" width="22" height="22" decoding="async" />
+              <img src={bundledIconUrl(`/icons/installapps/${app.icon}.svg`)} alt="" width="22" height="22" decoding="async" />
               <div class="sample-card-text">
                 <b>{app.name}</b>
                 <small class={app.tone}>{app.status}</small>

@@ -45,6 +45,9 @@ pub(crate) fn fingerprint(settings: &GameSavesSettings) -> String {
     hash.update(settings.database_updated_at.unwrap_or(0).to_le_bytes());
     crate::download::to_hex(&hash.finalize())
 }
+pub(crate) fn exists(root: &Path) -> bool {
+    root.join(FILE).is_file()
+}
 pub(crate) fn load(root: &Path) -> Option<CachedScan> {
     let text = std::fs::read_to_string(root.join(FILE)).ok()?;
     serde_json::from_str(&text).ok()

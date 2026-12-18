@@ -13,7 +13,7 @@
   import Console from "./Console.svelte";
   import { maintenanceState as s } from "./state.svelte";
 
-  let { card, wide = false }: { card: MaintenanceCard; wide?: boolean } = $props();
+  let { card }: { card: MaintenanceCard } = $props();
 
   const icons: Record<string, typeof Globe> = {
     dns: Globe,
@@ -32,8 +32,6 @@
 
 <article
   class="card"
-  class:wide
-  class:has-notice={card.caution !== null}
   class:working={card.actions.some((a) => s.isRunning(a.id))}
   data-section={card.section}
 >
@@ -62,8 +60,10 @@
 
   <div class="footer">
     <span class="status {status.state}" role="status" aria-live="polite">
-      <span class="status-dot" aria-hidden="true"></span>
-      {status.label}
+      {#if status.state !== "ready"}
+        <span class="status-dot" aria-hidden="true"></span>
+        {status.label}
+      {/if}
     </span>
 
     <div class="actions">
@@ -88,7 +88,7 @@
     </div>
   </div>
 
-  {#if card.console}
+  {#if card.console && (s.consoles[card.id] || card.actions.some((action) => s.isRunning(action.id)))}
     <div class="console-slot"><Console {card} /></div>
   {/if}
 </article>
@@ -153,17 +153,13 @@
   /* The console spans the whole card, under all columns. */
   .console-slot { grid-column: 1 / -1; }
 
-  .card.wide { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 18px; }
-
-  .card.wide .footer { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; justify-content: flex-end; gap: 16px; margin-top: 0; padding-top: 0; padding-left: 18px; border-top: 0; border-left: 1px solid rgb(255 255 255 / 0.06); }
-
-  .card.wide .notice { grid-column: 1; }
-
-  .card.wide .console-slot { grid-row: 3; }
-
-  .card.wide:not(.has-notice) .footer { grid-row: 1; }
-
-  .card.wide:not(.has-notice) .console-slot { grid-row: 2; }
+  .card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 12px; }
+  .identity { grid-column: 1; }
+  .icon { width: 36px; height: 36px; }
+  .notice { grid-column: 1 / -1; }
+  .footer { grid-column: 2; grid-row: 1; justify-content: flex-end; padding: 0; border: 0; }
+  .status:empty { display: none; }
+  .console-slot { min-width: 0; }
 
   @keyframes status-pulse {
     from { opacity: 0.38; }
@@ -171,20 +167,9 @@
   }
 
   @container maintenance (max-width: 650px) {
-    .card.wide {
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-    }
-
-    .card.wide .footer {
-      justify-content: space-between;
-      margin-top: auto;
-      padding-top: 11px;
-      padding-left: 0;
-      border-top: 1px solid rgb(255 255 255 / 0.06);
-      border-left: 0;
-    }
+    .card { grid-template-columns: minmax(0, 1fr); }
+    .footer { grid-column: 1; grid-row: auto; margin: 0; }
+    .status { margin-right: auto; }
   }
 
   :global(:root.solid) .card,

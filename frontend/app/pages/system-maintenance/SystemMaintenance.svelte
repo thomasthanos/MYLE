@@ -53,7 +53,6 @@
             <span class="skeleton-line shimmer"></span>
             <span class="skeleton-line short shimmer"></span>
           </div>
-          <span class="skeleton-footer shimmer"></span>
         </div>
       {/each}
     </div>
@@ -65,15 +64,11 @@
           <div class="section-heading">
             <span class="section-icon"><SectionIcon size={14} strokeWidth={1.8} /></span>
             <h2>{section.title}</h2>
-            <span class="section-count">{section.cards.length}</span>
             <span class="section-divider" aria-hidden="true"></span>
           </div>
           <div class="cards">
-            {#each section.cards as card, i (card.id)}
-              <MaintenanceCard
-                {card}
-                wide={section.cards.length % 2 === 1 && i === section.cards.length - 1}
-              />
+            {#each section.cards as card (card.id)}
+              <MaintenanceCard {card} />
             {/each}
           </div>
         </section>
@@ -93,7 +88,7 @@
 
   .banner { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; padding: 12px 14px; border-color: rgb(229 72 77 / 0.35); color: #ffb4b0; font-size: 13px; }
 
-  section { --section-tone: rgb(var(--accent-soft-rgb)); margin-bottom: 24px; }
+  section { --section-tone: rgb(var(--accent-soft-rgb)); margin-bottom: 20px; }
 
   section[data-section="network"] { --section-tone: #63d7e9; }
   section[data-section="health"] { --section-tone: rgb(var(--accent-soft-rgb)); }
@@ -104,20 +99,15 @@
 
   h2 { color: var(--text-2); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 
-  .section-count { color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
-
   .section-divider { height: 1px; flex: 1; background: linear-gradient(90deg, rgb(255 255 255 / 0.085), transparent); }
 
-  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
-
-  /* A card with its console open must not stretch the one beside it. */
-  .cards:has(:global(.console.expanded)) { align-items: start; }
+  .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 
   .skeleton-heading { width: 210px; height: 22px; margin: 0 0 12px; }
 
-  .skeleton-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .skeleton-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 
-  .skeleton-card { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; min-height: 142px; padding: 16px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: var(--radius-lg); background: rgb(255 255 255 / 0.02); }
+  .skeleton-card { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; min-height: 72px; padding: 12px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: var(--radius-lg); background: rgb(255 255 255 / 0.02); }
 
   .skeleton-icon { width: 42px; height: 42px; border-radius: 12px; }
 
@@ -126,14 +116,8 @@
   .skeleton-title { width: 42%; height: 14px; }
   .skeleton-line { width: 88%; height: 10px; }
   .skeleton-line.short { width: 62%; }
-  .skeleton-footer { grid-column: 1 / -1; align-self: end; width: 100%; height: 28px; margin-top: 8px; }
 
   @container maintenance (max-width: 760px) {
-    .cards,
-    .skeleton-grid {
-      grid-template-columns: 1fr;
-    }
-
     .top {
       gap: 4px;
     }

@@ -49,6 +49,7 @@ class MaintenanceState {
   #pending: Record<string, PendingLine[]> = {};
   #frame = 0;
   #loaded = false;
+  #loading: Promise<void> | undefined;
   #runId = 0;
   /** Locked because of a task we did not start, so nothing will report it done. */
   #adopted = false;
@@ -66,7 +67,10 @@ class MaintenanceState {
   #setStatus(card: MaintenanceCard, action: MaintenanceAction, state: MaintenanceStatusKind, label: string) {
     this.cardStatuses[card.id] = { state, label, actionId: action.id };
   }
-  async load() {
+  load(): Promise<void> {
+    return this.#loading ??= this.#read().finally(() => { this.#loading = undefined; });
+  }
+  async #read() {
     if (!isTauri()) {
       this.loading = false;
       return;
@@ -77,10 +81,11 @@ class MaintenanceState {
     }
     this.loading = true;
     try {
-      this.cards = await maintenanceApi.cards();
-      this.#loaded = true;
       // A task can outlive a page reload. Keep the buttons locked, but watch for it finishing: its events went to a channel that no longer exists.
-      const current = await maintenanceApi.running();
+      const [cards, current] = await Promise.all([maintenanceApi.cards(), maintenanceApi.running()]);
+      this.cards = cards;
+      this.#loaded = true;
+      this.error = "";
       if (current) {
         this.running = current;
         this.#adopted = true;

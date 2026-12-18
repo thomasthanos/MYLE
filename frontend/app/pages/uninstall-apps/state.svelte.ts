@@ -91,6 +91,7 @@ const stepProgress = { started: .05, waitingForSteam: .15, verifying: .45, scann
 
 class UninstallState {
   apps = $state<InstalledApp[]>([]);
+  desktopPreview = $state<InstalledApp[]>([]);
   history = $state<History>({ jobs: [], changes: [] });
   preview = $state<Preview | null>(null);
   cleanupRun = $state<(CleanupRun & { canInspect?: boolean }) | null>(null);
@@ -186,9 +187,11 @@ class UninstallState {
   async #readInventory(measure: boolean) {
     this.loading = true;
     this.error = "";
-    if (!this.historyLoading) void this.refreshHistory();
+    let acceptingPreview = !this.checked;
     try {
-      const inventory = await api.list();
+      const inventory = await api.list((apps) => {
+        if (acceptingPreview) this.desktopPreview = apps;
+      });
       this.apps = inventory.apps;
       this.#showKnownSizes(measure);
       this.desktopError = inventory.desktopError ?? "";
@@ -201,6 +204,8 @@ class UninstallState {
     } catch (error) {
       this.error = errorText(error);
     } finally {
+      acceptingPreview = false;
+      this.desktopPreview = [];
       this.loading = false;
     }
   }
@@ -714,7 +719,7 @@ class UninstallState {
     catch (error) { this.error = errorText(error); }
   }
 
-  async refreshMonitor() {
+  async refreshMonitor(includeLogs = true) {
     const request = ++this.#monitorRequest;
     this.monitorRefreshing = true;
     try {
@@ -722,7 +727,7 @@ class UninstallState {
       if (request !== this.#monitorRequest) return;
       const changed = this.monitor?.tracking !== status.tracking || this.monitor?.active !== status.active;
       this.monitor = status;
-      if (!this.monitorLogsLoaded || changed || this.tab === "monitor") {
+      if (includeLogs && (!this.monitorLogsLoaded || changed || this.tab === "monitor")) {
         const logs = await api.monitorLogs();
         if (request !== this.#monitorRequest) return;
         this.logs = logs;

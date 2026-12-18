@@ -30,6 +30,28 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
 pub(crate) fn load(app: &AppHandle) -> Result<GameSavesSettings, String> {
     load_from_path(&settings_path(app)?)
 }
+/// An earlier version could write default settings before anyone opened Game Saves.
+/// Check user choices and existing backup data without initializing or scanning games.
+pub(crate) fn configured(app: &AppHandle) -> Result<bool, String> {
+    let root = config_root(app)?;
+    let value = load_from_root(&root)?;
+    let default = default_backup_folder(app)?;
+    let destination = value.backup_folder.as_deref().map(Path::new).unwrap_or(&default);
+    Ok(has_user_configuration(&value, &default)
+        || super::scan_cache::exists(&root)
+        || (destination.is_absolute() && has_backup_history(destination)))
+}
+
+fn has_user_configuration(value: &GameSavesSettings, default: &Path) -> bool {
+    value.backup_folder_chosen == Some(true)
+        || value.schedule != super::models::BackupSchedule::Off
+        || value.last_scheduled_success.is_some()
+        || !value.custom_games.is_empty()
+        || !value.path_mappings.is_empty()
+        || !value.auto_backup_excluded_game_ids.is_empty()
+        || value.roots.iter().any(|root| root.source == RootSource::Manual)
+        || value.backup_folder.as_deref().is_some_and(|folder| !same_location(Path::new(folder), default))
+}
 pub(crate) fn load_from_root(root: &Path) -> Result<GameSavesSettings, String> {
     load_from_path(&root.join(SETTINGS_FILE))
 }
@@ -483,6 +505,34 @@ pub(crate) fn merge_detected_roots(settings: &mut GameSavesSettings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::models::{BackupSchedule, GameRoot, RootStore};
+    #[test]
+    fn default_settings_do_not_activate_game_saves() {
+        let destination = Path::new("C:/Documents/Game Saves Backups");
+        let mut settings = GameSavesSettings {
+            backup_folder: Some(destination.to_string_lossy().into()),
+            roots: vec![GameRoot {
+                id: "automatic".into(), path: "C:/Games".into(),
+                store: RootStore::Steam, source: RootSource::Automatic,
+            }],
+            ..Default::default()
+        };
+        assert!(!has_user_configuration(&settings, destination));
+        settings.backup_folder_chosen = Some(true);
+        assert!(has_user_configuration(&settings, destination));
+        settings.backup_folder_chosen = None;
+        settings.schedule = BackupSchedule::Weekly;
+        assert!(has_user_configuration(&settings, destination));
+    }
+
+    #[test]
+    fn a_legacy_custom_backup_destination_remains_configured() {
+        let settings = GameSavesSettings {
+            backup_folder: Some("D:/Backups".into()),
+            ..Default::default()
+        };
+        assert!(has_user_configuration(&settings, Path::new("C:/Documents/Game Saves Backups")));
+    }
     fn recovery_fixture() -> PathBuf {
         let root = std::env::temp_dir().join(format!("myle-game-saves-recovery-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();

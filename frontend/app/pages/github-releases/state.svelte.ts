@@ -296,6 +296,7 @@ class GithubReleasesState {
   builds = new SvelteMap<string, BuildSession>();
   releases = new SvelteMap<string, ReleaseSession>();
   #started = false;
+  #session = 0;
   #projectsRevision = 0;
   #readSequence = 0;
   #statusReads = new Map<string, number>();
@@ -342,6 +343,7 @@ class GithubReleasesState {
   });
   /* Signed out, or no longer the owner: what the page knew (the projects, their paths and state) is dropped, answers still on their way are ignored, and the next visit loads it again. */
   forget() {
+    this.#session++;
     this.#started = false;
     this.#readSequence++;
     this.#projectsRevision++;
@@ -367,27 +369,31 @@ class GithubReleasesState {
     }
     this.#started = true;
     this.loading = true;
+    const session = this.#session;
     const projectsRevision = this.#projectsRevision;
     try {
       const page = await api.getState();
+      if (session !== this.#session) return;
       this.page = projectsRevision === this.#projectsRevision || !this.page ? page : { ...page, repos: this.page.repos };
       this.error = null;
     } catch (error) {
+      if (session !== this.#session) return;
       this.error = messageOf(error);
       this.#started = false;
       return;
     } finally {
-      this.loading = false;
+      if (session === this.#session) this.loading = false;
     }
     const selectedRepo = this.selected?.repo.id;
     // The chosen project first, the rest a few at a time.
     if (selectedRepo) await this.refresh(selectedRepo);
+    if (session !== this.#session) return;
     await each(
       this.repos.filter((repo) => repo.id !== selectedRepo),
       4,
       (repo) => this.refresh(repo.id),
     );
-    if (selectedRepo) void this.fetchQuietly(selectedRepo);
+    if (selectedRepo && session === this.#session) void this.fetchQuietly(selectedRepo);
   }
   setPage(page: PageState) {
     this.page = page;

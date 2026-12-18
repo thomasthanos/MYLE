@@ -15,7 +15,7 @@
 
   // An unavailable page gives way to the first one. Keep owner destinations pending until account access is known.
   const asked = $derived(pages.find((p) => p.id === nav.current));
-  const allowed = $derived(!!asked && canOpen(asked, account.owner, settings.showDiscordQuests));
+  const allowed = $derived(!!asked && canOpen(asked, account.accessKnown && account.owner, settings.showDiscordQuests));
   const waitingForAccess = $derived(!!asked?.ownerOnly && !account.accessKnown);
   const def = $derived(asked && (allowed || waitingForAccess) ? asked : pages[0]);
   $effect(() => {

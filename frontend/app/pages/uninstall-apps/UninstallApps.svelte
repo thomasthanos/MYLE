@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack, type ComponentProps } from "svelte";
   import { isTauri } from "@tauri-apps/api/core";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import History from "@lucide/svelte/icons/history";
@@ -33,8 +33,11 @@
   import { readFlag, writeFlag } from "../../../lib/storage";
   import { toast } from "../../../lib/toast.svelte";
   import InstalledIcon from "./InstalledIcon.svelte";
-  import UninstallHistory from "./UninstallHistory.svelte";
-  import InstallMonitor from "./InstallMonitor.svelte";
+  import { installedAppIcon } from "./icons";
+  import { bundledIconUrl } from "../install-apps/icons";
+  import { warmBundledIcons } from "../../../lib/bundled-icons";
+  import { PageModules } from "../../shell/page-modules.svelte";
+  import type UninstallHistory from "./UninstallHistory.svelte";
   import KernelDrivers from "./KernelDrivers.svelte";
   import UninstallOperationPanel from "./UninstallOperationPanel.svelte";
   import ConfirmUninstall from "./ConfirmUninstall.svelte";
@@ -45,6 +48,14 @@
   import { uninstallStatuses } from "./result-copy";
 
   const desktop = isTauri();
+  const historyPanel = new PageModules<ComponentProps<typeof UninstallHistory>>();
+  const monitorPanel = new PageModules();
+  type SecondaryTab = "history" | "monitor";
+  function loadPanel(tab: SecondaryTab) {
+    return tab === "history"
+      ? historyPanel.load(tab, () => import("./UninstallHistory.svelte"))
+      : monitorPanel.load(tab, () => import("./InstallMonitor.svelte"));
+  }
   const monitorIntroSeen = "myle.uninstall.monitorIntroSeen";
   const types = { win32: "Win32", msi: "MSI", store: "Store", driver: "Driver package" } as const;
   const installTypes = { win32: "Desktop app", msi: "Windows Installer", store: "Microsoft Store", driver: "Driver package" } as const;
@@ -74,7 +85,7 @@
   const calendar = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeZone: "UTC" });
   const detailCalendar = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
   const categoryName = $derived(category === "windows" ? "Windows apps" : "Microsoft Store");
-  const inventory = $derived(feature.apps.filter(app =>
+  const inventory = $derived((feature.checked ? feature.apps : feature.desktopPreview).filter(app =>
     (app.kind === "store") === (category === "microsoft")
       && (showComponents || !app.component)
       && (showDrivers || app.kind !== "driver")));
@@ -94,7 +105,13 @@
       return order * (descending ? -1 : 1) || collator.compare(a.name, b.name) || a.id.localeCompare(b.id);
     });
   });
-  const selectedApp = $derived(shown.find(app => app.id === selectedAppId) ?? null);
+  $effect(() => {
+    if (feature.tab === "installed") warmBundledIcons(shown.slice(0, 12).map(app => {
+      const url = installedAppIcon(app);
+      return url ? bundledIconUrl(url) : undefined;
+    }));
+  });
+  const selectedApp = $derived(feature.checked ? shown.find(app => app.id === selectedAppId) ?? null : null);
   // The confirmation is a dialog of its own; the panel shows the run once it starts.
   // A force uninstall was confirmed already and starts at once.
   const confirming = $derived(feature.operation?.phase === "confirm" && !feature.operation.request?.force ? feature.operation.request : null);
@@ -113,8 +130,10 @@
   const hiddenQueued = $derived(feature.queued.length - shown.filter(app => queuedIds.has(app.id)).length);
   $effect(() => {
     if (selectedAppId && !selectedApp) selectedAppId = null;
-    if (feature.tab === "history") visitedHistory = true;
-    if (feature.tab === "monitor") visitedMonitor = true;
+    const active = feature.tab;
+    if (active === "history") visitedHistory = true;
+    if (active === "monitor") visitedMonitor = true;
+    if (active !== "installed") untrack(() => void loadPanel(active));
   });
   const nameCounts = $derived.by(() => {
     const counts = new Map<string, number>();
@@ -129,7 +148,7 @@
   /** MYLE runs as administrator: uninstallers are not started from here then. */
   let elevated = $state(false);
   let relaunching = $state(false);
-  const blocked = $derived(busy || elevated);
+  const blocked = $derived(busy || elevated || !feature.checked);
   const columns = [{ key: "name", label: "Application" }, { key: "size", label: "Size" }, { key: "date", label: "Installed" }] as const;
 
   // Keep the content visible until the rail has finished closing. The outgoing rail is inert.
@@ -450,7 +469,7 @@
     void feature.load();
     let mounted = true;
     void api.isElevated().then((value) => { if (mounted) elevated = value; }).catch(() => {});
-    void feature.refreshMonitor().then(() => {
+    void feature.refreshMonitor(false).then(() => {
       if (mounted && feature.monitor && !feature.monitor.active && !feature.monitor.starting
           && !readFlag(monitorIntroSeen, false) && !panel && !feature.preview && !feature.cleanupRun && !feature.locked && feature.tab === "installed") {
         monitorIntro = true;
@@ -458,7 +477,7 @@
     });
     const timer = window.setInterval(() => {
       if (!feature.monitorRefreshing && (feature.monitor?.active || feature.monitor?.starting || feature.tab === "monitor")) {
-        void feature.refreshMonitor();
+        void feature.refreshMonitor(feature.tab === "monitor");
       }
     }, 2200);
     return () => {
@@ -563,8 +582,8 @@
         </button>
         <div class="menu-panel tools-menu" id="uninstall-manage" hidden={openMenu !== "manage"}>
           <button type="button" disabled={blocked} onclick={cleanLeftoversFromMenu}><BrushCleaning size={16} /> Clean leftovers</button>
-          <button type="button" onclick={() => goToTab("history")}><History size={16} /> Uninstall history</button>
-          <button type="button" onclick={() => goToTab("monitor")}><Radar size={16} /> Installation monitoring</button>
+          <button type="button" onpointerenter={() => loadPanel("history")} onfocus={() => loadPanel("history")} onclick={() => goToTab("history")}><History size={16} /> Uninstall history</button>
+          <button type="button" onpointerenter={() => loadPanel("monitor")} onfocus={() => loadPanel("monitor")} onclick={() => goToTab("monitor")}><Radar size={16} /> Installation monitoring</button>
         </div>
       </div>
     </nav>
@@ -615,7 +634,7 @@
               <button class:current-category={category === "microsoft"} aria-pressed={category === "microsoft"} onclick={() => setCategory("microsoft")}>Microsoft Store</button>
             </div>
             <span class="inventory-count" aria-live="polite">
-              {#if feature.loading}Scanning…
+              {#if feature.loading}{feature.desktopPreview.length ? "Checking Microsoft Store…" : "Scanning…"}
               {:else}{shown.length.toLocaleString() + (shown.length === 1 ? " app" : " apps")}{/if}
             </span>
           </div>
@@ -716,11 +735,17 @@
     </div>
     <section class="tab-content" id="uninstall-tab-content-history" aria-label="Uninstall history" tabindex="-1" hidden={feature.tab !== "history"}>
       {#if visitedHistory || feature.tab === "history"}
-        <UninstallHistory onBrowse={() => goToTab("installed")} onClean={cleanFromHistory} onCleanAll={cleanAllFromHistory} />
+        {@const HistoryPanel = historyPanel.loaded.history}
+        {#if HistoryPanel}
+          <HistoryPanel onBrowse={() => goToTab("installed")} onClean={cleanFromHistory} onCleanAll={cleanAllFromHistory} />
+        {:else if feature.tab === "history"}{@render loadingPanel("history")}{/if}
       {/if}
     </section>
     <section class="tab-content" id="uninstall-tab-content-monitor" aria-label="Installation monitoring" tabindex="-1" hidden={feature.tab !== "monitor"}>
-      {#if visitedMonitor || feature.tab === "monitor"}<InstallMonitor />{/if}
+      {#if visitedMonitor || feature.tab === "monitor"}
+        {@const MonitorPanel = monitorPanel.loaded.monitor}
+        {#if MonitorPanel}<MonitorPanel />{:else if feature.tab === "monitor"}{@render loadingPanel("monitor")}{/if}
+      {/if}
     </section>
     </div>
     {#if panel && !wide}
@@ -869,6 +894,16 @@
   </section>
 {/snippet}
 
+{#snippet loadingPanel(tab: SecondaryTab)}
+  {@const error = tab === "history" ? historyPanel.errors.history : monitorPanel.errors.monitor}
+  {#if error}
+    <p class="notice error" role="alert">{error}</p>
+    <button class="button" onclick={() => loadPanel(tab)}>Try again</button>
+  {:else}
+    <p class="notice" role="status">Loading {tab === "history" ? "uninstall history" : "installation monitoring"}…</p>
+  {/if}
+{/snippet}
+
 {#snippet appRow(app: InstalledApp)}
   {@const duplicate = (nameCounts.get(app.name.toLowerCase()) ?? 0) > 1}
   {@const description = [app.name, installationDetails(app), app.location, app.registration].filter(Boolean).join(", ")}
@@ -883,7 +918,7 @@
       <button type="button" class="app-select" aria-expanded={panel?.kind === "details" && selectedAppId === app.id}
           aria-controls="uninstall-side-panel"
           aria-label={"App details for " + description}
-          disabled={!canClosePanel}
+          disabled={!feature.checked || !canClosePanel}
           onclick={(event) => toggleDetails(app, event.currentTarget)}>
         <span class="app-identity">
           <InstalledIcon {app} />

@@ -9,6 +9,7 @@ mod parser;
 mod runner;
 mod session;
 mod settings;
+pub(crate) use settings::has_token;
 mod spoof;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};

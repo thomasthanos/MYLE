@@ -96,7 +96,8 @@ export interface MonitorLog {
 export type WindowsTool = "installed" | "recycle" | "services" | "tasks" | "components";
 
 export const api = {
-  list: () => invoke<Inventory>("uninstall_list"),
+  list: (onDesktop: (apps: InstalledApp[]) => void) =>
+    invoke<Inventory>("uninstall_list", { onDesktop: channel(onDesktop) }),
   /** Measures the apps of this list, without the ones in `skip`. */
   sizes: (sizeScanId: string, onMeasured: (size: MeasuredSize) => void, skip: string[] = []) =>
     invoke<MeasuredSize[]>("uninstall_sizes", { sizeScanId, skip, onMeasured: channel(onMeasured) }),

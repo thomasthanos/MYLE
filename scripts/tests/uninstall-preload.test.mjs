@@ -29,7 +29,7 @@ function harness({ blocked = false, measured = [], batchResult = [], readSizes, 
     confirm,
     uninstallOutcomeCopy,
     api: {
-      list: () => { calls.list++; return list(); },
+      list: (onDesktop) => { calls.list++; return list(onDesktop); },
       history: async () => { calls.history++; return readHistory?.() ?? { jobs: [], changes: [] }; },
       sizes: async (...args) => { calls.sizes++; return readSizes?.(...args) ?? measured; },
       start,
@@ -340,12 +340,12 @@ test("idle preload reads the list and leaves the folders until the page opens", 
   await state.preload();
   assert.equal(state.apps.length, 1);
   assert.equal(state.apps[0].sizePending, true);
-  assert.deepEqual(calls, { list: 1, history: 1, sizes: 0 });
+  assert.deepEqual(calls, { list: 1, history: 0, sizes: 0 });
   await state.load();
   await settleSizes();
   assert.equal(state.apps[0].sizeBytes, 1024);
   await state.load();
-  assert.deepEqual(calls, { list: 1, history: 1, sizes: 1 });
+  assert.deepEqual(calls, { list: 1, history: 0, sizes: 1 });
 });
 
 test("measured sizes are kept across lists and starts, and Refresh checks them behind what it shows", async () => {
@@ -396,6 +396,8 @@ test("the list opens without waiting for history and refresh discards results fr
   await state.load();
   await settleSizes();
   assert.equal(state.apps.length, 1);
+  assert.equal(state.historyLoading, false);
+  void state.refreshHistory();
   assert.equal(state.historyLoading, true);
   assert.ok(scans.has("initial"));
 
@@ -421,8 +423,31 @@ test("opening during preload shares the inventory request", async () => {
   assert.equal(state.loading, true);
   release(inventory);
   await Promise.all([preload, opening]);
-  assert.deepEqual(calls, { list: 1, history: 1, sizes: 1 });
+  assert.deepEqual(calls, { list: 1, history: 0, sizes: 1 });
   assert.equal(state.loading, false);
+});
+
+test("desktop preview renders before Store inventory and does not become an actionable list", async () => {
+  const { state, inventory, calls, replaceList } = harness();
+  let release;
+  let sendPreview;
+  replaceList(onDesktop => new Promise(resolve => {
+    release = resolve;
+    sendPreview = onDesktop;
+  }));
+  const initial = state.load();
+  sendPreview([{ id: "app", canUninstall: false }]);
+  assert.equal(state.desktopPreview.length, 1);
+  assert.equal(state.apps.length, 0);
+  assert.equal(state.checked, false);
+  assert.equal(calls.sizes, 0);
+
+  release(inventory);
+  await initial;
+  sendPreview([{ id: "old" }]);
+  assert.equal(state.desktopPreview.length, 0);
+  assert.equal(state.apps[0].canUninstall, true);
+  assert.equal(state.checked, true);
 });
 
 test("old or failed inventory is retried and Refresh always reads Windows again", async () => {

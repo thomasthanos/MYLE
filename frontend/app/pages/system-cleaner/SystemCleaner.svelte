@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import CheckCheck from "@lucide/svelte/icons/check-check";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
@@ -14,10 +14,9 @@
   import { formatSize } from "./api";
   import CleanerCard from "./CleanerCard.svelte";
   import CleanOverlay from "./CleanOverlay.svelte";
-  import SoftwareHealth from "./SoftwareHealth.svelte";
-  import DiskAnalyzer from "../disk-analyzer/DiskAnalyzer.svelte";
+  import { PageModules } from "../../shell/page-modules.svelte";
   import { cleanerState } from "./state.svelte";
-  import { health } from "./health.svelte";
+  import { healthActivity } from "./health-activity.svelte";
   import { readJson, writeJson } from "../../../lib/storage";
 
   const tools = [
@@ -28,14 +27,38 @@
   type Tool = (typeof tools)[number]["id"];
   const TAB_KEY = "myle.system-cleaner.tab";
   let tab = $state<Tool>(readJson(TAB_KEY, "cleanup", (v) => tools.some((t) => t.id === v)));
+  const panels = new PageModules();
+  let healthOpened = $state(false);
   let diskOpened = $state(false);
+  let previewTimer: ReturnType<typeof setTimeout>;
   let scanButton = $state<HTMLButtonElement>();
   let toolbar: HTMLElement;
+
+  function loadPanel(id: Tool) {
+    if (id === "health") return panels.load(id, () => import("./SoftwareHealth.svelte"));
+    if (id === "disk") return panels.load(id, () => import("../disk-analyzer/DiskAnalyzer.svelte"));
+  }
+
+  function previewPanel(id: Tool) {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => void loadPanel(id), 120);
+  }
+
+  function cancelPreview() {
+    clearTimeout(previewTimer);
+  }
+
+  onDestroy(cancelPreview);
+  $effect(() => {
+    const active = tab;
+    if (active === "health") healthOpened = true;
+    if (active === "disk") diskOpened = true;
+    untrack(() => void loadPanel(active));
+  });
 
   function selectTab(id: Tool) {
     tab = id;
     writeJson(TAB_KEY, id);
-    if (id === "disk") diskOpened = true;
   }
 
   function onTabKey(event: KeyboardEvent, index: number) {
@@ -47,10 +70,10 @@
     selectTab(tools[next].id);
     document.getElementById(`${tools[next].id}-tab`)?.focus();
   }
-  const locked = $derived(cleanerState.busy || health.busy || health.scanning);
+  const locked = $derived(cleanerState.busy || healthActivity.busy || healthActivity.scanning);
   const showCleanup = $derived(cleanerState.phase === "cleaning" || cleanerState.celebration !== null);
 
-  onMount(() => void cleanerState.load());
+  onMount(() => void cleanerState.load(true));
 
   const lastCleanedLabel = $derived.by(() => {
     const at = cleanerState.lastCleaned;
@@ -83,7 +106,10 @@
 
 <div class="tabs" role="tablist" aria-label="Cleaner tools" inert={showCleanup}>
   {#each tools as tool, index (tool.id)}
-    <button type="button" id="{tool.id}-tab" role="tab" aria-selected={tab === tool.id} aria-controls="{tool.id}-panel" tabindex={tab === tool.id ? 0 : -1} class:active={tab === tool.id} style:--tool-color={tool.color} onclick={() => selectTab(tool.id)} onkeydown={(event) => onTabKey(event, index)}><tool.icon size={17} /> {tool.label}</button>
+    <button type="button" id="{tool.id}-tab" role="tab" aria-selected={tab === tool.id} aria-controls="{tool.id}-panel" tabindex={tab === tool.id ? 0 : -1} class:active={tab === tool.id} style:--tool-color={tool.color}
+      onclick={() => selectTab(tool.id)} onkeydown={(event) => onTabKey(event, index)}
+      onpointerenter={(event) => { if (event.pointerType !== "touch") previewPanel(tool.id); }}
+      onpointerleave={cancelPreview} onfocus={() => previewPanel(tool.id)} onblur={cancelPreview}><tool.icon size={17} /> {tool.label}</button>
   {/each}
 </div>
 
@@ -174,9 +200,28 @@
 </div>
 
 </div>
-<div id="health-panel" class="tool-panel health-panel" role="tabpanel" aria-labelledby="health-tab" hidden={tab !== "health"}><SoftwareHealth /></div>
+{#snippet panelLoading(id: "health" | "disk")}
+  {#if panels.errors[id]}
+    <div class="banner surface" role="alert">
+      <span>{panels.errors[id]}</span>
+      <button class="btn small" onclick={() => loadPanel(id)}>Try again</button>
+    </div>
+  {:else}
+    <div class="panel-loading" role="status"><LoaderCircle class="spin" size={16} /> Loading {id === "health" ? "Software Health" : "Disk Analyzer"}…</div>
+  {/if}
+{/snippet}
+
+<div id="health-panel" class="tool-panel health-panel" role="tabpanel" aria-labelledby="health-tab" hidden={tab !== "health"}>
+  {#if healthOpened}
+    {@const SoftwareHealth = panels.loaded.health}
+    {#if SoftwareHealth}<SoftwareHealth />{:else if tab === "health"}{@render panelLoading("health")}{/if}
+  {/if}
+</div>
 <div id="disk-panel" class="tool-panel disk-panel" role="tabpanel" aria-labelledby="disk-tab" hidden={tab !== "disk"}>
-  {#if diskOpened}<DiskAnalyzer active={tab === "disk"} />{/if}
+  {#if diskOpened}
+    {@const DiskAnalyzer = panels.loaded.disk}
+    {#if DiskAnalyzer}<DiskAnalyzer active={tab === "disk"} />{:else if tab === "disk"}{@render panelLoading("disk")}{/if}
+  {/if}
 </div>
 
 {#if showCleanup}
@@ -188,6 +233,7 @@
 {/if}
 
 <style>
+  .panel-loading { display: flex; align-items: center; gap: 8px; padding: 18px 0; color: var(--text-2); }
   .tabs { display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 6px; margin: 0 0 20px; border-bottom: 1px solid var(--glass-border); padding-bottom: 8px; }
   .tabs button { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; transition: background var(--dur-fast), box-shadow var(--dur-fast); }
   .tabs button:hover { background: var(--control-face), var(--hover); color: var(--text-1); box-shadow: var(--btn-sheen); }

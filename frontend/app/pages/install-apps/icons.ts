@@ -2,6 +2,9 @@
 import type { AppEntry } from "./state.svelte";
 
 export const DOTNET_ICON = "/icons/installapps/Microsoft-DotNet.svg";
+export function bundledIconUrl(url: string): string {
+  return url.startsWith("/icons/") && !url.includes("?") ? `${url}?v=9` : url;
+}
 
 export const CUSTOM_ICONS: Record<string, string> = {
   "Custom.NvidiaApp": "/icons/installapps/NVIDIA-App.svg",
@@ -56,7 +59,7 @@ export function resolveCustomIcon(id: string): string | undefined {
 
 export function iconSources(app: Pick<AppEntry, "id" | "icon" | "iconDomain" | "site">): string[] {
   const raw = app.icon ?? resolveCustomIcon(app.id);
-  if (raw) return [raw.startsWith("/icons/installapps/") ? `${raw}?v=9` : raw];
+  if (raw) return [bundledIconUrl(raw)];
   const domain = (app.iconDomain ?? app.site?.split("/")[0])?.trim().toLowerCase();
   if (!domain || !/^[a-z0-9.-]+$/.test(domain)) return [];
   const encodedDomain = encodeURIComponent(domain);

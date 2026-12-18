@@ -121,8 +121,15 @@ class CleanerState {
     if (!this.adminGranted && this.categories.some((category) => category.mayNeedAdmin)) return "Scan completed · system folders not scanned";
     return this.autoSelected ? "Scan completed · available categories selected" : "Scan completed";
   });
-  async load() {
-    if (!isTauri()) return;
+  #loaded = false;
+  #loading: Promise<void> | undefined;
+
+  load(reuse = false): Promise<void> {
+    if (!isTauri() || (reuse && this.#loaded)) return Promise.resolve();
+    return this.#loading ??= this.#readCategories().finally(() => { this.#loading = undefined; });
+  }
+
+  async #readCategories() {
     try {
       // Downloads is measured and cleaned by its own commands, with the same card, tick and Clean button as the rest.
       const [categories, elevated] = await Promise.all([cleanerApi.categories(), cleanerApi.isElevated()]);
@@ -130,6 +137,8 @@ class CleanerState {
       this.categories = [...categories, DOWNLOADS_CATEGORY];
       const known = new Set(this.categories.map((c) => c.id)); // drop ids of an older build
       for (const id of [...this.selected]) if (!known.has(id)) this.selected.delete(id);
+      this.error = "";
+      this.#loaded = true;
     } catch (err) {
       this.error = message(err);
     }

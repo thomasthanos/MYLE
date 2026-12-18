@@ -348,4 +348,10 @@ class SteamAutomationState {
   }
 }
 
-export const steamAutomationState = new SteamAutomationState();
+export let steamAutomationState = new SteamAutomationState();
+
+export function forgetSteamAutomation() {
+  steamAutomationState.stop();
+  steamAutomationState.stopJob();
+  steamAutomationState = new SteamAutomationState();
+}

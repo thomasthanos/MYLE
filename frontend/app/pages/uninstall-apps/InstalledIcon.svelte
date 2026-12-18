@@ -26,11 +26,14 @@
   import AppWindow from "@lucide/svelte/icons/app-window";
   import { api, type InstalledApp } from "./api";
   import { installedAppIcon } from "./icons";
+  import { bundledIconUrl } from "../install-apps/icons";
 
   let { app }: { app: InstalledApp } = $props();
   let icon = $state<string | null>(untrack(() => read.get(app.id) ?? null));
   let bundledIconFailed = $state(false);
   const bundledIcon = $derived(bundledIconFailed ? undefined : installedAppIcon(app));
+  const source = $derived(bundledIcon ? bundledIconUrl(bundledIcon) : app.hasIcon ? icon : null);
+  let loadedSource = $state<string | null>(null);
 
   function observe(node: HTMLElement, available: boolean) {
     if (!available || icon) return;
@@ -66,9 +69,11 @@
 
 {#key bundledIcon ?? app.hasIcon}
   <span class="app-icon" use:observe={app.hasIcon && !bundledIcon} aria-hidden="true">
-    {#if bundledIcon}<img src={bundledIcon} alt="" loading="lazy" onerror={() => bundledIconFailed = true} />
-    {:else if app.hasIcon && icon}<img src={icon} alt="" onerror={() => icon = null} />
-    {:else}<AppWindow size={18} strokeWidth={1.6} />{/if}
+    {#if !source || loadedSource !== source}<span class="fallback"><AppWindow size={18} strokeWidth={1.6} /></span>{/if}
+    {#if source}
+      <img src={source} class:loaded={loadedSource === source} alt="" loading="lazy" decoding="async"
+        onload={() => { loadedSource = source; }} onerror={() => { if (bundledIcon) bundledIconFailed = true; else icon = null; }} />
+    {/if}
   </span>
 {/key}
 
@@ -83,5 +88,7 @@
     background: color-mix(in srgb, var(--accent, #8b83ff) 9%, transparent);
     color: var(--muted, #a4a5ba);
   }
-  img { width: 26px; height: 26px; object-fit: contain; }
+  .fallback, img { grid-area: 1 / 1; }
+  img { width: 26px; height: 26px; object-fit: contain; opacity: 0; }
+  img.loaded { opacity: 1; }
 </style>

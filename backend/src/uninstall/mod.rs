@@ -424,9 +424,24 @@ impl GoneCheck {
 }
 
 #[tauri::command]
-pub async fn uninstall_list(state: State<'_, UninstallState>) -> Result<Inventory, String> {
-    let desktop = background(|| {
+pub async fn uninstall_list(
+    state: State<'_, UninstallState>,
+    on_desktop: Channel<Vec<InstalledApp>>,
+) -> Result<Inventory, String> {
+    let desktop = background(move || {
         let mut scan = inventory::scan_desktop();
+        if scan.error.is_none() {
+            let rows = scan.records.iter().map(|record| {
+                let mut app = record.summary();
+                app.id = selection_revision(record);
+                app.can_uninstall = false;
+                app.can_force = false;
+                app.can_review_stale = false;
+                app.has_icon = false;
+                app
+            }).collect();
+            let _ = on_desktop.send(rows);
+        }
         // Only against a complete list: a folder must not look unclaimed because its app could not be read.
         if scan.error.is_none() {
             let unlisted = unlisted::records(&scan.records);

@@ -8,12 +8,13 @@
   import { settings } from "../../lib/settings.svelte";
   import { GROUP_LABELS, SIDEBAR_SHORTCUT, canOpen, nextFocus, sections, shortcutOf, tooltipPosition } from "../../lib/sidebar";
   import { account } from "../account/account.svelte";
+  import { featureReadiness } from "../feature-readiness.svelte";
   import { pages, type PageDef } from "../pages/registry";
   import type { PageModules } from "./page-modules.svelte";
 
   let { modules }: { modules: PageModules } = $props();
 
-  const shown = $derived(pages.filter((p) => canOpen(p, account.owner, settings.showDiscordQuests)));
+  const shown = $derived(pages.filter((p) => canOpen(p, account.accessKnown && account.owner, settings.showDiscordQuests)));
   const topSections = $derived(sections(shown));
   const bottomPages = $derived(shown.filter((p) => p.group === "bottom"));
 
@@ -108,7 +109,8 @@
     const { id, load } = page;
     if (!load || id === nav.current || modules.loaded[id]) return;
     preloadTimer = setTimeout(() => {
-      if (canOpen(page, account.owner, settings.showDiscordQuests)) void modules.load(id, load);
+      if (canOpen(page, account.accessKnown && account.owner, settings.showDiscordQuests)
+          && featureReadiness.status(id) === true) void modules.load(id, load);
     }, PRELOAD_DELAY_MS);
   }
 
@@ -138,13 +140,14 @@
 
 {#snippet item(page: PageDef, active: boolean, onclick: () => void, badge = 0)}
   {@const shortcut = shortcutFor(page)}
+  {@const setup = featureReadiness.setupLabel(page.id)}
   <button
     class="item"
     class:active
     class:owner={page.ownerOnly}
     data-no-tooltip
     aria-current={active ? "page" : undefined}
-    aria-label={badge ? `${page.label} (${badge})` : page.label}
+    aria-label={setup ? `${page.label} · ${setup}` : badge ? `${page.label} (${badge})` : page.label}
     aria-describedby="nav-about-{page.id}"
     aria-keyshortcuts={shortcut ? shortcut.replace("Ctrl", "Control") : undefined}
     onclick={() => {
@@ -162,6 +165,7 @@
       {#if badge}<i class="dot" aria-hidden="true">{badge > 9 ? "9+" : badge}</i>{/if}
     </span>
     <span class="label">{page.label}</span>
+    {#if setup && !nav.collapsed}<span class="setup">{setup}</span>{/if}
     <span id="nav-about-{page.id}" hidden>{page.description}{page.ownerOnly ? ` ${OWNER_NOTE}` : ""}</span>
     {#if badge}<span class="badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span>{/if}
   </button>
@@ -223,6 +227,7 @@
 {/if}
 
 <style>
+  .setup { color: var(--text-3); font-size: 10px; white-space: nowrap; margin-left: auto; }
   .sidebar { container: navigation / size; grid-area: side; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0; min-height: 0; padding: 12px 9px; border-radius: var(--shell-panel-radius); background: var(--sidebar-fill); }
   /* On a short window the page list scrolls; Settings and the toggle stay. */
   .top { min-height: 0; padding-top: clamp(0px, calc(3cqh - 15px), 12px); overflow-x: hidden; overflow-y: auto; --fade-top: 0px; --fade-bottom: 0px; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%); }

@@ -3,6 +3,30 @@ use std::{sync::Mutex, time::Duration};
 use tauri::{Emitter, Manager};
 use tokio::sync::watch;
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FeatureReadiness {
+    password_manager: Option<bool>,
+    game_saves: Option<bool>,
+    discord_quests: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn feature_readiness(window: tauri::WebviewWindow) -> Result<FeatureReadiness, String> {
+    if window.label() != "main" {
+        return Err("Feature readiness is available only in the main window.".into());
+    }
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || FeatureReadiness {
+        password_manager: crate::storage::has_passwords_vault().ok(),
+        game_saves: crate::game_saves::configured(&app).ok(),
+        discord_quests: crate::discord_quests::has_token()
+            && !app.state::<crate::discord_quests::DiscordQuestsState>().is_refused(),
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
 type AccountSnapshot = Result<Option<Profile>, String>;
 
 struct AccountBoot(watch::Receiver<Option<AccountSnapshot>>);

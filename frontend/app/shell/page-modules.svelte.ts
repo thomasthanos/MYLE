@@ -1,13 +1,12 @@
 import type { Component } from "svelte";
-import type { PageModule } from "../pages/registry";
 
 /** UI modules are shared by foreground navigation and background preloading. */
-export class PageModules {
-  loaded = $state.raw<Record<string, Component | undefined>>({});
+export class PageModules<Props extends Record<string, unknown> = {}> {
+  loaded = $state.raw<Record<string, Component<Props> | undefined>>({});
   errors = $state.raw<Record<string, string | undefined>>({});
   #pending = new Map<string, Promise<void>>();
 
-  load(id: string, module: PageModule): Promise<void> {
+  load(id: string, module: () => Promise<{ default: Component<Props> }>): Promise<void> {
     if (this.loaded[id]) return Promise.resolve();
     const pending = this.#pending.get(id);
     if (pending) return pending;

@@ -7,6 +7,7 @@
   const iconSources = $derived(sourcesOf(app));
 
   let rejectedSources = $state<string[]>([]);
+  let loadedSrc = $state<string | null>(null);
   const src = $derived(iconSources.find((candidate) => !rejectedSources.includes(candidate)) ?? null);
   const isCustomSvg = $derived(!!src && src.startsWith("/icons/"));
   const isResolvedFavicon = $derived(!app.icon && !resolveCustomIcon(app.id) && !!src);
@@ -18,7 +19,11 @@
   // A small raster becomes visibly soft in the 44px glass tile. Try the next high-resolution provider, then use the crisp local letter tile.
   function onLoad(e: Event) {
     const image = e.currentTarget as HTMLImageElement;
-    if (isResolvedFavicon && Math.min(image.naturalWidth, image.naturalHeight) < 48) rejectSource();
+    if (isResolvedFavicon && Math.min(image.naturalWidth, image.naturalHeight) < 48) {
+      rejectSource();
+      return;
+    }
+    loadedSrc = src;
   }
 
   // Catalog search results and update cards carry no site: look it up once the card is visible.
@@ -40,10 +45,11 @@
 </script>
 
 <div class="app-icon" class:custom-svg={isCustomSvg} style:--size="{size}px" {@attach lookUpWhenVisible}>
-  {#if src}
-    <img {src} alt="" width={size} height={size} loading="lazy" decoding="async" onload={onLoad} onerror={rejectSource} />
-  {:else}
+  {#if !src || loadedSrc !== src}
     <span class="letter" style:--hue={hue}>{app.name.charAt(0).toUpperCase()}</span>
+  {/if}
+  {#if src}
+    <img {src} class:loaded={loadedSrc === src} alt="" width={size} height={size} loading="lazy" decoding="async" onload={onLoad} onerror={rejectSource} />
   {/if}
   <span class="dot {status}" title={label[status]}></span>
 </div>
@@ -69,11 +75,14 @@
   }
 
   img {
+    grid-area: 1 / 1;
+    opacity: 0;
     width: var(--size);
     height: var(--size);
     border-radius: 6px;
     object-fit: contain;
   }
+  img.loaded { opacity: 1; }
 
   .app-icon.custom-svg img {
     width: 100%;
@@ -83,6 +92,7 @@
   }
 
   .letter {
+    grid-area: 1 / 1;
     display: grid;
     place-items: center;
     width: var(--size);
