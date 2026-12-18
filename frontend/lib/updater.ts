@@ -18,6 +18,7 @@ export type DownloadEvent =
   | { event: "started"; data: { total: number | null } }
   | { event: "progress"; data: { downloaded: number; total: number | null } }
   | { event: "verifying" }
+  | { event: "authorizingPublisher" }
   | { event: "installing" }
   | { event: "restarting"; data: { version: string } };
 export function checkForUpdate(mode?: "startup" | "deferred"): Promise<UpdateCheck> {

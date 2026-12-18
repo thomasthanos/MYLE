@@ -166,6 +166,12 @@
         detail = "It opens again by itself when it's done";
         clearTransfer();
         break;
+      case "authorizingPublisher":
+        phase = "installing";
+        title = "Waiting for administrator approval…";
+        detail = "Windows needs to trust MYLE’s publisher on this PC.";
+        clearTransfer();
+        break;
       case "restarting":
         phase = "restarting";
         clearTransfer();

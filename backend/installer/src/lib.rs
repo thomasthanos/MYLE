@@ -97,8 +97,7 @@ pub fn setup_main(payload: &'static [u8]) -> i32 {
     code
 }
 
-/// `/S`: no window. The updater waits for nothing and reads no output, so
-/// the exit code is the only report.
+/// `/S`: no setup window. The exit code reports whether the install proceeded.
 fn silent_install(payload: &'static [u8], cli: &Cli) -> i32 {
     let fresh_install = registry::install_dir().is_none();
     let dir = cli
@@ -106,6 +105,19 @@ fn silent_install(payload: &'static [u8], cli: &Cli) -> i32 {
         .clone()
         .or_else(registry::install_dir)
         .unwrap_or_else(engine::default_dir);
+    if engine::check_dir(&dir).is_err() {
+        return FAILED;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return FAILED;
+    };
+    // The updater obtains approval before it starts a silent update.
+    // Older updaters can use the interactive setup fallback.
+    match publisher::approve_setup(&exe, !cli.update, || {}) {
+        Ok(true) => {}
+        Ok(false) => return DECLINED,
+        Err(_) => return FAILED,
+    }
     // `/LIVE`: the app stays open and restarts itself once we are done.
     let live = cli.live && cli.update;
     // Otherwise the updater quits the app right after starting us: give it time.

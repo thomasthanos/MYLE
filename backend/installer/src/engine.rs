@@ -34,6 +34,7 @@ pub enum Progress {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Stage {
+    TrustingPublisher,
     ClosingApp,
     Preparing,
     Copying,
@@ -941,11 +942,9 @@ pub fn uninstall(
     report(Progress::Stage {
         stage: Stage::Finishing,
     });
-    // The trust the setup's last page gave MYLE's certificate, last: Windows
-    // asks the user before it removes it. Trust for every account (Settings)
-    // goes too, after Windows asks for administrator rights.
+    // Remove legacy user trust. Machine trust is shared with other accounts
+    // and stays under the computer administrator's control.
     crate::publisher::forget();
-    crate::publisher::forget_machine();
     Ok(after_exit)
 }
 

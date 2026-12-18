@@ -55,7 +55,7 @@
   let keepInTray = $state(false);
 
   /** "Show ThomasT as the publisher": only offered by a copy signed with that certificate. */
-  let publisher = $state<{ name: string; trusted: boolean; machine: boolean } | null>(null);
+  let publisher = $state<{ name: string; machine: boolean } | null>(null);
   let trusting = $state(false);
 
   /** For every account on this PC, which the administrator prompt needs: Windows asks for administrator rights. */
@@ -64,28 +64,10 @@
     trusting = true;
     try {
       if (await invoke<boolean>("publisher_trust_machine")) {
-        publisher = { ...publisher, trusted: true, machine: true };
+        publisher = { ...publisher, machine: true };
         toast.success(`Windows now shows ${publisher.name} as MYLE's publisher in administrator prompts too.`);
       } else {
-        toast.info("Nothing changed: administrator rights were declined.");
-      }
-    } catch (error) {
-      toast.error(message(error));
-    } finally {
-      trusting = false;
-    }
-  }
-
-  /** Windows asks the user itself; this waits for their answer. */
-  async function trustPublisher() {
-    if (!publisher || trusting) return;
-    trusting = true;
-    try {
-      if (await invoke<boolean>("publisher_trust")) {
-        publisher = { ...publisher, trusted: true };
-        toast.success(`Windows now shows ${publisher.name} as MYLE's publisher.`);
-      } else {
-        toast.info("Not trusted: Windows was told no.");
+        toast.info("Windows approval was declined.");
       }
     } catch (error) {
       toast.error(message(error));
@@ -493,35 +475,15 @@
           {#if publisher}
             {#if publisher.machine}
               <p class="publisher-note"><ShieldCheck size={13} /> Windows shows {publisher.name} as MYLE's publisher, in administrator prompts too.</p>
-            {:else if publisher.trusted}
-              <p class="publisher-note"><ShieldCheck size={13} /> Windows shows {publisher.name} as MYLE's publisher.</p>
-              <div class="publisher-offer">
-                <span class="text">
-                  <strong>In administrator prompts too</strong>
-                  <small>
-                    Windows' administrator prompt only reads what every account on this PC trusts. Trusting
-                    {publisher.name} for every account needs administrator rights once; uninstalling MYLE takes it back
-                    the same way.
-                  </small>
-                </span>
-                <button class="btn small" disabled={trusting} onclick={() => void trustMachine()}>
-                  {#if trusting}<LoaderCircle size={12} class="spin" />{:else}<ShieldCheck size={12} />{/if}
-                  {trusting ? "Waiting for Windows…" : "Trust for every account"}
-                </button>
-              </div>
             {:else}
               <div class="publisher-offer">
                 <span class="text">
-                  <strong>Show {publisher.name} as the publisher</strong>
-                  <small>
-                    MYLE is signed with {publisher.name}'s own certificate, so Windows calls its publisher unknown.
-                    Trust it for your Windows account and Windows shows {publisher.name} instead. Windows asks you to
-                    confirm; no administrator rights are needed, and uninstalling MYLE takes it back.
-                  </small>
+                  <strong>Administrator approval required for updates</strong>
+                  <small>Approve {publisher.name} as MYLE's publisher for every Windows account on this PC. This trust stays after uninstalling MYLE.</small>
                 </span>
-                <button class="btn small" disabled={trusting} onclick={() => void trustPublisher()}>
+                <button class="btn small" disabled={trusting} onclick={() => void trustMachine()}>
                   {#if trusting}<LoaderCircle size={12} class="spin" />{:else}<ShieldCheck size={12} />{/if}
-                  {trusting ? "Waiting for Windows…" : `Trust ${publisher.name}`}
+                  {trusting ? "Waiting for Windows…" : "Approve as administrator"}
                 </button>
               </div>
             {/if}

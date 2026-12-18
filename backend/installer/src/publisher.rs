@@ -1,27 +1,17 @@
 //! MYLE's release certificate, "ThomasT" (`scripts/new-release-certificate.ps1`),
 //! which signs the app, the uninstaller and the setup. It is MYLE's own: no
 //! public authority issued it, so Windows names no publisher for MYLE until
-//! the user trusts it. The setup's last page offers that, for this Windows
-//! user only, with no administrator rights: Windows itself asks before it adds
-//! a root certificate, and again before the uninstaller takes it away. The
-//! certificate is not a certificate authority and signs programs only, so
-//! trusting it vouches for nothing else.
-//!
-//! The app includes this same file (`backend/src/publisher_offer.rs`), so a
-//! copy that came by update, which never shows the setup's last page, offers
-//! it in Settings; it therefore uses nothing else of the setup.
-//!
-//! Windows' administrator prompt (UAC) reads only the machine's trusted roots,
-//! so Settings also offers trusting it for every account on this PC: with
-//! administrator rights, asked for by Windows, and taken back by the
-//! uninstaller the same way.
+//! the PC trusts it. Signed setup and the updater require machine trust
+//! before installing. Windows asks for administrator approval to add the
+//! bundled code-signing certificate. The per-user uninstaller only cleans up
+//! legacy user trust because machine trust is shared by all Windows accounts.
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{CRYPT_E_EXISTS, ERROR_CANCELLED, GetLastError};
+use windows_sys::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
 use windows_sys::Win32::Security::Cryptography::{
-    CERT_CONTEXT, CERT_FIND_EXISTING, CERT_STORE_ADD_NEW, CertAddCertificateContextToStore,
+    CERT_CONTEXT, CERT_FIND_EXISTING,
     CertCloseStore, CertCreateCertificateContext, CertDeleteCertificateFromStore, CertFindCertificateInStore,
-    CertFreeCertificateContext, CertOpenSystemStoreW, HCERTSTORE, X509_ASN_ENCODING,
+    CertFreeCertificateContext, HCERTSTORE, X509_ASN_ENCODING,
 };
 
 /// `text` NUL-terminated, as Windows takes it.
@@ -36,15 +26,23 @@ pub const NAME: &str = "ThomasT";
 /// The public part only: the key stays in the release secret.
 const CERTIFICATE: &[u8] = include_bytes!("../ThomasT.cer");
 
-/// This user's trusted root certificates (a view that also holds the
-/// machine's).
+/// A Windows root certificate store.
 struct Roots(HCERTSTORE);
 
 impl Roots {
     fn open() -> Option<Self> {
+        use windows_sys::Win32::Security::Cryptography::{
+            CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_REGISTRY_W, CERT_SYSTEM_STORE_CURRENT_USER,
+            CertOpenStore,
+        };
         let name = wide("ROOT");
-        // SAFETY: `name` is NUL-terminated; the store is closed on drop.
-        let store = unsafe { CertOpenSystemStoreW(0, name.as_ptr()) };
+        // SAFETY: the name is NUL-terminated. Open the user's own physical store, without machine roots.
+        let store = unsafe {
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0, 0,
+                CERT_SYSTEM_STORE_CURRENT_USER | CERT_STORE_OPEN_EXISTING_FLAG, name.as_ptr().cast(),
+            )
+        };
         (!store.is_null()).then_some(Self(store))
     }
 
@@ -163,15 +161,6 @@ fn signer(path: &std::path::Path) -> Option<Vec<u8>> {
     der
 }
 
-/// Whether Windows already trusts the certificate on this PC, for this user
-/// or for every user.
-pub fn is_trusted() -> bool {
-    let (Some(roots), Some(ours)) = (Roots::open(), Certificate::ours()) else {
-        return false;
-    };
-    roots.find(&ours).is_some()
-}
-
 /// The visible dialogs (`#32770`) on the desktop, as numbers.
 fn dialogs() -> Vec<isize> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
@@ -232,28 +221,7 @@ fn question_on_top<T>(ask: impl FnOnce() -> T) -> T {
     })
 }
 
-/// Trusts the certificate for this user. Windows asks the user first, with a
-/// window of its own; `Ok(false)` when they said no. Blocks until they answer.
-pub fn trust() -> Result<bool, String> {
-    let roots = Roots::open().ok_or("Windows did not open the trusted certificates.")?;
-    let ours = Certificate::ours().ok_or("The certificate in this setup is damaged.")?;
-    let (added, code) = question_on_top(|| {
-        // SAFETY: both are open; no copy is asked back.
-        let added = unsafe { CertAddCertificateContextToStore(roots.0, ours.0, CERT_STORE_ADD_NEW, null_mut()) } != 0;
-        // SAFETY: read right after the call it describes, on the same thread.
-        (added, unsafe { GetLastError() })
-    });
-    if added || code == CRYPT_E_EXISTS as u32 {
-        Ok(true)
-    } else if code == ERROR_CANCELLED {
-        Ok(false)
-    } else {
-        Err(format!("Windows did not add the certificate (0x{code:08X})."))
-    }
-}
-
-/// Takes back the trust `trust` gave, when there is any; Windows asks the user
-/// first. Trust an administrator gave every user stays: that is theirs.
+/// Removes the legacy copy in this user's store. Windows asks the user first.
 pub fn forget() {
     let (Some(roots), Some(ours)) = (Roots::open(), Certificate::ours()) else {
         return;
@@ -277,34 +245,47 @@ pub fn machine_trusted() -> bool {
 
 /// Trusts the certificate for every account on this PC. Windows asks for
 /// administrator rights first; `Ok(false)` when the user said no.
-#[allow(dead_code, reason = "offered by the app's Settings; the setup only takes it back")]
 pub fn trust_machine() -> Result<bool, String> {
-    match run_elevated_powershell(&machine_script("Add"))? {
+    if machine_trusted() {
+        return Ok(true);
+    }
+    match run_elevated_powershell(&machine_script())? {
         None => Ok(false),
         Some(0) if machine_trusted() => Ok(true),
         Some(code) => Err(format!("Windows did not trust the certificate for every account (code {code}).")),
     }
 }
 
-/// Takes back the trust `trust_machine` gave, when there is any; Windows asks
-/// for administrator rights first.
-pub fn forget_machine() {
-    if machine_trusted() {
-        let _ = run_elevated_powershell(&machine_script("Remove"));
+/// Applies the policy only to installers with a valid signature from the bundled publisher.
+pub fn requires_machine_trust(installer: &std::path::Path) -> bool {
+    !machine_trusted() && signs(installer)
+}
+
+pub fn approve_setup(installer: &std::path::Path, may_prompt: bool, on_prompt: impl FnOnce()) -> Result<bool, String> {
+    approve_when_required(requires_machine_trust(installer), may_prompt, || {
+        on_prompt();
+        trust_machine()
+    })
+}
+
+fn approve_when_required(required: bool, may_prompt: bool, ask: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+    match (required, may_prompt) {
+        (false, _) => Ok(true),
+        (true, false) => Ok(false),
+        (true, true) => ask(),
     }
 }
 
-/// A PowerShell script that adds the certificate to, or removes it from
-/// (`action`: `Add` or `Remove`), the machine's trusted roots. The certificate
-/// is written into the script itself, so nothing on disk can be swapped for
-/// another between the user's approval and the change.
-fn machine_script(action: &str) -> String {
+pub const APPROVAL_REQUIRED: &str = "Administrator approval for MYLE's publisher is required to continue.";
+
+/// Adds the embedded certificate to the machine's trusted roots.
+fn machine_script() -> String {
     format!(
         "$ErrorActionPreference = 'Stop'\n\
          $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String('{}'))\n\
          $roots = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')\n\
          $roots.Open('ReadWrite')\n\
-         try {{ $roots.{action}($certificate) }} finally {{ $roots.Close() }}\n",
+         try {{ $roots.Add($certificate) }} finally {{ $roots.Close() }}\n",
         base64(CERTIFICATE)
     )
 }
@@ -317,7 +298,7 @@ fn run_elevated_powershell(script: &str) -> Result<Option<u32>, String> {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
     let parameters = wide(format!(
-        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {}",
+        "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {}",
         encoded_command(script)
     ));
     let program = wide(windows_powershell());
@@ -401,11 +382,17 @@ mod tests {
         szOID_BASIC_CONSTRAINTS2,
     };
 
-    // `trust` and `forget` are never called here: they would change this
-    // PC's trusted certificates (after Windows' question).
+    // Machine trust is read only in these tests.
+    #[test]
+    fn setup_requires_approval_and_silent_updates_cannot_prompt() {
+        let no_prompt = || panic!("This path must not ask for administrator rights");
+        assert_eq!(approve_when_required(false, true, no_prompt), Ok(true));
+        assert_eq!(approve_when_required(true, false, no_prompt), Ok(false));
+        assert_eq!(approve_when_required(true, true, || Ok(false)), Ok(false));
+        assert_eq!(approve_when_required(true, true, || Ok(true)), Ok(true));
+        assert!(approve_when_required(true, true, || Err("Access denied".into())).is_err());
+    }
 
-    /// `trust_machine` and `forget_machine` are never called here either:
-    /// they would ask for administrator rights and change the machine.
     #[test]
     fn the_machine_script_carries_this_certificate_and_nothing_else() {
         assert_eq!(base64(b""), "");
@@ -413,10 +400,9 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-        let add = machine_script("Add");
+        let add = machine_script();
         assert!(add.contains(&format!("FromBase64String('{}')", base64(CERTIFICATE))));
         assert!(add.contains("'Root', 'LocalMachine'") && add.contains("$roots.Add($certificate)"));
-        assert!(machine_script("Remove").contains("$roots.Remove($certificate)"));
         // Read only: whatever the answer on this PC, it changes nothing.
         let _ = machine_trusted();
     }
@@ -426,10 +412,10 @@ mod tests {
     /// rights and touching no store.
     #[test]
     fn powershell_reads_the_certificate_the_script_carries() {
-        let script = machine_script("Add");
+        let script = machine_script();
         let reading = script.split("$roots").next().unwrap().to_string() + "[Console]::Out.Write($certificate.Subject)\n";
         let output = std::process::Command::new(windows_powershell())
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded_command(&reading)])
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded_command(&reading)])
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -451,6 +437,7 @@ mod tests {
     #[test]
     fn only_a_program_signed_with_it_counts() {
         assert!(!signs(&std::env::current_exe().unwrap()));
+        assert!(!requires_machine_trust(&std::env::current_exe().unwrap()));
         let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         assert!(!signs(&std::path::Path::new(&windows).join(r"System32\cmd.exe")));
         assert!(!signs(std::path::Path::new(r"C:\no\such\file.exe")));

@@ -611,8 +611,6 @@ pub fn run() {
             cleanup_service::cleanup_service_remove,
             startup::startup_set_minimized,
             publisher_offer::publisher_get,
-            publisher_offer::publisher_offered,
-            publisher_offer::publisher_trust,
             publisher_offer::publisher_trust_machine,
             updater::check_for_update,
             whats_new::whats_new_pending,

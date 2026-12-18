@@ -37,7 +37,7 @@
   }
 
   const INSTALL_STEPS: StepDef[] = [
-    { label: "Getting ready", stages: ["closingApp", "preparing"], from: 0, to: 4 },
+    { label: "Getting ready", stages: ["trustingPublisher", "closingApp", "preparing"], from: 0, to: 4 },
     { label: "Copying files", stages: ["copying"], from: 4, to: 90 },
     { label: "Adding it to Installed apps", stages: ["registering"], from: 90, to: 94 },
     { label: "Setting up shortcuts", stages: ["shortcuts"], from: 94, to: 98 },
@@ -68,9 +68,6 @@
   let launchError = $state<string | null>(null);
   /** Shortcuts that could not be made; the install itself worked. */
   let shortcutWarnings = $state<string[]>([]);
-  /** The last page's offer to trust MYLE's certificate (publisher.rs). */
-  let trust = $state<"idle" | "asking" | "trusted" | "declined">("idle");
-  let trustError = $state<string | null>(null);
   let finishing = $state(false);
   /** Programs to close before going on; set, it shows the question. */
   let running = $state<string[] | null>(null);
@@ -122,7 +119,7 @@
       default:
         return {
           title: "Install MYLE",
-          lead: "Choose where it goes and how it starts. No administrator rights needed.",
+          lead: "Choose where MYLE goes and how it starts.",
           action: "Install",
           working: "Installing…",
           done: "You're all set",
@@ -158,6 +155,8 @@
   function actionText(current: Stage): string {
     const app = info?.product ?? "the app";
     switch (current) {
+      case "trustingPublisher":
+        return "Waiting for administrator approval…";
       case "closingApp":
         return `Closing ${app}…`;
       case "preparing":
@@ -259,7 +258,7 @@
     launchError = null;
     shortcutWarnings = [];
     screen = "working";
-    stage = "closingApp";
+    stage = info.publisher && !info.publisher.trusted ? "trustingPublisher" : "closingApp";
     files = { done: 0, total: 0, file: "" };
     error = "";
     const onEvent = (e: Progress) => {
@@ -276,19 +275,6 @@
     } catch (err) {
       error = message(err);
       screen = "error";
-    }
-  }
-
-  /** Windows asks the user itself; this waits for their answer. */
-  async function trustPublisher() {
-    if (!api || trust === "asking") return;
-    trust = "asking";
-    trustError = null;
-    try {
-      trust = (await api.trustPublisher()) ? "trusted" : "declined";
-    } catch (e) {
-      trust = "idle";
-      trustError = message(e);
     }
   }
 
@@ -388,6 +374,7 @@
               </p>
             </div>
           {:else if screen === "options" && info}
+            <div class="options-scroll">
               <div class="title-row">
                 <h2>{copy.title}</h2>
                 {#if relation === "same"}
@@ -395,6 +382,12 @@
                 {/if}
               </div>
               <p class="lead">{copy.lead}</p>
+              {#if info.publisher && !info.publisher.trusted}
+                <p class="publisher-status">
+                  <ShieldCheck size={14} />
+                  <span>Windows requires administrator approval to trust {info.publisher.name} on this PC. This trust applies to every Windows account and stays after uninstalling MYLE.</span>
+                </p>
+              {/if}
 
               <div class="section-heading location-heading">
                 <span class="label">Install location</span>
@@ -436,6 +429,7 @@
                 <Toggle bind:checked={launchAfter} icon={Rocket} label="Open when finished" />
               </div>
 
+            </div>
             <div class="footer">
               {#if info.extensionUrl}
                 <!-- In the footer's free corner: the window keeps its size. -->
@@ -491,33 +485,10 @@
                 </div>
               {/if}
               {#if info.publisher && !info.passive}
-                {#if info.publisher.trusted || trust === "trusted"}
-                  <p class="publisher-trusted" role="status">
-                    <ShieldCheck size={14} />
-                    Windows shows {info.publisher.name} as the publisher of {info.product}.
-                  </p>
-                {:else}
-                  <div class="publisher">
-                    <span>
-                      <strong>Show {info.publisher.name} as the publisher</strong>
-                      <small>
-                        {info.product} is signed with {info.publisher.name}'s own certificate, so Windows calls its
-                        publisher unknown. Trust it for your Windows account and Windows shows
-                        {info.publisher.name} instead. Windows asks you to confirm; no administrator rights are needed,
-                        and uninstalling {info.product} takes it back.
-                      </small>
-                      {#if trust === "declined"}
-                        <small class="publisher-note" role="status">Not trusted: Windows was told no.</small>
-                      {:else if trustError}
-                        <small class="publisher-note" role="alert">{trustError}</small>
-                      {/if}
-                    </span>
-                    <button class="btn" onclick={trustPublisher} disabled={trust === "asking"}>
-                      <ShieldCheck size={14} />
-                      {trust === "asking" ? "Waiting for Windows…" : `Trust ${info.publisher.name}`}
-                    </button>
-                  </div>
-                {/if}
+                <p class="publisher-status" role="status">
+                  <ShieldCheck size={14} />
+                  Windows trusts {info.publisher.name} for every account on this PC.
+                </p>
               {/if}
             </div>
             <div class="footer">
@@ -601,6 +572,8 @@
     flex-direction: column;
     height: 100%;
   }
+
+  .options-scroll { min-height: 0; overflow-y: auto; }
 
   h2 {
     font-size: 20px;
@@ -834,6 +807,7 @@
 
   .footer {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 10px;
     margin-top: auto;
@@ -931,56 +905,17 @@
     font-size: 12px;
   }
 
-  /* "Show ThomasT as the publisher": MYLE's certificate, trusted for this user. */
-  .publisher {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    width: min(100%, 440px);
-    margin-top: 16px;
-    padding: 11px 13px;
-    border: 1px solid var(--border, rgb(255 255 255 / 0.1));
-    border-radius: 12px;
-    background: rgb(255 255 255 / 0.03);
-    text-align: left;
-  }
-
-  .publisher > span {
-    display: grid;
-    gap: 4px;
-    flex: 1;
-    min-width: 0;
-  }
-
-  .publisher strong {
-    font-size: 12px;
-  }
-
-  .publisher small {
-    color: var(--text-2);
-    font-size: 11.5px;
-    line-height: 1.45;
-  }
-
-  .publisher .publisher-note {
-    color: #ffd6a1;
-  }
-
-  .publisher .btn {
+  .publisher-status {
     display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .publisher-trusted {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 14px;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 8px 0 0;
     color: var(--text-2);
     font-size: 12px;
+    line-height: 1.35;
   }
+
+  .publisher-status :global(svg) { flex: none; }
 
   .launch-error span {
     overflow-wrap: anywhere;

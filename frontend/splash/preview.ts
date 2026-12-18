@@ -29,6 +29,8 @@ export function previewUpdater(mode: string) {
       }
       onEvent({ event: "verifying" });
       await sleep(700);
+      onEvent({ event: "authorizingPublisher" });
+      await sleep(700);
       onEvent({ event: "installing" });
       await sleep(1400);
       onEvent({ event: "restarting", data: { version: asset.version ?? "" } });

@@ -116,8 +116,7 @@ struct SetupState {
     /// The browser extension's download page, offered when there is one.
     extension_url: Option<&'static str>,
     notice: Option<NoticeInfo>,
-    /// MYLE's release certificate, which the last page offers to trust
-    /// (`publisher.rs`); installing only, with a setup signed with it.
+    /// MYLE's release certificate, required when this setup is signed with it.
     publisher: Option<Publisher>,
 }
 
@@ -125,7 +124,7 @@ struct SetupState {
 #[serde(rename_all = "camelCase")]
 struct Publisher {
     name: &'static str,
-    /// Windows already trusts it here, for this user or every user.
+    /// Windows already trusts it for every account on this PC.
     trusted: bool,
 }
 
@@ -159,13 +158,13 @@ fn setup_state(context: State<'_, Context>) -> SetupState {
                 ready: header.is_some(),
                 extension_url: product::extension_url(),
                 notice: None,
-                // Offered only by a setup signed with the certificate itself:
+                // Required only by a setup signed with the certificate itself:
                 // for an older release or an unsigned build it changes nothing.
                 publisher: std::env::current_exe()
                     .is_ok_and(|exe| publisher::signs(&exe))
                     .then(|| Publisher {
                         name: publisher::NAME,
-                        trusted: publisher::is_trusted(),
+                        trusted: publisher::machine_trusted(),
                     }),
             }
         }
@@ -220,16 +219,6 @@ fn setup_running(dir: String) -> Vec<String> {
     names.sort();
     names.dedup();
     names
-}
-
-/// Trusts MYLE's release certificate for this Windows user (`publisher.rs`),
-/// when the user asks on the last page. Windows shows its own question, so
-/// this waits for their answer; `false` when they said no.
-#[tauri::command]
-async fn setup_trust_publisher() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(publisher::trust)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 /// Rejects a folder before anything happens, with a sentence for the page.
@@ -306,6 +295,14 @@ async fn setup_install(
         let mut report = |event: Progress| {
             let _ = on_event.send(event);
         };
+        engine::check_dir(&options.dir)?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let approved = publisher::approve_setup(&exe, true, || {
+            report(Progress::Stage { stage: engine::Stage::TrustingPublisher });
+        })?;
+        if !approved {
+            return Err(publisher::APPROVAL_REQUIRED.into());
+        }
         report(Progress::Stage {
             stage: engine::Stage::ClosingApp,
         });
@@ -514,7 +511,6 @@ pub fn run(mode: Mode, cli: Cli) -> (i32, AfterExit) {
             setup_state,
             setup_running,
             setup_check_folder,
-            setup_trust_publisher,
             setup_install,
             setup_uninstall,
             setup_launch,

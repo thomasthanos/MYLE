@@ -41,6 +41,7 @@ SOFTWARE.
       case "available": return `v${update.latest} available`;
       case "downloading": return update.detail ? `Downloading… ${update.detail}` : "Downloading…";
       case "verifying": return "Verifying…";
+      case "authorizingPublisher": return "Waiting for administrator approval…";
       case "installing": return "Installing…";
       case "restarting": return "Restarting…";
       case "error": return update.message;

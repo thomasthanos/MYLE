@@ -57,6 +57,11 @@ export function previewApi(mode: string): SetupApi {
       if (/^[a-z]:\\?$/i.test(dir.trim())) throw "Choose a full folder path, not a drive root.";
     },
     async install(_request, onEvent) {
+      if (state.publisher && !state.publisher.trusted) {
+        await stage(onEvent, "trustingPublisher", 900);
+        if (mode === "trust-error") throw "Windows did not add the certificate (0x80070005).";
+        if (mode === "trust-declined") throw "Administrator approval for MYLE's publisher is required to continue.";
+      }
       await stage(onEvent, "closingApp", 350);
       await stage(onEvent, "preparing", 450);
       onEvent({ event: "stage", data: { stage: "copying" } });
@@ -101,11 +106,6 @@ export function previewApi(mode: string): SetupApi {
       await sleep(900); // the real one returns once the app's window is up
     },
     async openExtension() {},
-    async trustPublisher() {
-      await sleep(900); // Windows' own question
-      if (mode === "trust-error") throw "Windows did not add the certificate (0x80070005).";
-      return mode !== "trust-declined";
-    },
     async exit() {},
     async focusExisting() {},
   };

@@ -109,6 +109,7 @@ pub enum DownloadEvent {
     Started { total: Option<u64> },
     Progress { downloaded: u64, total: Option<u64> },
     Verifying,
+    AuthorizingPublisher,
     Installing,
     /// The new version is in place and starting; this one closes once its
     /// window is up.
@@ -361,6 +362,22 @@ pub async fn install_update(
     .await?;
     let _ = on_event.send(DownloadEvent::Verifying);
     let installer = stage.verify(slot, expected).await?;
+    // Keep the verified file pinned while Windows asks for publisher trust.
+    // The current app stays open, and setup has not started writing files.
+    let path = installer.stage.path.clone();
+    let approval_event = on_event.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use crate::publisher_offer::{APPROVAL_REQUIRED, requires_machine_trust, trust_machine};
+        if requires_machine_trust(&path) {
+            let _ = approval_event.send(DownloadEvent::AuthorizingPublisher);
+            if !trust_machine()? {
+                return Err(APPROVAL_REQUIRED.into());
+            }
+        }
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(err)??;
     let _ = on_event.send(DownloadEvent::Installing);
     // The seamless way, as the old app's updater did it: everything slow happens while we are still on screen. The setup swaps the files in place while we run (Windows lets a running program be renamed), the new version starts, and we close once its window is up.
     if let Some(exe) = installed_exe() {
@@ -392,7 +409,7 @@ pub async fn install_update(
             }
         }
     }
-    // Per-user install: no UAC prompt. `/P` shows the setup's progress window, which starts at once, waits for this app to quit, and opens the new version half a second before it closes itself. `/UPDATE` keeps shortcuts as the user left them; `/R` asks for the relaunch.
+    // Publisher approval is handled above. `/P` shows the setup's progress window, which starts at once, waits for this app to quit, and opens the new version half a second before it closes itself. `/UPDATE` keeps shortcuts as the user left them; `/R` asks for the relaunch.
     // The folder this copy runs from (last, as the setup reads it), not
     // whichever install the registry names: with two installs the one that
     // was running would be restarted as "updated" without being touched.
@@ -926,6 +943,8 @@ mod demo {
         }
         let _ = on_event.send(DownloadEvent::Verifying);
         tokio::time::sleep(Duration::from_millis(500)).await;
+        let _ = on_event.send(DownloadEvent::AuthorizingPublisher);
+        tokio::time::sleep(Duration::from_millis(700)).await;
         let _ = on_event.send(DownloadEvent::Installing);
         tokio::time::sleep(Duration::from_millis(900)).await;
         let _ = on_event.send(DownloadEvent::Restarting {

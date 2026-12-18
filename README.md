@@ -90,11 +90,11 @@
 <h2 align="center"><img src="docs/assets/titles/install.svg" alt="Install" width="540" /></h2>
 
 <p align="center">
-  <img src="docs/assets/install-steps.svg" alt="Download, install for your account without admin rights, and it updates itself" width="100%" />
+  <img src="docs/assets/install-steps.svg" alt="Download, approve the publisher once, install for your account, and it updates itself" width="100%" />
 </p>
 
 > [!TIP]
-> It installs for your own account, with **no administrator rights**. If the WebView2 Runtime is missing, the setup gets it from Microsoft. Your settings and data are kept across every update.
+> It installs for your own account. Windows asks once for **administrator approval** to trust MYLE's publisher, then installs and updates need no more prompts. If the WebView2 Runtime is missing, the setup gets it from Microsoft. Your settings and data are kept across every update.
 
 <img src="docs/assets/divider.svg" alt="" width="100%" />
 

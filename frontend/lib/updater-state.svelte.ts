@@ -8,6 +8,7 @@ type UpdateView =
   | { state: "available"; latest: string; asset: UpdateAsset }
   | { state: "downloading"; latest: string; progress: number | null; detail: string }
   | { state: "verifying" }
+  | { state: "authorizingPublisher" }
   | { state: "installing" }
   | { state: "restarting"; version: string }
   | { state: "error"; message: string };
@@ -51,6 +52,8 @@ class SettingsUpdater {
           };
         } else if (event.event === "verifying") {
           this.view = { state: "verifying" };
+        } else if (event.event === "authorizingPublisher") {
+          this.view = { state: "authorizingPublisher" };
         } else if (event.event === "installing") {
           this.view = { state: "installing" };
         } else if (event.event === "restarting") {

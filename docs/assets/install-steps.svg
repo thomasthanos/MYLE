@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="200" viewBox="0 0 1200 200" role="img" aria-labelledby="t d">
   <title id="t">Install in three steps</title>
-  <desc id="d">Download MYLE.exe, install it for your account without administrator rights, and it keeps itself up to date on every start.</desc>
+  <desc id="d">Download MYLE.exe, approve its publisher once as administrator, install it for your account, and it keeps itself up to date on every start.</desc>
   <style>
     text { font-family: 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, -apple-system, Helvetica, Arial, sans-serif; text-anchor: middle; }
     .title { font-size: 19px; font-weight: 700; fill: #eef0ff; }
@@ -50,7 +50,7 @@
     <rect x="587" y="54" width="26" height="24" rx="4" /><path d="M587 61h26M593 70l4 4 7-7" />
   </g>
   <text class="title" x="600" y="134">Install</text>
-  <text class="desc" x="600" y="160">for your account, no admin needed</text>
+  <text class="desc" x="600" y="160">for your account, admin approval once</text>
 
   <!-- 3 · Ready -->
   <circle class="halo" cx="1000" cy="66" r="34" fill="#5ad8ee" style="animation-delay:3s" />
