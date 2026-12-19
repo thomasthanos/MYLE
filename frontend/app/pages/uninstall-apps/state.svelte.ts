@@ -432,7 +432,7 @@ class UninstallState {
     const skipRestore = operation.phase === "restoreIssue";
     operation.phase = "running";
     await this.#action(async () => {
-      if (request.options.restorePoint && !skipRestore) {
+      if (!request.queued && request.options.restorePoint && !skipRestore) {
         this.work = { title: operation.title, message: "Creating a restore point…" };
         try { await api.createRestorePoint(); }
         catch (error) {
@@ -443,7 +443,7 @@ class UninstallState {
       }
       this.work = { title: operation.title, message: "Checking the selected installations…" };
       try {
-        if (request.queued) await this.#runQueue(request);
+        if (request.queued) await this.#runQueue(request, request.options.restorePoint && !skipRestore);
         else {
           const [app] = request.apps;
           const force = request.force === true;
@@ -454,20 +454,27 @@ class UninstallState {
         }
       } finally {
         this.work = null;
-        await this.refresh(false);
+        if (operation.phase !== "restoreIssue") await this.refresh(false);
       }
     });
     if (operation.phase === "running") operation.phase = "finished";
   }
 
-  async #runQueue(request: UninstallRequest) {
+  async #runQueue(request: UninstallRequest, restorePoint: boolean) {
     const ids = request.apps.map(app => app.id);
     const localRemovals = request.apps.filter(app => app.steamLocalRemoval || app.localFolderRemoval).map(app => app.id);
     const steamEntries = request.apps.filter(steamEntryOnly).map(app => app.id);
     this.queueRunning = true;
     this.stopping = false;
     try {
-      const { results, error } = await api.batch(ids, localRemovals, steamEntries, request.options.autoCleanup, event => this.#recordProgress(event));
+      if (restorePoint && this.operation) this.work = { title: this.operation.title, message: "Creating a restore point…" };
+      const { results, error, restoreIssue } = await api.batch(ids, localRemovals, steamEntries,
+        request.options.autoCleanup, event => this.#recordProgress(event), restorePoint);
+      if (restoreIssue && this.operation) {
+        this.operation.restoreIssue = restoreIssue;
+        this.operation.phase = "restoreIssue";
+        return;
+      }
       const names = new Map(request.apps.map(app => [app.id, app.name]));
       const removed = results.filter(job => job.status === "removed");
       const removedIds = new Set(removed.map(job => job.appId));
@@ -495,6 +502,25 @@ class UninstallState {
     this.stopping = true;
     try { await api.cancelQueue(); }
     catch (error) { this.stopping = false; this.error = errorText(error); }
+  }
+
+  async backUpFolder(job: Job) {
+    if (this.locked || !job.canBackUpFolder) return;
+    const confirmed = await confirm({
+      title: `Move ${job.name} to a recovery backup?`,
+      message: "MYLE will move the program folder and its contents to local backup storage. You can restore it from History.",
+      confirmLabel: "Move to backup",
+    });
+    if (!confirmed) return;
+    await this.#action(async () => {
+      const result = await api.backUpFolder(job.id);
+      if (this.operation) {
+        this.operation.queueResults = this.operation.queueResults.map(item => item.id === job.id ? { ...result, appId: job.appId } : item);
+      }
+      if (job.appId) this.queued = this.queued.filter(id => id !== job.appId);
+      this.#showResult(result);
+      await Promise.all([this.refresh(false), this.refreshHistory()]);
+    });
   }
 
   #showPreview(preview: Preview) {

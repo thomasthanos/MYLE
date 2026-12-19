@@ -357,7 +357,7 @@
             <span class="row-icon"><ShieldCheck size={13} /></span>
             <span class="text">
               <strong>Cleanup permissions</strong>
-              <small>Cleanup uses your Windows account. Administrator approval from that account can be reused in Uninstall Apps for up to five minutes.</small>
+              <small>An uninstall queue keeps its administrator approval until it ends. Other cleanup can reuse approval from the same Windows account for up to five minutes.</small>
             </span>
           </div>
           {#if legacyCleanupService}

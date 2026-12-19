@@ -13,6 +13,8 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT};
 
+pub(super) const TOO_LARGE_FOR_BIN: &str = "The folder is too large for the Recycle Bin, so MYLE left it in place.";
+
 /// Folders of Program Files that hold parts of Windows or of many apps.
 const NOT_PROGRAMS: &[&str] = &[
     "common", "common files", "dotnet", "installshield installation information", "internet explorer",
@@ -212,6 +214,14 @@ fn used_by_windows() -> Option<Vec<PathBuf>> {
 /// Moves one unlisted program's folder to the Recycle Bin, when it is still the
 /// folder and the record the user chose and still nobody else's.
 pub(super) fn recycle(identity: &cleanup::FileIdentity, expected: &str) -> Result<i32, String> {
+    if try_recycle(identity, expected)? {
+        Ok(0)
+    } else {
+        Err("Windows needs administrator rights to move this folder.".into())
+    }
+}
+
+pub(super) fn try_recycle(identity: &cleanup::FileIdentity, expected: &str) -> Result<bool, String> {
     let listed = inventory::desktop()?;
     let record = records(&listed)
         .into_iter()
@@ -227,12 +237,30 @@ pub(super) fn recycle(identity: &cleanup::FileIdentity, expected: &str) -> Resul
     })
     .outcome
     {
-        Outcome::Recycled => Ok(0),
-        Outcome::TooLargeForBin => Err("The folder is too large for the Recycle Bin, so MYLE left it in place.".into()),
-        Outcome::NeedsAdmin => Err("Windows needs administrator rights to move this folder.".into()),
+        Outcome::Recycled => Ok(true),
+        Outcome::TooLargeForBin => Err(TOO_LARGE_FOR_BIN.into()),
+        Outcome::NeedsAdmin => Ok(false),
         Outcome::Failed(reason) => Err(reason),
         _ => Err("Windows could not move the folder to the Recycle Bin. Close the program and try again.".into()),
     }
+}
+
+pub(super) fn back_up(change: &super::history::Change, subject: &Record) -> Result<(), String> {
+    let Identity::Folder { scope: Scope::User, root } = &subject.identity else {
+        return Err("Only a verified per-user program folder can be moved to a local backup.".into());
+    };
+    if !change.file.as_ref().is_some_and(|(path, _)| inventory::same_path(path, root)) {
+        return Err("The saved folder does not match the selected program.".into());
+    }
+    let expected = revision(subject);
+    let eligible = |listed: &[Record]| records(listed).iter().any(|record| revision(record) == expected);
+    let listed = inventory::desktop()?;
+    if !eligible(&listed) {
+        return Err("This program folder changed. Refresh Installed Apps.".into());
+    }
+    super::file_backup::remove(change, &Places::of_this_pc(), &listed, |_| {
+        inventory::desktop().is_ok_and(|listed| eligible(&listed))
+    })
 }
 
 #[cfg(test)]

@@ -186,6 +186,17 @@ pub(super) fn recycle(
     expected: cleanup::FileIdentity,
     expected_record: &str,
 ) -> Result<i32, String> {
+    if try_recycle(expected, expected_record)? {
+        Ok(0)
+    } else {
+        Err("Windows needs administrator rights to move the OBS installation.".into())
+    }
+}
+
+pub(super) fn try_recycle(
+    expected: cleanup::FileIdentity,
+    expected_record: &str,
+) -> Result<bool, String> {
     let all = inventory::desktop()?;
     let root = default_folder().ok_or("The OBS installation folder is unavailable.")?;
     let record = all
@@ -220,7 +231,8 @@ pub(super) fn recycle(
     )
     .outcome
     {
-        Outcome::Recycled => Ok(0),
+        Outcome::Recycled => Ok(true),
+        Outcome::NeedsAdmin => Ok(false),
         Outcome::TooLargeForBin => Err("The OBS folder is too large for the Recycle Bin.".into()),
         Outcome::Failed(reason) => Err(reason),
         _ => Err("Windows could not move the OBS folder to the Recycle Bin.".into()),

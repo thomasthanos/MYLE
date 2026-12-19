@@ -40,8 +40,8 @@ export function installationDetails(app: InstalledApp): string {
 export interface Inventory { apps: InstalledApp[]; desktopError: string | null; storeError: string | null; sizeScanId: string }
 export type Status = "running" | "removed" | "cancelled" | "rebootRequired" | "stillInstalled" |
   "verificationUnavailable" | "awaitingLauncher" | "failed" | "needsSettings" | "staleEntry";
-export interface Job { id: string; name: string; version: string; at: number; status: Status; message: string; code: number | null; cleanup?: CleanupSummary; appId?: string }
-export interface BatchResult { results: Job[]; error: string | null }
+export interface Job { id: string; name: string; version: string; at: number; status: Status; message: string; code: number | null; cleanup?: CleanupSummary; appId?: string; canBackUpFolder?: boolean }
+export interface BatchResult { results: Job[]; error: string | null; restoreIssue?: string }
 export interface Change {
   id: string; jobId: string; label: string; status: string; message: string | null; canRestore: boolean;
   /** The app the change belongs to (cleanup results only). */
@@ -103,12 +103,13 @@ export const api = {
     invoke<MeasuredSize[]>("uninstall_sizes", { sizeScanId, skip, onMeasured: channel(onMeasured) }),
   icon: (appId: string) => invoke<string | null>("uninstall_icon", { appId }),
   openFolder: (appId: string) => invoke<void>("uninstall_open_folder", { appId }),
+  backUpFolder: (jobId: string) => invoke<Job>("uninstall_back_up_folder", { jobId }),
   registeredDrivers: (appId: string) => invoke<DriverDetail[]>("uninstall_registered_drivers", { appId }),
   createRestorePoint: () => invoke<void>("uninstall_create_restore_point"),
   start: (appId: string, localRemoval: boolean, steamEntryOnly: boolean, autoCleanup: boolean, onEvent: (event: Progress) => void, force = false) =>
     invoke<Job>("uninstall_start", { appId, localRemoval, steamEntryOnly, autoCleanup, force, onEvent: channel(onEvent) }),
-  batch: (appIds: string[], localRemovals: string[], steamEntries: string[], autoCleanup: boolean, onEvent: (event: Progress) => void) =>
-    invoke<BatchResult>("uninstall_batch", { appIds, localRemovals, steamEntries, autoCleanup, onEvent: channel(onEvent) }),
+  batch: (appIds: string[], localRemovals: string[], steamEntries: string[], autoCleanup: boolean, onEvent: (event: Progress) => void, restorePoint = false) =>
+    invoke<BatchResult>("uninstall_batch", { appIds, localRemovals, steamEntries, autoCleanup, onEvent: channel(onEvent), restorePoint }),
   cancelQueue: () => invoke<void>("uninstall_cancel_queue"),
   preview: (jobId: string) => invoke<Preview>("uninstall_preview", { jobId }),
   previewAll: (onProgress: (progress: ReviewProgress) => void, jobIds?: string[]) =>

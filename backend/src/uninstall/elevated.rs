@@ -219,21 +219,20 @@ pub async fn ask(request: &Request) -> Result<Reply, String> {
 #[derive(Default)]
 pub(super) struct CleanupApproval {
     session: Option<Result<ApprovalSession, String>>,
+    pub(super) queue: Option<super::queue_approval::Approval>,
 }
 
 impl CleanupApproval {
     /// One that asks nothing more: the user already declined Windows' approval
     /// for this batch, so its other machine-wide items wait for review too.
-    pub(super) fn declined() -> Self {
-        Self { session: Some(Err(elevated_pipe::DECLINED.into())) }
-    }
-
-    /// Whether the user declined Windows' approval prompt for this one.
-    pub(super) fn was_declined(&self) -> bool {
-        matches!(&self.session, Some(Err(error)) if error == elevated_pipe::DECLINED)
+    pub(super) fn for_queue(apps: Vec<String>, auto_cleanup: bool, restore_point: bool) -> Self {
+        Self { session: None, queue: Some(super::queue_approval::Approval::new(apps, auto_cleanup, restore_point)) }
     }
 
     pub(super) async fn ask(&mut self, request: &Request) -> Result<Reply, String> {
+        if let Some(queue) = &mut self.queue {
+            return queue.cleanup(request).await;
+        }
         if self.session.is_none() {
             self.session = Some(ApprovalSession::acquire().await);
         }
@@ -281,6 +280,9 @@ pub async fn restore_point(turn_on: bool) -> Result<RestorePoint, String> {
 /// Called before Tauri starts. `None` for a normal launch, an exit code for
 /// the helper.
 pub fn run_helper_from_args() -> Option<i32> {
+    if let Some(code) = super::queue_approval::run_helper() {
+        return Some(code);
+    }
     let args = elevated_pipe::helper_args(&HELPER)?;
     let served = elevated_pipe::parse_serve_args(&HELPER, &args).and_then(|(pipe, app_pid)| {
         // Backups go to the app's account: the one approving the prompt may
@@ -353,7 +355,7 @@ fn restore_point_reply(turn_on: bool) -> Reply {
 }
 
 /// `account`: the SID of the app's user, whose backups folder this is.
-fn handle(request: Request, account: Option<&str>) -> Reply {
+pub(super) fn handle(request: Request, account: Option<&str>) -> Reply {
     if let Request::RestorePoint { turn_on } = request {
         return restore_point_reply(turn_on);
     }
@@ -2481,7 +2483,7 @@ mod tests {
     #[tokio::test]
     async fn a_declined_cleanup_batch_never_requests_approval_again() {
         let error = elevated_pipe::DECLINED.to_string();
-        let mut approval = CleanupApproval { session: Some(Err(error.clone())) };
+        let mut approval = CleanupApproval { session: Some(Err(error.clone())), queue: None };
         let request = Request::RestorePoint { turn_on: false };
         for _ in 0..3 {
             assert_eq!(approval.ask(&request).await, Err(error.clone()));

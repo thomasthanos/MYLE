@@ -28,7 +28,7 @@ const PYTHON_FAMILIES: &[&str] = &[
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-enum Request {
+pub(super) enum Request {
     Registered {
         leaf: String,
         view: View,
@@ -43,6 +43,25 @@ enum Request {
         id: cleanup::FileIdentity,
         expected: String,
     },
+    MachineMsi { leaf: String, view: View, expected: String },
+    Adobe { leaf: String, view: View, expected: String },
+}
+
+impl Request {
+    pub(super) fn matches_queue_app(&self, app: &str) -> bool {
+        match self {
+            Self::Registered { leaf: name, view, expected }
+            | Self::MachineMsi { leaf: name, view, expected }
+            | Self::Adobe { leaf: name, view, expected } => {
+                let identity = Identity::Desktop {
+                    scope: Scope::Machine, view: *view, key: format!("{}\\{name}", inventory::UNINSTALL),
+                };
+                app == expected && app.rsplit_once(':').is_some_and(|(id, _)| id == identity.id())
+            }
+            Self::ObsFolder { expected, .. } => app.starts_with("obs-folder:") && app == expected,
+            Self::Folder { expected, .. } => app.starts_with("folder:") && app == expected,
+        }
+    }
 }
 
 enum Target {
@@ -212,7 +231,12 @@ fn machine_target(
     None
 }
 
-fn blancco_product(wrapper: &Record) -> Option<String> {
+pub(super) fn blancco_product(wrapper: &Record) -> Option<String> {
+    if !matches!(wrapper.identity, Identity::Desktop { scope: Scope::Machine, .. })
+        || !wrapper.name.eq_ignore_ascii_case("Blancco File Eraser - Enterprise Edition")
+        || !wrapper.publisher.eq_ignore_ascii_case("Blancco Oy Ltd.") {
+        return None;
+    }
     use super::msi_metadata::Product;
     let location = wrapper.location.as_deref()?;
     let records = inventory::desktop().ok()?;
@@ -350,7 +374,7 @@ pub(super) fn compatibility_file(record: &Record) -> Option<PathBuf> {
     inventory::plain_path(&path).ok()?.is_file().then_some(path)
 }
 
-pub(super) async fn run(record: Record) -> Result<i32, String> {
+pub(super) async fn run(record: Record, queue: Option<&mut super::queue_approval::Approval>) -> Result<i32, String> {
     let plan =
         recipe(&record).ok_or("The registered uninstaller changed. Refresh Installed Apps.")?;
     if !plan.elevated {
@@ -364,23 +388,42 @@ pub(super) async fn run(record: Record) -> Result<i32, String> {
     else {
         return Err("This uninstaller is not registered for all users.".into());
     };
-    ask(Request::Registered {
+    dispatch(Request::Registered {
         leaf: leaf(key).ok_or("Invalid uninstall registration.")?.into(),
         view: *view,
         expected: revision(&record),
-    })
+    }, queue)
     .await
 }
 
 pub(super) async fn remove_obs_folder(
     id: cleanup::FileIdentity,
     expected: String,
+    queue: Option<&mut super::queue_approval::Approval>,
 ) -> Result<i32, String> {
-    ask(Request::ObsFolder { id, expected }).await
+    if queue.is_some() {
+        let (file, installation) = (id.clone(), expected.clone());
+        if super::background(move || super::obs::try_recycle(file, &installation)).await? {
+            return Ok(0);
+        }
+    }
+    dispatch(Request::ObsFolder { id, expected }, queue).await
 }
 
-pub(super) async fn remove_folder(id: cleanup::FileIdentity, expected: String) -> Result<i32, String> {
-    ask(Request::Folder { id, expected }).await
+pub(super) async fn remove_folder(
+    id: cleanup::FileIdentity, expected: String, queue: Option<&mut super::queue_approval::Approval>,
+) -> Result<i32, String> {
+    if queue.is_some() {
+        let (file, installation) = (id.clone(), expected.clone());
+        if super::background(move || super::unlisted::try_recycle(&file, &installation)).await? {
+            return Ok(0);
+        }
+    }
+    dispatch(Request::Folder { id, expected }, queue).await
+}
+
+async fn dispatch(request: Request, queue: Option<&mut super::queue_approval::Approval>) -> Result<i32, String> {
+    if let Some(queue) = queue { queue.vendor(request).await } else { ask(request).await }
 }
 
 async fn ask(request: Request) -> Result<i32, String> {
@@ -483,16 +526,33 @@ impl Recipe {
     }
 }
 
-fn handle(request: Request, caller: u32) -> Result<i32, String> {
-    let (name, view, expected) = match request {
-        Request::Registered {
-            leaf,
-            view,
-            expected,
-        } => (leaf, view, expected),
-        Request::ObsFolder { id, expected } => return super::obs::recycle(id, &expected),
-        Request::Folder { id, expected } => return super::unlisted::recycle(&id, &expected),
-    };
+pub(super) fn queued_desktop(record: &Record) -> Option<Request> {
+    let Identity::Desktop { scope: Scope::Machine, key, view } = &record.identity else { return None };
+    let leaf = leaf(key)?.to_owned();
+    let expected = revision(record);
+    if record.msi.is_some() {
+        return Some(Request::MachineMsi { leaf, view: *view, expected });
+    }
+    adobe_recipe(record)?;
+    Some(Request::Adobe { leaf, view: *view, expected })
+}
+
+fn adobe_recipe(record: &Record) -> Option<Recipe> {
+    let (exe, args) = inventory::parse_registered_command(record.command.as_deref()?)?;
+    let resolved = inventory::plain_path(&exe).ok()?;
+    let desktop = super::launchers::adobe_desktop_command(record, &resolved, &args);
+    if !(desktop || super::launchers::adobe_command(record, &resolved, &args)) || record.protected || record.display.component {
+        return None;
+    }
+    // The only elevated Adobe recipe is the registered HDBox product removal.
+    // The allowed switches cannot carry a path or another command.
+    args.iter().all(|arg| arg.to_str().is_some_and(|arg| {
+        let Some((_, value)) = arg.split_once('=') else { return false };
+        value.len() <= 256 && value.chars().all(|c| c.is_alphanumeric() || " ._()-{}+".contains(c))
+    })).then_some(Recipe { exe: resolved, args, target: Target::Signed("Adobe Inc."), elevated: true })
+}
+
+fn registered(name: &str, view: View, expected: &str) -> Result<Record, String> {
     let key = format!("{}\\{}", inventory::UNINSTALL, name);
     if leaf(&key).is_none() {
         return Err("Invalid vendor uninstall registration.".into());
@@ -514,13 +574,38 @@ fn handle(request: Request, caller: u32) -> Result<i32, String> {
     };
     let record =
         inventory::read_desktop(&identity)?.ok_or("The vendor uninstall registration changed.")?;
-    if revision(&record) != expected {
+    if revision(&record) != expected || record.protected || record.display.component {
         return Err("The vendor uninstall registration changed.".into());
     }
-    recipe(&record)
-        .filter(|recipe| recipe.elevated)
-        .ok_or("The registration does not match a supported vendor uninstaller.")?
-        .run(Some(caller))
+    Ok(record)
+}
+
+pub(super) fn handle(request: Request, caller: u32) -> Result<i32, String> {
+    match request {
+        Request::ObsFolder { id, expected } => super::obs::recycle(id, &expected),
+        Request::Folder { id, expected } => super::unlisted::recycle(&id, &expected),
+        Request::Registered { leaf, view, expected } =>
+            recipe(&registered(&leaf, view, &expected)?).filter(|recipe| recipe.elevated)
+                .ok_or("The registration does not match a supported vendor uninstaller.")?.run(Some(caller)),
+        Request::Adobe { leaf, view, expected } => {
+            let record = registered(&leaf, view, &expected)?;
+            super::check_adobe_dependencies(&record)?;
+            adobe_recipe(&record).ok_or("The Adobe registration does not match a supported product removal.")?.run(Some(caller))
+        }
+        Request::MachineMsi { leaf, view, expected } => {
+            let record = registered(&leaf, view, &expected)?;
+            let product = record.msi.as_deref().and_then(inventory::product_code)
+                .ok_or("This is not a verified Windows Installer product.")?;
+            if inventory::msi_contexts(&product)? != [Scope::Machine] {
+                return Err("The Windows Installer context changed. Refresh Installed Apps.".into());
+            }
+            let system = process::system32("");
+            Command::new(process::system32("msiexec.exe"))
+                .current_dir(&system).env("PATH", &system).stdin(Stdio::null())
+                .args(["/x", &product, "/norestart"]).status()
+                .map(|status| status.code().unwrap_or(-1)).map_err(|error| error.to_string())
+        }
+    }
 }
 
 pub(crate) fn run_helper() -> Option<i32> {
@@ -530,7 +615,10 @@ pub(crate) fn run_helper() -> Option<i32> {
             &HELPER,
             &pipe,
             caller,
-            |request| handle(request, caller),
+            |request| match request {
+                Request::MachineMsi { .. } | Request::Adobe { .. } => Err("This uninstaller requires a confirmed queue.".into()),
+                _ => handle(request, caller),
+            },
             || Err("Invalid vendor uninstall request.".to_owned()),
         )
     });

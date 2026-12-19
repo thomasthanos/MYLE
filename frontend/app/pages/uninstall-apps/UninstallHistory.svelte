@@ -162,9 +162,11 @@
                       </div>
                       {#if outcome.message}<p class="activity-copy">{outcome.message}</p>{/if}
                     </div>
-                    {#if job.status === "removed" || recheckable.has(job.status)}
+                    {#if job.canBackUpFolder || job.status === "removed" || recheckable.has(job.status)}
                       <div class="activity-actions job-actions">
-                        {#if job.status === "removed"}
+                        {#if job.canBackUpFolder}
+                          <button class="activity-button" disabled={feature.locked} onclick={() => feature.backUpFolder(job)}>Move to backup</button>
+                        {:else if job.status === "removed"}
                           <button class="activity-button" aria-label={"Clean leftovers for " + job.name}
                             disabled={feature.locked} onclick={(event) => onClean(job, event.currentTarget)}>
                             <BrushCleaning size={15} /> Clean leftovers

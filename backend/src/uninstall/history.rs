@@ -51,6 +51,12 @@ impl Job {
     pub fn name(&self) -> &str {
         self.display_name.as_deref().unwrap_or(&self.record.name)
     }
+
+    pub(super) fn can_back_up_folder(&self) -> bool {
+        self.status == Status::Failed && self.root_id.is_some()
+            && matches!(self.record.identity, inventory::Identity::Folder { scope: Scope::User, .. })
+            && self.message.strip_prefix("Could not run the uninstaller: ") == Some(super::unlisted::TOO_LARGE_FOR_BIN)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -161,6 +167,8 @@ pub struct JobSummary {
     /// result to its row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_back_up_folder: bool,
 }
 
 impl JobSummary {
@@ -177,6 +185,7 @@ impl JobSummary {
             code: None,
             cleanup: None,
             app_id: Some(app_id.to_owned()),
+            can_back_up_folder: false,
         }
     }
 }
@@ -193,6 +202,7 @@ impl From<&Job> for JobSummary {
             code: job.code,
             cleanup: None,
             app_id: None,
+            can_back_up_folder: job.can_back_up_folder(),
         }
     }
 }

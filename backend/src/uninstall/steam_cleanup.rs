@@ -16,11 +16,24 @@ const HELPER: Helper = Helper {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+pub(super) struct Request {
     app_id: u32,
     view: View,
     expected: String,
     obs_companion: Option<super::obs::Companion>,
+}
+
+impl Request {
+    pub(super) fn matches_queue_app(&self, app: &str) -> bool {
+        if self.obs_companion.is_none() {
+            return self.expected == app;
+        }
+        let identity = Identity::Desktop {
+            scope: Scope::Machine, view: self.view, key: format!("{}\\Steam App {}", inventory::UNINSTALL, self.app_id),
+        };
+        Transaction::new().ok().and_then(|tx| read_unchanged_entry(&tx, &identity, &self.expected).ok())
+            .is_some_and(|record| super::revision_with_companion(&record, self.obs_companion.as_ref()) == app)
+    }
 }
 
 /// A folder identified by Steam's cache, with no registered uninstaller.
@@ -107,6 +120,7 @@ fn steam_cleanup_reports_whether_files_were_recycled() {
 pub(super) async fn remove(
     record: Record,
     expected_folder: Option<cleanup::FileIdentity>,
+    mut queue: Option<&mut super::queue_approval::Approval>,
 ) -> Result<Removed, String> {
     if cache_folder(&record) {
         let folder_recycled = super::background(move || recycle_folder(&record, expected_folder.as_ref())).await?;
@@ -122,13 +136,18 @@ pub(super) async fn remove(
         obs_companion: record.display.obs_companion.clone(),
     };
     // Ask before moving files, so declining UAC leaves both items in place.
-    let mut helper = if scope == Scope::Machine {
+    let mut helper = if scope == Scope::Machine && let Some(queue) = queue.as_mut() {
+        queue.ensure().await?;
+        None
+    } else if scope == Scope::Machine {
         Some(Session::start(&HELPER).await?)
     } else {
         None
     };
     let folder_recycled = super::background(move || recycle_folder(&record, expected_folder.as_ref())).await?;
-    let registration = if let Some(helper) = helper.as_mut() {
+    let registration = if scope == Scope::Machine && let Some(queue) = queue {
+        queue.steam(request).await
+    } else if let Some(helper) = helper.as_mut() {
         helper
             .ask::<_, Result<(), String>>(&request)
             .await
@@ -145,6 +164,9 @@ pub(super) async fn remove(
     Ok(Removed { folder_recycled, registration_removed: true })
 }
 
+pub(super) fn remove_machine_registration(request: Request) -> Result<(), String> {
+    remove_registration(Scope::Machine, request)
+}
 fn recycle_folder(record: &Record, expected: Option<&cleanup::FileIdentity>) -> Result<bool, String> {
     let path = location(record).ok_or("Steam's library state changed. Refresh Installed Apps.")?;
     if inventory::missing_on_local_drive(path) {

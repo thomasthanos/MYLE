@@ -13,7 +13,7 @@ const executable = transpileModule(source + "\nglobalThis.state = uninstallState
 }).outputText;
 const settleSizes = () => new Promise(resolve => setImmediate(resolve));
 
-function harness({ blocked = false, measured = [], batchResult = [], readSizes, readHistory, start, preview, previewAll, recheck, apply, applyAutomatic, confirm = async () => true, createRestorePoint, monitorStatus, monitorLogs, stored = {} } = {}) {
+function harness({ blocked = false, measured = [], batchResult = [], runBatch, readSizes, readHistory, start, preview, previewAll, recheck, apply, applyAutomatic, backUpFolder, confirm = async () => true, createRestorePoint, monitorStatus, monitorLogs, stored = {} } = {}) {
   const calls = { list: 0, history: 0, sizes: 0 };
   const actions = [];
   const inventory = { apps: [{ id: "app", canUninstall: true, sizePending: true }], storeError: null, sizeScanId: "initial" };
@@ -38,11 +38,13 @@ function harness({ blocked = false, measured = [], batchResult = [], readSizes, 
       recheck,
       apply,
       applyAutomatic,
+      backUpFolder,
       createRestorePoint,
       monitorStatus,
       monitorLogs,
-      batch: async (ids, localRemovals, steamEntries, autoCleanup) => {
+      batch: async (ids, localRemovals, steamEntries, autoCleanup, report, restorePoint) => {
         actions.push(["batch", [...ids], [...localRemovals], [...steamEntries], autoCleanup]);
+        if (runBatch) return runBatch({ ids, autoCleanup, report, restorePoint });
         return { results: batchResult, error: null };
       },
     },
@@ -333,6 +335,62 @@ test("a failed restore point pauses before any uninstaller starts", async () => 
   assert.match(state.operation.restoreIssue, /System Protection is off/);
   state.dismissOperation();
   assert.equal(state.operation, null);
+});
+
+test("the queue requests the restore point and automatic cleanup in one native call", async () => {
+  const calls = [];
+  const { state } = harness({
+    createRestorePoint: async () => assert.fail("a queue must not ask for independent restore approval"),
+    runBatch: async ({ ids, autoCleanup, restorePoint }) => {
+      calls.push({ ids: [...ids], autoCleanup, restorePoint });
+      return { results: [], error: null };
+    },
+  });
+  state.apps = [{ id: "first", name: "First", canUninstall: true }, { id: "second", name: "Second", canUninstall: true }];
+  state.queued = ["first", "second"];
+  state.batch({ restorePoint: true, autoCleanup: true });
+  await state.confirmOperation();
+  assert.deepEqual(calls, [{ ids: ["first", "second"], autoCleanup: true, restorePoint: true }]);
+});
+
+test("a failed queue restore point waits for explicit confirmation before retrying", async () => {
+  const calls = [];
+  const { state } = harness({
+    runBatch: async ({ restorePoint }) => {
+      calls.push(restorePoint);
+      return { results: [], error: null, restoreIssue: restorePoint ? "System Protection is off." : undefined };
+    },
+  });
+  state.apps = [{ id: "first", name: "First", canUninstall: true }];
+  state.queued = ["first"];
+  state.batch({ restorePoint: true, autoCleanup: true });
+  await state.confirmOperation();
+  assert.deepEqual(calls, [true]);
+  assert.equal(state.operation.phase, "restoreIssue");
+  assert.match(state.operation.restoreIssue, /System Protection is off/);
+  await state.confirmOperation();
+  assert.deepEqual(calls, [true, false]);
+});
+
+test("a folder above the Recycle Bin limit needs explicit confirmation before moving to backup", async () => {
+  const sent = [];
+  let approved = false;
+  const { state } = harness({
+    confirm: async () => approved,
+    backUpFolder: async (id) => {
+      sent.push(id);
+      return { id, name: "Example", status: "removed", message: "The Recycle Bin couldn't take this item. MYLE moved it to a local backup." };
+    },
+  });
+  const job = { id: "history-job", appId: "app", name: "Example", status: "failed", canBackUpFolder: true };
+  await state.backUpFolder({ ...job, canBackUpFolder: false });
+  await state.backUpFolder(job);
+  assert.deepEqual(sent, []);
+  approved = true;
+  await state.backUpFolder(job);
+  assert.deepEqual(sent, ["history-job"]);
+  assert.equal(state.resultStatus, "removed");
+  assert.match(state.result, /local backup/);
 });
 
 test("idle preload reads the list and leaves the folders until the page opens", async () => {

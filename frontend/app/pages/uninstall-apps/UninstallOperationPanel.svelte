@@ -13,6 +13,7 @@
   import type { Job, LiveCategory, LiveStatus } from "./api";
   import { checkUninstallLabel, uninstallOutcomeCopy, uninstallStatuses } from "./result-copy";
   import { uninstallState as feature, type UninstallOperation } from "./state.svelte";
+  import { savedUninstallOptions } from "./options";
 
   let { operation, onClose, onHistory }: {
     operation: UninstallOperation;
@@ -111,12 +112,20 @@
           {#each results as job (job.appId || job.id)}
             {@const line = cleanupLine(job)}
             {@const outcome = uninstallOutcomeCopy(job)}
+            {@const retryApp = queued && (job.status === "stillInstalled" || job.status === "failed")
+              ? feature.apps.find(app => app.id === job.appId && app.canUninstall) : undefined}
             <li>
               <div class="finding-title"><strong>{job.name}</strong><span data-status={job.status}>{outcome.label}</span></div>
               {#if queued && outcome.message}<p>{outcome.message}</p>{/if}
               {#if line}<small>{line}</small>{/if}
               {#if job.cleanup?.error}<small class="result-error">{job.cleanup.error}</small>{/if}
-              {#if reviewable(job)}
+              {#if job.canBackUpFolder}
+                <button type="button" class="btn small result-review" disabled={feature.locked} onclick={() => feature.backUpFolder(job)}>Move to backup</button>
+              {:else if retryApp}
+                <button type="button" class="btn small result-review" disabled={feature.locked} onclick={() => feature.start(retryApp, savedUninstallOptions())}>
+                  <RefreshCw size={13} /> Retry this app
+                </button>
+              {:else if reviewable(job)}
                 <button type="button" class="btn small result-review" disabled={feature.locked} onclick={() => reviewJob(job)}>
                   <FileSearch size={13} /> {singlePreviewReady ? "See leftovers" : "Clean leftovers"}
                 </button>

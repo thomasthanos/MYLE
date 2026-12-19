@@ -22,6 +22,11 @@ export function checkUninstallLabel(status: Status | null) {
 export function uninstallOutcomeCopy({ status, message }: Pick<Job, "status" | "message">) {
   // History may contain messages saved by an older version of MYLE.
   switch (status) {
+    case "removed":
+      if (message.startsWith("The Recycle Bin couldn't take this item. MYLE moved it to a local backup.")) {
+        return { label: "Moved to backup", message };
+      }
+      break;
     case "failed": {
       const reason = message.replace(/^Could not run the uninstaller: /, "");
       if (reason.startsWith("In use by ")) {
@@ -33,6 +38,9 @@ export function uninstallOutcomeCopy({ status, message }: Pick<Job, "status" | "
       }
       if (reason === "Another installed app uses this file. It was kept.") {
         return { label: "Shared file kept", message: "Another installed app uses this file, so MYLE stopped the uninstall and kept it." };
+      }
+      if (reason.startsWith("The folder is too large for the Recycle Bin")) {
+        return { label: "Recycle Bin limit", message: reason };
       }
       break;
     }

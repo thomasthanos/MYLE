@@ -630,6 +630,7 @@ pub fn run() {
             uninstall::uninstall_sizes,
             uninstall::uninstall_icon,
             uninstall::uninstall_open_folder,
+            uninstall::uninstall_back_up_folder,
             uninstall::uninstall_registered_drivers,
             uninstall::uninstall_create_restore_point,
             uninstall::uninstall_start,

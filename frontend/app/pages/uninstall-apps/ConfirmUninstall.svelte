@@ -86,6 +86,9 @@
       {#if request.notices.length}
         <div class="notes">{#each request.notices as notice}<p>{notice}</p>{/each}</div>
       {/if}
+      {#if request.queued}
+        <p class="path">MYLE asks for administrator approval once if this queue needs it. Some apps need to be uninstalled on their own.</p>
+      {/if}
 
       <fieldset class="options">
         <legend class="visually-hidden">Uninstall options</legend>

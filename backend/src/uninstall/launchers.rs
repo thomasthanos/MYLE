@@ -839,6 +839,36 @@ pub fn riot_command(record: &Record, exe: &Path, args: &[OsString]) -> bool {
         && riot_product(record, args)
 }
 
+pub(super) fn creative_cloud_desktop(record: &Record) -> bool {
+    matches!(record.identity, Identity::Desktop { scope: Scope::Machine, .. })
+        && registration(record).is_some_and(|key| key.eq_ignore_ascii_case("Adobe Creative Cloud"))
+        && record.publisher.trim_end_matches('.').eq_ignore_ascii_case("Adobe Inc")
+}
+
+pub(super) fn creative_cloud_app_id(id: &str) -> bool {
+    id.rsplit_once(':').is_some_and(|(identity, _)| {
+        ["Registry32", "Registry64"].iter().any(|view| {
+            identity.eq_ignore_ascii_case(&format!("desktop:Machine:{view}:{}\\Adobe Creative Cloud", inventory::UNINSTALL))
+        })
+    })
+}
+
+pub(super) fn adobe_desktop_command(record: &Record, exe: &Path, args: &[OsString]) -> bool {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86};
+    creative_cloud_desktop(record) && args.is_empty() && [&FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86]
+        .iter().any(|root| installed_tool(root, Path::new(r"Adobe\Adobe Creative Cloud\ACC\Creative Cloud Uninstaller.exe"), exe))
+}
+
+/// Products recognized by their registered HDBox command, excluding shared components.
+pub(super) fn creative_cloud_products(records: &[Record]) -> Vec<String> {
+    records.iter().filter(|record| !record.display.component)
+        .filter_map(|record| {
+            let (exe, args) = inventory::parse_registered_command(record.command.as_deref()?)?;
+            let resolved = inventory::plain_path(&exe).ok()?;
+            adobe_command(record, &resolved, &args).then(|| record.name.clone())
+        }).collect()
+}
+
 pub fn adobe_command(record: &Record, exe: &Path, args: &[OsString]) -> bool {
     use windows_sys::Win32::UI::Shell::{
         FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesCommonX86,

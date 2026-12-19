@@ -14,6 +14,7 @@ mod msi_metadata;
 mod obs;
 mod paths;
 mod presentation;
+mod queue_approval;
 pub(crate) mod relaunch;
 mod removal;
 mod rules;
@@ -201,9 +202,12 @@ struct KeptItem {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BatchResult {
     results: Vec<JobSummary>,
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restore_issue: Option<String>,
 }
 
 struct Pending {
@@ -814,14 +818,14 @@ enum RunResult {
     SteamLocal(steam_cleanup::Removed),
 }
 
-async fn run(launch: Launch) -> Result<RunResult, String> {
+async fn run(launch: Launch, queue: Option<(&mut queue_approval::Approval, &Record)>) -> Result<RunResult, String> {
     let code = match launch {
         Launch::Store(package) => store::remove(&package).await,
-        Launch::Vendor(record) => vendor::run(record).await,
-        Launch::ObsFolder { id, expected } => vendor::remove_obs_folder(id, expected).await,
-        Launch::Folder { scope: inventory::Scope::Machine, id, expected } => vendor::remove_folder(id, expected).await,
+        Launch::Vendor(record) => vendor::run(record, queue.map(|(approval, _)| approval)).await,
+        Launch::ObsFolder { id, expected } => vendor::remove_obs_folder(id, expected, queue.map(|(approval, _)| approval)).await,
+        Launch::Folder { scope: inventory::Scope::Machine, id, expected } => vendor::remove_folder(id, expected, queue.map(|(approval, _)| approval)).await,
         Launch::Folder { scope: inventory::Scope::User, id, expected } => background(move || unlisted::recycle(&id, &expected)).await,
-        Launch::SteamLocal { record, folder } => match steam_cleanup::remove(record, folder).await {
+        Launch::SteamLocal { record, folder } => match steam_cleanup::remove(record, folder, queue.map(|(approval, _)| approval)).await {
             Ok(removed) => return Ok(RunResult::SteamLocal(removed)),
             Err(error) if error == crate::elevated_pipe::DECLINED => Ok(process::ERROR_CANCELLED),
             Err(error) => Err(error),
@@ -835,12 +839,21 @@ async fn run(launch: Launch) -> Result<RunResult, String> {
             msi,
             allow_elevation,
         } => {
+            let mut queue = queue;
             if let Some((product, scope)) = msi.as_ref() {
                 let product = product.clone();
                 if background(move || inventory::msi_contexts(&product)).await? != [*scope] {
                     return Err(
                         "The Windows Installer context changed. Refresh Installed Apps.".into(),
                     );
+                }
+                // A machine-wide MSI may ask for Windows Installer elevation
+                // after msiexec starts. Route the verified product through the
+                // queue's helper before that separate prompt can happen.
+                if *scope == inventory::Scope::Machine && let Some((approval, record)) = queue.as_mut() {
+                    let request = vendor::queued_desktop(record)
+                        .ok_or("Run this Windows Installer product on its own.")?;
+                    return approval.vendor(request).await.map(|code| RunResult::Process(code, None));
                 }
             }
             if file_id.is_none()
@@ -869,6 +882,15 @@ async fn run(launch: Launch) -> Result<RunResult, String> {
                 && allow_elevation
                 && (file_id.is_some() || exe == process::system32("msiexec.exe"))
             {
+                if let Some((queue, record)) = queue {
+                    // This queue never opens a second runas prompt for arbitrary
+                    // registered commands. Only verified native recipes share it.
+                    drop(held);
+                    return match vendor::queued_desktop(record) {
+                        Some(request) => queue.vendor(request).await.map(|code| RunResult::Process(code, None)),
+                        None => Err("This uninstaller needs administrator approval and must be run on its own.".into()),
+                    };
+                }
                 let args = args
                     .iter()
                     .map(|arg| arg.to_str().map(str::to_owned))
@@ -1021,6 +1043,10 @@ async fn execute(
         result.app_id = Some(app_id.to_owned());
         return Ok(Some(result));
     }
+    if launchers::creative_cloud_desktop(&record) {
+        let target = record.clone();
+        background(move || check_adobe_dependencies(&target)).await.map_err(ExecuteError::BeforeStart)?;
+    }
     let launch = launch_plan(&record).await.map_err(ExecuteError::BeforeStart)?;
     let local_steam = matches!(launch, Some(Launch::SteamLocal { .. }));
     let obs_folder = matches!(launch, Some(Launch::ObsFolder { .. }));
@@ -1038,6 +1064,9 @@ async fn execute(
     };
     let display_name = record.display.name.clone();
     let mut job = new_job(record, Status::Running, "Waiting for the uninstaller.");
+    if let Some(Launch::Folder { scope: inventory::Scope::User, id, .. }) = &launch {
+        job.root_id = Some(id.clone());
+    }
     job.display_name = display_name;
     job.boot_record = boot_record;
     job.auto_cleanup = options.auto_cleanup;
@@ -1095,7 +1124,7 @@ async fn execute(
             }
             .into(),
         ),
-        Some(launch) => match run(launch).await {
+        Some(launch) => match run(launch, approval.queue.as_mut().map(|queue| (queue, &job.record))).await {
             Ok(mut result) => {
                 let (code, successors) = match &mut result {
                     RunResult::Process(code, successors) => (*code, successors.take()),
@@ -1158,6 +1187,12 @@ async fn execute(
     if program_folder && job.status == Status::Removed {
         job.message = "MYLE moved this program's folder to the Recycle Bin.".into();
     }
+    if job.status == Status::StillInstalled && job.code == Some(0) {
+        let target = job.record.clone();
+        if let Ok(Some(message)) = background(move || Ok(vendor_exit_message(&target))).await {
+            job.message = message;
+        }
+    }
     if job.status == Status::StillInstalled
         && let Some(launcher) = launcher
     {
@@ -1170,6 +1205,42 @@ async fn execute(
     let mut result = conclude(job, state, on_event, options, approval).await?;
     result.app_id = Some(app_id.to_owned());
     Ok(Some(result))
+}
+
+fn check_adobe_dependencies(record: &Record) -> Result<(), String> {
+    if !launchers::creative_cloud_desktop(record) {
+        return Ok(());
+    }
+    let scan = inventory::scan_desktop();
+    if let Some(error) = scan.error {
+        return Err(format!("MYLE could not check which Adobe apps still need Creative Cloud. {error}"));
+    }
+    let mut products = launchers::creative_cloud_products(&scan.records);
+    if products.is_empty() {
+        return Ok(());
+    }
+    products.sort_unstable();
+    products.dedup();
+    let listed = products.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
+    let extra = if products.len() > 3 { " and other Adobe apps" } else { "" };
+    Err(format!("Remove these Adobe apps before Creative Cloud: {listed}{extra}."))
+}
+
+fn vendor_exit_message(record: &Record) -> Option<String> {
+    if vendor::blancco_product(record).is_some() {
+        return Some("Windows Installer still lists the Blancco product after the uninstaller returned 0. Check Windows Installer details or retry this app on its own.".into());
+    }
+    let (exe, args) = inventory::parse_registered_command(record.command.as_deref()?)?;
+    let resolved = inventory::plain_path(&exe).ok()?;
+    launchers::adobe_command(record, &resolved, &args).then(|| {
+        "Adobe returned exit code 0 and still lists this app. Open Creative Cloud, go to Apps, and uninstall this product there.".into()
+    })
+}
+
+fn order_uninstall_queue(apps: &mut [String]) {
+    // Keep the relative order of everything else, including unsuccessful
+    // Adobe items. A live dependency check runs even if their attempt failed.
+    apps.sort_by_key(|app| launchers::creative_cloud_app_id(app));
 }
 
 /// Saves how a run's job ended and, when the app was removed, scans for what
@@ -1302,12 +1373,15 @@ pub async fn uninstall_create_restore_point(
     state: State<'_, UninstallState>,
     jobs: State<'_, Jobs>,
 ) -> Result<(), String> {
-    use crate::debloat::helper::RestorePoint;
-
     let _active = state.begin()?;
     let _jobs = jobs.start_exclusive("Uninstall Apps")?;
     let _health = crate::cleaner::health::operation()?;
-    match elevated::restore_point(false).await? {
+    restore_point_result(elevated::restore_point(false).await?)
+}
+
+fn restore_point_result(point: crate::debloat::helper::RestorePoint) -> Result<(), String> {
+    use crate::debloat::helper::RestorePoint;
+    match point {
         RestorePoint::Created => Ok(()),
         RestorePoint::ProtectionOff => Err("System Protection is off for the Windows drive.".into()),
         RestorePoint::Failed { message } => Err(message),
@@ -1347,11 +1421,13 @@ pub async fn uninstall_start(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // The queue's confirmed options are Tauri command arguments.
 pub async fn uninstall_batch(
-    app_ids: Vec<String>,
+    mut app_ids: Vec<String>,
     local_removals: Vec<String>,
     steam_entries: Vec<String>,
     auto_cleanup: Option<bool>,
+    restore_point: Option<bool>,
     on_event: Channel<Progress>,
     state: State<'_, UninstallState>,
     jobs: State<'_, Jobs>,
@@ -1371,12 +1447,16 @@ pub async fn uninstall_batch(
     let _health = crate::cleaner::health::operation()?;
     state.queue_cancelled.store(false, Ordering::Release);
     let auto_cleanup = auto_cleanup.unwrap_or(true);
+    let restore_point = restore_point.unwrap_or(false);
+    order_uninstall_queue(&mut app_ids);
     let total = app_ids.len();
-    // Each app asks for administrator approval only when one of its leftovers
-    // needs it (Windows reuses a recent approval). Once the user declines, the
-    // other apps' machine-wide leftovers wait for review without asking again.
-    let mut declined = false;
-    let mut batch = BatchResult { results: Vec::new(), error: None };
+    let mut approval = elevated::CleanupApproval::for_queue(app_ids.clone(), auto_cleanup, restore_point);
+    let queue = approval.queue.as_mut().expect("queue approval");
+    let mut batch = BatchResult { results: Vec::new(), error: None, restore_issue: None };
+    if restore_point && let Err(error) = queue.restore_point().await {
+        batch.restore_issue = Some(error);
+        return Ok(batch);
+    }
     for (index, id) in app_ids.into_iter().enumerate() {
         if state.queue_cancelled.load(Ordering::Acquire) {
             break;
@@ -1390,19 +1470,72 @@ pub async fn uninstall_batch(
             index,
             total,
         };
-        let mut approval = if declined {
-            elevated::CleanupApproval::declined()
-        } else {
-            elevated::CleanupApproval::default()
-        };
+        approval.queue.as_mut().expect("queue approval").select(&id);
         let result = execute(&id, &state, &on_event, &options, &mut approval).await;
-        declined |= approval.was_declined();
-        approval.finish().await;
         if !batch.record_attempt(&id, result) {
             break;
         }
     }
+    // Dropping approval closes the pipe. It is never kept for another queue.
     Ok(batch)
+}
+
+/// A separate, explicitly confirmed recovery action after Windows refused to
+/// recycle a per-user program. Uses the existing reversible file backup.
+#[tauri::command]
+pub async fn uninstall_back_up_folder(
+    job_id: String,
+    state: State<'_, UninstallState>,
+    jobs: State<'_, Jobs>,
+) -> Result<JobSummary, String> {
+    if crate::elevated_pipe::is_elevated(std::process::id()) {
+        return Err("Open MYLE normally before moving a program folder to backup.".into());
+    }
+    let _active = state.begin()?;
+    let _jobs = jobs.start_exclusive("Uninstall Apps")?;
+    let _health = crate::cleaner::health::operation()?;
+    let (job, change) = state.edit(|journal| {
+        let job = journal.jobs.iter().find(|job| job.id == job_id && job.can_back_up_folder())
+            .cloned().ok_or("Retry the uninstall before moving this folder to backup.")?;
+        let Identity::Folder { root, .. } = &job.record.identity else { return Err("No program folder was found.".into()) };
+        let file = (root.clone(), job.root_id.clone().ok_or("The folder identity is missing.")?);
+        if let Some(pending) = journal.changes.iter().find(|change| change.job_id == job.id
+            && change.status == "pending" && change.file.as_ref() == Some(&file)
+            && matches!(change.restore, Some(history::Restore::MovedFile))) {
+            return Ok((job, pending.clone()));
+        }
+        let change = history::Change {
+            id: uuid::Uuid::new_v4().simple().to_string(), job_id: job.id.clone(),
+            label: format!("Program folder for {}", job.name()), status: "pending".into(),
+            message: None, backup: None, file: Some(file), restore: Some(history::Restore::MovedFile),
+            boot_record: None,
+        };
+        journal.changes.push(change.clone());
+        Ok((job, change))
+    })?;
+    let record = job.record.clone();
+    let saved = change.clone();
+    let moved = background(move || {
+        if !file_backup::contains(&saved) {
+            unlisted::back_up(&saved, &record)?;
+        }
+        Ok(())
+    }).await;
+    state.edit(|journal| {
+        let change = journal.changes.iter_mut().find(|entry| entry.id == change.id).ok_or("The backup record is missing.")?;
+        if let Err(reason) = &moved {
+            change.status = "failed".into();
+            change.message = Some(reason.clone());
+            change.restore = None;
+            return Ok(JobSummary::from(&job));
+        }
+        change.status = "backedUp".into();
+        change.message = Some(file_backup::MOVED.into());
+        let saved = journal.jobs.iter_mut().find(|entry| entry.id == job.id).ok_or("The uninstall record is missing.")?;
+        saved.status = Status::Removed;
+        saved.message = file_backup::MOVED.into();
+        Ok(JobSummary::from(&*saved))
+    }).and_then(|result| moved.map(|()| result))
 }
 
 #[tauri::command]
@@ -1933,8 +2066,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn creative_cloud_desktop_moves_after_other_selected_apps() {
+        let adobe = format!("desktop:Machine:Registry32:{}\\adobe creative cloud:{}", inventory::UNINSTALL.to_lowercase(), "a".repeat(64));
+        let mut apps = vec![adobe.clone(), "photoshop".into(), "obs".into(), "other".into()];
+        order_uninstall_queue(&mut apps);
+        assert_eq!(apps, ["photoshop", "obs", "other", &adobe]);
+    }
+
+    #[test]
+    fn only_a_verified_per_user_folder_rejected_by_the_bin_offers_backup() {
+        let path = crate::test_dirs::temp_dir("uninstall-folder-backup");
+        let record = installed(Identity::Folder { scope: inventory::Scope::User, root: path.clone() }, None);
+        let message = format!("Could not run the uninstaller: {}", unlisted::TOO_LARGE_FOR_BIN);
+        let mut job = new_job(record, Status::Failed, &message);
+        job.root_id = Some(cleanup::file_identity(&path).unwrap());
+        assert!(JobSummary::from(&job).can_back_up_folder);
+        job.message = "In use by another process.".into();
+        assert!(!JobSummary::from(&job).can_back_up_folder);
+        job.message = message;
+        job.record.identity = Identity::Folder { scope: inventory::Scope::Machine, root: path };
+        assert!(!JobSummary::from(&job).can_back_up_folder);
+    }
+
+    #[test]
     fn batch_continues_after_app_errors_but_stops_on_queue_errors() {
-        let mut batch = BatchResult { results: Vec::new(), error: None };
+        let mut batch = BatchResult { results: Vec::new(), error: None, restore_issue: None };
         assert!(batch.record_attempt("missing", Err(ExecuteError::BeforeStart("App changed".into()))));
         let mut cancelled = JobSummary::not_started("cancelled", "User cancelled this installer".into());
         cancelled.status = Status::Cancelled;
@@ -2362,6 +2518,10 @@ mod tests {
             .into_iter()
             .map(Into::into)
             .collect();
+        let record = installed(Identity::Desktop {
+            scope: inventory::Scope::User, view: inventory::View::Registry64, key: "Fixture".into(),
+        }, None);
+        let mut approval = queue_approval::Approval::new(vec![revision(&record)], false, false);
         let outcome = run(Launch::Desktop {
             exe: exe.clone(),
             args,
@@ -2370,11 +2530,12 @@ mod tests {
             work_dir: None,
             msi: None,
             allow_elevation: false,
-        })
+        }, Some((&mut approval, &record)))
         .await;
         std::fs::remove_file(exe).unwrap();
         std::fs::remove_dir(dir).unwrap();
         assert!(matches!(outcome.unwrap(), RunResult::Process(17, _)));
+        assert!(!approval.requested(), "a normal uninstaller must not open the queue helper");
     }
 
     #[tokio::test]
