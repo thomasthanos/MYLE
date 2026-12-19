@@ -9,12 +9,15 @@ use zeroize::Zeroizing;
 use super::models::{AccountInfo, ClaimOutcome, QuestPage};
 use super::parser;
 const API: &str = "https://discord.com/api/v9";
-/// Discord's own desktop client, not a browser. The API checks the client
-/// telemetry and the user agent together; a browser user agent claiming to be
-/// the desktop client is a mismatch Discord may refuse (and revoke the token).
+/// The token is copied from Discord's browser client, so the ordinary API
+/// requests say they are that browser. A browser token used with desktop
+/// telemetry is a mismatch Discord can end the session over.
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.169 Safari/537.36";
+const WEB_VERSION: &str = "152.0.7977.169";
+/// Only the video-progress route needs the Windows desktop client's identity.
 const CLIENT_VERSION: &str = "1.0.9274";
 const ELECTRON_VERSION: &str = "44.12.1";
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9274 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36";
+const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9274 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36";
 const LOCALE: &str = "en-US";
 /// Where Discord publishes the build number of its current client.
 const WEB_APP: &str = "https://discord.com/app";
@@ -223,7 +226,7 @@ impl DiscordApi {
         let url = format!("{API}/quests/{}/video-progress", quest_path(quest_id)?);
         // Exactly what Discord's client posts: a timestamp, and nothing else.
         let body = json!({ "timestamp": timestamp_seconds.max(0) });
-        let answer = self.send(self.request(Method::POST, &url).json(&body), false).await?;
+        let answer = self.send(self.request_desktop(Method::POST, &url).json(&body), false).await?;
         let parsed: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
         Ok(parsed.get("completed_at").is_some_and(|completed| !completed.is_null()))
     }
@@ -306,17 +309,25 @@ impl DiscordApi {
             unauthorized: false,
         })
     }
+    /// A request as the browser the token came from. Discord's web client is
+    /// what the token belongs to; claiming to be the desktop client can make
+    /// Discord end that browser session.
     fn request(&self, method: Method, url: &str) -> reqwest::RequestBuilder {
-        // Discord decides what a request is from its client telemetry: a request
-        // carrying none is answered with only the game quests, and one carrying a
-        // stale build number with nothing at all. So every request says what it
-        // is, with the build number read from Discord's own web app.
+        self.authorized(method, url)
+            .header("X-Super-Properties", web_properties())
+    }
+    /// The video-progress route needs the Windows desktop client's telemetry.
+    fn request_desktop(&self, method: Method, url: &str) -> reqwest::RequestBuilder {
+        self.authorized(method, url)
+            .header(reqwest::header::USER_AGENT, DESKTOP_USER_AGENT)
+            .header("X-Super-Properties", super_properties(false))
+    }
+    fn authorized(&self, method: Method, url: &str) -> reqwest::RequestBuilder {
         let request = self.http
             .request(method, url)
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("X-Discord-Locale", LOCALE)
-            .header("X-Super-Properties", super_properties(false));
+            .header("X-Discord-Locale", LOCALE);
         if reqwest::Url::parse(url).is_ok_and(|url| is_discord_api_url(&url)) {
             request.header("Authorization", self.token.as_str())
         } else {
@@ -380,7 +391,7 @@ pub fn super_properties(mobile: bool) -> String {
             "client_event_source": Value::Null,
             "release_channel": "stable",
             "has_client_mods": false,
-            "browser_user_agent": USER_AGENT,
+            "browser_user_agent": DESKTOP_USER_AGENT,
             "browser_version": ELECTRON_VERSION,
             "os_sdk_version": "26100",
             "client_app_state": "focused",
@@ -390,6 +401,27 @@ pub fn super_properties(mobile: bool) -> String {
         })
     };
     BASE64.encode(properties.to_string())
+}
+/// The browser client's telemetry: what Discord's web client sends for the
+/// session token the page copies out of the browser.
+pub fn web_properties() -> String {
+    BASE64.encode(
+        json!({
+            "os": "Windows",
+            "browser": "Chrome",
+            "device": "",
+            "system_locale": LOCALE,
+            "browser_user_agent": USER_AGENT,
+            "browser_version": WEB_VERSION,
+            "os_version": "10",
+            "referrer": "",
+            "referring_domain": "",
+            "release_channel": "stable",
+            "client_build_number": build_number(),
+            "client_event_source": Value::Null,
+        })
+        .to_string(),
+    )
 }
 /// A quest id as Discord writes one: digits only, so a page cannot name a path.
 pub fn quest_path(quest_id: &str) -> Result<&str, ApiError> {
@@ -438,10 +470,10 @@ mod tests {
         let desktop = decode(&super_properties(false));
         assert_eq!(desktop["os"], "Windows");
         assert_eq!(desktop["browser"], "Discord Client");
-        assert_eq!(desktop["browser_user_agent"].as_str(), Some(USER_AGENT));
+        assert_eq!(desktop["browser_user_agent"].as_str(), Some(DESKTOP_USER_AGENT));
         assert_eq!(desktop["client_version"].as_str(), Some(CLIENT_VERSION));
         assert_eq!(desktop["native_build_number"].as_u64(), Some(NATIVE_BUILD_NUMBER));
-        assert!(USER_AGENT.contains(&format!("discord/{CLIENT_VERSION}")));
+        assert!(DESKTOP_USER_AGENT.contains(&format!("discord/{CLIENT_VERSION}")));
         let mobile = decode(&super_properties(true));
         assert_eq!(mobile["os"], "Android");
         assert_eq!(mobile["browser"], "Discord Android");
@@ -1436,56 +1468,30 @@ mod tests {
         }
         serde_json::from_str(&body).map_err(|error| error.to_string())
     }
-    /// What Discord's browser client sends as its telemetry, built properly
-    /// rather than patched out of the desktop one.
-    fn web_properties() -> String {
-        BASE64.encode(
-            json!({
-                "os": "Windows",
-                "browser": "Chrome",
-                "device": "",
-                "system_locale": LOCALE,
-                "browser_user_agent": USER_AGENT,
-                "browser_version": "131.0.0.0",
-                "os_version": "10",
-                "referrer": "",
-                "referring_domain": "",
-                "release_channel": "stable",
-                "client_build_number": 681_034,
-                "client_event_source": Value::Null,
-            })
-            .to_string(),
-        )
-    }
-    /// The regression this page was born from: a request carrying Discord's
-    /// client telemetry gets no quests at all, so the list must never send it.
-    /// The regression this page was born from: the list must say what client it
-    /// is, with a **current** build number, or Discord answers with only the
-    /// game quests (28) or with nothing at all (stale number).
+    /// A browser token is used by a browser-shaped request; only video progress
+    /// carries the desktop client's telemetry. Both carry a current build number.
     #[test]
-    fn every_request_says_it_is_a_windows_desktop_with_a_real_build_number() {
+    fn requests_say_which_client_they_are_with_a_real_build_number() {
         let api = DiscordApi::new(zeroize::Zeroizing::new("MTIzNDU2Nzg5MDEyMzQ1Ng.Ga4TcD.token-for-a-header-test".to_string())).unwrap();
         let url = format!("{API}/quests/@me");
-        for (what, request) in [
-            ("the list", api.request(Method::GET, &url).build().unwrap()),
-            ("a video timestamp", api.request(Method::POST, &url).build().unwrap()),
-        ] {
-            let properties = request
-                .headers()
-                .get("x-super-properties")
-                .unwrap_or_else(|| panic!("{what} carries client telemetry"));
-            let decoded: Value = serde_json::from_slice(&BASE64.decode(properties.as_bytes()).unwrap()).unwrap();
-            // A phone's telemetry, or none at all, is answered with 404 by the
-            // progress route: every request must be the desktop client's.
-            assert_eq!(decoded["os"], "Windows", "{what}");
-            assert_eq!(decoded["browser"], "Discord Client", "{what}");
-            assert_eq!(decoded["browser_user_agent"].as_str(), Some(USER_AGENT), "{what}");
-            assert!(
-                decoded["client_build_number"].as_u64().unwrap() > 1000,
-                "{what} carries a real build number"
-            );
-            assert_eq!(request.headers().get("authorization").unwrap(), api.token.as_str());
-        }
+        let web = api.request(Method::GET, &url).build().unwrap();
+        let properties = web.headers().get("x-super-properties").expect("the list carries web telemetry");
+        let decoded: Value = serde_json::from_slice(&BASE64.decode(properties.as_bytes()).unwrap()).unwrap();
+        assert_eq!(decoded["os"], "Windows");
+        assert_eq!(decoded["browser"], "Chrome");
+        assert_eq!(decoded["browser_user_agent"].as_str(), Some(USER_AGENT));
+        assert!(decoded["client_build_number"].as_u64().unwrap() > 1000);
+        assert_eq!(web.headers().get("authorization").unwrap(), api.token.as_str());
+
+        let video = api.request_desktop(Method::POST, &url).build().unwrap();
+        let properties = video.headers().get("x-super-properties").expect("video progress carries desktop telemetry");
+        let decoded: Value = serde_json::from_slice(&BASE64.decode(properties.as_bytes()).unwrap()).unwrap();
+        assert_eq!(decoded["os"], "Windows");
+        assert_eq!(decoded["browser"], "Discord Client");
+        assert_eq!(decoded["browser_user_agent"].as_str(), Some(DESKTOP_USER_AGENT));
+        assert_eq!(video.headers().get("user-agent").unwrap(), DESKTOP_USER_AGENT);
+        assert!(decoded["client_build_number"].as_u64().unwrap() > 1000);
+        assert_eq!(video.headers().get("authorization").unwrap(), api.token.as_str());
     }
     #[test]
     fn the_build_number_is_read_out_of_discords_own_page() {
