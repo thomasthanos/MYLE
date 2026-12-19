@@ -391,6 +391,7 @@ fn sync_local_extension(app: &AppHandle) -> Result<PathBuf, String> {
         return Ok(to);
     }
     extension_folder::copy_tree(&from, &to).map_err(|e| format!("Could not update the extension folder: {e}"))?;
+    crate::storage::hide(&to);
     Ok(to)
 }
 /// Check both builds, including the Firefox folder missing from older installs.

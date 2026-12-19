@@ -16,7 +16,7 @@ const SETTINGS_FILE: &str = "settings.json";
 const NOTIFIED_FILE: &str = "notified.json";
 const MAX_NOTIFIED_IDS: usize = 250;
 pub fn folder() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?.join(DIR))
+    crate::storage::local_item(DIR)
 }
 /// The token, already unsealed, or `None` when there is none this user can open.
 pub fn token() -> Option<Zeroizing<String>> {

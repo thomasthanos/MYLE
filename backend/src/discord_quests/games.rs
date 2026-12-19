@@ -143,7 +143,7 @@ fn letters_and_digits(name: &str) -> String {
 }
 /// Where this page's files live.
 pub fn folder() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?.join(DIR))
+    crate::storage::local_item(DIR)
 }
 /// The cached list, when it is younger than a day. An unreadable cache is simply not there.
 pub fn load_cached(folder: &Path, now: u64) -> Option<Vec<DetectableGame>> {

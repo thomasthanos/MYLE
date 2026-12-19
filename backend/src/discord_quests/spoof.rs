@@ -43,7 +43,7 @@ impl FakeGame {
 }
 /// Where the fake executables live, under MYLE's local data folder.
 pub fn games_folder() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?.join(super::settings::DIR).join("games"))
+    Ok(super::settings::folder()?.join("games"))
 }
 /// The path Discord expects, made safe to write: no drive letter, no `..`,
 /// no character Windows refuses, and always ending in `.exe`.

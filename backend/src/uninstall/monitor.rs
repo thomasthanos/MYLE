@@ -150,8 +150,7 @@ impl CaptureReport {
 }
 
 fn log_file() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?
-        .join("uninstall-apps")
+    Ok(crate::storage::local_item("uninstall-apps")?
         .join("install-monitor.json"))
 }
 

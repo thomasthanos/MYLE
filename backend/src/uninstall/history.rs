@@ -118,8 +118,7 @@ pub enum Restore {
 
 /// Where every job's backups live (`backups_dir`).
 pub fn backups_root() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?
-        .join("uninstall-apps")
+    Ok(crate::storage::local_item("uninstall-apps")?
         .join("backups"))
 }
 
@@ -257,8 +256,7 @@ pub struct History {
 }
 
 fn file() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?
-        .join("uninstall-apps")
+    Ok(crate::storage::local_item("uninstall-apps")?
         .join("history.json"))
 }
 

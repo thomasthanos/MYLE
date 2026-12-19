@@ -25,7 +25,7 @@ const IMAGES: &str = "https://shared.fastly.steamstatic.com/store_item_assets/st
 pub async fn game_saves_covers(ids: Vec<u32>, online: bool) -> Result<HashMap<u32, String>, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static CLEANED: AtomicBool = AtomicBool::new(false);
-    let folder = crate::storage::local_dir()?.join("game-saves").join("covers");
+    let folder = crate::storage::local_item("game-saves")?.join("covers");
     if !CLEANED.swap(true, Ordering::Relaxed) {
         let f = folder.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || cleanup_legacy_markers(&f)).await;
