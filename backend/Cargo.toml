@@ -1,6 +1,6 @@
 [package]
 name = "make-your-life-easier"
-version = "13.1.11"
+version = "13.2.0"
 description = "MYLE — Make Your Life Easier"
 authors = ["ThomasThanos"]
 edition = "2024"
