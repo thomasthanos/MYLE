@@ -526,8 +526,9 @@
 
   async function cleanFromHistory(job: Job, trigger: HTMLButtonElement) {
     rememberPanelTrigger(trigger);
-    await feature.cleanLeftovers([job.id]);
-    if (!feature.cleanupRun) await restorePanelFocus();
+    if (job.status === "failed") await feature.reviewFailedUninstall(job.id);
+    else await feature.cleanLeftovers([job.id]);
+    if (!feature.cleanupRun && !feature.preview) await restorePanelFocus();
   }
 
   async function cleanAllFromHistory(trigger: HTMLButtonElement) {

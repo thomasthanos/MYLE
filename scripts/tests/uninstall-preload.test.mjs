@@ -178,6 +178,23 @@ test("history cleanup opens the progress dialog and applies its fresh scan autom
   assert.deepEqual(removed, ["history"]);
 });
 
+test("checking an earlier failed uninstall opens the findings without selecting or removing them", async () => {
+  const findings = [{ id: "steam-folder", eligible: true }];
+  const { state, calls } = harness({
+    preview: async id => {
+      assert.equal(id, "failed-obs-job");
+      return { id: "review", name: "OBS Studio", findings };
+    },
+    apply: async () => assert.fail("the user has not selected any leftovers"),
+    applyAutomatic: async () => assert.fail("the check must be preview only"),
+  });
+  await state.reviewFailedUninstall("failed-obs-job");
+  assert.equal(state.error, "");
+  assert.equal(state.preview.findings, findings);
+  assert.equal(state.selected.length, 0);
+  assert.equal(calls.history, 1);
+});
+
 test("the visible app checkbox preserves selections outside the current view", () => {
   const { state } = harness();
   state.queueMany(["hidden", "visible-one", "visible-two"], true);

@@ -1586,20 +1586,35 @@ pub async fn uninstall_preview(
     state: State<'_, UninstallState>,
 ) -> Result<Preview, String> {
     let _active = state.begin()?;
-    let job = state
+    let mut job = state
         .journal()?
         .jobs
         .into_iter()
         .find(|j| j.id == job_id)
         .ok_or("Uninstall history item not found.")?;
-    if job.status != Status::Removed {
+    verify_preview_removal(&job).await?;
+    let (candidates, _) = cleanup_flow::scan(&state, &job).await?;
+    if job.status == Status::Failed {
+        job.status = Status::Removed;
+        job.message = "MYLE confirmed this installation was removed after the earlier attempt.".into();
+        state.edit(|journal| {
+            let saved = journal.jobs.iter_mut().find(|saved| saved.id == job.id)
+                .ok_or("Uninstall history item not found.")?;
+            *saved = job.clone();
+            Ok(())
+        })?;
+    }
+    Ok(review(&state, job, candidates, false))
+}
+
+async fn verify_preview_removal(job: &Job) -> Result<(), String> {
+    if !matches!(job.status, Status::Removed | Status::Failed) {
         return Err("Use the uninstall status check in History to confirm the app was removed first.".into());
     }
     if !verified_gone(&job.record).await? {
         return Err("MYLE still detects this installation. Finish removing it before reviewing leftovers.".into());
     }
-    let (candidates, _) = cleanup_flow::scan(&state, &job).await?;
-    Ok(review(&state, job, candidates, false))
+    Ok(())
 }
 
 #[tauri::command]
@@ -2539,7 +2554,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cleanup_accepts_desktop_app_once_windows_entry_is_gone_even_with_exe_left_behind() {
+    async fn failed_uninstall_can_review_leftovers_after_windows_entry_disappears() {
         let dir = std::env::temp_dir().join(format!("myle-verified-gone-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let exe = dir.join("fixture.exe");
@@ -2566,12 +2581,14 @@ mod tests {
         let (listed, _) = hkcu.create_subkey(&key).unwrap();
         listed.set_value("DisplayName", &"Fixture").unwrap();
         drop(listed);
-        assert_eq!(verified_gone(&record).await, Ok(false));
+        let job = new_job(record, Status::Failed, "The uninstaller failed to launch.");
+        let registered = verify_preview_removal(&job).await;
 
         hkcu.delete_subkey_all(&key).unwrap();
+        assert!(registered.unwrap_err().contains("still detects this installation"));
         assert!(exe.is_file());
-        assert_eq!(history::desktop_absent(&record), Ok(true));
-        assert_eq!(verified_gone(&record).await, Ok(true));
+        assert_eq!(verify_preview_removal(&job).await, Ok(()));
+        assert!(exe.is_file(), "checking for leftovers must leave files untouched");
 
         let _ = std::fs::remove_file(exe);
         let _ = std::fs::remove_dir(dir);

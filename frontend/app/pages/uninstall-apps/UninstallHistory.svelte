@@ -3,6 +3,7 @@
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import Clock3 from "@lucide/svelte/icons/clock-3";
   import BrushCleaning from "@lucide/svelte/icons/brush-cleaning";
+  import FileSearch from "@lucide/svelte/icons/file-search";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
@@ -162,10 +163,16 @@
                       </div>
                       {#if outcome.message}<p class="activity-copy">{outcome.message}</p>{/if}
                     </div>
-                    {#if job.canBackUpFolder || job.status === "removed" || recheckable.has(job.status)}
+                    {#if job.status === "failed" || job.status === "removed" || recheckable.has(job.status)}
                       <div class="activity-actions job-actions">
                         {#if job.canBackUpFolder}
                           <button class="activity-button" disabled={feature.locked} onclick={() => feature.backUpFolder(job)}>Move to backup</button>
+                        {/if}
+                        {#if job.status === "failed"}
+                          <button class="activity-button" aria-label={`Check ${job.name} for leftovers`}
+                            disabled={feature.locked} onclick={(event) => onClean(job, event.currentTarget)}>
+                            <FileSearch size={15} /> Check for leftovers
+                          </button>
                         {:else if job.status === "removed"}
                           <button class="activity-button" aria-label={"Clean leftovers for " + job.name}
                             disabled={feature.locked} onclick={(event) => onClean(job, event.currentTarget)}>

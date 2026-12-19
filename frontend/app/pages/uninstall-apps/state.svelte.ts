@@ -541,6 +541,14 @@ class UninstallState {
     await this.#historyCleanup(jobIds, true);
   }
 
+  async reviewFailedUninstall(jobId: string) {
+    await this.#action(async () => {
+      this.work = { title: "Check for leftovers", message: "Checking whether the app was removed…" };
+      this.#showPreview(await api.preview(jobId));
+      await this.refreshHistory();
+    });
+  }
+
   async inspectCleanup() {
     if (!this.cleanupRun?.canInspect) return;
     await this.#historyCleanup(this.#cleanupJobIds, false);
