@@ -464,8 +464,8 @@ class DiscordQuests {
 
   async clearCache() {
     const ok = await confirm({
-      title: "Clear the cached game list?",
-      message: "MYLE downloads a fresh copy of Discord's detectable games list the next time it needs it.",
+      title: "Clear cached game files?",
+      message: "MYLE will download Discord's game list again and remove old cached game executables that are not in use.",
       confirmLabel: "Clear cache",
     });
     if (!ok) return;

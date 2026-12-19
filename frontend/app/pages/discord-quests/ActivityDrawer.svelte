@@ -135,7 +135,7 @@
       <p class="answer">{answer}</p>
 
       <button class="btn small cache" onclick={() => void discordQuests.clearCache()}>
-        <Trash2 size={12} />Clear cached game list
+        <Trash2 size={12} />Clear cached game files
       </button>
     </div>
   </div>

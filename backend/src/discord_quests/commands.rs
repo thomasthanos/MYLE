@@ -378,7 +378,9 @@ pub async fn discord_quests_clear_logs(state: State<'_, DiscordQuestsState>) -> 
     super::clear_engine_log();
     Ok(())
 }
-/// Clears the downloaded game list only. Executables are owned by their sessions.
+/// Clears the downloaded game list and removes cached executables no session
+/// has used for an hour. A running session's executable stays (Windows keeps
+/// an in-use file locked); the rest are stale copies of older MYLE builds.
 #[tauri::command]
 pub async fn discord_quests_clear_cache(app: AppHandle, state: State<'_, DiscordQuestsState>) -> Result<u32, String> {
     let state = state.inner().clone();
@@ -389,6 +391,7 @@ pub async fn discord_quests_clear_cache(app: AppHandle, state: State<'_, Discord
         Err(error) => return Err(error.to_string()),
     };
     let removed = games::clear_cache(&folder).map_err(|error| error.to_string())?;
+    let removed = removed + super::spoof::sweep_stale_cache();
     state.log(&app, LogLevel::Info, format!("{removed} cached file(s) removed."));
     Ok(removed)
 }

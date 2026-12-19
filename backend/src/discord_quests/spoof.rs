@@ -1,7 +1,10 @@
 //! Windows process lifetime and validation of its cache paths and executable.
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek};
-use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+use std::os::windows::{
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -18,6 +21,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 pub const DUMMY_FLAG: &str = "--discord-quest-dummy";
 /// A last safety net, in case a parent never says otherwise.
 const MAX_MINUTES: u64 = 720;
+/// A cached game executable no session has touched for this long is stale.
+const STALE_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 /// Characters Windows refuses in a file name, and the ones a path uses.
 const ILLEGAL: [char; 9] = ['<', '>', ':', '"', '|', '?', '*', '/', '\\'];
 /// One "game" to fake: which executable name, and where inside this app's own folder.
@@ -329,40 +334,64 @@ pub struct DummyProcess {
     target: FakeGame,
     executable: Option<VerifiedExecutable>,
 }
-/// Removes copied executables an earlier run left behind. Each one is this
-/// app's own copy, none is in use (a running file cannot be deleted), and a new
-/// build would have to replace each one anyway — so a cache left by an older
-/// MYLE never piles up, and never causes a mismatched copy.
-pub fn sweep_stale_cache() {
-    let Ok(root) = games_folder() else {
+/// Removes cached executables an earlier run left behind. Each one is this
+/// app's own copy or hard link, none is in use (a running file cannot be
+/// deleted), and a new build would have to replace each one anyway — so a
+/// cache left by an older MYLE never piles up, and never causes a mismatched
+/// copy. Walks the nested folders a game's executable path can name.
+pub fn sweep_stale_cache() -> u32 {
+    games_folder().map_or(0, |root| sweep_stale_cache_in(&root, STALE_AGE))
+}
+
+fn sweep_stale_cache_in(root: &Path, minimum_age: std::time::Duration) -> u32 {
+    let mut removed = 0;
+    sweep_folder(root, minimum_age, &mut removed);
+    removed
+}
+
+fn sweep_folder(folder: &Path, minimum_age: std::time::Duration, removed: &mut u32) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
-    let Ok(apps) = std::fs::read_dir(&root) else {
-        return;
-    };
-    for app in apps.flatten() {
-        let Ok(entries) = std::fs::read_dir(app.path()) else {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|extension| !extension.eq_ignore_ascii_case("exe")) {
-                continue;
-            }
-            // A copy younger than an hour may belong to a session that is starting.
-            let older_than_an_hour = entry
-                .metadata()
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .and_then(|time| time.elapsed().ok())
-                .is_some_and(|age| age > std::time::Duration::from_secs(3600));
-            if !older_than_an_hour {
-                continue;
-            }
-            let _ = std::fs::remove_file(&path);
+        // Never follow a junction or symlink out of our own cache.
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            continue;
+        }
+        if metadata.is_dir() {
+            sweep_folder(&path, minimum_age, removed);
+            // Best effort: remove folders left empty by the sweep.
+            let _ = std::fs::remove_dir(&path);
+            continue;
+        }
+        let stale = metadata.is_file()
+            && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+            && last_used(&path, &metadata).is_some_and(|age| age > minimum_age);
+        if stale && std::fs::remove_file(&path).is_ok() {
             let _ = std::fs::remove_file(cache_mark(&path));
+            *removed += 1;
+        }
+        if metadata.is_file()
+            && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("myle"))
+            && last_used(&path, &metadata).is_some_and(|age| age > minimum_age)
+            && !path.with_extension("").exists()
+        {
+            let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// A hard link carries the MYLE build's own file times, so age alone would
+/// call a session that just linked an older build stale. The marker is written
+/// when the link is used, and is the better clock.
+fn last_used(path: &Path, metadata: &std::fs::Metadata) -> Option<std::time::Duration> {
+    let age = |time: io::Result<std::time::SystemTime>| time.ok()?.elapsed().ok();
+    age(std::fs::symlink_metadata(cache_mark(path)).and_then(|marker| marker.modified()))
+        .or_else(|| age(metadata.modified()))
 }
 impl DummyProcess {
     /// Puts the executable in place and starts it. The caller must drop or stop
@@ -759,6 +788,40 @@ mod tests {
         drop(refreshed);
         assert_eq!(std::fs::read(&source).unwrap(), b"new build", "the source is preserved");
     }
+    #[test]
+    fn stale_nested_copies_are_removed_but_a_freshly_used_link_is_kept() {
+        let folder = crate::test_dirs::temp_dir("discord-quests-cache-sweep");
+        let old = folder.join("111").join("win64").join("old.exe");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"old build").unwrap();
+        let old_mark = cache_mark(&old);
+        std::fs::write(&old_mark, b"mark").unwrap();
+        let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+        for path in [&old, &old_mark] {
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(two_hours_ago).unwrap();
+        }
+        let fresh_exe = folder.join("222").join("bin").join("fresh.exe");
+        std::fs::create_dir_all(fresh_exe.parent().unwrap()).unwrap();
+        // The executable may carry an old build's time, but its marker says a
+        // session used it just now.
+        std::fs::write(&fresh_exe, b"older build").unwrap();
+        std::fs::File::options().write(true).open(&fresh_exe).unwrap().set_modified(two_hours_ago).unwrap();
+        std::fs::write(cache_mark(&fresh_exe), b"mark").unwrap();
+        let orphan = folder.join("333").join("gone.exe.myle");
+        std::fs::create_dir_all(orphan.parent().unwrap()).unwrap();
+        std::fs::write(&orphan, b"mark").unwrap();
+        std::fs::File::options().write(true).open(&orphan).unwrap().set_modified(two_hours_ago).unwrap();
+
+        assert_eq!(sweep_stale_cache_in(&folder, STALE_AGE), 1);
+        assert!(!old.exists());
+        assert!(!old_mark.exists());
+        assert!(!orphan.exists(), "a marker without its executable is removed too");
+        assert!(!folder.join("111").exists(), "the empty folders go too");
+        assert!(fresh_exe.exists());
+        assert!(cache_mark(&fresh_exe).exists());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// The real folder the quests engine writes into: a copy left there by an
     /// older build has to be replaced, not refused.
     /// `cargo test live_a_stale_cache_copy_is_replaced -- --ignored --nocapture`
