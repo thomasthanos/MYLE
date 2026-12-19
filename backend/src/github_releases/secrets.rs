@@ -6,7 +6,7 @@ use crate::account::vault;
 const DIR: &str = "github-releases";
 const TOKEN_FILE: &str = "github-token.bin";
 fn dir() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?.join(DIR))
+    crate::storage::local_item(DIR)
 }
 fn read(name: &str) -> Option<Zeroizing<String>> {
     let path = dir().ok()?.join(name);

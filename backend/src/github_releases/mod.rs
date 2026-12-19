@@ -71,10 +71,7 @@ pub(crate) fn unix_millis() -> i64 {
 /// A new log file for a build of the project `entry_id`; the oldest logs of
 /// that project beyond the last 10 are removed.
 pub(crate) fn build_log_path(entry_id: &str) -> Option<std::path::PathBuf> {
-    let dir = crate::storage::local_dir()
-        .ok()?
-        .join("github-releases")
-        .join("logs");
+    let dir = crate::storage::local_item("github-releases").ok()?.join("logs");
     std::fs::create_dir_all(&dir).ok()?;
     let safe: String = entry_id
         .chars()

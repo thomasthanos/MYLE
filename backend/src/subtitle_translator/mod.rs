@@ -417,7 +417,7 @@ impl Session {
 }
 
 fn root() -> Result<PathBuf, String> {
-    Ok(crate::storage::local_dir()?.join("subtitle-translator"))
+    crate::storage::local_item("subtitle-translator")
 }
 
 fn check_budget(cents: u32) -> Result<(), String> {

@@ -1146,9 +1146,7 @@ pub async fn github_releases_reveal(entry_id: String, path: Option<String>) -> R
         None => entry.dir.clone(),
         Some(path) => {
             let path = PathBuf::from(path);
-            let logs = crate::storage::local_dir()?
-                .join("github-releases")
-                .join("logs");
+            let logs = crate::storage::local_item("github-releases")?.join("logs");
             let canonical = path
                 .canonicalize()
                 .map_err(|_| "That file is no longer there.".to_string())?;

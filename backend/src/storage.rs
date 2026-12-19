@@ -9,11 +9,13 @@ const INTERNAL: &str = "internal";
 const STEAM: &str = "steam";
 /// What has a tidier place than the top of the data folder: its name there, the folder it moves to,
 /// and its name in that folder. Moved one by one, because each is used from wherever it is now.
-const TIDIED: [(&str, &str, &str); 9] = [
+const TIDIED: [(&str, &str, &str); 11] = [
     ("debloat-undo.json", INTERNAL, "debloat-undo.json"),
+    ("github-releases", INTERNAL, "github-releases"),
     ("passwords-hello.bin", INTERNAL, "passwords-hello.bin"),
     ("project-backups-staging", INTERNAL, "project-backups-staging"),
     ("resolver-cache.json", INTERNAL, "resolver-cache.json"),
+    ("subtitle-translator", INTERNAL, "subtitle-translator"),
     ("update.log", INTERNAL, "update.log"),
     ("webview-notice", INTERNAL, "webview-notice"),
     ("whats-new-cache.json", INTERNAL, "whats-new-cache.json"),
@@ -314,6 +316,8 @@ mod tests {
         let root = temp();
         assert_eq!(item_in(&root, "steam-helper"), root.join("steam").join("helper"));
         assert_eq!(item_in(&root, "whats-new-cache.json"), root.join("internal").join("whats-new-cache.json"));
+        assert_eq!(item_in(&root, "github-releases"), root.join("internal").join("github-releases"));
+        assert_eq!(item_in(&root, "subtitle-translator"), root.join("internal").join("subtitle-translator"));
         let _ = std::fs::remove_dir_all(root);
     }
     #[test]
@@ -346,12 +350,19 @@ mod tests {
     #[test]
     fn folders_nobody_opens_are_hidden_and_the_rest_are_not() {
         let root = temp();
-        for folder in ["EBWebView", "native-messaging", "game-saves", "github-releases"] {
+        for folder in ["EBWebView", "native-messaging", "game-saves", "steam"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for folder in ["github-releases", "subtitle-translator"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         tidy(&root);
         assert!(is_hidden(&root.join("internal")) && is_hidden(&root.join("EBWebView")) && is_hidden(&root.join("native-messaging")));
-        assert!(!is_hidden(&root.join("game-saves")) && !is_hidden(&root.join("github-releases")) && !is_hidden(&root.join("steam")));
+        assert!(!is_hidden(&root.join("game-saves")) && !is_hidden(&root.join("steam")));
+        for folder in ["github-releases", "subtitle-translator"] {
+            assert!(!root.join(folder).exists(), "{folder} is no longer at the top of data");
+            assert!(root.join("internal").join(folder).is_dir(), "{folder} lives under internal");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
     #[test]
