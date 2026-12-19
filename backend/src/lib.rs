@@ -227,6 +227,26 @@ fn running_copy_listens() -> bool {
     // SAFETY: both strings are NUL-terminated and outlive the call.
     !unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }.is_null()
 }
+/// Lets a launch without administrator rights reach this copy when it runs
+/// as administrator (started from an elevated setup or terminal). Windows
+/// otherwise drops the `WM_COPYDATA` the single-instance plugin's second
+/// launch sends to its window: the shortcut or taskbar launch quits without
+/// a word and the window stays in the tray. Only that message, only to that
+/// window, which shows the app or opens one of its pages.
+fn accept_launches_from_unelevated() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ChangeWindowMessageFilterEx, FindWindowW, MSGFLT_ALLOW, WM_COPYDATA,
+    };
+    let class: Vec<u16> = format!("{IDENTIFIER}-sic").encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = format!("{IDENTIFIER}-siw").encode_utf16().chain(Some(0)).collect();
+    // SAFETY: both strings are NUL-terminated and outlive the calls; the window is the plugin's own, created on this thread.
+    unsafe {
+        let window = FindWindowW(class.as_ptr(), title.as_ptr());
+        if !window.is_null() {
+            ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, std::ptr::null_mut());
+        }
+    }
+}
 /// Takes the single-instance lock back, for the rest of this process, after
 /// the plugin let it go for an update whose new version then closed: a
 /// later launch sees this copy and does not start a second one.
@@ -384,6 +404,7 @@ pub fn run() {
             let cleanup = cleanup.clone();
             move |app| {
                 // The single-instance plugin has claimed the process before any migration.
+                accept_launches_from_unelevated();
                 if let Err(error) = storage::prepare() {
                     eprintln!("Application-data preparation failed: {error}");
                 }
