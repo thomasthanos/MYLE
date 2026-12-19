@@ -1,4 +1,5 @@
 // ! Everything that talks to Discord for the Quests page. ! ! The quest endpoints are the ones Discord's own client uses: the list, ! accepting a quest, a video timestamp, a game heartbeat and claiming a ! reward. Two of them carry telemetry that says which client is asking: a ! video quest posts with `X-Super-Properties` of a Windows desktop, and a ! mobile-only video quest with those of an Android phone, which is the whole ! reason a phone quest can be finished from a PC.
+use std::sync::OnceLock;
 use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -8,18 +9,28 @@ use zeroize::Zeroizing;
 use super::models::{AccountInfo, ClaimOutcome, QuestPage};
 use super::parser;
 const API: &str = "https://discord.com/api/v9";
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+/// Discord's own desktop client, not a browser. The API checks the client
+/// telemetry and the user agent together; a browser user agent claiming to be
+/// the desktop client is a mismatch Discord may refuse (and revoke the token).
+const CLIENT_VERSION: &str = "1.0.9274";
+const ELECTRON_VERSION: &str = "44.12.1";
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9274 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36";
 const LOCALE: &str = "en-US";
 /// Where Discord publishes the build number of its current client.
 const WEB_APP: &str = "https://discord.com/app";
-/// Used until the real one is read from the web app.
-const FALLBACK_BUILD_NUMBER: u64 = 681_034;
+/// Used until the real one is read from the web app; verified against Discord
+/// Stable for Windows x64 on 2026-12-18.
+const FALLBACK_BUILD_NUMBER: u64 = 696_846;
+const NATIVE_BUILD_NUMBER: u64 = 101_645;
 /// Discord answers a request whose client build number is wrong with an **empty
 /// quest list**, not an error: measured on 2026-11-25 as 28 quests (no
 /// telemetry at all) and 63 **with** `WATCH_VIDEO` and `WATCH_VIDEO_ON_MOBILE`
 /// once the number was current. So it is read from Discord's own web app and
 /// kept for the run.
 static BUILD_NUMBER: std::sync::OnceLock<std::sync::atomic::AtomicU64> = std::sync::OnceLock::new();
+static CLIENT_LAUNCH_ID: OnceLock<String> = OnceLock::new();
+static CLIENT_SESSION_ID: OnceLock<String> = OnceLock::new();
+static LAUNCH_SIGNATURE: OnceLock<String> = OnceLock::new();
 fn build_number() -> u64 {
     BUILD_NUMBER
         .get()
@@ -360,14 +371,22 @@ pub fn super_properties(mobile: bool) -> String {
             "browser": "Discord Client",
             "device": "",
             "system_locale": LOCALE,
-            "client_version": "1.0.9179",
+            "client_version": CLIENT_VERSION,
             "os_version": "10.0.26100",
             "os_arch": "x64",
             "app_arch": "x64",
             "client_build_number": build_number(),
-            "native_build_number": 60_512,
+            "native_build_number": NATIVE_BUILD_NUMBER,
             "client_event_source": Value::Null,
             "release_channel": "stable",
+            "has_client_mods": false,
+            "browser_user_agent": USER_AGENT,
+            "browser_version": ELECTRON_VERSION,
+            "os_sdk_version": "26100",
+            "client_app_state": "focused",
+            "client_launch_id": CLIENT_LAUNCH_ID.get_or_init(|| uuid::Uuid::new_v4().to_string()),
+            "client_heartbeat_session_id": CLIENT_SESSION_ID.get_or_init(|| uuid::Uuid::new_v4().to_string()),
+            "launch_signature": LAUNCH_SIGNATURE.get_or_init(|| uuid::Uuid::new_v4().to_string()),
         })
     };
     BASE64.encode(properties.to_string())
@@ -419,6 +438,10 @@ mod tests {
         let desktop = decode(&super_properties(false));
         assert_eq!(desktop["os"], "Windows");
         assert_eq!(desktop["browser"], "Discord Client");
+        assert_eq!(desktop["browser_user_agent"].as_str(), Some(USER_AGENT));
+        assert_eq!(desktop["client_version"].as_str(), Some(CLIENT_VERSION));
+        assert_eq!(desktop["native_build_number"].as_u64(), Some(NATIVE_BUILD_NUMBER));
+        assert!(USER_AGENT.contains(&format!("discord/{CLIENT_VERSION}")));
         let mobile = decode(&super_properties(true));
         assert_eq!(mobile["os"], "Android");
         assert_eq!(mobile["browser"], "Discord Android");
@@ -1456,6 +1479,7 @@ mod tests {
             // progress route: every request must be the desktop client's.
             assert_eq!(decoded["os"], "Windows", "{what}");
             assert_eq!(decoded["browser"], "Discord Client", "{what}");
+            assert_eq!(decoded["browser_user_agent"].as_str(), Some(USER_AGENT), "{what}");
             assert!(
                 decoded["client_build_number"].as_u64().unwrap() > 1000,
                 "{what} carries a real build number"
