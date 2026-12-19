@@ -37,7 +37,6 @@ tokio = { version = "1", features = ["fs", "io-util", "time", "process", "macros
 regex-lite = "0.1"
 unicode-width = "0.2"
 winreg = { version = "0.56", features = ["transactions"] }
-ferrisetw = "1.2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "aes-crypto"] }
 mslnk = "0.1"
 windows-sys = { version = "0.61", features = [

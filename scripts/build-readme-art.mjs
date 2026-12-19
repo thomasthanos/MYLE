@@ -30,7 +30,6 @@ function icon(name) {
 // id, accent, icon, title, description lines (about 42 characters each).
 const CARDS = [
   ["install-apps", "#9d8cff", "package-plus", "Install & Update", ["An app store on top of winget: install,", "update and track your programs, with", "your own list and app packs."]],
-  ["uninstall-apps", "#ff6b8a", "package-minus", "Uninstall Apps", ["Remove programs, then review the files", "and Registry entries they leave behind."]],
   ["creative-hub", "#ffb454", "palette", "Creative Suite", ["Your own creative packages: download,", "unpack and run the setup in one click."]],
   ["spotify-hub", "#3ddc84", "audio-lines", "Spotify Hub", ["Dress up Spotify with Spicetify and a", "theme, or put it back to stock. Purge", "removes the leftovers."]],
   ["auto-clicker", "#ffd84d", "mouse-pointer-click", "Auto Clicker", ["Clicks at an interval, or a sequence of", "recorded points. F6 starts and stops."]],

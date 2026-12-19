@@ -6,8 +6,8 @@ export const GROUP_LABELS: Record<NavGroup, string> = { apps: "Apps & Tools", da
 export interface NavEntry { id: string; group: NavGroup; numbered?: boolean }
 export interface NavSection<T extends NavEntry> { group: NavGroup; pages: T[] }
 /** Access rules shared by navigation, page loading, and hover prefetch. */
-export function canOpen(page: { id: string; ownerOnly?: boolean }, owner: boolean, showDiscordQuests: boolean): boolean {
-  return (!page.ownerOnly || owner) && (page.id !== "discord-quests" || showDiscordQuests);
+export function canOpen(page: { id: string; ownerOnly?: boolean }, owner: boolean): boolean {
+  return !page.ownerOnly || owner;
 }
 /* The upper list's groups, each with its pages in registry order; empty groups (the owner's, for everyone else) are left out. */
 export function sections<T extends NavEntry>(pages: readonly T[]): NavSection<T>[] {

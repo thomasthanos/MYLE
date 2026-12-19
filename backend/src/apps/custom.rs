@@ -492,7 +492,7 @@ fn uninstall_entries() -> Vec<Registered> {
         let Ok(root) = RegKey::predef(hive).open_subkey_with_flags(UNINSTALL, flags) else {
             continue;
         };
-        for name in crate::uninstall::readable_keys(&root) {
+        for name in crate::registry_read::readable_keys(&root) {
             let Ok(key) = root.open_subkey_with_flags(&name, flags) else {
                 continue;
             };

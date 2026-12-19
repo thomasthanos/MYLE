@@ -1,8 +1,6 @@
 // Every page of the app. Add an entry here and it shows up in the sidebar.
 import type { Component } from "svelte";
-import IconDiscordQuests from "../../lib/icons/IconDiscordQuests.svelte";
 import IconInstallApps from "../../lib/icons/IconInstallApps.svelte";
-import IconUninstallApps from "@lucide/svelte/icons/package-minus";
 import IconSpotifyHub from "../../lib/icons/IconSpotifyHub.svelte";
 import IconGameSaves from "../../lib/icons/IconGameSaves.svelte";
 import IconProjectBackups from "../../lib/icons/IconProjectBackups.svelte";
@@ -40,10 +38,6 @@ const defs = [
   { id: "install-apps", label: "Install & Update Apps", group: "apps", icon: IconInstallApps,
     load: () => import("./install-apps/InstallApps.svelte"),
     description: "Install, update and keep track of your apps." },
-  { id: "uninstall-apps", label: "Uninstall Apps", group: "apps", icon: IconUninstallApps, numbered: false,
-    load: () => import("./uninstall-apps/UninstallApps.svelte"),
-    fill: true,
-    description: "Uninstall apps and review the files and Registry entries they leave behind." },
   { id: "creative-hub", label: "Creative Suite", group: "apps", icon: IconCreativeHub,
     load: () => import("./creative-hub/CreativeHub.svelte"),
     description: "Adobe, Clip Studio Paint and Office, set up in one click." },
@@ -56,9 +50,6 @@ const defs = [
   { id: "steam-helper", label: "Steam Game Helper", group: "apps", icon: IconSteamHelper,
     load: () => import("./steam-helper/SteamHelper.svelte"),
     description: "Free games, this week's picks and the best deals on Steam." },
-  { id: "discord-quests", label: "Discord Quests", group: "apps", icon: IconDiscordQuests, numbered: false,
-    load: () => import("./discord-quests/DiscordQuests.svelte"),
-    description: "Finish Discord's sponsored quests, including the mobile-only video ones." },
   { id: "password-manager", label: "Password Manager", group: "data", icon: IconPasswords, fill: true,
     load: () => import("./password-manager/PasswordManager.svelte"),
     description: "Your logins, encrypted on this PC before they are saved or synced." },

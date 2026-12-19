@@ -1,13 +1,13 @@
 mod account;
+/// The administrator helpers' environment (the Debloat helper's).
+mod admin_env;
 mod boot;
 mod autoclicker;
 mod apps;
-mod uninstall;
 pub mod cleaner;
 mod cloud;
 mod console;
 mod debloat;
-mod discord_quests;
 mod disk_analyzer;
 mod download;
 mod elevated_pipe;
@@ -21,6 +21,8 @@ pub mod project_backups;
 mod maintenance;
 mod passwords;
 mod publisher_offer;
+/// Safe Registry enumeration for the scanners.
+mod registry_read;
 mod shown_window;
 mod shell_identity;
 mod shortcut_preferences;
@@ -56,29 +58,9 @@ pub fn run_debloat_helper() -> Option<i32> {
 pub fn run_steam_helper() -> Option<i32> {
     steam_automation::helper::run_helper_from_args()
 }
-/// Handles a run of MYLE started as a fake game for a Discord quest.
-pub fn run_discord_quest_dummy() -> Option<i32> {
-    discord_quests::run_discord_quest_dummy()
-}
 /// Handles the Disk Analyzer's fast-scan helper before Tauri starts.
 pub fn run_disk_analyzer_helper() -> Option<i32> {
     disk_analyzer::run_elevated_helper_from_args()
-}
-/// Handles the Install Monitor trace collector before Tauri starts.
-pub fn run_install_monitor_helper() -> Option<i32> {
-    uninstall::monitor::run_helper()
-}
-/// Handles the administrator helper for stale Steam registrations.
-pub fn run_steam_registration_helper() -> Option<i32> {
-    uninstall::steam_cleanup::run_helper()
-}
-/// Handles Uninstall Apps' administrator cleanup helper before Tauri starts.
-pub fn run_uninstall_cleanup_helper() -> Option<i32> {
-    uninstall::elevated::run_helper_from_args()
-}
-/// Handles the administrator helper for registered vendor uninstallers.
-pub fn run_uninstall_vendor_helper() -> Option<i32> {
-    uninstall::vendor::run_helper()
 }
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -194,10 +176,6 @@ fn page_asked(args: &[String]) -> Option<&'static str> {
         Some("steam-helper")
     } else if args.iter().any(|a| a == "--open-system-cleaner") {
         Some("system-cleaner")
-    } else if args.iter().any(|a| a == uninstall::relaunch::OPEN_FLAG) {
-        Some("uninstall-apps")
-    } else if args.iter().any(|a| a == game_saves::notice::OPEN_DISCORD_QUESTS_FLAG) {
-        Some("discord-quests")
     } else {
         None
     }
@@ -385,7 +363,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(account_state)
         .manage(jobs.clone())
-        .manage(uninstall::UninstallState::default())
         .manage(cleanup.clone())
         .manage(apps::creative::GithubTools::default())
         .manage(running.clone())
@@ -403,7 +380,6 @@ pub fn run() {
         .manage(cloud::online_only::OnlineOnlyState::default())
         .manage(steam_helper::commands::SteamHelperState::default())
         .manage(steam_automation::commands::SteamAutomationState::default())
-        .manage(discord_quests::DiscordQuestsState::default())
         .setup({
             let cleanup = cleanup.clone();
             move |app| {
@@ -444,10 +420,6 @@ pub fn run() {
                 // While MYLE runs, whoever has opened Steam Game Helper hears about games that have just become free.
                 steam_helper::watcher::start(app.handle().clone());
                 steam_automation::engine::start(app.handle().clone());
-                // The copies an interrupted Discord quest session left behind.
-                discord_quests::prepare(app.handle());
-                // Auto-Pilot, if the owner asked for it to start by itself.
-                discord_quests::start_pilot_if_wanted(app.handle().clone());
                 // Recover a failed splash module without exposing a main window that never mounted.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -626,30 +598,6 @@ pub fn run() {
             account::account_pull,
             account::account_push,
             apps::apps_installed,
-            uninstall::uninstall_list,
-            uninstall::uninstall_sizes,
-            uninstall::uninstall_icon,
-            uninstall::uninstall_open_folder,
-            uninstall::uninstall_back_up_folder,
-            uninstall::uninstall_registered_drivers,
-            uninstall::uninstall_create_restore_point,
-            uninstall::uninstall_start,
-            uninstall::uninstall_batch,
-            uninstall::uninstall_cancel_queue,
-            uninstall::uninstall_preview,
-            uninstall::uninstall_preview_all,
-            uninstall::uninstall_stale_preview,
-            uninstall::uninstall_apply,
-            uninstall::uninstall_apply_automatic,
-            uninstall::uninstall_history,
-            uninstall::uninstall_recheck,
-            uninstall::uninstall_restore,
-            uninstall::uninstall_open_tool,
-            uninstall::relaunch::uninstall_relaunch_normally,
-            uninstall::monitor::uninstall_monitor_start,
-            uninstall::monitor::uninstall_monitor_stop,
-            uninstall::monitor::uninstall_monitor_status,
-            uninstall::monitor::uninstall_monitor_logs,
             apps::apps_cancel,
             apps::winget::apps_search,
             apps::winget::apps_package_links,
@@ -716,25 +664,6 @@ pub fn run() {
             maintenance::maintenance_cancel,
             maintenance::maintenance_running,
             spotify_hub::spotify_hub_get_state,
-            discord_quests::discord_quests_status,
-            discord_quests::discord_quests_session,
-            discord_quests::discord_quests_presence,
-            discord_quests::discord_quests_account,
-            discord_quests::discord_quests_set_token,
-            discord_quests::discord_quests_clear_token,
-            discord_quests::discord_quests_quests,
-            discord_quests::discord_quests_enroll,
-            discord_quests::discord_quests_start,
-            discord_quests::discord_quests_auto_pilot,
-            discord_quests::discord_quests_open_discord,
-            discord_quests::discord_quests_pause,
-            discord_quests::discord_quests_stop,
-            discord_quests::discord_quests_claim,
-            discord_quests::discord_quests_settings,
-            discord_quests::discord_quests_set_settings,
-            discord_quests::discord_quests_logs,
-            discord_quests::discord_quests_clear_logs,
-            discord_quests::discord_quests_clear_cache,
             spotify_hub::spotify_hub_check_updates,
             spotify_hub::spotify_hub_preview_purge,
             spotify_hub::spotify_hub_run,
@@ -881,9 +810,7 @@ pub fn run() {
             disk_analyzer_state.cancel();
             autoclicker_state.shutdown();
             jobs.cancel_all();
-            app.state::<uninstall::UninstallState>().monitor.shutdown();
             app.state::<subtitle_translator::SubtitleTranslator>().shutdown();
-            app.state::<discord_quests::DiscordQuestsState>().shutdown();
             app.state::<apps::creative::GithubTools>().shutdown();
             cleanup.run_once();
             // A password copied in the last half-minute is not left behind.
@@ -901,8 +828,13 @@ mod start_page_tests {
     #[test]
     fn the_other_flags_still_open_theirs() {
         assert_eq!(page_asked(&["x".into(), "--open-game-saves".into()]), Some("game-saves"));
-        assert_eq!(page_asked(&["x".into(), "--open-uninstall-apps".into()]), Some("uninstall-apps"));
         assert_eq!(page_asked(&["x".into()]), None);
+    }
+    #[test]
+    fn the_shelved_pages_flags_open_nothing() {
+        // Uninstall Apps and Discord Quests are shelved (shelved/).
+        assert_eq!(page_asked(&["x".into(), "--open-uninstall-apps".into()]), None);
+        assert_eq!(page_asked(&["x".into(), "--open-discord-quests".into()]), None);
     }
 }
 #[cfg(test)]

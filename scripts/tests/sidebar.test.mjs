@@ -14,14 +14,14 @@ for (const page of all) {
 const everyone = all.filter((page) => !page.ownerOnly);
 const keys = (key, extra = {}) => ({ key, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, ...extra });
 test("the registry lists every page once, grouped", () => {
-  assert.equal(all.length, 17);
+  assert.equal(all.length, 15);
   assert.equal(new Set(all.map((page) => page.id)).size, all.length);
   assert.equal(all[0].id, "install-apps", "the page the app opens on comes first");
   assert.ok(all.every((page) => page.lazy), "only the selected launch destination should load its page module");
   assert.deepEqual(
     sections(all).map((section) => [section.group, section.pages.map((page) => page.id)]),
     [
-      ["apps", ["install-apps", "uninstall-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper", "discord-quests"]],
+      ["apps", ["install-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper"]],
       ["data", ["password-manager", "game-saves"]],
       ["system", ["windows-optimization", "system-cleaner", "system-maintenance"]],
       ["owner", ["project-backups", "github-releases", "steam-automation", "subtitle-translator"]],
@@ -35,15 +35,11 @@ test("Auto Clicker and Steam Game Helper are available to everyone with sequenti
   assert.ok(everyone.some((page) => page.id === "steam-helper"));
   assert.equal(shortcutOf(everyone, "steam-helper"), "Ctrl+5");
 });
-test("Discord Quests follows the local setting for owners and other users", () => {
-  const quests = all.find((page) => page.id === "discord-quests");
-  assert.ok(quests, "Discord Quests has a sidebar entry");
-  for (const owner of [false, true]) {
-    assert.equal(canOpen(quests, owner, false), false);
-    assert.equal(canOpen(quests, owner, true), true);
-  }
-  assert.equal(shortcutOf(all, quests.id), null);
-  assert.equal(canOpen(all.find((page) => page.id === "project-backups"), false, true), false);
+test("owner-only pages open only for the owner", () => {
+  const backups = all.find((page) => page.id === "project-backups");
+  assert.equal(canOpen(backups, false), false);
+  assert.equal(canOpen(backups, true), true);
+  assert.equal(canOpen(all.find((page) => page.id === "install-apps"), false), true);
 });
 test("the owner-only pages are their own group, loaded only when opened", () => {
   const owner = all.filter((page) => page.ownerOnly);
@@ -60,7 +56,6 @@ test("the owner-only pages are their own group, loaded only when opened", () => 
 });
 test("numbered shortcuts follow the sidebar order and Ctrl+comma stays available", () => {
   assert.equal(shortcutOf(everyone, "install-apps"), "Ctrl+1");
-  assert.equal(shortcutOf(everyone, "uninstall-apps"), null);
   assert.equal(pageForShortcut(everyone, keys("1")).id, "install-apps");
   assert.equal(pageForShortcut(everyone, keys(",")).id, "settings");
   // The same numbers for everyone: the owner's pages come after.

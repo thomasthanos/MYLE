@@ -226,6 +226,8 @@ impl ApplyResult {
 }
 static FOUND: LazyLock<Mutex<HashMap<String, (Finding, Target)>>> = LazyLock::new(Default::default);
 static OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// Shared with Uninstall Apps (shelved/uninstall-apps); kept for when it returns.
+#[allow(dead_code)]
 pub(crate) fn operation() -> Result<tokio::sync::MutexGuard<'static, ()>, String> {
     OPERATION.try_lock().map_err(|_| "Software Health or Uninstall Apps is busy.".into())
 }

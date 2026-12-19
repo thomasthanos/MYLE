@@ -58,11 +58,11 @@ fn split(key: &str) -> io::Result<(RegKey, &str)> {
     }
     Ok((RegKey::predef(hive), path))
 }
-/// A key's values, read with Uninstall Apps' safe enumeration (winreg's
+/// A key's values, read with `registry_read`'s safe enumeration (winreg's
 /// `enum_values` writes past a fixed buffer for a value name of 2048
 /// characters or more): a key holding such a name is an error, never read past.
 fn values(key: &RegKey) -> io::Result<impl Iterator<Item = io::Result<(String, RegValue<'static>)>> + '_> {
-    crate::uninstall::safe_values(key).map_err(io::Error::other)
+    crate::registry_read::safe_values(key).map_err(io::Error::other)
 }
 fn read_tree(key: &RegKey) -> io::Result<KeyCopy> {
     let mut copy = KeyCopy::default();

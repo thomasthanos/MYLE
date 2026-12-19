@@ -68,12 +68,16 @@ impl PasswordsState {
         self.cell.with_quiet(f)
     }
     /// Whether this PC has a vault (made here or taken from the account).
+    // vault_id, seal_secret, open_secret: used by Discord Quests
+    // (shelved/discord-quests) to seal its sign-in; kept for when it returns.
+    #[allow(dead_code)]
     pub(crate) fn vault_id(&self) -> Option<String> {
         self.with_quiet(|vault| Ok(vault.vault_id())).ok().flatten()
     }
     /// Seals something of another page with the open vault's key, so only this
     /// user can read it wherever it is kept: the vault's id, and the sealed
     /// text. `None` when there is no vault, or it is locked.
+    #[allow(dead_code)]
     pub(crate) fn seal_secret(&self, name: &str, plain: &[u8]) -> Option<(String, String)> {
         self.with_quiet(|vault| {
             let id = vault.vault_id().ok_or("There is no vault yet.")?;
@@ -84,6 +88,7 @@ impl PasswordsState {
         .ok()
     }
     /// What `seal_secret` sealed with this very vault, while it is open.
+    #[allow(dead_code)]
     pub(crate) fn open_secret(&self, name: &str, vault_id: &str, sealed: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
         self.with_quiet(|vault| {
             if vault.vault_id().as_deref() != Some(vault_id) {
@@ -106,6 +111,7 @@ impl PasswordsState {
     }
 }
 /// Ties a sealed text to what it is and to its vault.
+#[allow(dead_code)]
 fn secret_aad(name: &str, vault_id: &str) -> String {
     format!("myle-secret|{name}|{vault_id}")
 }
@@ -542,7 +548,6 @@ pub fn serve_browser(app: AppHandle, state: PasswordsState) {
 /// The vault was just opened: what waited for it goes on.
 fn vault_opened(app: &AppHandle, state: &PasswordsState) {
     mend_browser_registration(state);
-    crate::discord_quests::vault_opened(app);
     let _ = app.emit("myle-feature-readiness", ());
 }
 fn mend_browser_registration(state: &PasswordsState) {

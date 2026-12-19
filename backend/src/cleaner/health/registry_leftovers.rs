@@ -201,7 +201,7 @@ fn tree_size(key: &RegKey, depth: usize) -> (usize, usize) {
     if depth == 0 {
         return total;
     }
-    for name in crate::uninstall::readable_keys(key) {
+    for name in crate::registry_read::readable_keys(key) {
         if let Ok(child) = key.open_subkey_with_flags(&name, KEY_READ) {
             let (keys, values) = tree_size(&child, depth - 1);
             total.0 += keys;
@@ -459,7 +459,7 @@ fn interfaces_of(library: Uuid, hives: &Hives) -> Vec<Interface> {
         let Ok(root) = view.open(INTERFACES, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE) else {
             continue;
         };
-        for name in crate::uninstall::readable_keys(&root) {
+        for name in crate::registry_read::readable_keys(&root) {
             let Some(iid) = registry_guid(&name) else {
                 continue;
             };
@@ -615,7 +615,7 @@ fn vmware_settings(keys: Vec<KeyRef>, scope: &str, in_use: Option<String>, eleva
     let (mut total_keys, mut total_values) = (0, 0);
     for key in &keys {
         if let Ok(open) = key.open(KEY_READ) {
-            subkeys.extend(crate::uninstall::readable_keys(&open));
+            subkeys.extend(crate::registry_read::readable_keys(&open));
             let (k, v) = tree_size(&open, 8);
             total_keys += k;
             total_values += v;
@@ -740,7 +740,7 @@ fn foreign_hosts(channel: &RegKey, roots: &[PathBuf]) -> Vec<Host> {
         let path = path.to_lowercase();
         roots.iter().any(|root| path.starts_with(&format!("{}\\", root.to_string_lossy().to_lowercase().trim_end_matches('\\'))))
     };
-    crate::uninstall::readable_keys(&hosts)
+    crate::registry_read::readable_keys(&hosts)
         .filter_map(|name| {
             let manifest = hosts.open_subkey_with_flags(&name, KEY_QUERY_VALUE).ok().and_then(|key| sys::string(&key, "")).unwrap_or_default();
             if inside_brave(&manifest) {
@@ -766,7 +766,7 @@ fn manifest_program(manifest: &str) -> Option<String> {
 /// Values and subkeys in a channel key besides other apps' browser connections.
 fn own_content(channel: &RegKey) -> usize {
     let values = channel.query_info().map_or(0, |info| info.values as usize);
-    let subkeys = crate::uninstall::readable_keys(channel).filter(|name| !name.eq_ignore_ascii_case("NativeMessagingHosts")).count();
+    let subkeys = crate::registry_read::readable_keys(channel).filter(|name| !name.eq_ignore_ascii_case("NativeMessagingHosts")).count();
     let hosts_values = channel
         .open_subkey_with_flags("NativeMessagingHosts", KEY_QUERY_VALUE)
         .ok()
@@ -796,7 +796,7 @@ fn brave_at(settings: &str, roots: &[PathBuf], entries: &[Entry]) -> Vec<(Findin
     };
     let parent = KeyRef { hive: "HKCU", path: settings.into() };
     let mut out = Vec::new();
-    for name in crate::uninstall::readable_keys(&root) {
+    for name in crate::registry_read::readable_keys(&root) {
         let key = KeyRef { hive: "HKCU", path: format!(r"{settings}\{name}") };
         let Ok(open) = key.open(KEY_READ) else {
             continue;
@@ -987,7 +987,7 @@ mod tests {
         let mut referencing = 0;
         for view in &VIEWS[0..2] {
             if let Ok(classes) = view.open(r"Software\Classes\CLSID", KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE) {
-                for name in crate::uninstall::readable_keys(&classes) {
+                for name in crate::registry_read::readable_keys(&classes) {
                     if classes.open_subkey_with_flags(&name, KEY_QUERY_VALUE).ok().and_then(|key| sys::string(&key, "AppID")).is_some_and(|id| id.eq_ignore_ascii_case("{13B6B196-AD7B-4C7F-9BDC-B1CB2EE86552}")) {
                         referencing += 1;
                         println!("CLSID {name} names that AppID");

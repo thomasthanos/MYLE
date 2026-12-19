@@ -2,7 +2,6 @@
   import { untrack } from "svelte";
   import { nav } from "../../lib/nav.svelte";
   import { account } from "../account/account.svelte";
-  import { settings } from "../../lib/settings.svelte";
   import { canOpen } from "../../lib/sidebar";
   import { pages } from "../pages/registry";
   import type { PageModules } from "./page-modules.svelte";
@@ -15,7 +14,7 @@
 
   // An unavailable page gives way to the first one. Keep owner destinations pending until account access is known.
   const asked = $derived(pages.find((p) => p.id === nav.current));
-  const allowed = $derived(!!asked && canOpen(asked, account.accessKnown && account.owner, settings.showDiscordQuests));
+  const allowed = $derived(!!asked && canOpen(asked, account.accessKnown && account.owner));
   const waitingForAccess = $derived(!!asked?.ownerOnly && !account.accessKnown);
   const def = $derived(asked && (allowed || waitingForAccess) ? asked : pages[0]);
   $effect(() => {
@@ -49,7 +48,7 @@
 <main class="content glass">
   <div class="scroller" class:fill={def.fill} bind:this={scroller} onscroll={onScroll}>
     {#key def.id}
-      <div class="page" class:fill={def.fill} class:ready={!!Page} class:uninstaller={def.id === "uninstall-apps"}>
+      <div class="page" class:fill={def.fill} class:ready={!!Page}>
         {#if Page}
           <PageBoundary><Page /></PageBoundary>
         {:else if loadError}
@@ -123,7 +122,6 @@
     min-height: 480px;
   }
 
-  .page.fill.uninstaller { min-height: 0; }
 
   @media (max-height: 860px) {
     .scroller.fill {

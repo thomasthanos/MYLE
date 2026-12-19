@@ -41,10 +41,14 @@ impl Session {
         Self::start_with(helper, false).await
     }
 
+    // Used by Uninstall Apps (shelved/uninstall-apps); kept for when it returns.
+    #[allow(dead_code)]
     pub(crate) async fn start_lifetime(helper: &Helper) -> Result<Self, String> {
         Self::start_with(helper, true).await
     }
 
+    // Used by Uninstall Apps (shelved/uninstall-apps); kept for when it returns.
+    #[allow(dead_code)]
     pub(crate) fn answers_for_current_account(&self) -> bool {
         let mut pid = 0;
         // SAFETY: the connected pipe handle is valid and pid is writable.
@@ -467,6 +471,8 @@ where
 
 /// Serves one app-owned operation whose handler releases its resources on
 /// disconnect. Use for a single capture with start, poll and stop messages.
+// Used by Uninstall Apps (shelved/uninstall-apps); kept for when it returns.
+#[allow(dead_code)]
 pub(crate) fn serve_lifetime<Q, R>(
     helper: &Helper, pipe: &str, app_pid: u32,
     mut handle: impl FnMut(Q, &str) -> R, invalid: impl Fn() -> R,
@@ -480,6 +486,8 @@ where
 
 /// `serve_lifetime` for a helper whose approval lasts `idle` (Uninstall Apps'
 /// administrator cleanup): with no request for that long, it exits.
+// Used by Uninstall Apps (shelved/uninstall-apps); kept for when it returns.
+#[allow(dead_code)]
 pub(crate) fn serve_lifetime_until_idle<Q, R>(
     helper: &Helper, pipe: &str, app_pid: u32, idle: Duration,
     mut handle: impl FnMut(Q, &str) -> R, invalid: impl Fn() -> R,

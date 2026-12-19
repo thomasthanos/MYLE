@@ -242,7 +242,7 @@ fn store_version() -> Option<String> {
     let packages = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags(APPX_PACKAGES_KEY, KEY_READ)
         .ok()?;
-    crate::uninstall::readable_keys(&packages)
+    crate::registry_read::readable_keys(&packages)
         .filter_map(|name| store_package_version(&name))
         .max_by_key(|version| version_key(version))
 }

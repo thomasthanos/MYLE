@@ -1,7 +1,7 @@
 /* A small UI-side mutex for workflows that must not overlap. The Rust side is still authoritative; this gate keeps the two pages consistent before an IPC request reaches it.
  *
  * One page can run several workflows, such as debloating, Start menu changes, and firmware restarts. Each holds the gate under its own key. The gate stays held until all keys are released. */
-export type OperationOwner = "install-apps" | "uninstall-apps" | "spotify-hub" | "windows-optimization";
+export type OperationOwner = "install-apps" | "spotify-hub" | "windows-optimization";
 class OperationGate {
   owner = $state<OperationOwner | null>(null);
   /** The workflows of `owner` holding the gate. */

@@ -35,7 +35,7 @@ fn onedrive_folders() -> Vec<PathBuf> {
     else {
         return Vec::new();
     };
-    crate::uninstall::readable_keys(&accounts)
+    crate::registry_read::readable_keys(&accounts)
         .filter_map(|name| {
             accounts
                 .open_subkey(&name)

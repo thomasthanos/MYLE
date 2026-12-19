@@ -11,7 +11,6 @@
   import Download from "@lucide/svelte/icons/download";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import FolderSync from "@lucide/svelte/icons/folder-sync";
-  import Gift from "@lucide/svelte/icons/gift";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Minimize2 from "@lucide/svelte/icons/minimize-2";
   import Moon from "@lucide/svelte/icons/moon";
@@ -23,7 +22,6 @@
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import X from "@lucide/svelte/icons/x";
   import Logo from "../../../lib/components/Logo.svelte";
-  import { settings } from "../../../lib/settings.svelte";
   import { whatsNew } from "../../../lib/whats-new.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import AccountCard from "./AccountCard.svelte";
@@ -177,7 +175,6 @@
   const words: Record<string, string> = {
     account: "account sign in sign out discord google sync cloud profile saved data preferences backup login",
     theme: "appearance theme dark light navy matte slate blurple discord charcoal black grey gray colour color blue default look",
-    discordQuests: "appearance sidebar quest home desktop mobile video game rewards",
     startWindows: "startup start with windows sign in boot launch autostart",
     startMinimized: "startup minimized minimised tray hidden background launch",
     tray: "tray close quit background notification area clock shortcut ctrl shift l browser filling",
@@ -200,7 +197,6 @@
   const showing = $derived({
     account: shows("account", "Account & sync"),
     theme: shows("theme", "Theme"),
-    discordQuests: shows("discordQuests", "Show Discord Quests"),
     startWindows: shows("startWindows", "Start with Windows"),
     startMinimized: shows("startMinimized", "Start minimized"),
     tray: shows("tray", "Keep running in the tray"),
@@ -212,7 +208,7 @@
 
   const sectionShown = $derived<Record<SectionId, boolean>>({
     account: showing.account,
-    appearance: showing.theme || showing.discordQuests,
+    appearance: showing.theme,
     extension: showing.extension,
     startup: showing.startWindows || (showing.startMinimized && startup.enabled) || showing.tray,
     cleanup: showing.silentCleanup,
@@ -350,14 +346,14 @@
 
       <section id="settings-cleanup" class="group" hidden={hiddenSection("cleanup")} aria-labelledby="cleanup-heading">
         <header class="group-head">
-          <h2 id="cleanup-heading">Uninstall cleanup</h2>
+          <h2 id="cleanup-heading">Cleanup</h2>
         </header>
         <div class="panel rows">
           <div class="row">
             <span class="row-icon"><ShieldCheck size={13} /></span>
             <span class="text">
               <strong>Cleanup permissions</strong>
-              <small>An uninstall queue keeps its administrator approval until it ends. Other cleanup can reuse approval from the same Windows account for up to five minutes.</small>
+              <small>Cleanup can reuse administrator approval from the same Windows account for up to five minutes.</small>
             </span>
           </div>
           {#if legacyCleanupService}
@@ -418,23 +414,6 @@
               </span>
             </div>
             <ThemeComparison />
-          </div>
-          <div class="sidebar-setting" hidden={!showing.discordQuests}>
-            <label class="row">
-              <span class="row-icon"><Gift size={13} aria-hidden="true" /></span>
-              <span class="text">
-                <strong id="discord-quests-label">Show Discord Quests</strong>
-                <small id="discord-quests-hint">Add a shortcut to Quest Home to the sidebar on this PC.</small>
-              </span>
-              <input
-                type="checkbox"
-                class="switch"
-                aria-labelledby="discord-quests-label"
-                aria-describedby="discord-quests-hint"
-                checked={settings.showDiscordQuests}
-                onchange={(event) => settings.setShowDiscordQuests(event.currentTarget.checked)}
-              />
-            </label>
           </div>
         </div>
       </section>
@@ -543,8 +522,7 @@
 
   .content[hidden],
   .group[hidden],
-  .theme-setting[hidden],
-  .sidebar-setting[hidden] { display: none; }
+  .theme-setting[hidden] { display: none; }
   .group-head { padding-inline-start: 2px; }
   .group-head h2 { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin: 0; }
 
@@ -554,8 +532,6 @@
   .panel { display: grid; gap: 12px; padding: clamp(12px, 1.25cqw, 18px); border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), var(--surface-depth); }
   .panel.rows { gap: 0; padding: 4px; }
   .theme-setting { display: grid; gap: 11px; min-width: 0; }
-  .theme-setting:not([hidden]) + .sidebar-setting { padding-top: 8px; border-top: 1px solid var(--glass-border); }
-  .sidebar-setting .row { padding: 6px 0; }
   .setting-head { display: flex; align-items: center; gap: 9px; }
 
   .row { --row-radius: 8px; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 0; cursor: pointer; transition: background var(--dur-fast); }

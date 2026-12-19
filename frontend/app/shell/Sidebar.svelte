@@ -5,7 +5,6 @@
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import { badges } from "../../lib/badges.svelte";
   import { nav } from "../../lib/nav.svelte";
-  import { settings } from "../../lib/settings.svelte";
   import { GROUP_LABELS, SIDEBAR_SHORTCUT, canOpen, nextFocus, sections, shortcutOf, tooltipPosition } from "../../lib/sidebar";
   import { account } from "../account/account.svelte";
   import { featureReadiness } from "../feature-readiness.svelte";
@@ -14,7 +13,7 @@
 
   let { modules }: { modules: PageModules } = $props();
 
-  const shown = $derived(pages.filter((p) => canOpen(p, account.accessKnown && account.owner, settings.showDiscordQuests)));
+  const shown = $derived(pages.filter((p) => canOpen(p, account.accessKnown && account.owner)));
   const topSections = $derived(sections(shown));
   const bottomPages = $derived(shown.filter((p) => p.group === "bottom"));
 
@@ -109,7 +108,7 @@
     const { id, load } = page;
     if (!load || id === nav.current || modules.loaded[id]) return;
     preloadTimer = setTimeout(() => {
-      if (canOpen(page, account.accessKnown && account.owner, settings.showDiscordQuests)
+      if (canOpen(page, account.accessKnown && account.owner)
           && featureReadiness.status(id) === true) void modules.load(id, load);
     }, PRELOAD_DELAY_MS);
   }

@@ -1,6 +1,5 @@
 <script lang="ts">
   import FolderSync from "@lucide/svelte/icons/folder-sync";
-  import Gift from "@lucide/svelte/icons/gift";
   import Gamepad2 from "@lucide/svelte/icons/gamepad-2";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import HardDrive from "@lucide/svelte/icons/hard-drive";
@@ -28,12 +27,6 @@
       icon: Gamepad2,
       title: "Game Saves setup",
       detail: "Custom game paths, backup folder location, schedule, per-game auto-backup, tab, and filter.",
-      scope: "Account sync",
-    },
-    {
-      icon: Gift,
-      title: "Discord Quests",
-      detail: "Auto-Pilot and the page's settings. The Discord sign-in only if you use MYLE Passwords, locked with your vault.",
       scope: "Account sync",
     },
     {

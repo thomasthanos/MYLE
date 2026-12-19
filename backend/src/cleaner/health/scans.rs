@@ -317,12 +317,12 @@ fn in_use(folder: &Path, live: &[String]) -> bool {
     let inside = format!("{}\\", folder.to_string_lossy().to_lowercase().trim_end_matches('\\'));
     live.iter().any(|path| path.contains(&inside))
 }
-/// The names of a key's values, read with Uninstall Apps' safe enumeration
+/// The names of a key's values, read with `registry_read`'s safe enumeration
 /// (winreg's `enum_values` writes past a fixed buffer for a value name of 2048
 /// characters or more): none from a key holding such a name, every readable
 /// one from any other.
 fn value_names(key: &winreg::RegKey) -> Vec<String> {
-    crate::uninstall::readable_values(key).map(|(name, _)| name).collect()
+    crate::registry_read::readable_values(key).map(|(name, _)| name).collect()
 }
 /// What starts with Windows (the Run keys) and the folders on the PATH,
 /// lowercase, for `in_use`.

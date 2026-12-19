@@ -191,11 +191,11 @@ fn undo_user(tweak: &'static Tweak, saved: &[Saved]) -> (Vec<usize>, Vec<String>
     }
     (undone, errors)
 }
-/// Edge's autostart entries in a Run key, read with Uninstall Apps' safe
+/// Edge's autostart entries in a Run key, read with `registry_read`'s safe
 /// enumeration (winreg's `enum_values` writes past a fixed buffer for a value
 /// name of 2048 characters or more): none from a key holding such a name.
 fn edge_autostarts(key: &winreg::RegKey) -> Vec<String> {
-    crate::uninstall::readable_values(key)
+    crate::registry_read::readable_values(key)
         .map(|(name, _)| name)
         .filter(|name| name.starts_with("MicrosoftEdgeAutoLaunch_"))
         .collect()

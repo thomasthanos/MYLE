@@ -8,7 +8,6 @@ use tokio::sync::watch;
 pub(crate) struct FeatureReadiness {
     password_manager: Option<bool>,
     game_saves: Option<bool>,
-    discord_quests: bool,
 }
 
 #[tauri::command]
@@ -20,8 +19,6 @@ pub(crate) async fn feature_readiness(window: tauri::WebviewWindow) -> Result<Fe
     tauri::async_runtime::spawn_blocking(move || FeatureReadiness {
         password_manager: crate::storage::has_passwords_vault().ok(),
         game_saves: crate::game_saves::configured(&app).ok(),
-        discord_quests: crate::discord_quests::has_token()
-            && !app.state::<crate::discord_quests::DiscordQuestsState>().is_refused(),
     })
     .await
     .map_err(|error| error.to_string())

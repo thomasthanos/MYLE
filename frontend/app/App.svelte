@@ -9,7 +9,6 @@
   import { pages, type PageId } from "./pages/registry";
   import { canOpen, isSidebarToggle, pageForShortcut } from "../lib/sidebar";
   import { nav } from "../lib/nav.svelte";
-  import { settings } from "../lib/settings.svelte";
   import { account } from "./account/account.svelte";
   import type { Profile } from "./account/api";
   import type { WindowsTarget } from "./pages/password-manager/state.svelte";
@@ -33,7 +32,6 @@
   const recentKey = "myle.recentPages";
   let recent = $state.raw(readJson<PageId[]>(recentKey, [], (value) => Array.isArray(value) && value.every(id => typeof id === "string")));
   let backgroundReady = $state(false);
-  let inventoryReady = $state(false);
   const ownerAccess = $derived(account.accessKnown && account.owner);
   const gameEnabled = $derived(featureReadiness.status("game-saves") === true);
   let githubCleanup: (() => void) | undefined;
@@ -111,13 +109,12 @@
     if (!backgroundReady) return;
     for (const page of pages) {
       const last = recent.indexOf(page.id);
-      const priority = page.id === "uninstall-apps" ? 0
-        : page.id === "system-cleaner" ? 9
+      const priority = page.id === "system-cleaner" ? 9
         : page.ownerOnly ? 22 + (last < 0 ? 8 : last)
         : last >= 0 ? 12 + last
-        : ["settings", "system-maintenance", "password-manager", "game-saves", "discord-quests"].includes(page.id) ? 35
+        : ["settings", "system-maintenance", "password-manager", "game-saves"].includes(page.id) ? 35
         : null;
-      if (!canOpen(page, ownerAccess, settings.showDiscordQuests)
+      if (!canOpen(page, ownerAccess)
           || featureReadiness.status(page.id) !== true || priority === null) {
         warmUp.remove(page.id);
         continue;
@@ -125,7 +122,7 @@
       const load = page.load;
       if (page.id === "install-apps" || !load) continue;
       warmUp.enqueue(page.id, priority, async (signal) => {
-        if (signal.aborted || !canOpen(page, ownerAccess, settings.showDiscordQuests)
+        if (signal.aborted || !canOpen(page, ownerAccess)
             || featureReadiness.status(page.id) !== true) return;
         await modules.load(page.id, load);
         if (signal.aborted) return;
@@ -138,26 +135,12 @@
         } else if (page.id === "game-saves") {
           const { gameSavesState } = await import("./pages/game-saves/state.svelte");
           if (!signal.aborted) await gameSavesState.preload();
-        } else if (page.id === "discord-quests") {
-          const { discordQuests } = await import("./pages/discord-quests/state.svelte");
-          if (signal.aborted) return;
-          const artwork = await discordQuests.preload(signal);
-          if (signal.aborted || featureReadiness.status(page.id) !== true) return;
-          for (const url of new Set(artwork)) {
-            const image = new Image();
-            image.referrerPolicy = "no-referrer";
-            image.src = url;
-          }
         } else if (page.id === "github-releases") {
           const { githubReleases } = await import("./pages/github-releases/state.svelte");
           if (!signal.aborted && ownerAccess) githubCleanup = () => githubReleases.forget();
         }
       });
     }
-    if (inventoryReady) warmUp.enqueue("uninstall-inventory", 18, async (signal) => {
-      const { uninstallState } = await import("./pages/uninstall-apps/state.svelte");
-      await uninstallState.preload(signal);
-    });
   });
 
   let handoverComplete = $state(false);
@@ -211,7 +194,7 @@
       }).catch(() => {});
     });
     const refreshFeatures = () => { if (!disposed) void featureReadiness.refresh(); };
-    const unlistenFeatures = ["passwords-changed", "discord-quests://status", "myle-feature-readiness"]
+    const unlistenFeatures = ["passwords-changed", "myle-feature-readiness"]
       .map(event => listen(event, refreshFeatures).catch(() => undefined));
     const offRestore = onStorageRestored(refreshFeatures);
     window.addEventListener("focus", refreshFeatures);
@@ -242,7 +225,6 @@
       refreshFeatures();
     });
     const cancelBackground = schedulePreload(async () => { backgroundReady = true; }, 2500);
-    const cancelInventory = schedulePreload(async () => { inventoryReady = true; }, 10_000);
     const cancelNotices = schedulePreload(async (signal) => {
       const { default: Pin } = await import("../lib/components/TaskbarPin.svelte");
       if (signal.aborted) return;
@@ -258,7 +240,6 @@
     return () => {
       disposed = true;
       cancelBackground();
-      cancelInventory();
       warmUp.close();
       cancelNotices();
       offRestore();
@@ -279,7 +260,7 @@
     }
     // Ctrl+1 … Ctrl+9, Ctrl+0 and Ctrl+. (lib/sidebar.ts), unless a dialog is open.
     const page = pageForShortcut(
-      pages.filter((p) => canOpen(p, ownerAccess, settings.showDiscordQuests)),
+      pages.filter((p) => canOpen(p, ownerAccess)),
       e,
     );
     if (page && !document.querySelector('[aria-modal="true"], dialog[open]')) {

@@ -237,7 +237,7 @@ fn detect_gog(out: &mut Vec<GameRoot>) {
         let Ok(games) = hive.open_subkey_with_flags(r"Software\GOG.com\Games", flags) else {
             continue;
         };
-        for id in crate::uninstall::readable_keys(&games) {
+        for id in crate::registry_read::readable_keys(&games) {
             let Ok(game) = games.open_subkey_with_flags(id, flags) else {
                 continue;
             };

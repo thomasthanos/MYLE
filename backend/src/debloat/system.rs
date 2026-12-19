@@ -500,7 +500,7 @@ pub fn installed_packages() -> Vec<String> {
     let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_READ) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = crate::uninstall::readable_keys(&key)
+    let mut names: Vec<String> = crate::registry_read::readable_keys(&key)
         // Name_Version_Architecture_ResourceId_PublisherId
         .filter_map(|full| full.split('_').next().map(str::to_string))
         .collect();
@@ -520,7 +520,7 @@ pub fn capability_installed(package: &str) -> Option<bool> {
         .open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages", KEY_READ | KEY_WOW64_64KEY)
         .ok()?;
     let mut seen = false;
-    for name in crate::uninstall::readable_keys(&packages) {
+    for name in crate::registry_read::readable_keys(&packages) {
         if !name.starts_with(package) || !name.contains("~~") {
             continue;
         }

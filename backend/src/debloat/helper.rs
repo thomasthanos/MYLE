@@ -226,25 +226,25 @@ pub(crate) fn ps_home() -> PathBuf {
 /// spliced into a command line) for an administrator helper (Uninstall Apps
 /// E4, G4): no profile, no prompts, the `Restricted` policy (commands only, no
 /// script files), and `environment` only, none of the user's variables
-/// (`uninstall::elevated::system_command`): modules come only from
+/// (`admin_env::system_command`): modules come only from
 /// `$PSHOME\Modules` (its `PSModulePath`), never from a user's
 /// `Documents\WindowsPowerShell\Modules`, and no profiler or other loader a
 /// user set reaches it. The script imports what it uses from `$PSHOME` and
 /// names its commands with their module.
 pub(crate) fn system_powershell(script: &str, environment: &[(String, String)]) -> Command {
-    let mut command = crate::uninstall::elevated::system_command(crate::apps::process::powershell(), environment);
+    let mut command = crate::admin_env::system_command(crate::apps::process::powershell(), environment);
     command
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-EncodedCommand"])
         .arg(crate::apps::process::encode_command(script));
     command
 }
 /// `system_powershell` with the administrator helper's own environment
-/// (`uninstall::elevated::child_environment`), run to the end; what it printed.
+/// (`admin_env::child_environment`), run to the end; what it printed.
 /// Every PowerShell the Debloat helper starts goes through this. The output is
 /// read while it runs (it was read only after it exited, so more than a pipe's
 /// 4 KB of warnings stalled it until the timeout).
 fn run_system_script(script: &str, timeout: Duration) -> Result<String, String> {
-    let environment = crate::uninstall::elevated::child_environment()?;
+    let environment = crate::admin_env::child_environment()?;
     let output = crate::apps::process::output_within(system_powershell(script, &environment), timeout)
         .map_err(|e| if e.contains("took too long") { "PowerShell took too long.".to_string() } else { e })?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -350,9 +350,9 @@ fn protection_on() -> bool {
     else {
         return false;
     };
-    // Uninstall Apps' safe enumeration (E8): winreg's `enum_values` overruns a
+    // The scanners' safe enumeration (`registry_read`, E8): winreg's `enum_values` overruns a
     // fixed buffer for long value names.
-    let Ok(values) = crate::uninstall::elevated::safe_values(&key) else { return false };
+    let Ok(values) = crate::registry_read::safe_values(&key) else { return false };
     values.flatten().any(|(_, value)| protects(&value, &marker))
 }
 /// Whether an `SPP\Clients` value lists the volume `marker` ("(C%3A)") names.
@@ -548,7 +548,7 @@ mod tests {
         }
         assert!(checkpoint.contains("Microsoft.PowerShell.Management\\Checkpoint-Computer -Description 'MYLE Uninstall' "), "{checkpoint}");
         assert!(protection.contains(r"Microsoft.PowerShell.Management\Enable-ComputerRestore -Drive 'C:\'"), "{protection}");
-        let environment = crate::uninstall::elevated::system_variables().unwrap();
+        let environment = crate::admin_env::system_variables().unwrap();
         let command = system_powershell(&checkpoint, &environment);
         assert!(command.get_program().to_string_lossy().to_lowercase().ends_with(r"system32\windowspowershell\v1.0\powershell.exe"));
         let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -571,7 +571,7 @@ mod tests {
     // `COR_PROFILER`, `PSModulePath`, `USERPROFILE`…), only the system's.
     #[test]
     fn an_administrator_helpers_powershell_sees_only_the_systems_variables() {
-        let environment = crate::uninstall::elevated::system_variables().unwrap();
+        let environment = crate::admin_env::system_variables().unwrap();
         let script = "[Environment]::GetEnvironmentVariables().Keys -join '|'";
         let output = crate::apps::process::output_within(system_powershell(script, &environment), Duration::from_secs(60)).unwrap();
         let text = String::from_utf8_lossy(&output.stdout);
@@ -585,7 +585,7 @@ mod tests {
         }
         assert!(!names.iter().any(|name| name == "userprofile" || name == "appdata" || name == "localappdata"), "{text}");
     }
-    // E8: System Protection is read with Uninstall Apps' safe enumeration.
+    // E8: System Protection is read with the scanners' safe enumeration (`registry_read`).
     #[test]
     fn a_protected_volume_is_found_in_its_list() {
         let list = |text: &str| winreg::RegValue {
@@ -683,7 +683,7 @@ mod tests {
     // assembly cache, as its manifest says).
     #[test]
     fn windows_own_appx_and_dism_modules_load_in_the_helpers_powershell() {
-        let environment = crate::uninstall::elevated::system_variables().unwrap();
+        let environment = crate::admin_env::system_variables().unwrap();
         let script = format!(
             r#"{APPX}; {DISM}
 (Get-Command Appx\Get-AppxPackage, Appx\Remove-AppxPackage, Dism\Get-AppxProvisionedPackage, Dism\Remove-AppxProvisionedPackage, Dism\Get-WindowsCapability, Dism\Add-WindowsCapability, Dism\Remove-WindowsCapability | ForEach-Object {{ $_.Source }}) -join '|'

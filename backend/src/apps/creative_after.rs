@@ -311,7 +311,7 @@ fn install_folder(app: &str) -> Result<PathBuf, String> {
         let Ok(root) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(UNINSTALL, KEY_READ | view) else {
             continue;
         };
-        for name in crate::uninstall::readable_keys(&root) {
+        for name in crate::registry_read::readable_keys(&root) {
             let Ok(entry) = root.open_subkey_with_flags(&name, KEY_READ | view) else {
                 continue;
             };

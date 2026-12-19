@@ -98,6 +98,8 @@ impl Notice {
         }
     }
     /// One notice for the quests that finished during a Discord Quests session.
+    // Used by Discord Quests (shelved/discord-quests); kept for when it returns.
+    #[allow(dead_code)]
     pub fn quests_done(games: &[String], at: u64) -> Option<Self> {
         let first = games.first()?;
         Some(Self {
@@ -111,6 +113,7 @@ impl Notice {
             quest_count: games.len(),
         })
     }
+    #[allow(dead_code)]
     pub fn quests_signed_out(at: u64) -> Self {
         Self {
             kind: NoticeKind::QuestSignedOut,

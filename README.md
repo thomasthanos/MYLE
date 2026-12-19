@@ -40,7 +40,6 @@
 
 <p align="center">
   <a href="frontend/app/pages/install-apps"><img src="docs/assets/cards/install-apps.svg" alt="Install and update apps" width="400" /></a>
-  <a href="frontend/app/pages/uninstall-apps"><img src="docs/assets/cards/uninstall-apps.svg" alt="Uninstall apps" width="400" /></a>
   <a href="frontend/app/pages/creative-hub"><img src="docs/assets/cards/creative-hub.svg" alt="Creative Suite" width="400" /></a>
   <a href="frontend/app/pages/spotify-hub"><img src="docs/assets/cards/spotify-hub.svg" alt="Spotify Hub" width="400" /></a>
   <a href="frontend/app/pages/auto-clicker"><img src="docs/assets/cards/auto-clicker.svg" alt="Auto Clicker" width="400" /></a>

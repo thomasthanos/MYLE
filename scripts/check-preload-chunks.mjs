@@ -34,7 +34,6 @@ const ownerPages = [
 const optionalPages = [
   "password-manager/PasswordManager",
   "game-saves/GameSaves",
-  "discord-quests/DiscordQuests",
 ].map(page);
 const cleaner = page("system-cleaner/SystemCleaner");
 const publicParents = Object.keys(desktop).filter(key => key.startsWith("app/pages/")
@@ -46,9 +45,6 @@ for (const name of optionalPages) {
 }
 for (const panel of [page("system-cleaner/SoftwareHealth"), page("disk-analyzer/DiskAnalyzer")]) {
   requireLazy(desktop, panel, ["index.html", cleaner]);
-}
-for (const panel of [page("uninstall-apps/UninstallHistory"), page("uninstall-apps/InstallMonitor")]) {
-  requireLazy(desktop, panel, ["index.html", page("uninstall-apps/UninstallApps")]);
 }
 requireLazy(mobile, "mobile/SettingsSheet.svelte", ["mobile.html"]);
 const scanner = Object.keys(mobile).find(key => key.includes("@tauri-apps/plugin-barcode-scanner/"));
