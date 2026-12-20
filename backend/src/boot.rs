@@ -50,6 +50,7 @@ pub(crate) fn navigate(app: &tauri::AppHandle, page: &'static str) {
 }
 
 pub(crate) fn start(app: &tauri::App) {
+    crate::project_backups::start_cloud_on_launch(app);
     let (sender, receiver) = watch::channel(None);
     app.manage(AccountBoot(receiver));
     let app = app.handle().clone();

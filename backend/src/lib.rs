@@ -410,7 +410,6 @@ pub fn run() {
                 }
                 whats_new::note_previous_install();
                 boot::start(app);
-                project_backups::start_cloud_on_launch(app);
                 create_splash(app)?;
                 passwords::watch(app.handle().clone(), passwords_state.clone());
                 passwords::serve_browser(app.handle().clone(), passwords_state.clone());
