@@ -1,7 +1,11 @@
 <script lang="ts">
   import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
   import Check from "@lucide/svelte/icons/check";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import X from "@lucide/svelte/icons/x";
+  import Popover from "../../../lib/components/Popover.svelte";
   import AppIcon from "./AppIcon.svelte";
   import JobProgress from "./JobProgress.svelte";
   import { appsState, type AppEntry } from "./state.svelte";
@@ -19,6 +23,7 @@
     { key: "stable" as const, label: "Stable", available: info?.stableAvailable, patched: info?.activated },
     { key: "ptb" as const, label: "PTB", available: info?.ptbAvailable, patched: info?.ptbPatched },
   ]);
+  const canPatch = $derived(betterDiscordChannels.some((channel) => channel.available && !channel.patched));
   const showActivate = $derived(
     !betterDiscord && !!app.activateLabel && status !== "missing" && status !== "unknown" && !info?.activated && !job &&
       (!vencord || info?.stableAvailable === true),
@@ -59,7 +64,7 @@
   );
 </script>
 
-<div class="card surface" class:selected class:working={!!job}>
+<div class="card surface" class:selected class:working={!!job} class:better-discord={betterDiscord}>
   <input id="{uid}-check" type="checkbox" class="check" checked={selected} disabled={appsState.externallyLocked} onchange={() => appsState.toggle(app)} />
   <label class="main" for="{uid}-check">
     <AppIcon {app} {status} size={32} />
@@ -77,34 +82,17 @@
       {#if job}
         <JobProgress {job} />
       {:else if betterDiscord}
-        <div class="channel-list" role="group" aria-label="BetterDiscord channels">
+        <div class="mod-states" role="group" aria-label="BetterDiscord channels">
           {#each betterDiscordChannels as channel (channel.key)}
-            <div class="channel-row">
-              <span class="channel-info">
-                <strong>{channel.label}</strong>
-                <span class="channel-status" class:patched={channel.available && channel.patched}>
-                  {#if channel.available === undefined}
-                    Checking…
-                  {:else if !channel.available}
-                    Not found
-                  {:else if channel.patched}
-                    <Check size={12} aria-hidden="true" /> Patched
-                  {:else}
-                    Ready to patch
-                  {/if}
-                </span>
+            {@const patched = channel.available && channel.patched}
+            {@const state = channel.available === undefined ? "checking" : !channel.available ? "not found" : patched ? "patched" : "ready to patch"}
+            <span class="status mod-state channel-chip" class:installed={patched} class:ok={patched} class:warn={channel.available && !patched} title={`Discord ${channel.label} ${state}`}>
+              {channel.label}
+              <span class="channel-indicator" aria-hidden="true">
+                {#if patched}<Check size={12} />{:else if channel.available}·{:else if channel.available === undefined}…{:else}–{/if}
               </span>
-              {#if channel.available}
-                <button
-                  type="button"
-                  class="btn small channel-action"
-                  class:ghost={channel.patched}
-                  aria-label="{channel.patched ? 'Repatch' : 'Patch'} Discord {channel.label}"
-                  disabled={appsState.externallyLocked}
-                  onclick={() => appsState.patchBetterDiscord(app, channel.key)}
-                >{channel.patched ? "Repatch" : "Patch"}</button>
-              {/if}
-            </div>
+              <span class="channel-state"> {state}</span>
+            </span>
           {/each}
         </div>
       {:else if stable}
@@ -133,6 +121,34 @@
         {#if job.cancellable !== false}
           <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => appsState.cancel(app)}><X size={16} /></button>
         {/if}
+      {:else if betterDiscord}
+        <Popover align="end">
+          {#snippet trigger({ toggle, open })}
+            {#if canPatch && !appsState.externallyLocked}
+              <button type="button" class="btn small patch-trigger" aria-label="BetterDiscord patch actions" aria-expanded={open} aria-controls={open ? `${uid}-actions` : undefined} onclick={toggle}>
+                Patch <ChevronDown size={12} />
+              </button>
+            {:else}
+              <button type="button" class="icon-btn" class:active={open} title="BetterDiscord actions" aria-label="BetterDiscord actions" aria-expanded={open} aria-controls={open ? `${uid}-actions` : undefined} onclick={toggle}>
+                <Ellipsis size={16} />
+              </button>
+            {/if}
+          {/snippet}
+          {#snippet children({ close })}
+            <div class="menu patch-menu" id="{uid}-actions" role="group" aria-label="BetterDiscord actions">
+              {#each betterDiscordChannels as channel (channel.key)}
+                {#if channel.available}
+                  <button type="button" class="menu-item" disabled={appsState.externallyLocked} onclick={() => { close(); void appsState.patchBetterDiscord(app, channel.key); }}>
+                    <RotateCw size={14} /> {channel.patched ? "Repatch" : "Patch"} Discord {channel.label}
+                  </button>
+                {/if}
+              {/each}
+              <button type="button" class="menu-item" onclick={() => { close(); void appsState.openSite(app); }}>
+                <ArrowUpRight size={14} /> Open website
+              </button>
+            </div>
+          {/snippet}
+        </Popover>
       {:else}
         <button class="icon-btn" title="Open website" aria-label="Open the {app.name} website" onclick={() => appsState.openSite(app)}><ArrowUpRight size={16} /></button>
       {/if}
@@ -164,18 +180,18 @@
   .client-type { color: var(--text-3); font-size: 11px; }
   .bottom { grid-area: bottom; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
   .foot { display: flex; flex: 1 1 128px; align-items: center; min-width: 0; }
+  .better-discord:not(.working) .foot { flex-basis: 0; }
   .mod-states { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
   .status { max-width: 100%; min-height: 20px; padding: 2px 7px; border: 1px solid rgb(255 255 255 / 0.035); border-radius: 10px; background: rgb(255 255 255 / 0.015); color: var(--text-3); font-size: 11.25px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .mod-state.ok { color: rgb(62 207 142 / 0.92); }
 
   .mod-state.warn { color: #ffd9a8; }
-  .channel-list { display: grid; width: 100%; min-width: 0; }
-  .channel-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 34px; padding: 3px 0; border-top: 1px solid var(--glass-border); }
-  .channel-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; min-width: 0; }
-  .channel-info strong { font-size: 12px; font-weight: 600; }
-  .channel-status { display: inline-flex; align-items: center; gap: 3px; color: var(--text-3); font-size: 11px; }
-  .channel-status.patched { color: var(--ok); }
-  .channel-action { min-height: 26px; padding-inline: 8px; }
+  .channel-chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .channel-indicator { display: grid; width: 12px; place-items: center; font-weight: 700; }
+  .channel-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .patch-trigger.btn { gap: 4px; padding-inline: 8px; white-space: nowrap; }
+  .patch-menu .menu-item { white-space: nowrap; }
+  .patch-menu .menu-item:disabled { opacity: 0.55; }
 
   .mod-state.clickable {
     text-align: left;
