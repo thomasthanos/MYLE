@@ -8,7 +8,7 @@ import { operationGate } from "../../../lib/operation-gate.svelte";
 import { whenShown } from "../../../lib/startup";
 import { onStorageRestored, readJson, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
-import { api, type JobEvent, type JobOutcome, type Mode, type PackageLinks, type Stage } from "./api";
+import { api, type BetterDiscordChannel, type JobEvent, type JobOutcome, type Mode, type PackageLinks, type Stage } from "./api";
 import { CATEGORIES, categorize, isCategory, type Category } from "./categories";
 import catalog from "./data/apps.json";
 import { autoUpdateCards, type WingetUpgrade } from "./updates";
@@ -55,6 +55,7 @@ export interface Job {
   bytesPerSecond?: number;
   progressUpdatedAt?: number;
   note?: string;
+  cancellable?: boolean;
 }
 export interface Pack {
   id: string;
@@ -585,6 +586,27 @@ class InstallAppsState {
       this.#releaseGate();
     }
   }
+  async patchBetterDiscord(app: AppEntry, channel: BetterDiscordChannel) {
+    const k = key(app.id);
+    const status = this.statuses[k];
+    const available = channel === "stable" ? status?.stableAvailable : status?.ptbAvailable;
+    if (!available || this.jobs[k] || !operationGate.begin("install-apps")) return;
+    const label = channel === "stable" ? "Discord Stable" : "Discord PTB";
+    this.jobs[k] = { mode: "install", phase: "starting", progress: null, cancellable: false, note: `Preparing ${label} patch…` };
+    this.#activations++;
+    try {
+      await api.patchBetterDiscord(channel, (event) => this.updateJob(k, event));
+      this.statuses[k] = { ...this.statuses[k], installed: true, ...(channel === "stable" ? { activated: true } : { ptbPatched: true }) };
+      toast.success(`BetterDiscord patch verified for ${label}.`);
+    } catch (err) {
+      toast.error({ title: `Could not patch ${label}`, detail: message(err) });
+    } finally {
+      delete this.jobs[k];
+      this.#activations--;
+      this.#releaseGate();
+      void this.checkInstalled();
+    }
+  }
   async patchDiscordPtb(app: AppEntry) {
     const k = key(app.id);
     if (this.statuses[k]?.ptbAvailable !== true || this.statuses[k]?.ptbPatched !== false || this.jobs[k] || !operationGate.begin("install-apps")) return;
@@ -756,41 +778,42 @@ class InstallAppsState {
     if (!this.updates.some((u) => key(u.id) === k)) return;
     this.updates = this.updates.filter((u) => key(u.id) !== k);
   }
-  /** Runs one job and returns a result for the batch summary on success. */
-  private async run(entry: AppEntry, mode: Mode): Promise<Extract<JobOutcome, { result: "done" }> | null> {
-    const k = key(entry.id);
-    const onEvent = (e: JobEvent) => {
-      const job = this.jobs[k];
-      if (!job) return;
-      if (e.event === "stage") {
-        job.phase = e.data.stage;
-        job.progress = null;
-        job.installStartedAt = e.data.stage === "installing" ? Date.now() : undefined;
+  private updateJob(k: string, e: JobEvent) {
+    const job = this.jobs[k];
+    if (!job) return;
+    if (e.event === "stage") {
+      job.phase = e.data.stage;
+      job.progress = null;
+      job.installStartedAt = e.data.stage === "installing" ? Date.now() : undefined;
+      job.downloaded = undefined;
+      job.total = undefined;
+      job.bytesPerSecond = undefined;
+      job.progressUpdatedAt = undefined;
+      job.note = undefined;
+    } else if (e.event === "progress") {
+      job.progress = e.data.fraction;
+      if (e.data.downloaded !== null && e.data.total !== null) {
+        const now = Date.now();
+        const elapsed = job.progressUpdatedAt === undefined ? 0 : (now - job.progressUpdatedAt) / 1000;
+        const difference = job.downloaded === undefined ? 0 : e.data.downloaded - job.downloaded;
+        job.bytesPerSecond = elapsed > 0 && difference > 0 ? difference / elapsed : undefined;
+        job.downloaded = e.data.downloaded;
+        job.total = e.data.total;
+        job.progressUpdatedAt = now;
+      } else {
         job.downloaded = undefined;
         job.total = undefined;
         job.bytesPerSecond = undefined;
         job.progressUpdatedAt = undefined;
-        job.note = undefined;
-      } else if (e.event === "progress") {
-        job.progress = e.data.fraction;
-        if (e.data.downloaded !== null && e.data.total !== null) {
-          const now = Date.now();
-          const elapsed = job.progressUpdatedAt === undefined ? 0 : (now - job.progressUpdatedAt) / 1000;
-          const difference = job.downloaded === undefined ? 0 : e.data.downloaded - job.downloaded;
-          job.bytesPerSecond = elapsed > 0 && difference > 0 ? difference / elapsed : undefined;
-          job.downloaded = e.data.downloaded;
-          job.total = e.data.total;
-          job.progressUpdatedAt = now;
-        } else {
-          job.downloaded = undefined;
-          job.total = undefined;
-          job.bytesPerSecond = undefined;
-          job.progressUpdatedAt = undefined;
-        }
-      } else if (e.event === "note") {
-        job.note = e.data.text;
       }
-    };
+    } else if (e.event === "note") {
+      job.note = e.data.text;
+    }
+  }
+  /** Runs one job and returns a result for the batch summary on success. */
+  private async run(entry: AppEntry, mode: Mode): Promise<Extract<JobOutcome, { result: "done" }> | null> {
+    const k = key(entry.id);
+    const onEvent = (event: JobEvent) => this.updateJob(k, event);
     const verb = mode === "upgrade" ? "updated" : "installed";
     try {
       let outcome: JobOutcome =
@@ -820,7 +843,7 @@ class InstallAppsState {
             installed: true,
             version: update?.available ?? s?.version,
             available: undefined,
-            activated: entry.activateAfterInstall || s?.activated,
+            activated: entry.id === "Custom.BetterDiscord" ? s?.activated : entry.activateAfterInstall || s?.activated,
           };
           this.selected.delete(entry.id);
           this.#updatePicked.delete(k);

@@ -59,7 +59,7 @@ export interface Summary {
 export interface Group { key: "attention" | "never" | "stale" | "ok" | "missing" | "unknown"; title: string; note: string; projects: Project[] }
 const emptyPage: PageState = {
   settings: { version: 2, provider: null, cloudFolder: null, projects: [], exclusions: [], smartBuild: true, followGitignore: false, imported: true },
-  clouds: [], backupRoot: null, destinationError: null, running: false, defaultExclusions: [], missingSources: [], imported: null,
+  clouds: [], backupRoot: null, destinationError: null, driveStarting: false, running: false, defaultExclusions: [], missingSources: [], imported: null,
 };
 export function samePath(a: string, b: string) {
   const normal = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -161,7 +161,7 @@ class ProjectBackupsState {
     let ids: string[] = [];
     try {
       // Detection starts without opening this page: use the saved list, including projects added since the page was last looked at.
-      const page = await api.getState();
+      const page = await api.getState(true);
       if (revision !== this.#settingsRevision || page.running || this.locked || this.checking.length) return;
       if (!this.loaded) {
         this.page = page;
@@ -169,6 +169,7 @@ class ProjectBackupsState {
         this.loading = false;
       } else if (this.page.backupRoot === page.backupRoot) {
         this.page.destinationError = page.destinationError;
+        this.page.driveStarting = page.driveStarting;
       }
       if (!page.settings.projects.length) return;
       if (page.destinationError) {
@@ -408,9 +409,10 @@ class ProjectBackupsState {
   async refresh(first = false) {
     const sequence = ++this.#pageSequence;
     const revision = this.#settingsRevision;
+    const current = () => sequence === this.#pageSequence && revision === this.#settingsRevision;
     try {
       const page = await api.getState();
-      if (sequence !== this.#pageSequence || revision !== this.#settingsRevision) return;
+      if (!current()) return;
       this.page = page;
       this.error = null;
       this.loaded = true;
@@ -419,6 +421,13 @@ class ProjectBackupsState {
         toast.success(`Imported ${count} ${count === 1 ? "project" : "projects"} from Backup Projects.`);
       }
       if (this.expanded && !page.settings.projects.some((project) => project.id === this.expanded)) this.expanded = null;
+      if (page.driveStarting) {
+        this.loading = false;
+        const ready = await api.getState(true);
+        if (!current()) return;
+        this.page = ready;
+        if (!ready.destinationError && this.destinationError) void this.checkChanges(undefined, true);
+      }
     } catch (error) {
       if (sequence === this.#pageSequence && revision === this.#settingsRevision) this.error = message(error);
     } finally {

@@ -65,6 +65,7 @@ export type JobOutcome =
   | { result: "hashMismatch" }
   | { result: "cancelled" };
 export type Mode = "install" | "upgrade";
+export type BetterDiscordChannel = "stable" | "ptb";
 export const api = {
   installed: () => invoke<InstalledReport>("apps_installed"),
   customCatalog: () => invoke<CustomAppInfo[]>("apps_custom_catalog"),
@@ -78,6 +79,8 @@ export const api = {
     invoke<JobOutcome>("apps_install_custom", { id, onEvent: channel(onEvent) }),
   cancel: (id: string) => invoke<void>("apps_cancel", { id }),
   activate: (id: string) => invoke<void>("apps_activate", { id }),
+  patchBetterDiscord: (target: BetterDiscordChannel, onEvent: (e: JobEvent) => void) =>
+    invoke<void>("apps_patch_betterdiscord", { channel: target, onEvent: channel(onEvent) }),
   patchDiscordPtb: (id: string) => invoke<void>("apps_patch_discord_ptb", { id }),
   exportList: (json: string) => invoke<boolean>("apps_export_list", { json }),
   importList: () => invoke<string | null>("apps_import_list"),

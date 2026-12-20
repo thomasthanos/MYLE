@@ -47,6 +47,7 @@ function harness(initial = report(), shown = Promise.resolve()) {
   const installs = [];
   const successes = [];
   const ptbPatches = [];
+  const betterDiscordPatches = [];
   const context = vm.createContext({
     message: (error) => (error instanceof Error ? error.message : String(error)),
     require, exports: {}, console,
@@ -85,6 +86,13 @@ function harness(initial = report(), shown = Promise.resolve()) {
       installCustom: async () => ({ result: "done", note: null }),
       cancel: async () => {},
       activate: async () => {},
+      patchBetterDiscord: async (channel) => {
+        betterDiscordPatches.push(channel);
+        const status = current.report.custom.find((item) => item.id === "Custom.BetterDiscord");
+        status.installed = true;
+        if (channel === "stable") status.activated = true;
+        else status.ptbPatched = true;
+      },
       patchDiscordPtb: async (id) => {
         ptbPatches.push(id);
         const status = current.report.custom.find((item) => item.id === id);
@@ -95,7 +103,7 @@ function harness(initial = report(), shown = Promise.resolve()) {
     },
   });
   vm.runInContext(code, context);
-  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, successes, ptbPatches, report: () => current.report, dropUpdate(id) {
+  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, successes, ptbPatches, betterDiscordPatches, report: () => current.report, dropUpdate(id) {
     current.report.updates = current.report.updates.filter((u) => u.id !== id);
     current.report.winget = current.report.winget.filter((p) => p.id !== id);
   } };
@@ -129,6 +137,19 @@ test("repeated Discord PTB requests apply the patch only once", async () => {
   await h.state.patchDiscordPtb(app);
   assert.deepEqual(h.ptbPatches, ["Custom.Vencord"]);
   assert.equal(h.state.statuses["custom.vencord"].ptbPatched, true);
+});
+test("BetterDiscord can patch PTB from a fresh card and repatch it separately from Stable", async () => {
+  const app = { id: "Custom.BetterDiscord", name: "BetterDiscord", source: "custom", category: "Communication" };
+  const h = harness(report(20, [{
+    id: app.id, installed: false, activated: false, stableAvailable: false, ptbAvailable: true, ptbPatched: false,
+  }]));
+  await h.state.checkInstalled();
+  await h.state.patchBetterDiscord(app, "stable");
+  await Promise.all([h.state.patchBetterDiscord(app, "ptb"), h.state.patchBetterDiscord(app, "ptb")]);
+  await h.state.patchBetterDiscord(app, "ptb");
+  assert.deepEqual(h.betterDiscordPatches, ["ptb", "ptb"]);
+  assert.equal(h.state.statuses["custom.betterdiscord"].activated, false);
+  assert.equal(h.state.statuses["custom.betterdiscord"].ptbPatched, true);
 });
 test("WinGet update cards are grouped by package family or recognizable product name", async () => {
   const cases = [

@@ -12,11 +12,9 @@ use super::engine::{self, BackupEntry, BackupOutcome, BackupRequest, Preview};
 use super::rules::RuleInput;
 use super::state::{Job, ProjectBackupsState, Running};
 use super::store::{self, ImportReport, LastBackup, LastResult, Project, Settings};
-use super::{Failure, Sink, Stage};
+use super::{CloudStartup, DRIVE_WAIT, Failure, Sink, Stage};
 use crate::cloud::launch::{self, Started};
 use crate::cloud::{CloudProvider, detection, onedrive};
-/// How long to wait for Google Drive's drive to appear after starting it.
-const DRIVE_WAIT: Duration = Duration::from_secs(120);
 /// How long to wait for an online-only file once its cloud app starts.
 const OFFLINE_WAIT: Duration = Duration::from_secs(60);
 /// Stands for the project folder itself in a comparison.
@@ -60,6 +58,7 @@ pub struct PageState {
     pub clouds: Vec<CloudChoice>,
     pub backup_root: Option<String>,
     pub destination_error: Option<String>,
+    pub drive_starting: bool,
     pub running: bool,
     pub default_exclusions: Vec<String>,
     /// Projects whose folder is not there (moved, renamed, a drive not
@@ -101,6 +100,7 @@ fn page_state(
             .backup_root()
             .map(|root| root.display().to_string()),
         destination_error: destination.err(),
+        drive_starting: false,
         settings,
         clouds,
         running: state.is_running(),
@@ -129,9 +129,15 @@ async fn blocking<T: Send + 'static>(
 /// The page's data. On the first start this also picks Google Drive when it
 /// is set up and brings in the projects backup_projects knows.
 #[tauri::command]
-pub async fn project_backups_get_state(
+pub(crate) async fn project_backups_get_state(
     state: State<'_, ProjectBackupsState>,
+    startup: State<'_, CloudStartup>,
+    wait_for_drive: Option<bool>,
 ) -> Result<PageState, String> {
+    if wait_for_drive == Some(true) {
+        startup.wait().await;
+    }
+    let drive_starting = startup.pending();
     let state = state.inner().clone();
     blocking(move || -> Result<_, String> {
         let clouds = clouds();
@@ -161,7 +167,10 @@ pub async fn project_backups_get_state(
         let missing = missing_sources(&settings);
         let before = settings.clone();
         // Archive metadata may be online-only: keep all discovery off the async/UI thread and persist only a successfully recovered record.
-        let page = page_state(&state, settings, imported, clouds, missing);
+        let mut page = page_state(&state, settings, imported, clouds, missing);
+        page.drive_starting = drive_starting
+            && page.settings.provider == Some(CloudProvider::GoogleDrive)
+            && page.destination_error.is_some();
         if page.settings != before {
             store::save(&page.settings)?;
         }

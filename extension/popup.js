@@ -8,6 +8,9 @@ const ui = {
   chipText: byId("chip-text"),
   searchRow: byId("search-row"),
   search: byId("search"),
+  searchShortcut: byId("search-shortcut"),
+  clearSearch: byId("clear-search"),
+  refresh: byId("refresh"),
   count: byId("count"),
   live: byId("live"),
   toast: byId("toast"),
@@ -20,13 +23,13 @@ const ui = {
 };
 
 let view = 0;
-/** The active tab, read once. */
-let tab = null;
 /** MYLE's last answer to `status`, and whether an answer said it is too old. */
 let status = null;
+let statusRevision = 0;
 let oldApp = false;
-/** The list's rows: `{ login, item, fill, search }`. */
+/** The list's rows, in keyboard navigation order. */
 let rows = [];
+let groups = [];
 let scanning = false;
 let toastTimer;
 
@@ -383,22 +386,32 @@ function renderChip() {
 /** What an answer says about MYLE, kept for the chip. */
 function learn(answer) {
   if (!answer || answer.ok) return;
-  if (answer.error === "oldApp") oldApp = true;
-  else if (answer.error === "locked") status = { ok: true, enabled: true, state: "locked", appVersion: status?.appVersion };
+  if (answer.error === "oldApp") {
+    oldApp = true;
+    renderChip();
+    return;
+  }
+  if (answer.error === "locked") status = { ok: true, enabled: true, state: "locked", appVersion: status?.appVersion };
   else if (answer.error === "noVault") status = { ok: true, enabled: true, state: "new", appVersion: status?.appVersion };
   else if (["notRunning", "disabled", "hostMissing", "hostForbidden", "hostExited", "noHost", "vaultError"].includes(answer.error)) status = answer;
   else return;
+  statusRevision++;
   renderChip();
 }
 
 async function refreshStatus() {
-  status = await send({ type: "status" });
+  const revision = ++statusRevision;
+  const answer = await send({ type: "status" });
+  if (revision !== statusRevision) return;
+  status = answer;
   renderChip();
 }
 
 function hideSearch() {
   ui.searchRow.hidden = true;
   ui.count.hidden = true;
+  rows = [];
+  groups = [];
 }
 
 function setCount(shown, total) {
@@ -408,7 +421,6 @@ function setCount(shown, total) {
 }
 
 function showLoading(text = "Loading logins…") {
-  rows = [];
   hideSearch();
   const skeleton = document.createElement("div");
   skeleton.className = "skeleton";
@@ -421,7 +433,6 @@ function showLoading(text = "Loading logins…") {
 /** A message in place of the list, with its actions. */
 function showState(token, { title, text, actions = [] }, tone = "") {
   if (token !== view) return;
-  rows = [];
   hideSearch();
   const box = document.createElement("div");
   box.className = `state ${tone}`.trim();
@@ -449,6 +460,7 @@ function showState(token, { title, text, actions = [] }, tone = "") {
 /** Runs a state's action. */
 function act(kind, node) {
   if (kind === "open") return openApp(node);
+  if (kind === "retry") return refresh();
   return load();
 }
 
@@ -492,13 +504,13 @@ const COPY = {
 };
 
 /* A small button that has MYLE copy one field of the login. One restore timer per button, cleared on every click, so a failure never keeps an earlier success's check mark. */
-function copyButton(login, tabId, field) {
+function copyButton(token, login, tabId, field) {
   const { label, shape } = COPY[field];
   const node = document.createElement("button");
   node.type = "button";
   node.className = "copy";
   setTooltip(node, label);
-  node.setAttribute("aria-label", `${label}: ${login.title || login.site || "login"}`);
+  node.setAttribute("aria-label", `${label}: ${login.title || login.site || "login"}${login.embedded ? ` from ${login.frameSite}` : ""}`);
   node.append(icon(shape));
   let restore = null;
   const rest = () => {
@@ -508,10 +520,11 @@ function copyButton(login, tabId, field) {
     node.replaceChildren(icon(shape));
   };
   node.addEventListener("click", async () => {
-    if (isBusy(node)) return;
+    if (token !== view || isBusy(node)) return;
     rest();
     setBusy(node, true);
     const result = await send({ type: "copyTab", tabId, frameId: login.frameId, id: login.id, field });
+    if (token !== view) return;
     setBusy(node, false);
     if (result?.ok) {
       node.replaceChildren(icon("check"));
@@ -526,7 +539,7 @@ function copyButton(login, tabId, field) {
   return node;
 }
 
-function rowFor(login, tabId) {
+function rowFor(token, login, tabId) {
   const item = document.createElement("div");
   item.className = "login";
   item.setAttribute("role", "listitem");
@@ -537,35 +550,34 @@ function rowFor(login, tabId) {
   title.textContent = name;
   const user = document.createElement("small");
   user.textContent = login.username || "No user name";
-  // Saved for another host of this site, or for a frame from another site.
-  const where = [login.exact ? "" : login.site, login.embedded ? `in a frame from ${login.frameSite}` : ""]
-    .filter(Boolean).join(", ");
-  if (where) {
-    const other = document.createElement("span");
-    other.className = login.embedded ? "other embedded" : "other";
-    other.textContent = ` · ${where}`;
-    user.append(other);
-  }
-  setTooltip(text, [name, login.username || "No user name", where].filter(Boolean).join("\n"));
   text.append(title, user);
+  if (!login.exact && login.site) {
+    const other = document.createElement("span");
+    other.className = "other";
+    other.textContent = login.site;
+    text.append(other);
+  }
+  const where = login.embedded ? `Sign-in frame from ${login.frameSite}` : login.site;
+  setTooltip(text, [name, login.username || "No user name", where].filter(Boolean).join("\n"));
 
   const actions = document.createElement("span");
   actions.className = "actions";
   const hasPassword = login.hasPassword !== false;
-  if (login.username) actions.append(copyButton(login, tabId, "username"));
-  if (hasPassword) actions.append(copyButton(login, tabId, "password"));
-  if (login.totp) actions.append(copyButton(login, tabId, "totp"));
+  if (login.username) actions.append(copyButton(token, login, tabId, "username"));
+  if (hasPassword) actions.append(copyButton(token, login, tabId, "password"));
+  if (login.totp) actions.append(copyButton(token, login, tabId, "totp"));
 
   let fill = null;
   if (hasPassword || login.username) {
     fill = button("Fill", "primary fill");
     setTooltip(fill, hasPassword ? "Fill this login in the page (Enter)" : "Fill the user name in the page");
-    fill.setAttribute("aria-label", `${hasPassword ? "Fill" : "Fill the user name of"} ${name}`);
+    fill.setAttribute("aria-label", `${hasPassword ? "Fill" : "Fill the user name of"} ${name}${login.embedded ? ` on ${login.frameSite}` : ""}`);
     fill.addEventListener("click", async () => {
-      if (isBusy(fill)) return;
+      if (token !== view || isBusy(fill)) return;
       setBusy(fill, true);
       fill.textContent = "Filling…";
       const result = await send({ type: "fillTab", tabId, frameId: login.frameId, id: login.id });
+      if (token !== view) return;
       if (result?.ok && result.applied) {
         window.close();
         return;
@@ -585,31 +597,58 @@ function rowFor(login, tabId) {
 
 function showList(token, logins, current) {
   if (token !== view) return;
-  rows = logins.map((login) => rowFor(login, current.id));
-  const list = document.createElement("div");
-  list.className = "list";
-  list.setAttribute("role", "list");
-  list.setAttribute("aria-label", `Logins for ${siteOf(current.url)}`);
-  list.append(...rows.map((row) => row.item));
-  ui.content.replaceChildren(list);
+  const site = siteOf(current.url);
+  const byFrameSite = new Map([["", []]]);
+  for (const login of logins) {
+    const host = login.embedded ? login.frameSite || "Embedded sign-in" : "";
+    if (!byFrameSite.has(host)) byFrameSite.set(host, []);
+    byFrameSite.get(host).push(rowFor(token, login, current.id));
+  }
+  groups = [...byFrameSite].filter(([, entries]) => entries.length).map(([host, entries]) => {
+    const section = document.createElement("section");
+    section.className = "login-group";
+    const heading = document.createElement("h2");
+    heading.className = "login-group-title";
+    heading.textContent = host ? `Sign-in frame · ${host}` : `Logins for ${site}`;
+    heading.setAttribute("tabindex", "-1");
+    const list = document.createElement("div");
+    list.className = "list";
+    list.setAttribute("role", "list");
+    list.setAttribute("aria-label", heading.textContent);
+    list.append(...entries.map((row) => row.item));
+    if (host || byFrameSite.size > 1) section.append(heading);
+    section.append(list);
+    return { section, heading, entries };
+  });
+  rows = groups.flatMap(({ entries }) => entries);
+  ui.content.replaceChildren(...groups.map(({ section }) => section));
   ui.search.value = "";
+  ui.clearSearch.hidden = true;
+  ui.searchShortcut.hidden = false;
   setCount(rows.length, rows.length);
   const searching = rows.length >= 2;
   ui.searchRow.hidden = !searching;
-  announce(`${rows.length} ${rows.length === 1 ? "login" : "logins"} for ${siteOf(current.url)}`);
+  announce(`${rows.length} ${rows.length === 1 ? "login" : "logins"} for ${site}`);
   if (searching) ui.search.focus();
-  else (rows[0].fill ?? rows[0].item.querySelector?.("button"))?.focus();
+  else if (rows[0].login.embedded) groups[0].heading.focus();
+  else focusRow(rows[0]);
 }
 
 /** Shows the rows that match every word typed; answers how many are shown. */
 function filter() {
   const words = ui.search.value.toLowerCase().split(/\s+/).filter(Boolean);
+  ui.clearSearch.hidden = !ui.search.value;
+  ui.searchShortcut.hidden = !!ui.search.value;
   let shown = 0;
   for (const row of rows) {
     row.item.hidden = !words.every((word) => row.search.includes(word));
     if (!row.item.hidden) shown++;
   }
-  if (rows.length) setCount(shown, rows.length);
+  for (const { section, entries } of groups) section.hidden = entries.every((row) => row.item.hidden);
+  if (rows.length) {
+    setCount(shown, rows.length);
+    announce(`${shown} of ${rows.length} ${rows.length === 1 ? "login" : "logins"} shown`);
+  }
   for (const old of [...ui.content.children]) if (old.classList.contains("none")) old.remove();
   if (rows.length && !shown) {
     const none = document.createElement("p");
@@ -644,8 +683,19 @@ function send(message) {
 }
 
 async function activeTab() {
-  if (!tab) [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
   return tab;
+}
+
+/** Refreshes the current page and the desktop connection together. */
+async function refresh() {
+  if (scanning || isBusy(ui.refresh)) return;
+  setBusy(ui.refresh, true);
+  try {
+    await Promise.all([refreshStatus(), load()]);
+  } finally {
+    setBusy(ui.refresh, false);
+  }
 }
 
 /** The logins of the current tab, or what stands in their way. */
@@ -736,7 +786,6 @@ async function scanQr() {
 /* Where to keep a scanned key: a new login (the default), or a saved one. The key itself stays in this function's closure, never in the page. */
 function showScanResult(token, tabId, found, logins) {
   if (token !== view) return;
-  rows = [];
   hideSearch();
   const info = found.info ?? {};
   const what = [info.issuer, info.account].filter(Boolean).join(" · ") || "this site";
@@ -810,22 +859,34 @@ async function keep(token, tabId, login, link, node) {
 // --- Keys -----------------------------------------------------------------------
 
 function onSearchKey(event) {
-  const first = shownRows()[0];
-  if (event.key === "Enter" && first?.fill) {
+  if (event.isComposing || event.repeat) return;
+  const shown = shownRows();
+  const first = shown[0];
+  if (event.key === "Enter" && first) {
     event.preventDefault();
-    first.fill.click();
+    if (shown.length === 1 && first.fill && !first.login.embedded) first.fill.click();
+    else focusRow(first);
   } else if (event.key === "ArrowDown" && first) {
     event.preventDefault();
     focusRow(first);
   } else if (event.key === "Escape" && ui.search.value) {
     // The first Esc clears the search; the next closes the popup.
     event.preventDefault();
-    ui.search.value = "";
-    filter();
+    clearSearch();
   }
 }
 
+function clearSearch() {
+  ui.search.value = "";
+  filter();
+  ui.search.focus();
+}
+
 function onListKey(event) {
+  if (event.key === "Enter" && event.repeat) {
+    event.preventDefault();
+    return;
+  }
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
   const shown = shownRows();
   const at = shown.findIndex((row) => row.item.contains(document.activeElement));
@@ -848,6 +909,8 @@ function onPageKey(event) {
 function start() {
   ui.search.addEventListener("input", filter);
   ui.search.addEventListener("keydown", onSearchKey);
+  ui.clearSearch.addEventListener("click", clearSearch);
+  ui.refresh.addEventListener("click", () => void refresh());
   ui.content.addEventListener("keydown", onListKey);
   document.addEventListener("keydown", onPageKey);
   ui.open.addEventListener("click", () => void openApp(ui.open));

@@ -13,9 +13,56 @@ mod state;
 mod store;
 mod walk;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use serde::Serialize;
+use tauri::Manager;
+use tokio::sync::watch;
+use crate::cloud::{CloudProvider, launch};
 pub use state::ProjectBackupsState;
 pub(crate) const CANCELLED: &str = "Cancelled.";
+/// How long to wait for Google Drive's drive to appear after starting it.
+const DRIVE_WAIT: Duration = Duration::from_secs(120);
+
+pub(crate) struct CloudStartup(watch::Receiver<bool>);
+impl CloudStartup {
+    fn pending(&self) -> bool {
+        !*self.0.borrow() && self.0.has_changed().is_ok()
+    }
+    async fn wait(&self) {
+        let mut status = self.0.clone();
+        let _ = status.wait_for(|finished| *finished).await;
+    }
+}
+
+/// Starts the saved Google Drive destination in the background when MYLE opens.
+pub(crate) fn start_cloud_on_launch(app: &tauri::App) {
+    let (finished, status) = watch::channel(false);
+    app.manage(CloudStartup(status));
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = start_saved_drive() {
+            eprintln!("Project Backups could not prepare Google Drive at startup: {error}");
+        }
+        finished.send_replace(true);
+    });
+}
+
+fn start_saved_drive() -> Result<(), String> {
+    let settings = {
+        let _edit = store::edit_lock();
+        store::load()?
+    };
+    if settings.provider != Some(CloudProvider::GoogleDrive)
+        || launch::start_google_drive()? == launch::Started::NotInstalled
+    {
+        return Ok(());
+    }
+    let start = Instant::now();
+    while start.elapsed() < DRIVE_WAIT && changes::checked_backup_root(&settings).is_err() {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Ok(())
+}
+
 /// The steps of a backup, as shown on the page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -60,6 +60,7 @@ export interface PageState {
   clouds: CloudChoice[];
   backupRoot: string | null;
   destinationError: string | null;
+  driveStarting: boolean;
   running: boolean;
   defaultExclusions: string[];
   missingSources: string[];
@@ -311,7 +312,7 @@ export interface DriveInfo {
 export type OpenTarget = "root" | "backups" | "source";
 export const projectBackupsApi = {
   /** On the first start this also imports backup_projects' projects. */
-  getState: () => invoke<PageState>("project_backups_get_state"),
+  getState: (waitForDrive = false) => invoke<PageState>("project_backups_get_state", { waitForDrive }),
   import: () => invoke<[ProjectBackupsSettings, ImportReport]>("project_backups_import"),
   /** A detected `path`, or null to pick the provider's folder; null back when that was cancelled. */
   setProvider: (provider: BackupProvider, path: string | null) =>

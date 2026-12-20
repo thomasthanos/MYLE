@@ -221,7 +221,7 @@ h1 {
 .search input {
   width: 100%;
   height: 34px;
-  padding: 0 72px 0 34px;
+  padding: 0 92px 0 34px;
   border: 1px solid var(--btn-border);
   border-radius: 10px;
   background: var(--input);
@@ -244,9 +244,15 @@ h1 {
   display: none;
 }
 
-.search kbd {
+.search-tools {
   position: absolute;
-  right: 44px;
+  right: 7px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.search kbd {
   padding: 0 5px;
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -255,8 +261,6 @@ h1 {
 }
 
 .count {
-  position: absolute;
-  right: 8px;
   min-width: 26px;
   padding: 1px 7px;
   border-radius: 999px;
@@ -298,6 +302,18 @@ main::-webkit-scrollbar-thumb:hover {
 .list {
   display: grid;
   gap: 6px;
+}
+
+.login-group + .login-group {
+  margin-top: 12px;
+}
+
+.login-group-title {
+  margin: 0 4px 5px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .login,
@@ -378,10 +394,8 @@ main::-webkit-scrollbar-thumb:hover {
 
 .other {
   color: var(--text-3);
-}
-
-.other.embedded {
-  color: var(--warn);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
 .actions {
@@ -427,6 +441,15 @@ main::-webkit-scrollbar-thumb:hover {
 
 .copy.pending svg {
   animation: pulse 0.9s var(--ease) infinite;
+}
+
+.refresh {
+  flex: none;
+}
+
+.copy.clear-search {
+  width: 23px;
+  height: 23px;
 }
 
 .copy.done {

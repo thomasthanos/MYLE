@@ -1,5 +1,6 @@
 <script lang="ts">
   import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+  import Check from "@lucide/svelte/icons/check";
   import X from "@lucide/svelte/icons/x";
   import AppIcon from "./AppIcon.svelte";
   import JobProgress from "./JobProgress.svelte";
@@ -13,13 +14,17 @@
   const job = $derived(appsState.jobs[app.id.toLowerCase()]);
   const selected = $derived(appsState.isSelected(app));
   const betterDiscord = $derived(app.id === "Custom.BetterDiscord");
-  const discordMod = $derived(betterDiscord || app.id === "Custom.Vencord");
+  const vencord = $derived(app.id === "Custom.Vencord");
+  const betterDiscordChannels = $derived([
+    { key: "stable" as const, label: "Stable", available: info?.stableAvailable, patched: info?.activated },
+    { key: "ptb" as const, label: "PTB", available: info?.ptbAvailable, patched: info?.ptbPatched },
+  ]);
   const showActivate = $derived(
-    !!app.activateLabel && status !== "missing" && status !== "unknown" && !info?.activated && !job &&
-      (!discordMod || info?.stableAvailable === true),
+    !betterDiscord && !!app.activateLabel && status !== "missing" && status !== "unknown" && !info?.activated && !job &&
+      (!vencord || info?.stableAvailable === true),
   );
   const stable = $derived.by(() => {
-    if (!discordMod) return null;
+    if (!vencord) return null;
     if (info?.activated === undefined) return { label: "Checking…", tone: "idle" };
     if (!info.installed) return { label: "Not installed", tone: "idle" };
     if (info.stableAvailable === undefined) return { label: "Checking Stable…", tone: "idle" };
@@ -32,7 +37,7 @@
   const showPtb = $derived(
     // PTB only means something once the mod is actually here: on a card that
     // says "Not installed", a PTB segment offers something that cannot work.
-    discordMod && status !== "missing" && status !== "unknown" && info?.ptbAvailable === true,
+    vencord && status !== "missing" && status !== "unknown" && info?.ptbAvailable === true,
   );
   const installedVersion = $derived.by(() => {
     const version = info?.version?.trim();
@@ -60,13 +65,48 @@
     <AppIcon {app} {status} size={32} />
     <span class="names">
       <span class="name" title={app.name}>{app.name}</span>
-      <span class="id" title={app.id}>{app.id}</span>
+      {#if betterDiscord}
+        <span class="client-type">Classic Discord</span>
+      {:else}
+        <span class="id" title={app.id}>{app.id}</span>
+      {/if}
     </span>
   </label>
   <div class="bottom">
     <div class="foot">
       {#if job}
         <JobProgress {job} />
+      {:else if betterDiscord}
+        <div class="channel-list" role="group" aria-label="BetterDiscord channels">
+          {#each betterDiscordChannels as channel (channel.key)}
+            <div class="channel-row">
+              <span class="channel-info">
+                <strong>{channel.label}</strong>
+                <span class="channel-status" class:patched={channel.available && channel.patched}>
+                  {#if channel.available === undefined}
+                    Checking…
+                  {:else if !channel.available}
+                    Not found
+                  {:else if channel.patched}
+                    <Check size={12} aria-hidden="true" /> Patched
+                  {:else}
+                    Ready to patch
+                  {/if}
+                </span>
+              </span>
+              {#if channel.available}
+                <button
+                  type="button"
+                  class="btn small channel-action"
+                  class:ghost={channel.patched}
+                  aria-label="{channel.patched ? 'Repatch' : 'Patch'} Discord {channel.label}"
+                  disabled={appsState.externallyLocked}
+                  onclick={() => appsState.patchBetterDiscord(app, channel.key)}
+                >{channel.patched ? "Repatch" : "Patch"}</button>
+              {/if}
+            </div>
+          {/each}
+        </div>
       {:else if stable}
         <div class="mod-states">
           <span class="status {status} mod-state" class:ok={stable.tone === "ok"} class:warn={stable.tone === "warn"} title={stable.title}>{stable.label}</span>
@@ -82,18 +122,17 @@
               Patch PTB
             </button>
           {/if}
-          {#if betterDiscord}
-            <span class="status phoenix-note" title="BetterDiscord support for Discord Phoenix is pending.">Phoenix is coming</span>
-          {/if}
         </div>
       {:else}
         <span class="status {status}" title={statusTitle}><span class="status-text">{statusText}</span></span>
       {/if}
     </div>
     <div class="actions">
-      {#if showActivate}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.activate(app)}>{discordMod ? "Patch Stable" : app.activateLabel}</button>{/if}
+      {#if showActivate}<button class="btn small" disabled={appsState.externallyLocked} onclick={() => appsState.activate(app)}>{vencord ? "Patch Stable" : app.activateLabel}</button>{/if}
       {#if job}
-        <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => appsState.cancel(app)}><X size={16} /></button>
+        {#if job.cancellable !== false}
+          <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => appsState.cancel(app)}><X size={16} /></button>
+        {/if}
       {:else}
         <button class="icon-btn" title="Open website" aria-label="Open the {app.name} website" onclick={() => appsState.openSite(app)}><ArrowUpRight size={16} /></button>
       {/if}
@@ -122,6 +161,7 @@
   }
   .name { font-weight: 600; }
   .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; }
+  .client-type { color: var(--text-3); font-size: 11px; }
   .bottom { grid-area: bottom; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
   .foot { display: flex; flex: 1 1 128px; align-items: center; min-width: 0; }
   .mod-states { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
@@ -129,7 +169,13 @@
   .mod-state.ok { color: rgb(62 207 142 / 0.92); }
 
   .mod-state.warn { color: #ffd9a8; }
-  .phoenix-note { color: var(--text-2); }
+  .channel-list { display: grid; width: 100%; min-width: 0; }
+  .channel-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 34px; padding: 3px 0; border-top: 1px solid var(--glass-border); }
+  .channel-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; min-width: 0; }
+  .channel-info strong { font-size: 12px; font-weight: 600; }
+  .channel-status { display: inline-flex; align-items: center; gap: 3px; color: var(--text-3); font-size: 11px; }
+  .channel-status.patched { color: var(--ok); }
+  .channel-action { min-height: 26px; padding-inline: 8px; }
 
   .mod-state.clickable {
     text-align: left;

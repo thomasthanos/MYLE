@@ -1,7 +1,9 @@
 // ! Starting a cloud app that is installed but not running. ! ! - Google Drive for desktop shows its files on a drive of its own (`G:`), ! which only exists while `GoogleDriveFS.exe` runs: nothing can be written ! there before it starts. Each update installs into a new version folder, ! so the newest one is started. ! - Dropbox's folder is an ordinary folder, writable without the app; the app ! is started so that a backup syncs (and online-only files can be read).
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 const GOOGLE_DRIVE_EXE: &str = "GoogleDriveFS.exe";
 const DROPBOX_EXE: &str = "Dropbox.exe";
+static GOOGLE_DRIVE_START: Mutex<()> = Mutex::new(());
 /// What happened when the app was asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Started {
@@ -11,6 +13,8 @@ pub(crate) enum Started {
 }
 /// Starts Google Drive for desktop unless it already runs.
 pub(crate) fn start_google_drive() -> Result<Started, String> {
+    // A backup or a manual launch can overlap MYLE's background launch.
+    let _start = GOOGLE_DRIVE_START.lock().unwrap_or_else(|error| error.into_inner());
     if process_running(GOOGLE_DRIVE_EXE) {
         return Ok(Started::AlreadyRunning);
     }

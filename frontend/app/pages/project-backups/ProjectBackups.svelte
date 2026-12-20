@@ -292,7 +292,12 @@
         </div>
       {/if}
     {/each}
-    {#if hasDestination && pb.destinationError}
+    {#if hasDestination && pb.page.driveStarting}
+      <div class="banner surface" role="status">
+        <LoaderCircle class="spin" size={17} />
+        <span>Waiting for Google Drive…</span>
+      </div>
+    {:else if hasDestination && pb.destinationError}
       {@const provider = pb.provider}
       <div class="banner warning surface" role="status">
         <CloudOff size={17} />

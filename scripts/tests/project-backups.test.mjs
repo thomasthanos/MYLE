@@ -414,14 +414,23 @@ test("the three-day check waits for the shared backup destination and keeps the 
   let destinationError = issue;
   let calls = 0;
   checker.lastChangeCheck = now - 3 * DAY;
-  api.getState = async () => ({ ...page, destinationError });
+  const startup = deferred();
+  api.getState = async (waitForDrive) => {
+    assert.equal(waitForDrive, true);
+    await startup.promise;
+    return { ...page, destinationError };
+  };
   api.changes = async () => {
     calls++;
     return [answer("A", "upToDate", now), answer("B", "upToDate", now)];
   };
   while (toast.visible.length) toast.dismiss(toast.visible[0].id);
   try {
-    await checker.checkScheduledChanges(now);
+    const checking = checker.checkScheduledChanges(now);
+    await Promise.resolve();
+    assert.equal(toast.visible.length, 0, "the reminder waits for Google Drive to mount");
+    startup.resolve();
+    await checking;
     assert.equal(calls, 0, "the archived files cannot be compared while the shared destination is offline");
     assert.equal(checker.lastChangeCheck, now - 3 * DAY, "an offline destination does not complete the scheduled check");
     assert.equal(checker.destinationError, issue);
@@ -442,6 +451,32 @@ test("the three-day check waits for the shared backup destination and keeps the 
   } finally {
     Object.assign(api, original);
     while (toast.visible.length) toast.dismiss(toast.visible[0].id);
+  }
+});
+
+test("the page refreshes its destination once Google Drive finishes starting", async () => {
+  const checker = new state.constructor();
+  const original = api.getState;
+  const page = state.page;
+  const startup = deferred();
+  const requests = [];
+  api.getState = async (waitForDrive) => {
+    requests.push(waitForDrive === true);
+    return waitForDrive ? startup.promise : { ...page, driveStarting: true, destinationError: "Drive is mounting." };
+  };
+  try {
+    const refreshing = checker.init();
+    await Promise.resolve();
+    assert.equal(checker.loading, false);
+    assert.equal(checker.page.driveStarting, true);
+    assert.deepEqual(requests, [false, true]);
+
+    startup.resolve({ ...page, driveStarting: false, destinationError: null });
+    await refreshing;
+    assert.equal(checker.page.driveStarting, false);
+    assert.equal(checker.destinationError, null);
+  } finally {
+    api.getState = original;
   }
 });
 

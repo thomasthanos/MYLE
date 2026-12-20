@@ -117,6 +117,8 @@ function fakeDocument() {
   chip.append(element("chip-text", "span"));
   const searchRow = element("search-row", "div", true);
   searchRow.append(element("search", "input"), element("count", "span", true));
+  searchRow.append(element("search-shortcut", "kbd"), element("clear-search", "button", true));
+  element("refresh", "button");
   element("live", "p");
   element("toast", "p", true);
   element("scan", "button");
@@ -140,6 +142,7 @@ function popup(url, answer = () => ({ ok: true, enabled: true, state: "unlocked"
   const sent = [];
   const timers = new Map();
   let nextTimer = 1;
+  let activeTab = { id: 7, url };
   const window = { closed: false, close() { this.closed = true; } };
   const chrome = {
     runtime: {
@@ -149,7 +152,7 @@ function popup(url, answer = () => ({ ok: true, enabled: true, state: "unlocked"
       },
       getManifest: () => ({ version: "1.7.0" }),
     },
-    tabs: { query: async () => [{ id: 7, url }] },
+    tabs: { query: async () => [activeTab] },
     storage: { local: { get: async () => ({}), set: async () => {} } },
   };
   const context = vm.createContext({
@@ -174,7 +177,7 @@ function popup(url, answer = () => ({ ok: true, enabled: true, state: "unlocked"
       timer.run();
     }
   };
-  return { context, document, window, sent, timers, id, text, runTimers };
+  return { context, document, window, sent, timers, id, text, runTimers, setTab: (next) => (activeTab = next) };
 }
 const login = (extra = {}) => ({
   id: "a", title: "Example", username: "ana@example.com", site: "example.com", exact: true,
@@ -231,6 +234,59 @@ test("the status and the logins are asked for side by side", async () => {
   opened.id("search").value = "work";
   opened.id("search").dispatch("input");
   assert.equal(opened.id("count").textContent, "1/2");
+});
+test("search separates embedded sign-ins and requires an explicit fill when the destination is ambiguous", async () => {
+  const opened = popup("https://example.com/login", (message) => {
+    if (message.type === "tabLogins") return { ok: true, logins: [
+      login({ id: "provider", title: "Provider", username: "provider@id.example.net", frameId: 9, frameSite: "id.example.net", embedded: true }),
+      login(),
+    ] };
+    if (message.type === "fillTab") return { ok: true, applied: true };
+    return { ok: true, state: "unlocked" };
+  });
+  await settle();
+  assert.deepEqual(opened.id("content").children.map((group) => group.querySelector("h2").textContent),
+    ["Logins for example.com", "Sign-in frame · id.example.net"]);
+  const search = opened.id("search");
+  search.dispatch("keydown", { key: "Enter" });
+  assert.equal(opened.document.activeElement.getAttribute("aria-label"), "Fill Example");
+  assert.equal(opened.sent.filter((message) => message.type === "fillTab").length, 0);
+  search.value = "provider";
+  search.dispatch("input");
+  assert.equal(opened.id("content").children[0].hidden, true);
+  search.dispatch("keydown", { key: "Enter" });
+  assert.equal(opened.document.activeElement.getAttribute("aria-label"), "Fill Provider on id.example.net");
+  assert.equal(opened.sent.filter((message) => message.type === "fillTab").length, 0);
+  opened.id("clear-search").click();
+  assert.equal(opened.id("content").children[0].hidden, false);
+  assert.equal(opened.document.activeElement, search);
+  search.value = "no-match";
+  search.dispatch("input");
+  assert.equal(opened.id("count").textContent, "0/2");
+  search.value = "ana@";
+  search.dispatch("input");
+  search.dispatch("keydown", { key: "Enter" });
+  await settle();
+  assert.deepEqual(opened.sent.filter((message) => message.type === "fillTab").map(({ id, frameId }) => [id, frameId]), [["a", 0]]);
+});
+test("refresh reads the current tab and an earlier fill cannot close the refreshed popup", async () => {
+  const fill = deferred();
+  const opened = popup("https://example.com/login", (message) => {
+    if (message.type === "tabLogins") return { ok: true, logins: [login({ title: message.tabId === 7 ? "Old tab" : "New tab" })] };
+    if (message.type === "fillTab") return fill.promise;
+    return { ok: true, state: "unlocked" };
+  });
+  await settle();
+  opened.document.activeElement.click();
+  opened.setTab({ id: 8, url: "https://next.example.com/login" });
+  opened.id("refresh").click();
+  await settle();
+  fill.resolve({ ok: true, applied: true });
+  await settle();
+  assert.match(opened.text(), /New tab/);
+  assert.equal(opened.id("site").textContent, "next.example.com");
+  assert.equal(opened.window.closed, false);
+  assert.deepEqual(opened.sent.filter((message) => message.type === "tabLogins").map(({ tabId }) => tabId), [7, 8]);
 });
 test("a late list never covers a scanned 2FA key", async () => {
   const first = deferred();

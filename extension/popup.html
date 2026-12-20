@@ -26,12 +26,20 @@
       <button class="chip idle" id="chip" type="button" aria-disabled="true" hidden>
         <span class="dot" aria-hidden="true"></span><span id="chip-text">Checking…</span>
       </button>
+      <button class="copy refresh" id="refresh" type="button" aria-label="Refresh logins and connection" data-tooltip="Refresh logins and connection">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6 8a7 7 0 0 1 11-2l3 6M4 12l3 6a7 7 0 0 0 11-2" /></svg>
+      </button>
     </header>
     <div class="search" id="search-row" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
       <input id="search" type="search" placeholder="Search logins" autocomplete="off" spellcheck="false" aria-label="Search this site's logins" aria-keyshortcuts="/" />
-      <kbd aria-hidden="true">/</kbd>
-      <span class="count" id="count" hidden></span>
+      <div class="search-tools">
+        <kbd id="search-shortcut" aria-hidden="true">/</kbd>
+        <button class="copy clear-search" id="clear-search" type="button" aria-label="Clear search" data-tooltip="Clear search" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12" /></svg>
+        </button>
+        <span class="count" id="count" hidden></span>
+      </div>
     </div>
     <main id="content">
       <div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
