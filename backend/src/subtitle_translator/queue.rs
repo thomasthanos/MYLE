@@ -640,7 +640,11 @@ pub(crate) async fn subtitle_translator_rename_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::subtitle_translator::{SourceLanguage, document::Document, resume, translate};
+    use crate::subtitle_translator::{
+        SourceLanguage,
+        document::{Document, Format},
+        resume, translate,
+    };
 
     #[tokio::test]
     async fn a_run_cut_off_by_closing_is_offered_again_and_a_cancelled_one_is_not() {
@@ -745,6 +749,40 @@ mod tests {
         std::fs::remove_file(export).unwrap();
         job.find_finished(true).await;
         assert_eq!(ready(), [false, false]);
+    }
+
+    #[tokio::test]
+    async fn opens_an_export_folder_and_reuses_it_for_new_subtitles() {
+        let root = crate::test_dirs::temp_dir("subtitle-open-exports");
+        let folder = root.join("myle output");
+        let legacy = folder.join("MYLE Output/Subtitles");
+        std::fs::create_dir_all(&legacy).unwrap();
+        let video = folder.join("Wangan Midnight - 26.enhanced.960p.mkv");
+        std::fs::write(&video, b"video").unwrap();
+        let old_subtitles = legacy.join("Wangan Midnight - 26.enhanced.960p.el.ass");
+        std::fs::write(&old_subtitles, "Παλιοί υπότιτλοι").unwrap();
+
+        let job = SubtitleTranslator::default();
+        job.load_folder(folder.clone()).await.unwrap();
+        {
+            let session = job.lock();
+            assert_eq!(session.output_folder().as_deref(), Some(folder.as_path()));
+            let episodes = &session.folder.as_ref().unwrap().episodes;
+            assert_eq!(episodes.len(), 1);
+            assert_eq!(episodes[0].path, video);
+            assert!(episodes[0].stage() == Stage::Done);
+        }
+
+        let new_subtitles =
+            media::save_subtitles(&video, Format::Ass, false, "Νέοι υπότιτλοι").unwrap();
+        assert_eq!(
+            new_subtitles.parent(),
+            Some(folder.join("Subtitles").as_path())
+        );
+        assert_eq!(
+            media::published_subtitle_paths(&video, Format::Ass).collect::<Vec<_>>(),
+            [new_subtitles, old_subtitles]
+        );
     }
 
     #[tokio::test]
@@ -881,12 +919,13 @@ mod tests {
             let format = track.format.unwrap();
             let source = media::extract(&video, track.index, format).await.unwrap();
             let document = Document::parse(format, source).unwrap();
-            let existing = media::primary_subtitle_path(&video.path, format).unwrap();
+            let existing =
+                media::published_subtitle_paths(&video.path, format).find(|path| path.is_file());
             if track.source_language() == Some(SourceLanguage::Russian) {
                 assert!(video.preferred_track(false).is_none());
                 assert_eq!(track.index, 4);
                 assert!(document.cues.len() >= 270);
-                if existing.is_file() {
+                if let Some(existing) = existing {
                     assert!(
                         translate::restore_published(&document, &existing).is_some(),
                         "Could not reuse {}",
@@ -902,6 +941,7 @@ mod tests {
                         .into_owned(),
                 );
             } else {
+                let existing = existing.expect("existing Greek subtitles");
                 assert!(
                     translate::restore_published(&document, &existing).is_some(),
                     "Could not reuse {}",

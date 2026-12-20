@@ -140,8 +140,11 @@ pub(crate) enum Encoding {
 impl Output {
     /// The translation MYLE saved for this track before, read back from its file.
     fn published(video: &Video, track: &Track, document: &Arc<Document>) -> Option<Self> {
-        let path = media::primary_subtitle_path(&video.path, document.format)?;
-        let translation = translate::restore_published(document, &path)?;
+        let (path, translation) = media::published_subtitle_paths(&video.path, document.format)
+            .find_map(|path| {
+                let translation = translate::restore_published(document, &path)?;
+                Some((path, translation))
+            })?;
         Some(Self {
             track: track.index,
             source_language: track.source_language().unwrap_or(SourceLanguage::English),

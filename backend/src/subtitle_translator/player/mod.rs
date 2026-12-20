@@ -1,6 +1,7 @@
 mod engine;
 mod pointer;
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
@@ -350,8 +351,9 @@ fn find_subtitle(video: &Path) -> Option<PathBuf> {
         .and_then(|path| path.file_stem())
         .and_then(|stem| stem.to_str())
         .map(str::to_lowercase);
-    [media::subtitles_folder(folder), folder.to_owned()]
-        .into_iter()
+    media::output_locations(folder)
+        .map(|output| output.join("Subtitles"))
+        .chain(std::iter::once(folder.to_owned()))
         .enumerate()
         .filter_map(|(priority, folder)| Some((priority, std::fs::read_dir(folder).ok()?)))
         .flat_map(|(priority, entries)| {
@@ -365,7 +367,7 @@ fn find_subtitle(video: &Path) -> Option<PathBuf> {
                     .as_ref()
                     .and_then(|stem| subtitle_rank(stem, &path))
             })?;
-            path.is_file().then_some(((rank, priority == 0), path))
+            path.is_file().then_some(((rank, Reverse(priority)), path))
         })
         .max()
         .map(|(_, path)| path)

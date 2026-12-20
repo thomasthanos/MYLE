@@ -79,7 +79,7 @@ pub(super) fn watch_key(path: &Path) -> String {
     }
     let folder = path
         .parent()
-        .filter(|folder| !folder.ends_with("MYLE Output"))
+        .filter(|folder| !media::is_output_folder(folder))
         .or_else(|| path.parent()?.parent())
         .and_then(Path::file_name)
         .unwrap_or_default()
@@ -163,7 +163,8 @@ impl Enhanced {
     /// Unfinished ones are in a hidden working folder until they are complete.
     pub(super) fn find(folder: &Path) -> Self {
         let mut newest: HashMap<String, (SystemTime, PathBuf)> = HashMap::new();
-        for directory in [media::output_folder(folder), folder.to_owned()] {
+        let beside = (!media::is_output_folder(folder)).then(|| folder.to_owned());
+        for directory in media::output_locations(folder).chain(beside) {
             let Ok(entries) = std::fs::read_dir(directory) else {
                 continue;
             };
@@ -211,6 +212,7 @@ impl Enhanced {
 
 pub(super) fn scan(folder: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
+    let include_exports = media::is_output_folder(folder);
     for entry in std::fs::read_dir(folder).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
@@ -218,10 +220,11 @@ pub(super) fn scan(folder: &Path) -> Result<Vec<PathBuf>, String> {
             && path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
-            && !path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .is_some_and(generated_video)
+            && (include_exports
+                || !path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(generated_video))
         {
             let order =
                 episode_name(&path).map(|name| (name.season.unwrap_or_default(), name.number));
@@ -255,12 +258,10 @@ pub(super) fn rename_episode(from: &Path, to: &Path) -> Result<Vec<(PathBuf, Pat
         .and_then(|stem| stem.to_str())
         .ok_or("Invalid short episode name.")?;
     let mut moves = Vec::new();
-    for directory in [
-        folder.to_path_buf(),
-        media::output_folder(folder),
-        media::subtitles_folder(folder),
-        media::output_folder(folder).join("Previews"),
-    ] {
+    let exports = media::output_locations(folder)
+        .flat_map(|output| [output.join("Subtitles"), output.join("Previews"), output])
+        .filter(|output| output != folder);
+    for directory in std::iter::once(folder.to_path_buf()).chain(exports) {
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if directory != folder && error.kind() == std::io::ErrorKind::NotFound => {

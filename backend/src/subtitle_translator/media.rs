@@ -515,8 +515,26 @@ pub(super) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+const OUTPUT_FOLDER_NAME: &str = "MYLE Output";
+
+pub(super) fn is_output_folder(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(OUTPUT_FOLDER_NAME))
+}
+
 pub(super) fn output_folder(source: &Path) -> PathBuf {
-    source.join("MYLE Output")
+    if is_output_folder(source) {
+        source.to_path_buf()
+    } else {
+        source.join(OUTPUT_FOLDER_NAME)
+    }
+}
+
+pub(super) fn output_locations(source: &Path) -> impl Iterator<Item = PathBuf> {
+    let output = output_folder(source);
+    // Older versions saved exports from imported exports one folder deeper.
+    let previous = (output == source).then(|| source.join(OUTPUT_FOLDER_NAME));
+    std::iter::once(output).chain(previous)
 }
 
 pub(super) fn subtitles_folder(source: &Path) -> PathBuf {
@@ -578,11 +596,21 @@ pub(super) fn save_subtitles(
     )
 }
 
-pub(super) fn primary_subtitle_path(video: &Path, format: Format) -> Option<PathBuf> {
-    let mut name = video.file_stem()?.to_os_string();
-    name.push(".el.");
-    name.push(format.extension());
-    Some(subtitles_folder(video.parent()?).join(name))
+pub(super) fn published_subtitle_paths(
+    video: &Path,
+    format: Format,
+) -> impl Iterator<Item = PathBuf> {
+    let filename = video.file_stem().map(|stem| {
+        let mut name = stem.to_os_string();
+        name.push(".el.");
+        name.push(format.extension());
+        name
+    });
+    video
+        .parent()
+        .into_iter()
+        .flat_map(output_locations)
+        .filter_map(move |folder| Some(folder.join("Subtitles").join(filename.as_ref()?)))
 }
 
 /// Whether MYLE has saved a finished translation of `video`, in any session.
@@ -590,7 +618,8 @@ pub(super) fn primary_subtitle_path(video: &Path, format: Format) -> Option<Path
 pub(super) fn is_translated(video: &Path) -> bool {
     [Format::Ass, Format::Srt]
         .into_iter()
-        .filter_map(|format| primary_subtitle_path(video, format)?.metadata().ok())
+        .flat_map(|format| published_subtitle_paths(video, format))
+        .filter_map(|path| path.metadata().ok())
         .any(|file| file.is_file() && file.len() > 0)
 }
 
