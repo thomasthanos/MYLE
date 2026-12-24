@@ -117,7 +117,7 @@
 {#if hub.purgePreview}<PurgeDialog />{/if}
 
 <style>
-  .page { min-width: 0; max-inline-size: 1800px; }
+  .page { min-width: 0; }
   .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
   header { min-width: 0; }
   .title { display: flex; align-items: center; gap: 9px; }
@@ -141,6 +141,14 @@
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-items: stretch; gap: 12px; }
 
   .cards:has(:global(.collapse.open)) { align-items: start; }
+
+  /* With HubCard's own rule: one short row per action. */
+  @media (min-width: 1400px) and (min-height: 820px) {
+    .cards { grid-template-columns: minmax(0, 1fr); }
+    .status-chip { height: 31px; padding: 0 12px; font-size: 12px; }
+    .mutex { padding: 7px 13px; font-size: 12px; }
+    h1 { font-size: 28px; }
+  }
 
   @media (max-width: 760px) {
     .top {

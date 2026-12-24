@@ -234,6 +234,14 @@
 
   .indeterminate .fill { width: 35%; transition: none; animation: sweep 1.2s var(--ease-in-out) infinite; }
 
+  @media (min-width: 1650px) and (min-height: 930px) {
+    .card { padding: 18px 18px 16px; }
+    .icon { width: 50px; height: 50px; }
+    h3 { font-size: 16.5px; }
+    .desc { font-size: 13.5px; }
+    .foot { margin-top: 10px; }
+  }
+
   @keyframes sweep {
     from {
       transform: translateX(-100%);

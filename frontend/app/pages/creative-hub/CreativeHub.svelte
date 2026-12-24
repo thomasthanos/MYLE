@@ -48,9 +48,10 @@
     font-size: 13px;
   }
 
+  /* At most four columns. */
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(max(268px, 22%), 1fr));
     gap: 12px;
   }
 

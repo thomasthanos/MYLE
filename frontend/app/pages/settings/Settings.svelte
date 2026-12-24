@@ -479,7 +479,7 @@
   .frame {
     container: settings-page / inline-size;
     inline-size: 100%;
-    max-inline-size: 1360px;
+    max-inline-size: 1720px;
     margin-inline: auto;
   }
 

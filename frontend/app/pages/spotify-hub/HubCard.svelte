@@ -151,7 +151,7 @@
   .track span { position: absolute; inset: 0; border-radius: inherit; background: rgb(var(--tone)); box-shadow: 0 0 10px rgb(var(--tone) / 0.5); transform-origin: left; transition: transform 160ms linear; }
   .track.indeterminate span { width: 34%; animation: sweep 1.2s var(--ease-in-out) infinite; }
 
-  @media (max-width: 980px) {
+  @media (max-width: 980px), (min-width: 1400px) and (min-height: 820px) {
     .main {
       grid-template-columns: auto minmax(0, 1fr) auto;
       grid-template-rows: auto auto;
@@ -187,6 +187,20 @@
       grid-column: 2 / -1;
       grid-row: 2;
     }
+  }
+
+  @media (min-width: 1400px) and (min-height: 820px) {
+    .card { padding: 18px 20px; }
+    .main { gap: 12px 18px; }
+    .icon { align-self: center; width: 52px; height: 52px; border-radius: 15px; }
+    .icon :global(svg) { width: 25px; height: 25px; }
+    .copy { align-self: center; }
+    h2 { font-size: 17px; }
+    .copy p { margin-top: 4px; font-size: 13px; }
+    .copy .detail { font-size: 12px; }
+    .status { padding: 5px 12px; font-size: 12px; }
+    .actions :global(.btn) { min-width: 170px; height: 38px; font-size: 13.5px; }
+    .progress-meta { font-size: 12.5px; }
   }
 
   @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(295%); } }

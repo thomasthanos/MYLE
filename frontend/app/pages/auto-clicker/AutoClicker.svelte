@@ -344,7 +344,7 @@
             <div class="seq-icon-pill"><Route size={18} /></div>
             <div class="seq-panel-text">
               <h2>Recorded Points Sequence</h2>
-              <p>Coordinates are clicked in order before repeating or concluding.</p>
+              <p>Clicks each point in order, then starts again.</p>
             </div>
             <span class="counter-badge">{config.steps.length} / 128 points</span>
           </div>
@@ -419,8 +419,8 @@
           </div>
         {/if}
 
-        <!-- Steps Grid: Responsive tiling cards without dead space -->
-        <div class="sequence-steps-section">
+        <!-- A card for each point; the button that adds the next one takes its place in the grid. -->
+        <div class="steps">
           <div class="steps-grid">
             {#each config.steps as step, index (step.id)}
               <StepEditor
@@ -436,11 +436,12 @@
                 onmove={direction => s.moveStep(index, direction)}
               />
             {/each}
+            {#if config.steps.length < 128}
+              <button type="button" class="add-step-cta" disabled={s.busy} onclick={() => s.addStep()}>
+                <Plus size={18} /><span>Add point {config.steps.length + 1}</span>
+              </button>
+            {/if}
           </div>
-
-          <button class="btn add-step-cta" disabled={s.busy || config.steps.length >= 128} onclick={() => s.addStep()}>
-            <Plus size={16} /><span>Add sequence point ({config.steps.length + 1} of 128)</span>
-          </button>
         </div>
 
         <div class="hotkey-status-row seq-hotkey-footer">
@@ -1059,38 +1060,82 @@
   .seq-prog-info { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
   .seq-prog-meta { margin-left: auto; font-size: 11px; color: var(--text-3); }
 
-  /* Responsive Steps Grid */
-  .sequence-steps-section { display: flex; flex-direction: column; gap: 14px; }
-  .steps-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
-    gap: 14px;
-    width: 100%;
-  }
+  .steps { container: steps / inline-size; }
+  .steps-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .add-step-cta {
-    width: 100%;
-    height: 42px;
-    border-radius: 10px;
-    border: 1px dashed rgba(255, 255, 255, 0.2);
-    background: rgba(255, 255, 255, 0.02);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 56px;
+    border: 1px dashed rgba(255, 255, 255, 0.18);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.012);
     color: var(--text-2);
     font-size: 13px;
     font-weight: 600;
-    gap: 8px;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
   }
-  .add-step-cta:hover:not(:disabled) {
-    border-color: rgb(var(--accent-rgb) / 0.6);
-    background: rgb(var(--accent-rgb) / 0.08);
-    color: var(--text-1);
-    transform: translateY(-0.5px);
+  .add-step-cta:hover:not(:disabled) { border-color: rgb(var(--accent-rgb) / 0.6); background: rgb(var(--accent-rgb) / 0.08); color: var(--text-1); }
+  .add-step-cta:disabled { opacity: 0.5; cursor: default; }
+
+  /* Alone on its line, the add button is as wide as the line. */
+  @container steps (min-width: 860px) and (max-width: 1699.98px) {
+    .steps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .add-step-cta:nth-child(2n + 1) { grid-column: 1 / -1; }
+  }
+  @container steps (min-width: 1700px) {
+    .steps-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .add-step-cta:nth-child(3n + 1) { grid-column: 1 / -1; }
   }
   .seq-hotkey-footer { justify-content: center; padding-top: 4px; }
 
   /* -------------------------------------------------------------
      MEDIA QUERIES FOR COMPACT & LARGE SCREENS
   ------------------------------------------------------------- */
+  /* Slightly larger controls in a large window. */
+  @media (min-width: 1650px) and (min-height: 930px) {
+    .top-control-bar { padding: 12px 18px; }
+    .mode-tab { padding: 10px 18px; }
+    .mode-info strong { font-size: 14px; }
+    .mode-info small, .profile-label, .save-status-indicator { font-size: 12px; }
+    .studio-header { padding: 22px 28px; }
+    .studio-icon-bubble { width: 44px; height: 44px; }
+    .studio-header-text h2 { font-size: 17px; }
+    .studio-header-text p, .cps-badge, .cursor-badge, .group-label { font-size: 13px; }
+    .studio-body-grid { gap: 26px; padding: 26px 28px; }
+    .studio-column { gap: 18px; padding: 18px 20px; }
+    .column-title { font-size: 14.5px; }
+    .form-row-2col { gap: 18px; }
+    .form-group { gap: 9px; }
+    .full-stepper, .stepper-box.compact-clean.full-stepper { height: 40px; }
+    .form-group :global(.select-btn) { height: 40px; font-size: 13.5px; }
+    .preset-chip { height: 48px; }
+    .preset-label { font-size: 14px; }
+    .preset-cps { font-size: 12px; }
+    .repeat-seg-track button { min-height: 42px; font-size: 13px; }
+    .count-chip { min-height: 38px; font-size: 13px; }
+    .studio-footer { padding: 22px 28px; }
+    .run-cta:not(.seq-cta) { min-height: 50px; font-size: 15px; }
+  }
+
+  /* The smallest standard window (1280x720) shows the Start button without scrolling. */
+  @media (min-width: 901px) and (max-height: 780px) {
+    .clicker-container { gap: 10px; }
+    .top-control-bar { padding: 5px 12px; }
+    .studio-header { padding: 7px 18px; }
+    .studio-body-grid { gap: 14px; padding: 12px 18px; }
+    .studio-column { gap: 10px; padding: 11px 14px; }
+    .column-title { padding-bottom: 6px; }
+    .studio-footer { padding: 7px 18px; }
+  }
+
+  /* The sequence bar stays on one line. */
+  @media (max-width: 1400px) {
+    .seq-panel-text p { display: none; }
+  }
+
   @media (max-width: 900px) {
     .top-control-bar { flex-direction: column; align-items: stretch; gap: 10px; }
     .mode-track { width: 100%; }
@@ -1101,6 +1146,5 @@
     .studio-footer-cta { align-items: stretch; min-width: 0; }
     .sequence-control-panel { flex-direction: column; align-items: stretch; gap: 14px; }
     .seq-panel-right { justify-content: space-between; }
-    .steps-grid { grid-template-columns: 1fr; }
   }
 </style>

@@ -787,9 +787,7 @@
   .translator {
     container-type: inline-size;
     width: 100%;
-    max-width: 1280px;
     min-width: 0;
-    margin-inline: auto;
     padding-bottom: 24px;
     color: var(--text-1);
   }
@@ -802,7 +800,7 @@
   .language-pair { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 13px; margin-top: 3px; }
   .workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(270px, 31cqw, 340px);
+    grid-template-columns: minmax(0, 1fr) clamp(270px, 26cqw, 460px);
     grid-template-areas: "source settings" "results settings" "queue settings";
     grid-template-rows: auto auto 1fr;
     align-items: start;
@@ -905,7 +903,7 @@
     font-size: 14px;
   }
   .episode-list, .cue-list {
-    max-height: 345px;
+    max-height: max(345px, 100vh - 560px);
     overflow: auto;
     border: 1px solid var(--glass-border);
     border-radius: var(--radius-md);
@@ -962,7 +960,7 @@
   .proposed-name, .running, .flag { color: var(--accent-2); font-size: 13px; }
   .review-panel { margin-top: 16px; }
   .filter { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 5px; }
-  .cue-list { max-height: 440px; }
+  .cue-list { max-height: max(440px, 100vh - 480px); }
   .cue { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; cursor: pointer; }
   .cue-text { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
   .cue-meta { display: flex; gap: 6px 12px; flex-wrap: wrap; color: var(--text-2); font-size: 12px; }
