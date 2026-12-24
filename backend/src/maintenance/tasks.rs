@@ -4,12 +4,13 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Section {
-    Network,
-    Health,
+    Quick,
+    Repair,
+    Setup,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Elevation {
-    /// Try without a prompt first; ask only if Windows refuses.
+    /// Try without a prompt first; ask, in the same run, only if Windows refuses.
     IfNeeded,
     Yes,
 }
@@ -32,10 +33,17 @@ pub enum Run {
     Stream(Step),
     /// Windows Storage's online check, independent of the chkdsk executable.
     DiskScan,
+    /// Chris Titus Tech's WinUtil: one of its presets, or its own window (`winutil.rs`).
+    WinUtil(Option<&'static str>),
 }
 pub struct Action {
     pub id: &'static str,
+    /// On the button.
     pub label: &'static str,
+    /// In messages: "SFC finished."
+    pub name: &'static str,
+    /// Kept, with the card's others of the same name, in a menu under this button.
+    pub menu: Option<&'static str>,
     pub run: Run,
     pub cancellable: bool,
     /// Shown by the page before starting; `None` runs straight away.
@@ -49,11 +57,14 @@ pub struct Card {
     pub id: &'static str,
     pub section: Section,
     pub title: &'static str,
+    /// A few words under the title; the description is its tooltip.
+    pub summary: &'static str,
     pub description: &'static str,
     pub icon: &'static str,
     pub elevation: Elevation,
-    pub caution: Option<&'static str>,
-    /// Show the embedded live console under this card.
+    /// Its summary is a warning, and its confirmation a dangerous one.
+    pub caution: bool,
+    /// Show its output in the page's output panel.
     pub console: bool,
     pub actions: &'static [Action],
 }
@@ -65,6 +76,8 @@ impl Card {
 const NO_ACTION_EXTRAS: Action = Action {
     id: "",
     label: "",
+    name: "",
+    menu: None,
     run: Run::Batch(&[]),
     cancellable: false,
     confirm: None,
@@ -72,19 +85,21 @@ const NO_ACTION_EXTRAS: Action = Action {
     reboot: false,
 };
 pub const CARDS: &[Card] = &[
-    // -- Network & connectivity ---------------------------------------------
+    // -- Quick fixes ----------------------------------------------------------
     Card {
         id: "flush-dns",
-        section: Section::Network,
-        title: "Flush DNS Cache",
+        section: Section::Quick,
+        title: "Flush DNS",
+        summary: "Forget old addresses",
         description: "Clears the DNS resolver cache. Fixes sites that will not load because Windows remembers an old address.",
         icon: "dns",
-        elevation: Elevation::IfNeeded,
-        caution: None,
+        elevation: Elevation::Yes,
+        caution: false,
         console: false,
         actions: &[Action {
             id: "flush-dns",
             label: "Flush",
+            name: "DNS flush",
             run: Run::Batch(&[Step {
                 exe: "ipconfig.exe",
                 args: "/flushdns",
@@ -95,16 +110,18 @@ pub const CARDS: &[Card] = &[
     },
     Card {
         id: "ip-renew",
-        section: Section::Network,
-        title: "Release & Renew IP",
-        description: "Drops the current local address and asks the router for a fresh one.",
+        section: Section::Quick,
+        title: "Renew IP",
+        summary: "Ask the router again",
+        description: "Drops the current local address and asks the router for a fresh one. Asks for administrator approval only if Windows refuses without it.",
         icon: "ip",
-        elevation: Elevation::Yes,
-        caution: None,
+        elevation: Elevation::IfNeeded,
+        caution: false,
         console: false,
         actions: &[Action {
             id: "ip-renew",
-            label: "Run",
+            label: "Renew",
+            name: "IP renewal",
             run: Run::Batch(&[
                 Step {
                     exe: "ipconfig.exe",
@@ -125,32 +142,133 @@ pub const CARDS: &[Card] = &[
     },
     Card {
         id: "bluetooth-fix",
-        section: Section::Network,
-        title: "Fix Bluetooth",
+        section: Section::Quick,
+        title: "Bluetooth",
+        summary: "Restart its service",
         description: "Restarts the Bluetooth Support Service, which usually brings back devices that keep dropping out.",
         icon: "bluetooth",
         elevation: Elevation::Yes,
-        caution: None,
+        caution: false,
         console: false,
         actions: &[Action {
             id: "bluetooth-fix",
-            label: "Fix",
+            label: "Restart",
+            name: "Bluetooth restart",
             run: Run::BluetoothRestart,
             ..NO_ACTION_EXTRAS
         }],
     },
     Card {
+        id: "audio-restart",
+        section: Section::Quick,
+        title: "Audio",
+        summary: "Bring sound back",
+        description: "Restarts the Windows audio services. Brings sound back without rebooting.",
+        icon: "audio",
+        elevation: Elevation::Yes,
+        caution: false,
+        console: false,
+        actions: &[Action {
+            id: "audio-restart",
+            label: "Restart",
+            name: "Audio restart",
+            run: Run::Batch(&[
+                Step {
+                    exe: "net.exe",
+                    args: "stop AudioEndpointBuilder /y",
+                    allow_failure: true,
+                },
+                Step {
+                    exe: "net.exe",
+                    args: "start AudioEndpointBuilder",
+                    allow_failure: false,
+                },
+                Step {
+                    exe: "net.exe",
+                    args: "start Audiosrv",
+                    allow_failure: true,
+                },
+            ]),
+            confirm: Some(
+                "Sound cuts out for a second or two. Apps that are playing audio may need restarting.",
+            ),
+            ..NO_ACTION_EXTRAS
+        }],
+    },
+    // -- Repair ---------------------------------------------------------------
+    Card {
+        id: "system-repair",
+        section: Section::Repair,
+        title: "System files",
+        summary: "Check and repair Windows",
+        description: "SFC checks and repairs Windows' own files. DISM repairs the component store SFC restores from, so run it if SFC cannot fix everything.",
+        icon: "repair",
+        elevation: Elevation::Yes,
+        caution: false,
+        console: true,
+        actions: &[
+            Action {
+                id: "sfc",
+                label: "SFC",
+                name: "SFC",
+                run: Run::Stream(Step {
+                    exe: "sfc.exe",
+                    args: "/scannow",
+                    allow_failure: false,
+                }),
+                cancellable: true,
+                ..NO_ACTION_EXTRAS
+            },
+            Action {
+                id: "dism",
+                label: "DISM",
+                name: "DISM",
+                run: Run::Stream(Step {
+                    exe: "Dism.exe",
+                    args: "/Online /Cleanup-Image /RestoreHealth",
+                    allow_failure: false,
+                }),
+                cancellable: true,
+                cancel_confirm: Some(
+                    "Stopping DISM part-way can leave pending actions in the component store. You should run it again afterwards.",
+                ),
+                ..NO_ACTION_EXTRAS
+            },
+        ],
+    },
+    Card {
+        id: "chkdsk",
+        section: Section::Repair,
+        title: "Check disk",
+        summary: "Online scan, no restart",
+        description: "Checks the Windows system drive online and reports file-system problems. No offline repair or restart is requested. Let the scan finish once started.",
+        icon: "disk",
+        elevation: Elevation::Yes,
+        caution: false,
+        console: true,
+        actions: &[Action {
+            id: "chkdsk",
+            label: "Check",
+            name: "Disk check",
+            run: Run::DiskScan,
+            // The Storage service owns the scan: killing its PowerShell client does not reliably cancel it, so retain the task lock.
+            ..NO_ACTION_EXTRAS
+        }],
+    },
+    Card {
         id: "net-reset",
-        section: Section::Network,
-        title: "Network Reset",
+        section: Section::Repair,
+        title: "Network reset",
+        summary: "Needs a restart",
         description: "Resets Winsock and the IP stack to their defaults. The last resort when nothing else fixes connectivity.",
         icon: "network",
         elevation: Elevation::Yes,
-        caution: Some("Removes third-party network drivers and needs a restart"),
+        caution: true,
         console: true,
         actions: &[Action {
             id: "net-reset",
             label: "Reset",
+            name: "Network reset",
             run: Run::NetworkReset(&[
                 Step {
                     exe: "netsh.exe",
@@ -175,97 +293,60 @@ pub const CARDS: &[Card] = &[
             ..NO_ACTION_EXTRAS
         }],
     },
-    // -- System health & diagnostics ----------------------------------------
+    // -- Windows setup (the page adds BIOS / UEFI and Auto login) -------------
     Card {
-        id: "system-repair",
-        section: Section::Health,
-        title: "System File & Image Repair",
-        description: "SFC checks and repairs Windows' own files. DISM repairs the component store SFC restores from, so run it if SFC cannot fix everything.",
-        icon: "repair",
+        id: "winutil",
+        section: Section::Setup,
+        title: "WinUtil",
+        summary: "By Chris Titus",
+        description: "The latest WinUtil from GitHub. A preset runs here from start to finish; Open shows WinUtil's own window to choose from.",
+        icon: "tweaks",
         elevation: Elevation::Yes,
-        caution: None,
+        caution: false,
         console: true,
         actions: &[
             Action {
-                id: "sfc",
-                label: "Run SFC",
-                run: Run::Stream(Step {
-                    exe: "sfc.exe",
-                    args: "/scannow",
-                    allow_failure: false,
-                }),
+                id: "winutil-minimal",
+                label: "Minimal",
+                name: "WinUtil Minimal",
+                menu: Some("Preset"),
+                run: Run::WinUtil(Some("Minimal")),
                 cancellable: true,
+                confirm: Some(
+                    "WinUtil's Minimal preset turns off telemetry and consumer features and sets some Windows services to start only when needed. It makes no restore point, and MYLE cannot undo it; WinUtil's own window can undo most tweaks.",
+                ),
+                cancel_confirm: Some(WINUTIL_STOP),
                 ..NO_ACTION_EXTRAS
             },
             Action {
-                id: "dism",
-                label: "Run DISM",
-                run: Run::Stream(Step {
-                    exe: "Dism.exe",
-                    args: "/Online /Cleanup-Image /RestoreHealth",
-                    allow_failure: false,
-                }),
+                id: "winutil-standard",
+                label: "Standard",
+                name: "WinUtil Standard",
+                menu: Some("Preset"),
+                run: Run::WinUtil(Some("Standard")),
                 cancellable: true,
-                cancel_confirm: Some(
-                    "Stopping DISM part-way can leave pending actions in the component store. You should run it again afterwards.",
+                confirm: Some(
+                    "WinUtil's Standard preset makes a restore point, then does what Minimal does and also turns off activity history and location, deletes temporary files and runs Disk Cleanup, which also removes old Windows update files. It can take several minutes. MYLE cannot undo it; WinUtil's own window can undo most tweaks.",
                 ),
+                cancel_confirm: Some(WINUTIL_STOP),
+                ..NO_ACTION_EXTRAS
+            },
+            Action {
+                id: "winutil",
+                label: "Open",
+                name: "WinUtil",
+                run: Run::WinUtil(None),
+                cancellable: true,
+                confirm: Some(
+                    "WinUtil opens in its own window, as administrator. What you apply there changes Windows settings and services, and MYLE cannot undo it; WinUtil itself can undo most tweaks.",
+                ),
+                cancel_confirm: Some(WINUTIL_STOP),
                 ..NO_ACTION_EXTRAS
             },
         ],
     },
-    Card {
-        id: "chkdsk",
-        section: Section::Health,
-        title: "Check Disk",
-        description: "Checks the Windows system drive online and reports file-system problems. No offline repair or restart is requested. Let the scan finish once started.",
-        icon: "disk",
-        elevation: Elevation::Yes,
-        caution: None,
-        console: true,
-        actions: &[Action {
-            id: "chkdsk",
-            label: "Check",
-            run: Run::DiskScan,
-            // The Storage service owns the scan: killing its PowerShell client does not reliably cancel it, so retain the task lock.
-            ..NO_ACTION_EXTRAS
-        }],
-    },
-    Card {
-        id: "audio-restart",
-        section: Section::Health,
-        title: "Restart Audio System",
-        description: "Restarts the Windows audio services. Brings sound back without rebooting.",
-        icon: "audio",
-        elevation: Elevation::Yes,
-        caution: None,
-        console: false,
-        actions: &[Action {
-            id: "audio-restart",
-            label: "Restart",
-            run: Run::Batch(&[
-                Step {
-                    exe: "net.exe",
-                    args: "stop AudioEndpointBuilder /y",
-                    allow_failure: true,
-                },
-                Step {
-                    exe: "net.exe",
-                    args: "start AudioEndpointBuilder",
-                    allow_failure: false,
-                },
-                Step {
-                    exe: "net.exe",
-                    args: "start Audiosrv",
-                    allow_failure: true,
-                },
-            ]),
-            confirm: Some(
-                "Sound cuts out for a second or two. Apps that are playing audio may need restarting.",
-            ),
-            ..NO_ACTION_EXTRAS
-        }],
-    },
 ];
+const WINUTIL_STOP: &str = "WinUtil closes at once. A change it is making right now can be left half done.";
 pub fn find(id: &str) -> Option<(&'static Card, &'static Action)> {
     CARDS
         .iter()
@@ -285,7 +366,7 @@ mod tests {
         match &action.run {
             Run::Batch(list) | Run::NetworkReset(list) => list.iter().collect(),
             Run::Stream(step) => vec![step],
-            Run::BluetoothRestart | Run::DiskScan => Vec::new(),
+            Run::BluetoothRestart | Run::DiskScan | Run::WinUtil(_) => Vec::new(),
         }
     }
     fn actions() -> impl Iterator<Item = (&'static Card, &'static Action)> {
@@ -303,7 +384,7 @@ mod tests {
     fn every_card_and_action_is_described_and_uniquely_named() {
         for card in CARDS {
             assert!(
-                !card.title.is_empty() && !card.description.is_empty(),
+                !card.title.is_empty() && !card.summary.is_empty() && !card.description.is_empty(),
                 "{}",
                 card.id
             );
@@ -311,7 +392,7 @@ mod tests {
             assert!(!card.actions.is_empty(), "{}", card.id);
         }
         for (_, action) in actions() {
-            assert!(!action.label.is_empty(), "{}", action.id);
+            assert!(!action.label.is_empty() && !action.name.is_empty(), "{}", action.id);
         }
         // A one-action card shares its id with that action on purpose; what must not repeat is an id within either list.
         assert!(all_distinct(
@@ -369,7 +450,7 @@ mod tests {
         for card in CARDS.iter().filter(|c| c.console) {
             for action in card.actions {
                 assert!(
-                    matches!(action.run, Run::Stream(_) | Run::DiskScan | Run::NetworkReset(_)),
+                    matches!(action.run, Run::Stream(_) | Run::DiskScan | Run::NetworkReset(_) | Run::WinUtil(_)),
                     "{} has a console but produces no live output",
                     action.id
                 );
@@ -377,7 +458,7 @@ mod tests {
         }
         for (_, action) in actions().filter(|(_, a)| a.cancellable) {
             assert!(
-                matches!(action.run, Run::Stream(_)),
+                matches!(action.run, Run::Stream(_) | Run::WinUtil(_)),
                 "{} claims to be cancellable but runs as one batch",
                 action.id
             );
@@ -385,7 +466,7 @@ mod tests {
     }
     #[test]
     fn the_disruptive_actions_ask_first() {
-        for id in ["net-reset", "ip-renew", "audio-restart"] {
+        for id in ["net-reset", "ip-renew", "audio-restart", "winutil-minimal", "winutil-standard", "winutil"] {
             assert!(
                 find(id).unwrap().1.confirm.is_some(),
                 "{id} must confirm first"
@@ -396,6 +477,12 @@ mod tests {
             find("flush-dns").unwrap().1.confirm.is_none(),
             "harmless, no dialog"
         );
+    }
+    /// Windows refuses these without administrator rights; the page marks their buttons.
+    #[test]
+    fn only_the_ip_renewal_is_tried_without_administrator_rights_first() {
+        let tried: Vec<&str> = CARDS.iter().filter(|c| !c.needs_admin()).map(|c| c.id).collect();
+        assert_eq!(tried, ["ip-renew"]);
     }
     #[test]
     fn unknown_ids_are_dropped_rather_than_guessed() {

@@ -1,9 +1,4 @@
 use serde::Serialize;
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WindowsOptimizationSnapshot {
-    pub firmware_restart: FirmwareRestartSnapshot,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FirmwareType {

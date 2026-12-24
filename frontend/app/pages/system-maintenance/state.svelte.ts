@@ -1,6 +1,5 @@
-// State of the System Maintenance page: the fixed cards, the one task that is allowed to run, and the output buffers of the embedded consoles. A singleton, because ContentArea destroys the page on every navigation.
+// State of the System Maintenance page: the fixed cards, the one task that is allowed to run, and the output the page's panel shows. A singleton, because ContentArea destroys the page on every navigation.
 import { isTauri } from "@tauri-apps/api/core";
-import { SvelteSet } from "svelte/reactivity";
 import { confirm } from "../../../lib/confirm.svelte";
 import { toast } from "../../../lib/toast.svelte";
 import { maintenanceApi, type MaintenanceAction, type MaintenanceCard, type TaskOutcome } from "./api";
@@ -41,8 +40,8 @@ class MaintenanceState {
   phase = $state<"waiting" | "running" | null>(null);
   stopping = $state(false);
   consoles = $state<Record<string, ConsoleBuffer>>({});
-  /** Actions that turned out to need administrator rights after all. */
-  readonly needsAdmin = new SvelteSet<string>();
+  /** The card whose output the panel shows; null while the panel is closed. */
+  shown = $state<string | null>(null);
   error = $state<string | null>(null);
   /** Session-only outcomes. They intentionally do not survive an app restart. */
   cardStatuses = $state<Record<string, MaintenanceCardStatus>>({});
@@ -60,9 +59,6 @@ class MaintenanceState {
   }
   statusOf(card: MaintenanceCard): MaintenanceCardStatus {
     return this.cardStatuses[card.id] ?? { state: "ready", label: "Ready" };
-  }
-  #actionName(action: MaintenanceAction): string {
-    return action.label.replace(/^Run\s+/i, "");
   }
   #setStatus(card: MaintenanceCard, action: MaintenanceAction, state: MaintenanceStatusKind, label: string) {
     this.cardStatuses[card.id] = { state, label, actionId: action.id };
@@ -91,7 +87,10 @@ class MaintenanceState {
         this.#adopted = true;
         const card = this.cardOf(current);
         const action = card?.actions.find((candidate) => candidate.id === current);
-        if (card && action) this.#setStatus(card, action, "running", `Running ${this.#actionName(action)}…`);
+        if (card && action) {
+          this.#setStatus(card, action, "running", `Running ${action.name}…`);
+          if (card.console) this.#openPanel(card);
+        }
         this.#watchAdopted();
       }
     } catch (err) {
@@ -120,48 +119,54 @@ class MaintenanceState {
     const buffer = (this.consoles[cardId] ??= { lines: [], open: false, dropped: 0 });
     buffer.open = !buffer.open;
   }
-  async run(card: MaintenanceCard, action: MaintenanceAction, elevated = false) {
+  #openPanel(card: MaintenanceCard) {
+    this.consoles[card.id] = { lines: [], open: true, dropped: 0 };
+    this.shown = card.id;
+  }
+  /** Closes the panel; a run in progress keeps it. */
+  closePanel() {
+    if (this.shown && !this.cardOf(this.running ?? "")?.console) this.shown = null;
+  }
+  async run(card: MaintenanceCard, action: MaintenanceAction) {
     if (this.locked) return;
-    // The retry has already been agreed to; do not ask twice.
-    if (action.confirm && !elevated) {
+    if (action.confirm) {
       const ok = await confirm({
-        title: `${card.title}?`,
+        title: `${action.name}?`,
         message: action.confirm,
         confirmLabel: action.label,
-        danger: card.caution !== null,
+        danger: card.caution,
       });
       // Something without a dialog may have started while this one was open.
       if (!ok || this.locked) return;
     }
     this.running = action.id;
     this.#runId++;
-    this.phase = "waiting";
+    this.phase = card.admin ? "waiting" : "running";
     this.#setStatus(
       card,
       action,
       "running",
-      card.admin || elevated ? "Waiting for administrator approval…" : `Starting ${this.#actionName(action)}…`,
+      card.admin ? "Waiting for approval…" : `Starting ${action.name}…`,
     );
     this.#adopted = false;
-    this.needsAdmin.delete(action.id);
-    if (card.console) this.consoles[card.id] = { lines: [], open: true, dropped: 0 };
+    if (card.console) this.#openPanel(card);
     try {
-      const outcome = await maintenanceApi.run(action.id, elevated, (e) => {
+      const outcome = await maintenanceApi.run(action.id, (e) => {
         if (e.event === "waiting") {
           this.phase = "waiting";
-          this.#setStatus(card, action, "running", "Waiting for administrator approval…");
+          this.#setStatus(card, action, "running", "Waiting for approval…");
         } else if (e.event === "started") {
           this.phase = "running";
-          this.#setStatus(card, action, "running", `Running ${this.#actionName(action)}…`);
+          this.#setStatus(card, action, "running", `Running ${action.name}…`);
         }
         else if (card.console) this.#queue(card.id, e.data);
       });
       this.#flush();
-      this.#report(card, action, outcome, elevated);
+      this.#report(card, action, outcome);
     } catch (err) {
       this.#flush();
-      this.#setStatus(card, action, "error", `${this.#actionName(action)} failed`);
-      toast.error(`${card.title}: ${message(err)}`);
+      this.#setStatus(card, action, "error", `${action.name} failed`);
+      toast.error(`${action.name}: ${message(err)}`);
     } finally {
       // Only release the lock if it is still ours: a rejected second run must not unlock the page while the first one is still going.
       if (this.running === action.id) {
@@ -176,7 +181,7 @@ class MaintenanceState {
     const runId = this.#runId;
     if (action.cancelConfirm) {
       const ok = await confirm({
-        title: `Stop ${card.title}?`,
+        title: `Stop ${action.name}?`,
         message: action.cancelConfirm,
         confirmLabel: "Stop it",
         cancelLabel: "Keep going",
@@ -186,31 +191,26 @@ class MaintenanceState {
       if (!ok || !this.isRunning(action.id) || runId !== this.#runId) return;
     }
     this.stopping = true;
-    this.#setStatus(card, action, "running", `Stopping ${this.#actionName(action)}…`);
+    this.#setStatus(card, action, "running", `Stopping ${action.name}…`);
     void maintenanceApi.cancel(action.id).catch(() => {});
   }
-  #report(card: MaintenanceCard, action: MaintenanceAction, outcome: TaskOutcome, elevated: boolean) {
+  #report(card: MaintenanceCard, action: MaintenanceAction, outcome: TaskOutcome) {
     switch (outcome.result) {
       case "done":
-        this.#setStatus(card, action, "completed", `${this.#actionName(action)} completed`);
-        toast.success(outcome.note ? `${card.title}: ${outcome.note}` : `${card.title} finished.`);
+        this.#setStatus(card, action, "completed", `${action.name} completed`);
+        toast.success(outcome.note ? `${action.name}: ${outcome.note}` : `${action.name} finished.`);
         break;
       case "rebootRequired":
         this.#setStatus(card, action, "restartRequired", "Restart required");
-        toast.info(`${card.title} finished. Restart your PC to complete it.`);
+        toast.info(`${action.name} finished. Restart your PC to complete it.`);
         break;
       case "cancelled":
-        this.#setStatus(card, action, "stopped", `${this.#actionName(action)} stopped`);
-        toast.info(`${card.title} stopped.`);
+        this.#setStatus(card, action, "stopped", `${action.name} stopped`);
+        toast.info(`${action.name} stopped.`);
         break;
       case "needsAdmin":
-        this.#setStatus(card, action, "needsAdmin", "Administrator required");
-        if (card.admin || elevated) {
-          toast.info("Administrator approval was declined.");
-        } else {
-          this.needsAdmin.add(action.id);
-          toast.info(`${card.title} needs administrator rights on this PC.`);
-        }
+        this.#setStatus(card, action, "needsAdmin", "Not approved");
+        toast.info(`Administrator approval was declined. ${action.name} ${card.admin ? "did not run" : "did not finish"}.`);
         break;
     }
   }

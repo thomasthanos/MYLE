@@ -1,10 +1,11 @@
 // ! System Maintenance: Windows diagnostics and repairs, one at a time. ! ! The page sends an action id; the command, its arguments and the elevated ! script all come from the fixed table in `tasks.rs`.
 mod runner;
 mod tasks;
+mod winutil;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 use tauri::ipc::Channel;
 use crate::apps::process::ERROR_CANCELLED;
 use crate::console::Line;
@@ -17,6 +18,8 @@ const REBOOT_REQUIRED: i32 = 3010;
 pub struct ActionInfo {
     id: String,
     label: String,
+    name: String,
+    menu: Option<String>,
     cancellable: bool,
     confirm: Option<String>,
     cancel_confirm: Option<String>,
@@ -27,10 +30,11 @@ pub struct CardInfo {
     id: String,
     section: Section,
     title: String,
+    summary: String,
     description: String,
     icon: String,
     admin: bool,
-    caution: Option<String>,
+    caution: bool,
     console: bool,
     actions: Vec<ActionInfo>,
 }
@@ -43,10 +47,11 @@ pub fn maintenance_cards() -> Vec<CardInfo> {
             id: card.id.into(),
             section: card.section,
             title: card.title.into(),
+            summary: card.summary.into(),
             description: card.description.into(),
             icon: card.icon.into(),
             admin: card.needs_admin(),
-            caution: card.caution.map(Into::into),
+            caution: card.caution,
             console: card.console,
             actions: card
                 .actions
@@ -54,6 +59,8 @@ pub fn maintenance_cards() -> Vec<CardInfo> {
                 .map(|action| ActionInfo {
                     id: action.id.into(),
                     label: action.label.into(),
+                    name: action.name.into(),
+                    menu: action.menu.map(Into::into),
                     cancellable: action.cancellable,
                     confirm: action.confirm.map(Into::into),
                     cancel_confirm: action.cancel_confirm.map(Into::into),
@@ -82,7 +89,7 @@ pub enum TaskOutcome {
     },
     RebootRequired,
     Cancelled,
-    /// Either the action turned out to need elevation, or UAC was declined.
+    /// The UAC prompt was declined.
     NeedsAdmin,
 }
 // --------------------------------------------------------------------------- One at a time
@@ -187,9 +194,9 @@ impl Sink<'_> {
 }
 #[tauri::command]
 pub async fn maintenance_run(
+    app: AppHandle,
     running: State<'_, Running>,
     id: String,
-    elevated: bool,
     on_event: Channel<TaskEvent>,
 ) -> Result<TaskOutcome, String> {
     let (card, action) = tasks::find(&id).ok_or("Unknown maintenance action.")?;
@@ -204,18 +211,19 @@ pub async fn maintenance_run(
     };
     let code = match &action.run {
         Run::Batch(steps) => {
-            let with_uac = card.elevation == Elevation::Yes || elevated;
-            if with_uac {
+            let plain = match card.elevation {
+                Elevation::IfNeeded => {
+                    let _ = on_event.send(TaskEvent::Started);
+                    runner::run_plain(steps, &mut |line| sink.line(line)).await?
+                }
+                Elevation::Yes => -1,
+            };
+            if plain == 0 {
+                0
+            } else {
                 // A batch gives no sign of life until it is over, so it stays in "waiting" rather than claiming a start it cannot see.
                 let _ = on_event.send(TaskEvent::Waiting);
                 runner::run_batch_elevated(steps, &workspace, &mut |line| sink.line(line)).await?
-            } else {
-                let code = runner::run_plain(steps, &mut |line| sink.line(line)).await?;
-                // It turned out to need rights after all: offer the retry.
-                if code != 0 && card.elevation == Elevation::IfNeeded {
-                    return Ok(TaskOutcome::NeedsAdmin);
-                }
-                code
             }
         }
         Run::Stream(step) => {
@@ -248,6 +256,27 @@ pub async fn maintenance_run(
         Run::NetworkReset(steps) => {
             runner::run_network_reset(
                 steps,
+                &workspace,
+                &mut |phase| {
+                    let _ = on_event.send(match phase {
+                        runner::Phase::Waiting => TaskEvent::Waiting,
+                        runner::Phase::Started => TaskEvent::Started,
+                    });
+                },
+                &mut |line| sink.line(line),
+            )
+            .await?
+        }
+        Run::WinUtil(preset) => {
+            let _ = on_event.send(TaskEvent::Started);
+            // Held until WinUtil has ended: the checked script cannot be swapped before Windows runs it.
+            let fetched = winutil::fetch(&app, &workspace.script, &mut |line| sink.line(line), || running.is_cancelled()).await;
+            if running.is_cancelled() {
+                return Ok(TaskOutcome::Cancelled);
+            }
+            let _locked = fetched?;
+            runner::run_winutil(
+                *preset,
                 &workspace,
                 &mut |phase| {
                     let _ = on_event.send(match phase {
@@ -313,14 +342,15 @@ mod tests {
         assert_eq!(cards.len(), tasks::CARDS.len());
         let by_id = |id: &str| cards.iter().find(|c| c.id == id).unwrap();
         assert!(by_id("net-reset").admin);
-        assert!(by_id("ip-renew").admin, "ipconfig /release needs rights");
-        assert!(!by_id("flush-dns").admin, "asks only if Windows refuses");
+        assert!(by_id("flush-dns").admin, "Windows refuses /flushdns without rights");
+        assert!(!by_id("ip-renew").admin, "asks only if Windows refuses");
         assert_eq!(
             by_id("system-repair").actions.len(),
             2,
             "SFC and DISM share a card"
         );
-        assert!(by_id("net-reset").caution.is_some());
+        assert!(by_id("net-reset").caution);
+        assert_eq!(by_id("winutil").actions.iter().filter(|a| a.menu.as_deref() == Some("Preset")).count(), 2);
     }
     #[test]
     fn events_and_outcomes_serialize_for_the_page() {

@@ -22,7 +22,7 @@ const hooks = registerHooks({
       if (specifier === "@tauri-apps/api/core") return stub("export const isTauri = () => true;");
       if (specifier.startsWith("./pages/")) {
         return stub(`export const creativeState = {}, gameSavesState = {}, appsState = {}, spotifyHubState = {},
-          maintenanceState = {}, debloat = {}, windowsOptimizationState = {}, iconSources = () => [];`);
+          maintenanceState = {}, iconSources = () => [];`);
       }
     }
     return next(specifier, context);

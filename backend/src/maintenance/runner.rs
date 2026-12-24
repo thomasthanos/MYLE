@@ -28,6 +28,8 @@ pub struct Workspace {
     dir: PathBuf,
     pub log: PathBuf,
     pub stop: PathBuf,
+    /// Where WinUtil's script is downloaded to.
+    pub script: PathBuf,
 }
 impl Workspace {
     /// The folder is named at random and made here, never reused: nothing can
@@ -42,6 +44,7 @@ impl Workspace {
         Ok(Workspace {
             log: dir.join("output.log"),
             stop: dir.join("stop"),
+            script: dir.join("winutil.ps1"),
             dir,
         })
     }
@@ -50,12 +53,14 @@ impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.log);
         let _ = std::fs::remove_file(&self.stop);
+        let _ = std::fs::remove_file(&self.script);
         let _ = std::fs::remove_file(self.dir.join(PIN_FILE));
         let _ = std::fs::remove_dir(&self.dir);
     }
 }
 // --------------------------------------------------------------------------- Running
-/// Runs the steps in order without elevation, reporting what they printed.
+/// Runs the steps in order without elevation, reporting what they printed. Any failure ends it,
+/// allowed or not: it may be Windows refusing, and the caller runs them all again as administrator.
 pub async fn run_plain(
     steps: &[Step],
     on_line: &mut (dyn FnMut(Line) + Send),
@@ -70,7 +75,7 @@ pub async fn run_plain(
         emit_all(&output.stdout, on_line);
         emit_all(&output.stderr, on_line);
         let code = output.status.code().unwrap_or(-1);
-        if code != 0 && !step.allow_failure {
+        if code != 0 {
             return Ok(code);
         }
     }
@@ -133,6 +138,23 @@ pub async fn run_disk_scan(
         on_line,
     )
     .await
+}
+/// Runs WinUtil's script (`workspace.script`, which the caller keeps locked).
+pub async fn run_winutil(
+    preset: Option<&str>,
+    workspace: &Workspace,
+    on_phase: &mut (dyn FnMut(Phase) + Send),
+    on_line: &mut (dyn FnMut(Line) + Send),
+) -> Result<i32, String> {
+    watch(winutil_script(preset, workspace), workspace, true, on_phase, on_line).await
+}
+fn winutil_script(preset: Option<&str>, workspace: &Workspace) -> String {
+    watched_script(
+        &crate::apps::process::powershell(),
+        &super::winutil::arguments(&workspace.script, preset),
+        &workspace.log,
+        &workspace.stop,
+    )
 }
 /// The same watch loop with or without the UAC prompt. Only the tests run it
 /// unelevated, which is how the redirect and the tailing are exercised without
@@ -452,7 +474,7 @@ mod tests {
             .flat_map(|action| match &action.run {
                 tasks::Run::Batch(steps) => steps.iter().collect::<Vec<_>>(),
                 tasks::Run::Stream(step) => vec![step],
-                tasks::Run::DiskScan | tasks::Run::BluetoothRestart => Vec::new(),
+                tasks::Run::DiskScan | tasks::Run::BluetoothRestart | tasks::Run::WinUtil(_) => Vec::new(),
                 tasks::Run::NetworkReset(steps) => steps.iter().collect(),
             })
             .map(|step| system32(step.exe).to_string_lossy().to_ascii_lowercase())
@@ -464,9 +486,11 @@ mod tests {
                 crate::apps::process::powershell().to_string_lossy().to_ascii_lowercase(),
             ])
             .collect();
+        let workspace = Workspace::new("selftest-names").unwrap();
         for card in tasks::CARDS {
             for action in card.actions {
                 let script = match &action.run {
+                    tasks::Run::WinUtil(preset) => winutil_script(*preset, &workspace),
                     tasks::Run::Batch(steps) => batch_script(steps, Path::new(r"C:\Temp\o.log")),
                     tasks::Run::Stream(step) => stream_script(
                         step,
@@ -503,6 +527,12 @@ mod tests {
         for card in tasks::CARDS {
             for action in card.actions {
                 let script = match &action.run {
+                    tasks::Run::WinUtil(preset) => watched_script(
+                        &crate::apps::process::powershell(),
+                        &super::super::winutil::arguments(&PathBuf::from(format!(r"{dir}\winutil.ps1")), *preset),
+                        &log,
+                        &stop,
+                    ),
                     tasks::Run::Batch(steps) => batch_script(steps, &log),
                     tasks::Run::Stream(step) => stream_script(step, &log, &stop),
                     tasks::Run::DiskScan => disk_script(&log, &stop),
@@ -515,6 +545,17 @@ mod tests {
                 assert!(line.len() < 32_000, "{}: elevated command line is {} characters", action.id, line.len());
             }
         }
+    }
+    /// An allowed failure may still be Windows refusing: the caller then asks for approval.
+    #[tokio::test]
+    async fn a_run_without_rights_stops_at_any_failure() {
+        let steps = [
+            Step { exe: "cmd.exe", args: "/d /c exit 3", allow_failure: true },
+            Step { exe: "cmd.exe", args: "/d /c echo second", allow_failure: false },
+        ];
+        let mut lines = Vec::new();
+        assert_eq!(run_plain(&steps, &mut |line| lines.push(line.text)).await.unwrap(), 3);
+        assert!(lines.is_empty(), "{lines:?}");
     }
     #[test]
     fn quotes_are_escaped() {
@@ -558,6 +599,34 @@ mod tests {
             assert_eq!(code, expected_code, "provider result {result}");
             assert!(lines.join("\n").contains(expected_text), "{lines:?}");
         }
+    }
+    /// A stand-in for WinUtil, run through the real worker without a prompt: it does to its hidden
+    /// console what WinUtil does, and its colours, preset and exit code must still reach MYLE.
+    #[tokio::test]
+    async fn winutil_runs_without_a_window_and_its_output_reaches_the_console() {
+        let workspace = Workspace::new("selftest-winutil").unwrap();
+        std::fs::write(
+            &workspace.script,
+            "param([string]$Preset)\n\
+             $Host.UI.RawUI.WindowTitle = 'WinUtil'\n\
+             Clear-Host\n\
+             Add-Type -Namespace M -Name W -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern IntPtr GetConsoleWindow(); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr w);'\n\
+             Write-Host \"preset=$Preset visible=$([M.W]::IsWindowVisible([M.W]::GetConsoleWindow()))\" -ForegroundColor Green\n\
+             Write-Progress -Activity 'hidden' -PercentComplete 50\n\
+             $Host.UI.WriteLine('Cyan', 'Black', 'from the host')\n\
+             exit 7\n",
+        )
+        .unwrap();
+        let mut lines = Vec::new();
+        let code = watch(winutil_script(Some("Minimal"), &workspace), &workspace, false, &mut |_| {}, &mut |line| {
+            lines.push(line.text);
+        })
+        .await
+        .unwrap();
+        let text = lines.join("\n");
+        assert_eq!(code, 7, "{text}");
+        assert!(text.contains("preset=Minimal visible=False") && text.contains("from the host"), "{text}");
+        assert!(!text.contains("CLIXML"), "{text}");
     }
     #[test]
     fn disk_scan_requests_only_the_online_check() {

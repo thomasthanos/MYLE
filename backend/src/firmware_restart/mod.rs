@@ -1,35 +1,20 @@
-//! Restart to BIOS / UEFI from the Windows Optimization page.
-pub(crate) mod elevated;
-mod firmware_restart;
+//! Restart to BIOS / UEFI, on the System Maintenance page.
 mod models;
+mod restart;
 mod state;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 use crate::apps::Jobs;
-use crate::download;
-pub use models::{FirmwareRestartOutcome, WindowsOptimizationSnapshot};
-pub use state::WindowsOptimizationState;
-/// What the removed WinUtil/Sparkle launchers downloaded, deleted once.
-fn remove_old_tool_cache() {
-    if let Ok(dir) = crate::storage::local_dir().map(|dir| dir.join("windows-optimization")) {
-        let _ = std::fs::remove_dir_all(dir);
-    }
+pub use models::{FirmwareRestartOutcome, FirmwareRestartSnapshot};
+pub use state::FirmwareRestartState;
+#[tauri::command]
+pub fn firmware_restart_get_state(state: State<'_, FirmwareRestartState>) -> FirmwareRestartSnapshot {
+    restart::snapshot(state.active())
 }
 #[tauri::command]
-pub async fn windows_optimization_get_state(
-    state: State<'_, WindowsOptimizationState>,
-) -> Result<WindowsOptimizationSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(remove_old_tool_cache)
-        .await
-        .map_err(download::err)?;
-    Ok(WindowsOptimizationSnapshot {
-        firmware_restart: firmware_restart::snapshot(state.firmware_restart_active()),
-    })
-}
-#[tauri::command]
-pub async fn windows_optimization_restart_to_firmware(
+pub async fn firmware_restart_run(
     app: AppHandle,
-    state: State<'_, WindowsOptimizationState>,
+    state: State<'_, FirmwareRestartState>,
     jobs: State<'_, Jobs>,
     maintenance: State<'_, crate::maintenance::Running>,
     game_saves: State<'_, crate::game_saves::GameSavesState>,
@@ -42,8 +27,8 @@ pub async fn windows_optimization_restart_to_firmware(
     let _game_saves_reservation = crate::game_saves::reserve_operations(&app, &game_saves)?;
     ensure_updater_idle(crate::updater::is_updating())?;
     // The guard clears the Processing state even if spawning, UAC or the native process fails and this function returns early through `?`.
-    let _active = state.begin_firmware_restart()?;
-    firmware_restart::restart().await
+    let _active = state.begin()?;
+    restart::restart().await
 }
 fn ensure_updater_idle(updater_active: bool) -> Result<(), String> {
     if updater_active {

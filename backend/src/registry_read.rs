@@ -1,4 +1,4 @@
-//! Safe Registry enumeration, shared by every scanner (System Cleaner, Debloat,
+//! Safe Registry enumeration, shared by every scanner (System Cleaner,
 //! Game Saves, Spotify Hub, Steam Automation, cloud detection, Install Apps).
 //! It was Uninstall Apps' own (`uninstall::leftovers`); it lives here so the
 //! other tools keep it while Uninstall Apps is shelved (`shelved/`).
@@ -175,9 +175,8 @@ pub(crate) fn not_text(error: &std::io::Error) -> bool {
     error.raw_os_error().is_some_and(|code| [ERROR_INVALID_DATA, ERROR_MORE_DATA].contains(&(code as u32)))
 }
 
-/// `safe_values` for the scanners (here, in the Cleaner's health scans and in
-/// Debloat): nothing from a refused key, and the values that can be read from
-/// any other.
+/// `safe_values` for the scanners (here and in the Cleaner's health scans):
+/// nothing from a refused key, and the values that can be read from any other.
 pub(crate) fn readable_values(key: &winreg::RegKey) -> impl Iterator<Item = (String, winreg::RegValue<'static>)> + '_ {
     safe_values(key).into_iter().flatten().flatten()
 }

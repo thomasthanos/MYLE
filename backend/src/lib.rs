@@ -1,16 +1,16 @@
 mod account;
-/// The administrator helpers' environment (the Debloat helper's).
-mod admin_env;
 mod boot;
 mod autoclicker;
+mod autologin;
 mod apps;
 pub mod cleaner;
 mod cloud;
 mod console;
-mod debloat;
 mod disk_analyzer;
 mod download;
 mod elevated_pipe;
+mod elevated_process;
+mod firmware_restart;
 pub mod game_saves;
 pub mod github_releases;
 pub mod crash_log;
@@ -44,15 +44,10 @@ mod webview_policy;
 mod window_placement;
 mod whats_new;
 mod window_sizing;
-mod windows_optimization;
 /// Handles a browser starting this program as the password extension's
 /// native messaging host. `None` means this is not such a start.
 pub fn run_passwords_native_host() -> Option<i32> {
     passwords::browser::run_native_host()
-}
-/// Handles the debloater's administrator helper before Tauri starts.
-pub fn run_debloat_helper() -> Option<i32> {
-    debloat::run_elevated_helper_from_args()
 }
 /// Handles one running Steam game (Steam Automation) before Tauri starts.
 pub fn run_steam_helper() -> Option<i32> {
@@ -354,7 +349,7 @@ pub fn run() {
     let game_saves_state = game_saves::GameSavesState::default();
     let spotify_hub_state = spotify_hub::SpotifyHubState::default();
     let github_releases_state = github_releases::GithubReleasesState::default();
-    let windows_optimization_state = windows_optimization::WindowsOptimizationState::default();
+    let firmware_restart_state = firmware_restart::FirmwareRestartState::default();
     let passwords_state = passwords::PasswordsState::default();
     let passwords_windows_state = passwords::WindowsFillState::default();
     let disk_analyzer_state = disk_analyzer::DiskAnalyzerState::default();
@@ -392,7 +387,7 @@ pub fn run() {
         .manage(subtitle_translator::SubtitleTranslator::default())
         .manage(subtitle_translator::player::PlayerState::default())
         .manage(spotify_hub_state.clone())
-        .manage(windows_optimization_state.clone())
+        .manage(firmware_restart_state)
         .manage(passwords_state.clone())
         .manage(passwords_windows_state.clone())
         .manage(disk_analyzer_state.clone())
@@ -672,15 +667,6 @@ pub fn run() {
             cloud::online_only::cloud_storage_status,
             cloud::online_only::cloud_storage_online_only,
             cloud::online_only::cloud_storage_cancel,
-            debloat::debloat_status,
-            debloat::debloat_restore_point,
-            debloat::debloat_run,
-            debloat::debloat_undo,
-            debloat::debloat_open_store,
-            debloat::debloat_start_menu_set,
-            debloat::debloat_start_menu_hide_recommended,
-            debloat::debloat_start_menu_apply_pins,
-            debloat::debloat_start_menu_restore_pins,
             maintenance::maintenance_cards,
             maintenance::maintenance_run,
             maintenance::maintenance_cancel,
@@ -690,8 +676,9 @@ pub fn run() {
             spotify_hub::spotify_hub_preview_purge,
             spotify_hub::spotify_hub_run,
             spotify_hub::spotify_hub_cancel,
-            windows_optimization::windows_optimization_get_state,
-            windows_optimization::windows_optimization_restart_to_firmware,
+            autologin::autologin_run,
+            firmware_restart::firmware_restart_get_state,
+            firmware_restart::firmware_restart_run,
             game_saves::commands::game_saves_get_state,
             game_saves::commands::game_saves_pick_backup_folder,
             game_saves::commands::game_saves_use_cloud_folder,

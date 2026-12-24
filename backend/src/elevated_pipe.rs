@@ -132,7 +132,7 @@ impl Session {
 }
 
 async fn launch_scoped(executable: PathBuf, args: [String; 4]) -> Result<OwnedHandle, String> {
-    use crate::windows_optimization::elevated::{PromptOutcome, start_with_prompt};
+    use crate::elevated_process::{PromptOutcome, start_with_prompt};
     let (sender, answer) = tokio::sync::oneshot::channel();
     // A Windows approval dialog can outlive MYLE. Dropping the receiver
     // releases the pipe immediately without blocking the app's shutdown.
@@ -227,10 +227,6 @@ impl KeptHelper {
     /// Whether a helper runs, so the next request will not ask for approval.
     pub async fn is_running(&self) -> bool {
         self.session.lock().await.is_some()
-    }
-    /// The same without waiting: `None` while a request has the helper.
-    pub fn running_now(&self) -> Option<bool> {
-        self.session.try_lock().ok().map(|session| session.is_some())
     }
 }
 /// The most bytes a helper may send after an answer.

@@ -14,7 +14,7 @@ for (const page of all) {
 const everyone = all.filter((page) => !page.ownerOnly);
 const keys = (key, extra = {}) => ({ key, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, ...extra });
 test("the registry lists every page once, grouped", () => {
-  assert.equal(all.length, 15);
+  assert.equal(all.length, 14);
   assert.equal(new Set(all.map((page) => page.id)).size, all.length);
   assert.equal(all[0].id, "install-apps", "the page the app opens on comes first");
   assert.ok(all.every((page) => page.lazy), "only the selected launch destination should load its page module");
@@ -23,7 +23,7 @@ test("the registry lists every page once, grouped", () => {
     [
       ["apps", ["install-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper"]],
       ["data", ["password-manager", "game-saves"]],
-      ["system", ["windows-optimization", "system-cleaner", "system-maintenance"]],
+      ["system", ["system-cleaner", "system-maintenance"]],
       ["owner", ["project-backups", "github-releases", "steam-automation", "subtitle-translator"]],
     ],
   );
@@ -62,12 +62,11 @@ test("numbered shortcuts follow the sidebar order and Ctrl+comma stays available
   for (const page of everyone) {
     if (page.group !== "bottom") assert.equal(shortcutOf(all, page.id), shortcutOf(everyone, page.id));
   }
-  // Disk Analyzer lives in System Cleaner; Maintenance is the tenth page (Ctrl+0).
-  assert.equal(pageForShortcut(everyone, keys("8")).id, "windows-optimization");
-  assert.equal(pageForShortcut(everyone, keys("9")).id, "system-cleaner");
-  assert.equal(pageForShortcut(everyone, keys("0")).id, "system-maintenance");
+  // Disk Analyzer lives in System Cleaner; Maintenance is the ninth page (Ctrl+9).
+  assert.equal(pageForShortcut(everyone, keys("8")).id, "system-cleaner");
+  assert.equal(pageForShortcut(everyone, keys("9")).id, "system-maintenance");
   assert.equal(shortcutOf(everyone, "disk-analyzer"), null);
-  assert.equal(pageForShortcut(all, keys("0")).id, "system-maintenance");
+  assert.equal(pageForShortcut(all, keys("9")).id, "system-maintenance");
   // Not a shortcut.
   assert.equal(pageForShortcut(everyone, keys("1", { shiftKey: true })), undefined);
   assert.equal(pageForShortcut(all, keys("1", { ctrlKey: false })), undefined);

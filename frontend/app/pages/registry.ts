@@ -9,7 +9,6 @@ import IconLanguages from "@lucide/svelte/icons/languages";
 import IconSteamHelper from "../../lib/icons/IconSteamHelper.svelte";
 import IconSteamAutomation from "../../lib/icons/IconSteamAutomation.svelte";
 import IconCreativeHub from "../../lib/icons/IconCreativeHub.svelte";
-import IconWindowsOpt from "../../lib/icons/IconWindowsOpt.svelte";
 import IconSystemCleaner from "../../lib/icons/IconSystemCleaner.svelte";
 import IconSystemMaint from "../../lib/icons/IconSystemMaint.svelte";
 import IconAutoClicker from "../../lib/icons/IconAutoClicker.svelte";
@@ -56,15 +55,12 @@ const defs = [
   { id: "game-saves", label: "Game Saves", group: "data", icon: IconGameSaves,
     load: () => import("./game-saves/GameSaves.svelte"),
     description: "Back up your game progress and restore it when you need." },
-  { id: "windows-optimization", label: "Windows Optimization", group: "system", icon: IconWindowsOpt,
-    load: () => import("./windows-optimization/WindowsOptimization.svelte"),
-    description: "Remove bloat, tune settings and tidy the Start menu." },
   { id: "system-cleaner", label: "System Cleaner", group: "system", icon: IconSystemCleaner, fill: true,
     load: () => import("./system-cleaner/SystemCleaner.svelte"),
     description: "Clean temporary files, manage software leftovers and see what fills your drives." },
   { id: "system-maintenance", label: "System Maintenance", group: "system", icon: IconSystemMaint,
-    load: () => import("./system-maintenance/SystemMaintenance.svelte"),
-    description: "Repair connections, check system files, keep everything up to date." },
+    fill: true, load: () => import("./system-maintenance/SystemMaintenance.svelte"),
+    description: "Repair connections, check system files, restart to BIOS / UEFI, sign in automatically." },
   { id: "project-backups", label: "Project Backups", group: "owner", icon: IconProjectBackups, ownerOnly: true,
     load: () => import("./project-backups/ProjectBackups.svelte"),
     description: "Zip your projects into Google Drive or Dropbox, checked before they are kept." },

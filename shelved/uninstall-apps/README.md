@@ -15,12 +15,14 @@ How it worked: [docs/DEVELOPMENT-section.md](docs/DEVELOPMENT-section.md) (the s
 
 ## What other tools kept
 
-Other tools used two pieces of the engine. They were copied out, unchanged, before it was shelved; the copies in `backend/uninstall/` are untouched:
+Other tools used two pieces of the engine. They were copied out, unchanged, before it was shelved; the copies in `backend/uninstall/` are untouched. One is still in use:
 
-- **`backend/src/registry_read.rs`**: `safe_values`, `readable_keys`, `readable_values`, `not_text` (from `uninstall/leftovers/mod.rs`). Used by System Cleaner, Debloat, Game Saves, Spotify Hub, Steam Automation, cloud detection and Install Apps, which now call `crate::registry_read::…` instead of `crate::uninstall::…`.
-- **`backend/src/admin_env.rs`**: `system_variables`, `child_environment`, `system_command` and the admin-only temporary folder they need (from `uninstall/elevated.rs`, with the parts of its `protected` module that folder uses). Used by the Debloat helper (`debloat/helper.rs`), which now calls `crate::admin_env::…`. The folder is still `%ProgramData%\MYLE\uninstall-backups\temp`, so nothing on disk moved.
+- **`backend/src/registry_read.rs`**: `safe_values`, `readable_keys`, `readable_values`, `not_text` (from `uninstall/leftovers/mod.rs`). Used by System Cleaner, Game Saves, Spotify Hub, Steam Automation, cloud detection and Install Apps, which now call `crate::registry_read::…` instead of `crate::uninstall::…`.
+- `backend/src/admin_env.rs` was the second piece, kept for the Debloat helper. It was removed after 13.2.4 together with Windows Optimization.
 
-When the engine comes back it can keep its own copies (they are private to it), or switch to these two modules.
+When the engine comes back it can keep its own copy (it is private to it), or switch to this module.
+
+The engine also calls `crate::debloat::helper` (`restore_point`, `RestorePoint`, `system_powershell`, `ps_home`) and `crate::windows_optimization::elevated`. Both left with Windows Optimization after 13.2.4: take the first from `git show a37707ec:backend/src/debloat/helper.rs`; the second is now `backend/src/elevated_process.rs`.
 
 ## What was unwired
 
@@ -50,6 +52,6 @@ Left as it was: the Settings page's "Uninstall cleanup" section (it also covers 
 ## Bringing it back
 
 1. Move the files back (`git mv`) to the places in the first table.
-2. Put back what the list above took out. `git show <shelving commit>` has every removed line; reverting the hunks of that commit that name Uninstall Apps is the quickest way. Keep `registry_read.rs` and `admin_env.rs`: the other tools use them.
+2. Put back what the list above took out. `git show <shelving commit>` has every removed line; reverting the hunks of that commit that name Uninstall Apps is the quickest way. Keep `registry_read.rs`: the other tools use it.
 3. Remove the `#[allow(...)]` lines marked "Uninstall Apps (shelved/uninstall-apps)".
 4. Run `npm run lint`, `npm test` and `npm run check`, then build the frontends and `node scripts/check-preload-chunks.mjs` as CI does.

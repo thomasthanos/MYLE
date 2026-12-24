@@ -6,13 +6,13 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import { portal } from "../../../lib/portal";
-  import { windowsOptimizationState as tools } from "./state.svelte";
+  import { biosState as bios } from "./bios.svelte";
 
   let dialog = $state<HTMLDivElement>();
   let cancelButton = $state<HTMLButtonElement>();
 
   $effect(() => {
-    if (!tools.firmwareRestartBusy) return;
+    if (!bios.busy) return;
     const focusFrame = requestAnimationFrame(() => dialog?.focus());
     return () => cancelAnimationFrame(focusFrame);
   });
@@ -41,9 +41,9 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && !tools.firmwareRestartBusy) {
+    if (event.key === "Escape" && !bios.busy) {
       event.preventDefault();
-      tools.dismissBiosDialog();
+      bios.dismissDialog();
       return;
     }
     if (event.key !== "Tab") return;
@@ -83,7 +83,7 @@
     aria-modal="true"
     aria-labelledby="bios-restart-title"
     aria-describedby="bios-restart-description bios-restart-notice bios-bitlocker-note"
-    aria-busy={tools.firmwareRestartBusy}
+    aria-busy={bios.busy}
     tabindex="-1"
     bind:this={dialog}
   >
@@ -138,15 +138,15 @@
         <button
           bind:this={cancelButton}
           class="btn"
-          disabled={tools.firmwareRestartBusy}
-          onclick={() => tools.dismissBiosDialog()}
+          disabled={bios.busy}
+          onclick={() => bios.dismissDialog()}
         >Cancel</button>
         <button
           class="btn danger restart"
-          disabled={tools.firmwareRestartBusy}
-          onclick={() => tools.restartToFirmware()}
+          disabled={bios.busy}
+          onclick={() => bios.restart()}
         >
-          {#if tools.firmwareRestartBusy}
+          {#if bios.busy}
             <LoaderCircle size={15} class="spin" /> Processing…
           {:else}
             <RotateCw size={15} /> Restart to BIOS

@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="190" viewBox="0 0 600 190" role="img" aria-labelledby="t">
-  <title id="t">System Maintenance: Windows diagnostics and repairs, one at a time, with their output on screen.</title>
+  <title id="t">System Maintenance: Windows diagnostics and repairs, restart to BIOS / UEFI and automatic sign-in.</title>
   <style>
     text{font-family:'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif}
-    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 1.8s infinite}
-    .float{animation:float 3.6s ease-in-out 1.8s infinite}
-    .orb{animation:orb 8s ease-in-out 1.8s infinite alternate}
-    .comet{stroke-dasharray:13 87;animation:comet 6s linear -7s infinite}
-    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 1.8s infinite both}
+    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 0.9s infinite}
+    .float{animation:float 3.6s ease-in-out 0.9s infinite}
+    .orb{animation:orb 8s ease-in-out 0.9s infinite alternate}
+    .comet{stroke-dasharray:13 87;animation:comet 6s linear -5.6s infinite}
+    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 0.9s infinite both}
     .arrow{animation:nudge 1.6s ease-in-out infinite}
     @keyframes draw{0%{stroke-dashoffset:1;opacity:.2}22%,100%{stroke-dashoffset:0;opacity:1}}
     @keyframes float{50%{transform:translateY(-5px)}}
@@ -34,7 +34,7 @@
     <g transform="translate(46 70) scale(2)" fill="none" stroke="#8be36b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="draw" pathLength="1" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/></g>
   </g>
   <text x="134" y="62" font-size="29" font-weight="750" fill="#f5f6ff">System Maintenance</text>
-  <text x="134" y="99" font-size="20" fill="#b3bcdc">Windows diagnostics and repairs, one at</text>
-  <text x="134" y="128" font-size="20" fill="#b3bcdc">a time, with their output on screen.</text>
+  <text x="134" y="99" font-size="20" fill="#b3bcdc">Windows diagnostics and repairs, restart</text>
+  <text x="134" y="128" font-size="20" fill="#b3bcdc">to BIOS / UEFI and automatic sign-in.</text>
   <path class="arrow" d="M552 42h18m-7-7 7 7-7 7" fill="none" stroke="#8be36b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

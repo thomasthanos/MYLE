@@ -15,19 +15,19 @@ const hooks = registerHooks({
 });
 const { operationGate: gate } = await import("../../frontend/lib/operation-gate.svelte.ts");
 hooks.deregister();
-const W = "windows-optimization";
+const S = "spotify-hub";
 
 test("one workflow ending does not free the gate under another of the same page", () => {
-  assert.equal(gate.begin(W, "debloat"), true);
-  // The page reloads and drops its backend hold. The debloat run keeps the gate.
-  gate.end(W, "backend");
-  assert.equal(gate.owner, W);
+  assert.equal(gate.begin(S, "run"), true);
+  // The page reloads and drops its backend hold. The run keeps the gate.
+  gate.end(S, "backend");
+  assert.equal(gate.owner, S);
   assert.equal(gate.lockedFor("install-apps"), true);
   assert.equal(gate.begin("install-apps"), false, "another page cannot start meanwhile");
-  assert.equal(gate.begin(W, "firmware"), true);
-  gate.end(W, "debloat");
-  assert.equal(gate.owner, W, "still held by the firmware restart");
-  gate.end(W, "firmware");
+  assert.equal(gate.begin(S, "backend"), true);
+  gate.end(S, "run");
+  assert.equal(gate.owner, S, "still held by the run the backend reports");
+  gate.end(S, "backend");
   assert.equal(gate.owner, null);
   assert.equal(gate.lockedFor("install-apps"), false);
 });
@@ -35,7 +35,7 @@ test("one workflow ending does not free the gate under another of the same page"
 test("holding twice under one key needs one release, and a stranger's release is ignored", () => {
   assert.equal(gate.begin("spotify-hub", "backend"), true);
   assert.equal(gate.begin("spotify-hub", "backend"), true);
-  gate.end(W, "backend");
+  gate.end("firmware-restart", "backend");
   assert.equal(gate.owner, "spotify-hub");
   gate.end("spotify-hub", "backend");
   assert.equal(gate.owner, null);
@@ -43,15 +43,4 @@ test("holding twice under one key needs one release, and a stranger's release is
   assert.equal(gate.begin("install-apps"), true);
   gate.end("install-apps");
   assert.equal(gate.owner, null);
-});
-
-test("a tab sees another workflow of its own page", () => {
-  gate.begin(W, "debloat");
-  assert.equal(gate.heldBesides(W, ["firmware", "backend"]), true, "the Tools tab waits for the debloat run");
-  assert.equal(gate.heldBesides(W, ["debloat", "start-menu"]), false);
-  gate.end(W, "debloat");
-  gate.begin(W, "backend");
-  assert.equal(gate.heldBesides(W, ["debloat", "start-menu"]), true, "debloat waits for a firmware restart reported by the backend");
-  gate.end(W, "backend");
-  assert.equal(gate.heldBesides(W, []), false);
 });

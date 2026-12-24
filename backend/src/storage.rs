@@ -9,8 +9,7 @@ const INTERNAL: &str = "internal";
 const STEAM: &str = "steam";
 /// What has a tidier place than the top of the data folder: its name there, the folder it moves to,
 /// and its name in that folder. Moved one by one, because each is used from wherever it is now.
-const TIDIED: [(&str, &str, &str); 14] = [
-    ("debloat-undo.json", INTERNAL, "debloat-undo.json"),
+const TIDIED: [(&str, &str, &str); 13] = [
     ("discord-quests", INTERNAL, "discord-quests"),
     ("game-saves", INTERNAL, "game-saves"),
     ("github-releases", INTERNAL, "github-releases"),

@@ -16,17 +16,17 @@ const code = transpile(compileModule(transpile(source.replace(/^import[\s\S]*?;\
 }).js.code, ModuleKind.CommonJS);
 const require = createRequire(import.meta.url);
 const card = {
-  id: "system-repair", title: "System File & Image Repair", admin: true, console: true,
-  actions: [{ id: "dism", label: "Run DISM", confirm: null }],
+  id: "system-repair", title: "System files", admin: true, caution: false, console: true,
+  actions: [{ id: "dism", label: "DISM", name: "DISM", menu: null, confirm: null }],
 };
 function harness(events, api = {}, confirm = async () => true) {
   const context = vm.createContext({
     message: (error) => (error instanceof Error ? error.message : String(error)),
-    require, exports: {}, setTimeout, SvelteSet: Set, appendOutput, confirm,
+    require, exports: {}, setTimeout, appendOutput, confirm,
     readJson: (_key, fallback) => fallback,
     toast: { error() {}, info() {}, success() {} },
     requestAnimationFrame: () => 1,
-    maintenanceApi: { run: async (_id, _elevated, send) => {
+    maintenanceApi: { run: async (_id, send) => {
       for (const data of events) send({ event: "line", data });
       return { result: "done", note: null };
     }, ...api },
@@ -65,6 +65,24 @@ test("an old stop confirmation cannot cancel a newer run of the same action", as
     finishes[1]({ result: "done", note: null });
     await second;
   }
+});
+test("the output panel opens with a run, stays while it runs and closes after it", async () => {
+  let finish;
+  const state = harness([], { run: () => new Promise((resolve) => { finish = resolve; }) });
+  state.cards = [card, { ...card, id: "audio", console: false, actions: [{ ...card.actions[0], id: "audio" }] }];
+  const running = state.run(card, card.actions[0]);
+  assert.equal(state.shown, card.id);
+  state.closePanel();
+  assert.equal(state.shown, card.id, "a run in progress keeps its panel, with the Stop button");
+  finish({ result: "done", note: null });
+  await running;
+  assert.equal(state.shown, card.id, "the result stays readable");
+  state.closePanel();
+  assert.equal(state.shown, null);
+  const quick = state.run(state.cards[1], state.cards[1].actions[0]);
+  assert.equal(state.shown, null, "a quick fix has no output to show");
+  finish({ result: "done", note: null });
+  await quick;
 });
 test("DISM newline progress stays on one row and keeps its final diagnosis", async () => {
   const state = harness([line("Deployment Image Servicing"), ...Array.from({ length: 261 }, () => line(bar(63.4))), line(bar(100)), line("The restore operation completed successfully.")]);

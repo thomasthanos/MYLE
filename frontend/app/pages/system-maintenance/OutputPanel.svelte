@@ -1,9 +1,12 @@
 <script lang="ts">
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
   import Copy from "@lucide/svelte/icons/copy";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import SquareStop from "@lucide/svelte/icons/square-stop";
   import Terminal from "@lucide/svelte/icons/terminal";
+  import X from "@lucide/svelte/icons/x";
   import { toast } from "../../../lib/toast.svelte";
   import type { MaintenanceCard } from "./api";
   import { maintenanceState as s } from "./state.svelte";
@@ -55,45 +58,39 @@
   }
 </script>
 
-<div class="console" class:expanded={open}>
+<section class="console" class:expanded={open} aria-label="Output">
   <div class="bar">
-    <button class="toggle" aria-expanded={open} onclick={() => s.toggleConsole(card.id)}>
-      <Terminal size={14} />
-      <span>Output</span>
-      {#if lines.length}<span class="count">{lines.length}{buffer?.dropped ? "+" : ""}</span>{/if}
-      <ChevronDown size={14} class={open ? "flip" : undefined} />
-    </button>
-
-    {#if active}
-      <span class="phase">
-        <LoaderCircle size={13} class="spin" />
-        {status.label}
-      </span>
-      {#if active.cancellable}
+    <span class="state {status.state}" role="status" aria-live="polite">
+      {#if active}<LoaderCircle size={14} class="spin" />
+      {:else if status.state === "completed"}<CircleCheck size={14} />
+      {:else if status.state === "ready"}<Terminal size={14} />
+      {:else}<CircleAlert size={14} />{/if}
+      <span class="label">{status.state === "ready" ? card.title : status.label}</span>
+    </span>
+    {#if progress && active}<strong class="percent">{progress.percent}%</strong>{/if}
+    <span class="buttons">
+      {#if active?.cancellable}
         <button class="btn small danger" disabled={s.stopping} onclick={() => s.cancel(card, active)}>
           <SquareStop size={13} />
           {s.stopping ? "Stopping…" : "Stop"}
         </button>
+      {:else if !active && lines.length}
+        <button class="btn small ghost" onclick={copy}><Copy size={13} /> Copy</button>
       {/if}
-    {:else if lines.length}
-      <button class="btn small ghost" onclick={copy}>
-        <Copy size={13} />
-        Copy
+      <button class="icon-btn" aria-label={open ? "Hide output" : "Show output"} title={open ? "Hide output" : "Show output"} aria-expanded={open} onclick={() => s.toggleConsole(card.id)}>
+        <ChevronDown size={15} class={open ? undefined : "flip"} />
       </button>
-    {/if}
+      {#if !active}
+        <button class="icon-btn" aria-label="Close" title="Close" onclick={() => s.closePanel()}><X size={15} /></button>
+      {/if}
+    </span>
   </div>
+  {#if progress && active}
+    <progress max="100" value={progress.percent} aria-label="Progress"></progress>
+  {/if}
 
   <div class="wrap" class:open>
     <div>
-      {#if progress}
-        <div class="scan-progress">
-          <div class="progress-label">
-            <span>{active ? "Scan progress" : "Last reported progress"}</span>
-            <strong>{progress.percent}%</strong>
-          </div>
-          <progress max="100" value={progress.percent} aria-label="Scan progress"></progress>
-        </div>
-      {/if}
       <div class="scroll" bind:this={box} onscroll={onScroll}>
         {#if buffer?.dropped}
           <p class="trimmed">…{buffer.dropped.toLocaleString()} earlier lines hidden</p>
@@ -111,30 +108,25 @@
       {/if}
     </div>
   </div>
-</div>
+</section>
 
 <style>
-  .console { margin-top: 2px; overflow: hidden; border: 1px solid rgb(255 255 255 / 0.055); border-radius: 10px; background: rgb(0 0 0 / 0.1); }
+  .console { position: sticky; bottom: 0; z-index: 5; margin-top: 14px; overflow: hidden; border: 1px solid rgb(255 255 255 / 0.1); border-radius: var(--radius-lg); background: var(--float-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), var(--elev-3); }
 
-  .bar { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 5px 8px 5px 10px; transition: border-color var(--dur-fast); }
+  .bar { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 5px 7px 5px 13px; }
 
-  .console.expanded .bar { border-bottom: 1px solid rgb(255 255 255 / 0.055); }
+  .state { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-2); font-size: 12.5px; font-weight: 560; }
+  .state :global(svg) { flex: none; }
+  .state.completed { color: #6fe0ac; }
+  .state.restartRequired, .state.needsAdmin { color: #eec27d; }
+  .state.error { color: #ffaaa6; }
 
-  .toggle { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12.5px; font-weight: 500; }
+  .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .toggle:hover { color: var(--text-1); }
+  .percent { color: var(--text-1); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 
-  .toggle :global(.flip) { transform: rotate(180deg); }
-
-  .toggle :global(svg:last-child) { transition: transform var(--dur-med) var(--ease-out); }
-
-  .count { padding: 1px 6px; border-radius: 999px; background: rgb(255 255 255 / 0.07); color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
-
-  .phase { display: flex; align-items: center; gap: 6px; margin-left: auto; color: var(--text-3); font-size: 11.5px; }
-
-  .bar .btn { margin-left: auto; }
-
-  .phase + .btn { margin-left: 0; }
+  .buttons { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+  .buttons :global(.flip) { transform: rotate(180deg); }
 
   /* Collapses without needing to know the content height. */
   .wrap { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-med) var(--ease-out); }
@@ -143,15 +135,9 @@
 
   .wrap > div { position: relative; min-height: 0; overflow: hidden; }
 
-  .scroll { max-height: 260px; padding: 12px 14px; overflow: auto; background: rgb(5 8 14 / 0.48); box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.22); }
+  .scroll { max-height: clamp(90px, 36vh - 144px, 340px); padding: 12px 14px; overflow: auto; background: rgb(5 8 14 / 0.48); box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.22); }
 
-  .scan-progress { padding: 11px 14px; border-bottom: 1px solid rgb(255 255 255 / 0.055); }
-
-  .progress-label { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 7px; color: var(--text-3); font-size: 11.5px; }
-
-  .progress-label strong { color: var(--text-1); font-weight: 600; font-variant-numeric: tabular-nums; }
-
-  progress { display: block; width: 100%; height: 5px; overflow: hidden; border: 0; border-radius: 999px; accent-color: var(--accent); }
+  progress { display: block; width: 100%; height: 3px; overflow: hidden; border: 0; accent-color: var(--accent); }
 
   progress::-webkit-progress-bar { background: rgb(255 255 255 / 0.07); border-radius: 999px; }
 

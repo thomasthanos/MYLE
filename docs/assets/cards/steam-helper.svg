@@ -2,11 +2,11 @@
   <title id="t">Steam Game Helper: Free games right now, twelve weekly picks and every deal, with co-op and story games first.</title>
   <style>
     text{font-family:'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif}
-    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 2.25s infinite}
-    .float{animation:float 3.6s ease-in-out 2.25s infinite}
-    .orb{animation:orb 8s ease-in-out 2.25s infinite alternate}
-    .comet{stroke-dasharray:13 87;animation:comet 6s linear -3.5s infinite}
-    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 2.25s infinite both}
+    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 1.8s infinite}
+    .float{animation:float 3.6s ease-in-out 1.8s infinite}
+    .orb{animation:orb 8s ease-in-out 1.8s infinite alternate}
+    .comet{stroke-dasharray:13 87;animation:comet 6s linear -2.8s infinite}
+    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 1.8s infinite both}
     .arrow{animation:nudge 1.6s ease-in-out infinite}
     @keyframes draw{0%{stroke-dashoffset:1;opacity:.2}22%,100%{stroke-dashoffset:0;opacity:1}}
     @keyframes float{50%{transform:translateY(-5px)}}

@@ -5,7 +5,7 @@ pub mod custom;
 pub mod io;
 mod jobs;
 pub(crate) mod process;
-mod resolver;
+pub(crate) mod resolver;
 pub mod winget;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

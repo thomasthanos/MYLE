@@ -36,9 +36,8 @@ const CARDS = [
   ["steam-helper", "#4fc3ff", "gamepad-2", "Steam Game Helper", ["Free games right now, twelve weekly", "picks and every deal, with co-op and", "story games first."]],
   ["password-manager", "#c08bff", "key-round", "Password Manager", ["End-to-end encrypted logins and 2FA", "codes, with Windows Hello, passkeys", "and browser filling."]],
   ["game-saves", "#2ee6c5", "save", "Game Saves", ["Finds your saves, keeps three snapshots,", "restores with a safety copy and backs up", "daily or weekly by itself."]],
-  ["windows-optimization", "#45c8e6", "gauge", "Windows Optimization", ["Debloat and tune in three profiles,", "with a full undo and a restore point."]],
   ["system-cleaner", "#ff8a5c", "brush-cleaning", "System Cleaner", ["Clears junk and software leftovers and", "maps what fills your drives, and says", "honestly what is in use."]],
-  ["system-maintenance", "#8be36b", "wrench", "System Maintenance", ["Windows diagnostics and repairs, one at", "a time, with their output on screen."]],
+  ["system-maintenance", "#8be36b", "wrench", "System Maintenance", ["Windows diagnostics and repairs, restart", "to BIOS / UEFI and automatic sign-in."]],
   ["settings", "#a9b6d8", "settings", "Settings", ["Account and sync, appearance, start-up", "and tray, and updates."]],
   ["project-backups", "#6aa8ff", "archive", "Project Backups", ["Zips projects into Google Drive or", "Dropbox, checked twice, with a diff", "between any two backups."]],
   ["github-releases", "#ff7ad9", "rocket", "GitHub Releases", ["Commit, build and release: version", "files, notes, tag and upload, or the", "tag's Actions workflow."]],
@@ -225,7 +224,7 @@ for (const [file, text, color] of [["inside", "Features", "#9d8cff"], ["install"
   save(`nav/${file}.svg`, button(text, color));
 }
 save("ticker.svg", ticker([
-  ["winget installs", "#9d8cff"], ["Game save backups", "#2ee6c5"], ["Spicetify themes", "#3ddc84"], ["Debloat with undo", "#45c8e6"],
+  ["winget installs", "#9d8cff"], ["Game save backups", "#2ee6c5"], ["Spicetify themes", "#3ddc84"], ["Restart to BIOS", "#45c8e6"],
   ["System repair", "#8be36b"], ["Disk cleanup", "#ff8a5c"], ["Encrypted vault", "#c08bff"], ["Passkeys & 2FA", "#ff7ad9"],
   ["Free Steam games", "#4fc3ff"], ["Auto clicker", "#ffd84d"], ["Verified updates", "#6aa8ff"],
 ]));

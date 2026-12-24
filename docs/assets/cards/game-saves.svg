@@ -2,11 +2,11 @@
   <title id="t">Game Saves: Finds your saves, keeps three snapshots, restores with a safety copy and backs up daily or weekly by itself.</title>
   <style>
     text{font-family:'Segoe UI Variable Display','Segoe UI',Inter,system-ui,-apple-system,Helvetica,Arial,sans-serif}
-    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 0.45s infinite}
-    .float{animation:float 3.6s ease-in-out 0.45s infinite}
-    .orb{animation:orb 8s ease-in-out 0.45s infinite alternate}
-    .comet{stroke-dasharray:13 87;animation:comet 6s linear -4.8999999999999995s infinite}
-    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 0.45s infinite both}
+    .draw{stroke-dasharray:1;animation:draw 7s ease-in-out 0s infinite}
+    .float{animation:float 3.6s ease-in-out 0s infinite}
+    .orb{animation:orb 8s ease-in-out 0s infinite alternate}
+    .comet{stroke-dasharray:13 87;animation:comet 6s linear -4.199999999999999s infinite}
+    .shine{animation:shine 7s cubic-bezier(.4,0,.2,1) 0s infinite both}
     .arrow{animation:nudge 1.6s ease-in-out infinite}
     @keyframes draw{0%{stroke-dashoffset:1;opacity:.2}22%,100%{stroke-dashoffset:0;opacity:1}}
     @keyframes float{50%{transform:translateY(-5px)}}

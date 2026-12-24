@@ -183,9 +183,6 @@ fn describe(id: &str) -> String {
     if id.starts_with("system-cleaner") {
         return "System Cleaner".into();
     }
-    if id.starts_with("debloat") {
-        return "Windows debloat".into();
-    }
     if id == "application-update" {
         return "MYLE's own update".into();
     }

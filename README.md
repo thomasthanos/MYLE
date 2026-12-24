@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/ticker.svg" alt="winget installs, game save backups, Spicetify themes, debloat with undo, system repair, disk cleanup, encrypted vault, passkeys and 2FA, free Steam games, auto clicker, verified updates" width="100%" />
+  <img src="docs/assets/ticker.svg" alt="winget installs, game save backups, Spicetify themes, restart to BIOS, system repair, disk cleanup, encrypted vault, passkeys and 2FA, free Steam games, auto clicker, verified updates" width="100%" />
 </p>
 
 <img src="docs/assets/divider.svg" alt="" width="100%" />
@@ -56,7 +56,6 @@
 <p align="center"><img src="docs/assets/titles/group-system.svg" alt="System" width="640" /></p>
 
 <p align="center">
-  <a href="frontend/app/pages/windows-optimization"><img src="docs/assets/cards/windows-optimization.svg" alt="Windows Optimization" width="400" /></a>
   <a href="frontend/app/pages/system-cleaner"><img src="docs/assets/cards/system-cleaner.svg" alt="System Cleaner" width="400" /></a>
   <a href="frontend/app/pages/system-maintenance"><img src="docs/assets/cards/system-maintenance.svg" alt="System Maintenance" width="400" /></a>
   <a href="frontend/app/pages/settings"><img src="docs/assets/cards/settings.svg" alt="Settings" width="400" /></a>

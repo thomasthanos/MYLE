@@ -1,6 +1,6 @@
 // ! Restart-to-firmware support. The executable and every argument are fixed ! by this module; the webview can only ask for the operation to begin.
 use std::path::{Path, PathBuf};
-use super::elevated::{self, ElevatedProcessOutcome};
+use crate::elevated_process::{self, ElevatedProcessOutcome};
 use super::models::{
     FirmwareRestartOutcome, FirmwareRestartResult, FirmwareRestartSnapshot, FirmwareType,
 };
@@ -27,7 +27,7 @@ impl RestartPlatform for NativePlatform {
         executable: &Path,
         arguments: &[String],
     ) -> Result<ElevatedProcessOutcome, String> {
-        elevated::run_sync(executable, arguments)
+        elevated_process::run_sync(executable, arguments)
     }
 }
 pub(crate) fn snapshot(active: bool) -> FirmwareRestartSnapshot {

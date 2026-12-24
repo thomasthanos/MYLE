@@ -752,7 +752,7 @@ fn integrity_requirement(
         _ => Ok(IntegrityRequirement::None),
     }
 }
-struct InstallerGuard {
+pub(crate) struct InstallerGuard {
     file: std::fs::File,
     _directories: Vec<std::fs::File>,
 }
@@ -825,6 +825,15 @@ pub(crate) fn lock_directory(path: &Path) -> Result<std::fs::File, String> {
         ));
     }
     Ok(file)
+}
+/// `lock_installer` for a program whose SHA-256 is fixed in MYLE: it is checked
+/// through the locked handle, so what was checked is what runs.
+pub(crate) async fn lock_checked(path: &Path, sha256: &str) -> Result<InstallerGuard, String> {
+    let guard = lock_installer(path)?;
+    if hash_open_file(&guard.file).await? != sha256 {
+        return Err("The download failed its SHA-256 check.".into());
+    }
+    Ok(guard)
 }
 async fn hash_open_file(file: &std::fs::File) -> Result<String, String> {
     use std::io::{Read, Seek};

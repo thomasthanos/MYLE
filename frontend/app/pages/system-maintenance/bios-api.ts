@@ -5,7 +5,7 @@ export type FirmwareRestartResult =
   | "cancelled"
   | "needsAdmin"
   | "unsupported";
-export interface FirmwareRestartState {
+export interface FirmwareRestartSnapshot {
   firmwareType: FirmwareType;
   available: boolean;
   blockedReason: string | null;
@@ -15,12 +15,7 @@ export interface FirmwareRestartOutcome {
   result: FirmwareRestartResult;
   note: string | null;
 }
-export interface WindowsOptimizationSnapshot {
-  firmwareRestart: FirmwareRestartState;
-}
-export const windowsOptimizationApi = {
-  getState: () =>
-    invoke<WindowsOptimizationSnapshot>("windows_optimization_get_state"),
-  restartToFirmware: () =>
-    invoke<FirmwareRestartOutcome>("windows_optimization_restart_to_firmware"),
+export const biosApi = {
+  getState: () => invoke<FirmwareRestartSnapshot>("firmware_restart_get_state"),
+  restart: () => invoke<FirmwareRestartOutcome>("firmware_restart_run"),
 };
