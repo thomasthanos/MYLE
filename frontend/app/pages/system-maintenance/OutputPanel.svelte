@@ -117,9 +117,9 @@
 
   .state { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-2); font-size: 12.5px; font-weight: 560; }
   .state :global(svg) { flex: none; }
-  .state.completed { color: #6fe0ac; }
-  .state.restartRequired, .state.needsAdmin { color: #eec27d; }
-  .state.error { color: #ffaaa6; }
+  .state.completed { color: var(--good, #6fe0ac); }
+  .state.restartRequired, .state.needsAdmin { color: var(--notice, #eec27d); }
+  .state.error { color: var(--bad, #ffaaa6); }
 
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

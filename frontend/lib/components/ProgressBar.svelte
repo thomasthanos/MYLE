@@ -25,13 +25,13 @@
 {#if note}<p class="note">{note}</p>{/if}
 
 <style>
-  .track { position: relative; height: 8px; overflow: hidden; border-radius: 999px; background: rgb(0 0 0 / 0.28); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35); }
+  .track { position: relative; height: 8px; overflow: hidden; border-radius: 999px; background: var(--well); box-shadow: var(--sunk); }
   /* min-width: early steps are a few percent, the sliver still reads as progress. */
   .fill { position: relative; display: block; height: 100%; min-width: 10px; border-radius: inherit; background: var(--accent-grad); box-shadow: 0 0 10px -1px var(--accent-glow); transition: width 90ms linear; }
   /* A light running along the filled part, so a slow step still looks alive. */
-  .sheen { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent); animation: sheen 1.25s var(--ease-in-out) infinite; }
+  .sheen { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--bar-sheen), transparent); animation: sheen 1.25s var(--ease-in-out) infinite; }
   .fill.sweep { width: 34%; animation: sweep 1.3s var(--ease-in-out) infinite; }
-  .track.done .fill { background: linear-gradient(135deg, #6fd6a8 0%, #4fbf95 100%); box-shadow: 0 0 12px -1px rgb(62 207 142 / 0.5); }
+  .track.done .fill { background: linear-gradient(135deg, var(--good, #6fd6a8) 0%, var(--good, #4fbf95) 100%); box-shadow: 0 0 12px -1px rgb(var(--good-rgb, 62 207 142) / 0.5); }
   .track.done .sheen { animation: none; opacity: 0; }
   .note { margin-top: 6px; color: var(--text-3); font-size: 10.75px; }
 

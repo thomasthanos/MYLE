@@ -142,7 +142,7 @@
   .tab { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 0; background: none; color: var(--text-3); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
   .tab:hover { color: var(--text-1); }
   .tab.active { color: var(--text-1); }
-  .tab.active::after { content: ""; position: absolute; right: 10px; bottom: -1px; left: 10px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent-grad); box-shadow: 0 0 9px var(--accent-glow, transparent); }
+  .tab.active::after { content: ""; position: absolute; right: 10px; bottom: -1px; left: 10px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent-grad); box-shadow: 0 0 9px var(--accent-glow); }
   .tab i { color: var(--text-3); font-size: 11.5px; font-style: normal; font-weight: 500; font-variant-numeric: tabular-nums; }
   .main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 14px 6px 6px 0; }
   .banner { margin: 0 0 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--warn) 34%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--text-1); font-size: 12.5px; }
@@ -159,6 +159,7 @@
   .none { margin: 6px 0; color: var(--text-3); font-size: 12.5px; }
 
   .main :global(.count) { color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .main :global(.chip.active .count) { color: var(--chip-selected-dim); }
   .main :global(.auto) { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.5px; font-weight: 600; cursor: pointer; }
   .main :global(.note) { margin: -4px 0 12px; color: var(--text-3); font-size: 12.5px; }
   .main :global(.note.inline) { margin: 0; }

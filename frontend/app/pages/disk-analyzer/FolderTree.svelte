@@ -272,7 +272,7 @@
   .icon.dir { color: rgb(var(--accent-soft-rgb)); }
   .icon.cloud { color: #7cc4e8; }
   .lock { display: grid; flex: none; color: var(--text-3); }
-  .unread { flex: none; padding: 0 6px; border-radius: 999px; background: rgb(229 72 77 / 0.14); color: #ffb4b0; font-size: 10.5px; }
+  .unread { flex: none; padding: 0 6px; border-radius: 999px; background: rgb(var(--bad-rgb, 229 72 77) / 0.14); color: var(--bad, #ffb4b0); font-size: 10.5px; }
   .share { position: relative; display: flex; align-items: center; height: 14px; border-radius: 4px; background: rgb(255 255 255 / 0.05); overflow: hidden; }
   .share .bar { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: rgb(var(--accent-rgb) / 0.55); }
   .share em { position: relative; margin-left: auto; padding-right: 5px; color: var(--text-2); font-size: 10.5px; font-style: normal; font-variant-numeric: tabular-nums; }

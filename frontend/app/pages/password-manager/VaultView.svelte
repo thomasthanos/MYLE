@@ -502,11 +502,11 @@
 
   .filters :global(.sync) { margin-left: auto; }
 
-  .other-vault { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid rgb(255 180 84 / 0.3); border-radius: 12px; background: rgb(255 180 84 / 0.08); color: #ffd08a; font-size: 12.5px; }
+  .other-vault { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid rgb(var(--notice-rgb, 255 180 84) / 0.3); border-radius: 12px; background: rgb(var(--notice-rgb, 255 180 84) / 0.08); color: var(--notice, #ffd08a); font-size: 12.5px; }
 
   .other-vault span { flex: 1; color: var(--text-2); }
 
-  .other-vault strong { display: block; color: #ffd08a; }
+  .other-vault strong { display: block; color: var(--notice, #ffd08a); }
 
   .windows-hotkey-error { margin: 0; color: var(--text-3); font-size: 11.5px; }
 
@@ -582,7 +582,7 @@
 
   .marks { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
 
-  .fav { color: #ffd166; }
+  .fav { color: var(--notice, #ffd166); }
 
   .empty { display: grid; justify-items: center; align-content: center; gap: 9px; min-height: 250px; padding: 35px 20px; color: var(--text-3); font-size: 12.5px; text-align: center; }
 
@@ -601,7 +601,7 @@
 
   .overview-main { display: flex; align-items: center; gap: clamp(24px, 4vw, 44px); }
 
-  .overview-symbol { position: relative; display: grid; place-items: center; width: clamp(92px, 10.5vw, 126px); aspect-ratio: 1; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.32); border-radius: 28px; background: radial-gradient(circle at 32% 26%, rgb(255 255 255 / 0.16), transparent 50%), linear-gradient(150deg, rgb(var(--accent-rgb) / 0.24) 0%, var(--input-fill) 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.4), 0 18px 38px -18px rgb(var(--accent-rgb) / 0.5), 0 4px 12px rgb(0 0 0 / 0.35); color: rgb(var(--accent-soft-rgb)); }
+  .overview-symbol { position: relative; display: grid; place-items: center; width: clamp(92px, 10.5vw, 126px); aspect-ratio: 1; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.32); border-radius: 28px; background: radial-gradient(circle at 32% 26%, rgb(255 255 255 / 0.16), transparent 50%), linear-gradient(150deg, rgb(var(--accent-rgb) / 0.24) 0%, var(--input-fill) 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.4), 0 18px 38px -18px rgb(var(--glow-rgb) / 0.5), 0 4px 12px rgb(0 0 0 / 0.35); color: rgb(var(--accent-soft-rgb)); }
 
   .symbol-glow { position: absolute; inset: -2px; border-radius: inherit; background: radial-gradient(circle at 50% 50%, rgb(var(--accent-rgb) / 0.28), transparent 70%); filter: blur(14px); opacity: 0.7; pointer-events: none; z-index: -1; }
 
@@ -617,7 +617,7 @@
 
   .overview-actions .btn { height: 38px; padding: 0 16px; font-size: 13px; }
 
-  .overview-actions .btn.primary { box-shadow: 0 6px 18px -4px rgb(var(--accent-rgb) / 0.45); }
+  .overview-actions .btn.primary { box-shadow: 0 6px 18px -4px rgb(var(--glow-rgb) / 0.45); }
 
   .overview-health { border-top: 1px solid rgb(255 255 255 / 0.08); padding-top: 22px; }
 
@@ -639,9 +639,9 @@
 
   .health-card:not(:disabled):hover { transform: translateY(-1px); }
 
-  .health-card.weak:not(:disabled):hover { border-color: rgb(255 125 125 / 0.35); background: radial-gradient(circle at 18% 50%, rgb(255 125 125 / 0.12), transparent 70%), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(255 100 100 / 0.25); }
+  .health-card.weak:not(:disabled):hover { border-color: rgb(var(--bad-rgb, 255 125 125) / 0.35); background: radial-gradient(circle at 18% 50%, rgb(var(--bad-rgb, 255 125 125) / 0.12), transparent 70%), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(var(--bad-rgb, 255 100 100) / 0.25); }
 
-  .health-card.reused:not(:disabled):hover { border-color: rgb(255 190 90 / 0.35); background: radial-gradient(circle at 18% 50%, rgb(255 190 90 / 0.12), transparent 70%), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(255 180 60 / 0.25); }
+  .health-card.reused:not(:disabled):hover { border-color: rgb(var(--notice-rgb, 255 190 90) / 0.35); background: radial-gradient(circle at 18% 50%, rgb(var(--notice-rgb, 255 190 90) / 0.12), transparent 70%), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 8px 20px -8px rgb(var(--notice-rgb, 255 180 60) / 0.25); }
 
   .health-card:not(:disabled):hover :global(.health-arrow) { transform: translateX(2px); color: var(--text-1); }
 
@@ -651,9 +651,9 @@
 
   .health-icon-box { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; border: 1px solid transparent; transition: transform var(--dur-fast); }
 
-  .health-icon-box.weak { background: linear-gradient(145deg, rgb(255 110 110 / 0.18), rgb(255 70 70 / 0.08)); border-color: rgb(255 110 110 / 0.25); color: #ff9b9b; }
+  .health-icon-box.weak { background: linear-gradient(145deg, rgb(var(--bad-rgb, 255 110 110) / 0.18), rgb(var(--bad-rgb, 255 70 70) / 0.08)); border-color: rgb(var(--bad-rgb, 255 110 110) / 0.25); color: var(--bad, #ff9b9b); }
 
-  .health-icon-box.reused { background: linear-gradient(145deg, rgb(255 185 85 / 0.18), rgb(255 150 40 / 0.08)); border-color: rgb(255 185 85 / 0.25); color: #ffc97a; }
+  .health-icon-box.reused { background: linear-gradient(145deg, rgb(var(--notice-rgb, 255 185 85) / 0.18), rgb(var(--notice-rgb, 255 150 40) / 0.08)); border-color: rgb(var(--notice-rgb, 255 185 85) / 0.25); color: var(--notice, #ffc97a); }
 
   .health-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 
@@ -665,11 +665,11 @@
 
   .health-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 7px; font-family: var(--font-brand); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 
-  .health-badge.weak { background: rgb(255 110 110 / 0.16); color: #ffa4a4; border: 1px solid rgb(255 110 110 / 0.25); }
+  .health-badge.weak { background: rgb(var(--bad-rgb, 255 110 110) / 0.16); color: var(--bad, #ffa4a4); border: 1px solid rgb(var(--bad-rgb, 255 110 110) / 0.25); }
 
-  .health-badge.reused { background: rgb(255 185 85 / 0.16); color: #ffd285; border: 1px solid rgb(255 185 85 / 0.25); }
+  .health-badge.reused { background: rgb(var(--notice-rgb, 255 185 85) / 0.16); color: var(--notice, #ffd285); border: 1px solid rgb(var(--notice-rgb, 255 185 85) / 0.25); }
 
-  .health-badge.safe { background: rgb(62 207 142 / 0.14); color: #72e4b3; border: 1px solid rgb(62 207 142 / 0.22); font-size: 11px; font-weight: 600; }
+  .health-badge.safe { background: rgb(var(--good-rgb, 62 207 142) / 0.14); color: var(--good, #72e4b3); border: 1px solid rgb(var(--good-rgb, 62 207 142) / 0.22); font-size: 11px; font-weight: 600; }
 
   :global(.health-arrow) { color: var(--text-3); transition: transform var(--dur-fast), color var(--dur-fast); }
 
@@ -836,5 +836,5 @@
       padding: 14px 20px;
     }
   }
-  .menu-item.danger { color: #ff9d9d; }
+  .menu-item.danger { color: var(--bad, #ff9d9d); }
 </style>

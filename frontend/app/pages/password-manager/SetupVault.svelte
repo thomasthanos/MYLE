@@ -125,9 +125,9 @@
 
   .intro { display: grid; justify-items: center; gap: 10px; text-align: center; }
 
-  .badge { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; color: rgb(var(--accent-soft-rgb)); background: rgb(var(--accent-rgb) / 0.16); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.25), 0 8px 24px -10px var(--accent-glow); }
+  .badge { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; color: rgb(var(--accent-soft-rgb)); background: var(--tile-fill); box-shadow: var(--tile-shadow); }
 
-  .badge.rescue { color: #ffd79a; background: rgb(255 180 84 / 0.14); box-shadow: inset 0 0 0 1px rgb(255 180 84 / 0.25); }
+  .badge.rescue { color: var(--notice, #ffd79a); background: rgb(var(--notice-rgb, 255 180 84) / 0.14); box-shadow: inset 0 0 0 1px rgb(var(--notice-rgb, 255 180 84) / 0.25); }
 
   h2 { font-size: 19px; }
 
@@ -143,19 +143,19 @@
   .reveal { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; color: var(--text-3); }
   .reveal:hover { color: var(--text-1); background: var(--hover); }
 
-  .input.bad { border-color: rgb(255 120 120 / 0.55); }
+  .input.bad { border-color: rgb(var(--bad-rgb, 255 120 120) / 0.55); }
 
   .meter-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
   .meter-row small { color: var(--text-3); font-size: 11px; text-align: right; }
 
-  .error { color: #ff9d9d; font-size: 12px; }
+  .error { color: var(--bad, #ff9d9d); font-size: 12px; }
 
   .note { color: var(--text-3); font-size: 11.5px; }
 
   .btn.primary { height: 38px; margin-top: 4px; }
 
-  .code { padding: 16px; border: 1px dashed rgb(255 180 84 / 0.4); border-radius: var(--radius-md); background: rgb(0 0 0 / 0.22); color: #ffe2b0; font-family: var(--font-mono); font-size: 14.5px; letter-spacing: 0.04em; line-height: 1.7; text-align: center; word-spacing: 0.2em; }
+  .code { padding: 16px; border: 1px dashed rgb(var(--notice-rgb, 255 180 84) / 0.4); border-radius: var(--radius-md); background: rgb(0 0 0 / 0.22); color: var(--notice, #ffe2b0); font-family: var(--font-mono); font-size: 14.5px; letter-spacing: 0.04em; line-height: 1.7; text-align: center; word-spacing: 0.2em; }
 
   .code-actions { display: flex; justify-content: center; margin-top: -6px; }
 

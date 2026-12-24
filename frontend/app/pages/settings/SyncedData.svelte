@@ -103,7 +103,7 @@
 
   .head-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
 
-  .card-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.22); border-radius: 10px; background: linear-gradient(160deg, rgb(var(--accent-rgb) / 0.16), rgb(var(--accent-rgb) / 0.04)); color: rgb(var(--accent-soft-rgb)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1); }
+  .card-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); color: rgb(var(--accent-soft-rgb)); box-shadow: var(--tile-shadow); }
 
   h2 { font-size: 14.5px; line-height: 1.2; }
 
@@ -111,7 +111,7 @@
 
   .scope { padding: 3px 10px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 999px; background: rgb(255 255 255 / 0.03); color: var(--text-3); font-size: 11px; font-weight: 500; }
 
-  .scope.on { border-color: rgb(var(--accent-rgb) / 0.28); background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); box-shadow: 0 0 8px rgb(var(--accent-rgb) / 0.18); }
+  .scope.on { border-color: rgb(var(--accent-rgb) / 0.28); background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); box-shadow: 0 0 8px rgb(var(--glow-rgb) / 0.18); }
 
   ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 
@@ -119,7 +119,7 @@
 
   li.local { border-style: dashed; border-color: var(--glass-border); background: var(--input-fill); opacity: 0.85; }
 
-  .icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.18); border-radius: 9px; background: rgb(var(--accent-rgb) / 0.08); color: rgb(var(--accent-soft-rgb) / 0.92); }
+  .icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 1px solid var(--tile-border); border-radius: 9px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb) / 0.92); }
 
   .local .icon { border-color: rgb(255 255 255 / 0.09); background: rgb(255 255 255 / 0.035); color: var(--text-3); }
 
@@ -131,7 +131,7 @@
 
   .storage-badge { flex: none; white-space: nowrap; padding: 2px 9px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 999px; color: var(--text-3); font-size: 10.5px; font-weight: 600; }
 
-  .storage-badge.account-scope { border-color: rgb(62 207 142 / 0.3); background: rgb(62 207 142 / 0.09); color: rgb(110 225 175); box-shadow: 0 0 8px rgb(62 207 142 / 0.15); }
+  .storage-badge.account-scope { border-color: rgb(var(--good-rgb, 62 207 142) / 0.3); background: rgb(var(--good-rgb, 62 207 142) / 0.09); color: rgb(var(--good-rgb, 110 225 175)); box-shadow: 0 0 8px rgb(var(--good-rgb, 62 207 142) / 0.15); }
 
   .note { display: flex; align-items: flex-start; gap: 8px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.05); color: var(--text-3); font-size: 11px; line-height: 1.5; }
 

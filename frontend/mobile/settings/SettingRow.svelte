@@ -58,7 +58,7 @@
 
   .badge { flex: none; padding: 4px 10px; border: 1px solid var(--glass-border); border-radius: 999px; background: rgb(255 255 255 / 0.04); color: var(--text-3); font-size: 12px; font-weight: 600; white-space: nowrap; }
 
-  .badge.on { border-color: rgb(16 185 129 / 0.45); background: rgb(16 185 129 / 0.14); color: #8fe3b6; }
+  .badge.on { border-color: rgb(var(--good-rgb, 16 185 129) / 0.45); background: rgb(var(--good-rgb, 16 185 129) / 0.14); color: var(--good, #8fe3b6); }
 
   .go { display: grid; flex: none; place-items: center; color: var(--text-3); }
 

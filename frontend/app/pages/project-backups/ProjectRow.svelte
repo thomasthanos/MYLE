@@ -181,27 +181,27 @@
 
 <style>
   .project { display: grid; padding: 11px 12px; transition: border-color var(--dur-fast); }
-  .project.missing { border-color: rgb(245 176 65 / 0.16); }
-  .project.failed { border-color: rgb(229 72 77 / 0.18); }
+  .project.missing { border-color: rgb(var(--notice-rgb, 245 176 65) / 0.16); }
+  .project.failed { border-color: rgb(var(--bad-rgb, 229 72 77) / 0.18); }
   .project-main { display: flex; align-items: center; gap: 11px; min-width: 0; }
-  .project-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; border: 1px solid rgb(var(--accent-rgb) / 0.12); background: rgb(var(--accent-rgb) / 0.05); color: rgb(var(--accent-soft-rgb) / 0.8); }
+  .project-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--tile-border); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb) / 0.8); }
   /* The badge's colour on the icon too, as in the GitHub Releases list. */
-  .project-icon.ok { border-color: rgb(62 207 142 / 0.28); background: rgb(62 207 142 / 0.08); color: #6fdba5; }
-  .project-icon.warn { border-color: rgb(255 198 107 / 0.3); background: rgb(255 198 107 / 0.08); color: #ffc66b; }
-  .project-icon.danger { border-color: rgb(255 143 143 / 0.3); background: rgb(255 143 143 / 0.08); color: #ff8f8f; }
+  .project-icon.ok { border-color: rgb(var(--good-rgb, 62 207 142) / 0.28); background: rgb(var(--good-rgb, 62 207 142) / 0.08); color: var(--good, #6fdba5); }
+  .project-icon.warn { border-color: rgb(var(--notice-rgb, 255 198 107) / 0.3); background: rgb(var(--notice-rgb, 255 198 107) / 0.08); color: var(--notice, #ffc66b); }
+  .project-icon.danger { border-color: rgb(var(--bad-rgb, 255 143 143) / 0.3); background: rgb(var(--bad-rgb, 255 143 143) / 0.08); color: var(--bad, #ff8f8f); }
   .project-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
   .title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
   .title-row strong { font-size: 13px; }
   .tag { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 5px; background: rgb(255 255 255 / 0.05); color: var(--text-3); font-size: 10px; white-space: nowrap; }
-  .tag.warn { background: rgb(245 176 65 / 0.1); color: rgb(245 188 95 / 0.9); }
-  .tag.danger { background: rgb(229 72 77 / 0.1); color: rgb(255 145 145 / 0.9); }
-  .tag.ok { background: rgb(62 207 142 / 0.08); color: #98dfbd; }
+  .tag.warn { background: rgb(var(--notice-rgb, 245 176 65) / 0.1); color: rgb(var(--notice-rgb, 245 188 95) / 0.9); }
+  .tag.danger { background: rgb(var(--bad-rgb, 229 72 77) / 0.1); color: rgb(var(--bad-rgb, 255 145 145) / 0.9); }
+  .tag.ok { background: rgb(var(--good-rgb, 62 207 142) / 0.08); color: var(--good, #98dfbd); }
   .tag.change { border: 0; cursor: pointer; font: inherit; }
   .source { overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
   .project-text small { overflow: hidden; color: var(--text-3); font-size: 10.75px; white-space: nowrap; text-overflow: ellipsis; }
   .project-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
   .project-actions :global(.flip) { transform: rotate(180deg); }
-  .remove { color: rgb(255 145 145 / 0.68); }
+  .remove { color: rgb(var(--bad-rgb, 255 145 145) / 0.68); }
   .backups { display: grid; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.055); }
   .backups-head { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; }
   .spacer { flex: 1; }
@@ -218,9 +218,9 @@
   .changes li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; padding: 1px 0; }
   .changes li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .changes small { color: var(--text-3); }
-  .c-added b { color: #6fd3a0; }
-  .c-modified b { color: #e8c46a; }
-  .c-deleted b { color: #f08a8d; }
+  .c-added b { color: var(--good, #6fd3a0); }
+  .c-modified b { color: var(--notice, #e8c46a); }
+  .c-deleted b { color: var(--bad, #f08a8d); }
   button:disabled { opacity: 0.45; pointer-events: none; }
 
   @container (max-width: 760px) {

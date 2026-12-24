@@ -65,7 +65,7 @@
 
   .avatar img { object-fit: cover; }
 
-  .initials { display: grid; place-items: center; background: var(--accent-grad); color: #fff; font-size: 17px; font-weight: 700; }
+  .initials { display: grid; place-items: center; background: var(--accent-grad); color: var(--on-ink, #fff); font-size: 17px; font-weight: 700; }
 
   .who { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
 

@@ -292,7 +292,7 @@
   .overview-item.location { margin-left: auto; width: 100%; }
   .overview-item + .overview-item { border-left: 1px solid rgb(255 255 255 / .06); }
   .overview-item > :global(svg) { color: var(--accent); flex: none; }
-  .protected > :global(svg) { color: #5dd6a4; }
+  .protected > :global(svg) { color: var(--good, #5dd6a4); }
   .overview-item strong { color: var(--text-1); font-variant-numeric: tabular-nums; }
   .folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 11px; user-select: none; }
   .schedule-label { margin-left: auto; padding: 3px 7px; border-radius: 5px; background: rgb(var(--accent-rgb) / .1); color: var(--accent); font-size: 10px; }
@@ -308,11 +308,11 @@
   .settings-button.active { border-color: rgb(var(--accent-rgb) / 0.25); background: var(--selected); }
   .banner { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; padding: 11px 13px; font-size: 12px; }
   .banner span { display: grid; }
-  .banner.warning { border-color: rgb(245 176 65 / 0.22); color: rgb(245 188 95 / 0.85); }
-  .banner.error { border-color: rgb(229 72 77 / 0.28); color: rgb(255 145 145 / 0.82); }
+  .banner.warning { border-color: rgb(var(--notice-rgb, 245 176 65) / 0.22); color: rgb(var(--notice-rgb, 245 188 95) / 0.85); }
+  .banner.error { border-color: rgb(var(--bad-rgb, 229 72 77) / 0.28); color: rgb(var(--bad-rgb, 255 145 145) / 0.82); }
   .unreachable-body { display: grid; flex: 1; gap: 4px; min-width: 0; }
   .unreachable-body p { margin: 0; color: var(--text-2); line-height: 1.5; }
-  .unreachable-body code { color: rgb(245 188 95 / 0.9); font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
+  .unreachable-body code { color: rgb(var(--notice-rgb, 245 188 95) / 0.9); font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
   .failures-body { display: grid; flex: 1; gap: 6px; min-width: 0; }
   .failure-groups { display: grid; gap: 10px; max-height: 184px; overflow: auto; }
   .failure-groups section { display: grid; gap: 4px; }
@@ -330,8 +330,8 @@
   .count { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: rgb(255 255 255 / 0.05); color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; text-align: center; }
   .tab-hint { margin-left: auto; color: var(--text-3); font-size: 10.75px; }
   .loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 180px; color: var(--text-3); font-size: 12.5px; }
-  .undo { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; padding: 9px 10px; border-color: rgb(62 207 142 / 0.12); background: linear-gradient(90deg, rgb(62 207 142 / 0.04), rgb(255 255 255 / 0.018)); }
-  .undo-icon { display: grid; color: rgb(92 218 166 / 0.8); }
+  .undo { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; padding: 9px 10px; border-color: rgb(var(--good-rgb, 62 207 142) / 0.12); background: linear-gradient(90deg, rgb(var(--good-rgb, 62 207 142) / 0.04), rgb(255 255 255 / 0.018)); }
+  .undo-icon { display: grid; color: rgb(var(--good-rgb, 92 218 166) / 0.8); }
   .undo-text { display: grid; flex: 1; min-width: 0; }
   .undo-text strong { font-size: 11.5px; }
   .undo-text small { overflow: hidden; color: var(--text-3); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
@@ -343,7 +343,7 @@
   .game-row { container: game-save-row / inline-size; content-visibility: auto; contain-intrinsic-size: auto 92px; }
   .game-row:focus-within { content-visibility: visible; }
   .empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 7px; padding: 42px 20px; text-align: center; }
-  .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid rgb(var(--accent-rgb) / 0.12); border-radius: 15px; background: rgb(var(--accent-rgb) / 0.045); color: rgb(var(--accent-soft-rgb) / 0.7); }
+  .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid var(--tile-border); border-radius: 15px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb) / 0.7); }
   .empty strong { font-size: 13.5px; }
   .empty p { max-width: 440px; color: var(--text-3); font-size: 11.5px; }
   @container (max-width: 760px) {

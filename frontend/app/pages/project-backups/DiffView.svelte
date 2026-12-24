@@ -152,7 +152,7 @@
   .placeholder { display: flex; align-items: center; gap: 6px; padding: 12px 14px; color: var(--text-3); font-size: 12px; }
   .notes { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 0; }
   .notes span { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 5px; background: rgb(255 255 255 / 0.05); color: var(--text-3); font-size: 10.5px; }
-  .notes .warn { background: rgb(245 176 65 / 0.1); color: rgb(245 188 95 / 0.9); }
+  .notes .warn { background: rgb(var(--notice-rgb, 245 176 65) / 0.1); color: rgb(var(--notice-rgb, 245 188 95) / 0.9); }
   .table { flex: 1; min-height: 0; overflow: auto; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; }
   .line { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr); min-width: 0; }
   .uline { display: grid; grid-template-columns: 44px 44px 16px minmax(0, 1fr); min-width: 0; }
@@ -161,10 +161,10 @@
   .sign { color: var(--text-3); user-select: none; text-align: center; }
   .text { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); user-select: text; }
   .text.old { border-right: 1px solid rgb(255 255 255 / 0.05); }
-  .line.removed .old, .line.changed .old, .uline.removed { background: rgb(229 72 77 / 0.12); }
-  .line.removed .old, .line.changed .old, .uline.removed .text { color: rgb(255 190 190); }
-  .line.added .new, .line.changed .new, .uline.added { background: rgb(62 207 142 / 0.11); }
-  .line.added .new, .line.changed .new, .uline.added .text { color: rgb(190 240 215); }
+  .line.removed .old, .line.changed .old, .uline.removed { background: rgb(var(--bad-rgb, 229 72 77) / 0.12); }
+  .line.removed .old, .line.changed .old, .uline.removed .text { color: rgb(var(--bad-rgb, 255 190 190)); }
+  .line.added .new, .line.changed .new, .uline.added { background: rgb(var(--good-rgb, 62 207 142) / 0.11); }
+  .line.added .new, .line.changed .new, .uline.added .text { color: rgb(var(--good-rgb, 190 240 215)); }
   .uline.single.removed, .uline.single.added { background: none; }
   .uline.single .text { color: var(--text-2); }
   .gap { padding: 1px 10px; background: rgb(var(--accent-rgb) / 0.05); color: var(--text-3); font-size: 10.5px; }

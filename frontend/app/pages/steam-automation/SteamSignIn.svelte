@@ -223,7 +223,7 @@
 
   .dot.on {
     background: var(--ok);
-    box-shadow: 0 0 6px var(--ok-glow, rgba(16, 185, 129, 0.6));
+    box-shadow: 0 0 6px var(--ok-glow);
   }
 
   /* Typography */
@@ -308,7 +308,7 @@
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--danger) 14%, var(--surface-fill));
     border: 1px solid color-mix(in srgb, var(--danger) 34%, var(--glass-border));
-    color: #fca5a5;
+    color: var(--bad, #fca5a5);
     font-size: 12px;
   }
 

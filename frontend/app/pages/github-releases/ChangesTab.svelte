@@ -359,7 +359,7 @@
   .changes { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 14px 18px; overflow-y: auto; container: changes / inline-size; }
   .notice,
   .output { flex: none; }
-  .notice { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border: 1px solid rgb(127 216 255 / 0.28); border-radius: 10px; background: rgb(127 216 255 / 0.07); color: #9fdcff; font-size: 12.5px; }
+  .notice { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border: 1px solid rgb(var(--info-rgb, 127 216 255) / 0.28); border-radius: 10px; background: rgb(var(--info-rgb, 127 216 255) / 0.07); color: var(--info, #9fdcff); font-size: 12.5px; }
   .notice span { flex: 1; color: var(--text-2); }
   .grid { display: grid; flex: 1; grid-template-columns: minmax(290px, 380px) minmax(0, 1fr); gap: 12px; min-height: 0; }
   /* Too narrow for side by side: the files, then the diff, and the tab scrolls. */
@@ -391,19 +391,19 @@
   .dir { min-width: 0; overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; direction: ltr; text-align: left; opacity: 0.8; }
   .kind { flex: none; padding: 1px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; text-align: center; line-height: 1.4; }
   .k-added,
-  .k-untracked { background: rgb(111 219 165 / 0.14); color: #6fdba5; }
+  .k-untracked { background: rgb(var(--good-rgb, 111 219 165) / 0.14); color: var(--good, #6fdba5); }
   .k-modified,
-  .k-typeChanged { background: rgb(255 198 107 / 0.14); color: #ffc66b; }
-  .k-deleted { background: rgb(255 143 143 / 0.14); color: #ff8f8f; }
+  .k-typeChanged { background: rgb(var(--notice-rgb, 255 198 107) / 0.14); color: var(--notice, #ffc66b); }
+  .k-deleted { background: rgb(var(--bad-rgb, 255 143 143) / 0.14); color: var(--bad, #ff8f8f); }
   .k-renamed,
-  .k-copied { background: rgb(159 180 255 / 0.14); color: #9fb4ff; }
-  .k-conflicted { background: rgb(255 107 107 / 0.2); color: #ff6b6b; }
+  .k-copied { background: rgb(var(--info-rgb, 159 180 255) / 0.14); color: var(--info, #9fb4ff); }
+  .k-conflicted { background: rgb(var(--bad-rgb, 255 107 107) / 0.2); color: var(--bad, #ff6b6b); }
   .composer { display: grid; gap: 10px; padding: 12px; border-top: 1px solid rgb(255 255 255 / 0.07); background: rgb(0 0 0 / 0.1); border-radius: 0 0 12px 12px; }
   textarea { min-height: 78px; resize: vertical; font-size: 12.5px; line-height: 1.45; padding: 10px 12px; border-radius: 8px; }
   .ai-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .ai-note { overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
   .subject-len { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .subject-len.warn { color: #ff9d9d; font-weight: 600; }
+  .subject-len.warn { color: var(--bad, #ff9d9d); font-weight: 600; }
   .commit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .commit-row .btn { height: 36px; font-weight: 550; border-radius: 8px; }
   .diff-head { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid rgb(255 255 255 / 0.07); background: rgb(0 0 0 / 0.1); border-radius: 12px 12px 0 0; }
@@ -412,10 +412,10 @@
   .modes .icon-btn { width: 28px; height: 28px; }
   .diff-body { flex: 1; min-height: 0; padding: 12px; overflow: auto; }
   .quiet { display: grid; place-items: center; align-content: center; gap: 6px; min-height: 140px; height: 100%; color: var(--text-3); font-size: 12.3px; text-align: center; }
-  .clean { color: #7fe0b0; }
+  .clean { color: var(--good, #7fe0b0); }
   .clean strong { color: var(--text-1); font-size: 13px; }
   .clean span { max-width: 30ch; color: var(--text-3); }
-  .error { margin: 8px; color: #ff9d9d; font-size: 12px; }
+  .error { margin: 8px; color: var(--bad, #ff9d9d); font-size: 12px; }
   .output { position: relative; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 10px; background: rgb(0 0 0 / 0.2); }
   .output-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 11px; color: var(--text-2); font-size: 12px; }
   .grow { flex: 1; }

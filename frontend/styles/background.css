@@ -1,14 +1,9 @@
 /*
  * Static ambient backdrop behind the panels. It never animates, so Chromium
- * rasterizes it once. A soft glow of the accent around the window, never
+ * rasterizes it once. A quiet light over the top of the window, never
  * colour showing through: the panels are opaque.
  */
-.app-backdrop { position: fixed; inset: 0; z-index: -1; pointer-events: none; contain: strict; background: radial-gradient(46% 56% at 8% 4%, rgb(var(--accent-rgb) / 0.08), transparent 72%), radial-gradient(36% 44% at 94% 8%, rgb(var(--accent-rgb) / 0.05), transparent 72%), linear-gradient(180deg, var(--bg-0), var(--bg-1)); }
+.app-backdrop { position: fixed; inset: 0; z-index: -1; pointer-events: none; contain: strict; background: radial-gradient(1100px 760px at 50% -160px, var(--shell-light), var(--bg-0)) no-repeat var(--bg-0); }
 
 /* Film grain / noise disabled for a clean, artifact-free surface */
 .app-backdrop::after { display: none; }
-
-/* Navy stays matte: contrast comes from the surface layers, not glows. */
-:root.dark .app-backdrop { background: var(--bg-0); }
-
-:root.dark .app-backdrop::after { display: none; }

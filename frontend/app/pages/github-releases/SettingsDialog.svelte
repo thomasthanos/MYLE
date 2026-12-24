@@ -520,15 +520,15 @@
   .seg button:hover { color: var(--text-1); }
   .seg button.active { background: rgb(var(--accent-rgb) / 0.18); color: var(--text-1); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.35); }
   .tick { width: 6px; height: 6px; border-radius: 50%; background: rgb(255 255 255 / 0.2); }
-  .tick.ok { background: #3ecf8e; }
+  .tick.ok { background: var(--good, #3ecf8e); }
   .body { display: grid; align-content: start; gap: 12px; min-height: 0; padding-right: 4px; overflow: auto; }
   .lead { margin: 0; color: var(--text-2); font-size: 12.3px; line-height: 1.5; }
   .lead :global(svg) { vertical-align: -2px; }
   .note { display: flex; gap: 7px; margin: 0; color: var(--text-3); font-size: 11.3px; line-height: 1.45; }
   .note :global(svg) { flex: none; margin-top: 1px; }
-  .warn { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 11px; border-radius: 9px; background: rgb(255 180 84 / 0.08); color: #ffd08a; font-size: 12px; }
+  .warn { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 11px; border-radius: 9px; background: rgb(var(--notice-rgb, 255 180 84) / 0.08); color: var(--notice, #ffd08a); font-size: 12px; }
   /* Account */
-  .who { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid rgb(62 207 142 / 0.2); border-radius: 12px; background: linear-gradient(135deg, rgb(62 207 142 / 0.07), rgb(255 255 255 / 0.02)); }
+  .who { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid rgb(var(--good-rgb, 62 207 142) / 0.2); border-radius: 12px; background: linear-gradient(135deg, rgb(var(--good-rgb, 62 207 142) / 0.07), rgb(255 255 255 / 0.02)); }
   .who img { border-radius: 50%; }
   .who-mark { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: rgb(255 255 255 / 0.06); }
   .who-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
@@ -547,7 +547,7 @@
   .steps li + li { border-top: 1px solid rgb(255 255 255 / 0.05); }
   .steps li.off { opacity: 0.55; }
   .num { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border: 1px solid rgb(var(--accent-rgb) / 0.35); border-radius: 50%; color: rgb(var(--accent-soft-rgb)); font-size: 12px; font-weight: 600; }
-  .done .num { border-color: rgb(62 207 142 / 0.4); color: #6fdba5; }
+  .done .num { border-color: rgb(var(--good-rgb, 62 207 142) / 0.4); color: var(--good, #6fdba5); }
   .steps li > div { display: grid; flex: 1; gap: 1px; min-width: 0; }
   .steps strong { font-size: 12.8px; }
   .steps li > div span { color: var(--text-3); font-size: 11.6px; }
@@ -574,8 +574,8 @@
   .used { padding: 0 6px; border-radius: 5px; background: rgb(var(--accent-rgb) / 0.2); color: rgb(var(--accent-soft-rgb)); font-size: 10px; font-style: normal; line-height: 16px; }
   .p-main small { overflow: hidden; color: var(--text-3); font-size: 11.3px; text-overflow: ellipsis; white-space: nowrap; }
   .pill { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 0 9px; border-radius: 999px; font-size: 11px; line-height: 22px; white-space: nowrap; }
-  .pill.ok { background: rgb(62 207 142 / 0.12); color: #6fdba5; }
-  .pill.warn { background: rgb(255 180 84 / 0.12); color: #ffd08a; }
+  .pill.ok { background: rgb(var(--good-rgb, 62 207 142) / 0.12); color: var(--good, #6fdba5); }
+  .pill.warn { background: rgb(var(--notice-rgb, 255 180 84) / 0.12); color: var(--notice, #ffd08a); }
   .pill.off { background: rgb(255 255 255 / 0.05); color: var(--text-3); }
   .chev-btn { width: 28px; height: 28px; }
   .chev-btn :global(svg) { transition: transform var(--dur-fast); }
@@ -589,7 +589,7 @@
   .model span { color: var(--text-3); font-size: 11.8px; }
   .privacy { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-3); font-size: 11px; }
   .link { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
-  .link.danger { color: #ff9d9d; }
+  .link.danger { color: var(--bad, #ff9d9d); }
   .switch-row { color: var(--text-2); font-size: 12.3px; }
   .models { display: flex; flex-wrap: wrap; gap: 5px; }
   .hint { color: var(--text-3); font-size: 11.8px; }

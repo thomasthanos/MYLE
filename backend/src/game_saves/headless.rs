@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use super::commands;
 use super::engine::Engine;
+use super::notice::{self, Backed, Notice};
 use super::models::{BackupSchedule, GameSaveStatus, OperationKind, ScheduleWeekday, ScheduledBackupResult};
 use super::parser;
 use super::settings;
@@ -47,7 +48,7 @@ async fn run() -> i32 {
                     "Game Saves was busy with another operation for {} minutes. The next scheduled backup runs as usual.",
                     BUSY_WAIT.as_secs() / 60
                 ));
-                super::notice::show(&super::notice::Notice::from_result(&skipped, parser::now()));
+                notice::show(&Notice::from_result(&skipped, parser::now()));
             }
             return report_error(2, &error);
         }
@@ -71,7 +72,7 @@ async fn run() -> i32 {
     let result = run_due(&root, &mut value, &operation).await;
     let completed = parser::now();
     // What happened, on the screen: the backup is done either way.
-    super::notice::show(&super::notice::Notice::from_result(&result, completed));
+    notice::show(&Notice::from_result(&result, completed));
     // A backup can take minutes, and the app may have changed the settings meanwhile (a new custom game, another backup folder). Only the fields this run owns are written onto a fresh copy, so none of that is lost.
     let database_games = value.database_games;
     if let Ok(fresh) = settings::load_from_root(&root) {
@@ -82,7 +83,7 @@ async fn run() -> i32 {
         value.database_games = database_games;
     }
     let exit = match result {
-        Ok((processed_games, failed_games)) => {
+        Ok(Backed { games: processed_games, failed: failed_games, .. }) => {
             let success = failed_games.is_empty();
             value.last_scheduled_result = Some(ScheduledBackupResult {
                 attempted_at: started,
@@ -118,7 +119,7 @@ async fn run_due(
     root: &Path,
     value: &mut super::models::GameSavesSettings,
     operation: &super::state::OperationHandle,
-) -> Result<(u64, Vec<String>), String> {
+) -> Result<Backed, String> {
     let backup = value
         .backup_folder
         .as_deref()
@@ -157,10 +158,12 @@ async fn run_due(
         .map(|game| game.title)
         .collect();
     if titles.is_empty() {
-        return Ok((0, Vec::new()));
+        return Ok(Backed::default());
     }
     let result = commands::backup_titles(&engine, backup, &titles, operation, &|_| {}).await?;
-    Ok((result.processed_games, result.failed_games))
+    let failed = result.failed_games;
+    let titles = titles.into_iter().filter(|title| !failed.contains(title)).collect();
+    Ok(Backed { games: result.processed_games, titles, failed })
 }
 pub(crate) fn is_due(value: &super::models::GameSavesSettings, now: u64) -> bool {
     is_due_with_clock(value, now, &local_seconds)

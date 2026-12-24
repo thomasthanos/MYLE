@@ -25,6 +25,11 @@ pub struct FreeNews {
     pub game: String,
     pub ends_at: Option<u64>,
     pub more: u32,
+    /// "Free to keep" or "Free weekend".
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub cover: Option<String>,
 }
 /// What is known after this look, and which offers are new. With nothing known yet, nothing is
 /// new: the first look only remembers, so the owner is not flooded.
@@ -72,7 +77,13 @@ async fn tick<Fut: Future<Output = Result<Vec<FreeOffer>, String>>>(
     }
     new.sort_by_key(|offer| offer.ends_at.unwrap_or(u64::MAX));
     let soonest = new.first()?;
-    Some(FreeNews { game: soonest.game.name.clone(), ends_at: soonest.ends_at, more: new.len() as u32 - 1 })
+    Some(FreeNews {
+        game: soonest.game.name.clone(),
+        ends_at: soonest.ends_at,
+        more: new.len() as u32 - 1,
+        label: soonest.label.clone(),
+        cover: soonest.game.cover_url.clone(),
+    })
 }
 async fn look(app: &AppHandle) -> Option<FreeNews> {
     let folder = folder().ok()?;
@@ -211,7 +222,8 @@ mod tests {
         let file = temp("seen.json");
         write_seen(&file, r#"{"offers":{}}"#);
         let news = tick(&api, &cache_for(&file), &file, true, 1000).await.unwrap();
-        assert_eq!(news, FreeNews { game: "Soonest".to_string(), ends_at: Some(3000), more: 2 });
+        assert_eq!((news.game.as_str(), news.ends_at, news.more), ("Soonest", Some(3000), 2));
+        assert_eq!(news.label, "Free weekend");
     }
     #[tokio::test]
     async fn the_first_check_ever_is_silent_and_the_next_finds_what_is_new() {

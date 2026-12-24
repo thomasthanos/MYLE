@@ -246,8 +246,8 @@
     white-space: nowrap;
   }
 
-  .review.good { color: #34d399; }
-  .review.mid { color: #fbbf24; }
+  .review.good { color: var(--good, #34d399); }
+  .review.mid { color: var(--notice, #fbbf24); }
   .review.none { color: var(--text-3); font-weight: 500; }
 
   .dot {
@@ -259,7 +259,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    color: #f5b454;
+    color: var(--notice, #f5b454);
     font-size: 11px;
     font-weight: 600;
     white-space: nowrap;
@@ -277,7 +277,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    color: #34d399;
+    color: var(--good, #34d399);
     font-size: 11px;
     font-weight: 700;
     white-space: nowrap;
@@ -315,7 +315,7 @@
   .btn-act.primary {
     background: var(--btn-primary);
     border-color: var(--btn-primary-hover);
-    color: #ffffff;
+    color: var(--btn-primary-text);
   }
 
   .btn-act.primary:hover {

@@ -177,7 +177,7 @@
 {/if}
 
 <style>
-  .context-menu { position: fixed; z-index: 250; width: min(244px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; padding: 6px; border: 1px solid rgb(var(--accent-rgb) / .18); border-radius: 12px; background: var(--bg-solid-panel, #1c2130); box-shadow: 0 16px 44px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .055); visibility: hidden; }
+  .context-menu { position: fixed; z-index: 250; width: min(244px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; padding: 6px; border: 1px solid rgb(var(--accent-rgb) / .18); border-radius: 12px; background: var(--bg-solid-panel); box-shadow: 0 16px 44px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .055); visibility: hidden; }
   .context-menu.placed { visibility: visible; }
   .caption { padding: 4px 9px 6px; color: var(--text-3); font-size: 10px; font-weight: 600; letter-spacing: .1em; }
   button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 7px 9px; border-radius: 7px; color: var(--text-2); text-align: left; font-size: 12px; }

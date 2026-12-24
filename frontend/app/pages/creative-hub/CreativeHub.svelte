@@ -43,8 +43,8 @@
     gap: 10px;
     margin-bottom: 18px;
     padding: 12px 14px;
-    border-color: rgb(229 72 77 / 0.35);
-    color: #ffb4b0;
+    border-color: rgb(var(--bad-rgb, 229 72 77) / 0.35);
+    color: var(--bad, #ffb4b0);
     font-size: 13px;
   }
 

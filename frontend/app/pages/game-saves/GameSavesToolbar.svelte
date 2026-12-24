@@ -278,7 +278,7 @@
 
   .action, .action-hint { margin-left: auto; }
   .action-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; }
-  .all-done { color: #8fd9b6; }
+  .all-done { color: var(--good, #8fd9b6); }
 
   .discovering { display: inline-flex; align-items: center; gap: 5px; color: rgb(var(--accent-soft-rgb) / 0.75); font-size: 11px; }
 
@@ -296,7 +296,7 @@
 
   .numbers + .numbers { margin-left: 0; }
 
-  .operation-text small.slow { color: rgb(245 188 95 / 0.8); white-space: normal; }
+  .operation-text small.slow { color: rgb(var(--notice-rgb, 245 188 95) / 0.8); white-space: normal; }
 
   .progress > span { display: block; height: 100%; border-radius: inherit; background: var(--accent-grad); transition: width var(--dur-med) var(--ease-out); }
 

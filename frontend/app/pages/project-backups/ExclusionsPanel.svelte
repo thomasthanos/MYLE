@@ -110,7 +110,7 @@
 <style>
   .panel { display: grid; gap: 12px; margin-bottom: 12px; padding: 14px; }
   .card-head { display: flex; align-items: flex-start; gap: 10px; }
-  .card-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); }
+  .card-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--accent); }
   h2 { font-size: 13.5px; }
   .card-head p { margin-top: 2px; color: var(--text-3); font-size: 11.5px; }
   .columns { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; }
@@ -127,7 +127,7 @@
   .toggle small { color: var(--text-3); font-size: 10.75px; line-height: 1.45; }
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   .spacer { flex: 1; }
-  .error { color: rgb(255 145 145 / 0.85); font-size: 11.5px; }
+  .error { color: rgb(var(--bad-rgb, 255 145 145) / 0.85); font-size: 11.5px; }
   button:disabled { opacity: 0.45; pointer-events: none; }
   @container (max-width: 720px) { .columns { grid-template-columns: minmax(0, 1fr); } }
 </style>

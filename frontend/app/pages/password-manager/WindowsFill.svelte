@@ -188,7 +188,7 @@
 
   .row.legacy { opacity: 0.85; }
 
-  .guidance { color: #ffd08a !important; }
+  .guidance { color: var(--notice, #ffd08a) !important; }
 
   .empty { flex-wrap: wrap; padding: 4px 0 0 27px; }
 

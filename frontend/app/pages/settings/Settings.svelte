@@ -542,7 +542,7 @@
   .row:has(input:disabled) { cursor: default; }
   .row:has(input:disabled) .text { opacity: 0.7; }
 
-  .row-icon { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 8px; background: rgb(var(--accent-rgb) / 0.08); color: rgb(var(--accent-soft-rgb)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08); }
+  .row-icon { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border: 1px solid var(--tile-border); border-radius: 8px; background: var(--tile-fill); color: rgb(var(--accent-soft-rgb)); box-shadow: var(--tile-shadow); }
 
   .text { display: grid; gap: 1px; flex: 1; min-width: 0; }
   strong { font-size: 13px; font-weight: 600; }

@@ -162,7 +162,7 @@
   .select.full,
   .select :global(.popover) { width: 100%; }
 
-  .select-btn { justify-content: space-between; width: 100%; height: 34px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; background: var(--input-fill); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.2); transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast); }
+  .select-btn { justify-content: space-between; width: 100%; height: 34px; padding: 0 11px; border-radius: var(--btn-radius); font-size: 12.5px; background: var(--input-fill); box-shadow: var(--sunk); transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast); }
 
   .select-btn.small { height: 28px; padding: 0 9px; font-size: 12px; border-radius: 8px; }
 

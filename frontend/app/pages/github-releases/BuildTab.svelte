@@ -263,19 +263,19 @@
 
   .pipeline li :global(svg) { color: var(--text-3); }
 
-  .pipeline .p-done :global(svg) { color: #7ee2a8; }
+  .pipeline .p-done :global(svg) { color: var(--good, #7ee2a8); }
 
   .pipeline .p-running { border-color: rgb(var(--accent-rgb) / 0.4); background: rgb(var(--accent-rgb) / 0.12); color: var(--text-1); }
 
   .pipeline .p-running :global(svg) { color: rgb(var(--accent-rgb)); }
 
-  .pipeline .p-failed { border-color: rgb(255 120 120 / 0.35); color: #ffb3b3; }
+  .pipeline .p-failed { border-color: rgb(var(--bad-rgb, 255 120 120) / 0.35); color: var(--bad, #ffb3b3); }
 
-  .pipeline .p-failed :global(svg) { color: #ff9d9d; }
+  .pipeline .p-failed :global(svg) { color: var(--bad, #ff9d9d); }
 
-  .partial { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid rgb(255 196 92 / 0.25); border-radius: 10px; background: rgb(255 196 92 / 0.07); color: var(--text-2); font-size: 12px; }
+  .partial { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid rgb(var(--notice-rgb, 255 196 92) / 0.25); border-radius: 10px; background: rgb(var(--notice-rgb, 255 196 92) / 0.07); color: var(--text-2); font-size: 12px; }
 
-  .partial > :global(svg) { flex: none; color: #ffd08a; }
+  .partial > :global(svg) { flex: none; color: var(--notice, #ffd08a); }
 
   .partial span { flex: 1; min-width: 0; }
 
@@ -303,5 +303,5 @@
 
   .artifact .icon-btn { width: 28px; height: 28px; }
 
-  .error { color: #ff9d9d; font-size: 12.5px; }
+  .error { color: var(--bad, #ff9d9d); font-size: 12.5px; }
 </style>

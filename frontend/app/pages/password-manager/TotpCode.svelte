@@ -68,7 +68,7 @@
 
   .code { color: rgb(var(--accent-soft-rgb)); font-family: var(--font-mono); font-size: calc(var(--entry-value, 13px) + 4px); font-variant-numeric: tabular-nums; letter-spacing: 0.08em; transition: color var(--dur-med); }
 
-  .code.soon { color: #ffcf8f; }
+  .code.soon { color: var(--notice, #ffcf8f); }
 
   .icon-btn { width: var(--entry-action, 30px); height: var(--entry-action, 30px); }
   .icon-btn :global(svg) { width: 18px; height: 18px; }
@@ -85,7 +85,7 @@
 
   .left { stroke: rgb(var(--accent-rgb)); stroke-dasharray: 50.27; stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke var(--dur-med); }
 
-  .ring.soon .left { stroke: #ffb35c; }
+  .ring.soon .left { stroke: var(--notice, #ffb35c); }
 
   .ring small { color: var(--text-3); font-size: 9.5px; font-variant-numeric: tabular-nums; }
 

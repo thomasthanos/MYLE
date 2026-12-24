@@ -14,28 +14,281 @@
   --fluid-icon: clamp(32px, var(--fluid-width-step) * 1.9, 46px);
 }
 
-:root { color-scheme: dark; /* Readable handwriting throughout the app (bundled: @fontsource/comic-neue). Segoe UI covers characters outside the font's Latin glyph set. */ --font-sans: "Comic Neue", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; --font-display: var(--font-sans); --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace; --font-brand: var(--font-display); /* Page titles use a softer marker stroke; window chrome keeps its graffiti. */ --font-handwritten: "Kalam", var(--font-brand); --font-titlebar: "Permanent Marker", var(--font-brand); /* Default: neutral black and graphite layers with blue actions. */ --bg-0: #0d0d0d; --bg-1: #171717; /* Panels: always solid (glass.css). */ --solid-fill-top: #1c1c1c; --solid-fill-bottom: #171717; --bg-solid-panel: linear-gradient(180deg, var(--solid-fill-top), var(--solid-fill-bottom)); --sidebar-fill: linear-gradient(180deg, #161616, #121212); --surface-fill: linear-gradient(180deg, #262626, #202020); --input-fill: #121212; /* Text: High contrast crisp hierarchy */ --text-1: #f3f3f3; --text-2: #c8c8c8; --text-3: #969696; /* Shared silver navigation icons in both themes. */ --icon-neutral: #cbd2dd; /* Blue accent: brighter for focus and selection, deeper behind white text. */ --accent-rgb: 107 133 255; --accent-soft-rgb: 175 192 255; --accent: rgb(var(--accent-rgb)); --accent-2: #4960da; --accent-grad: linear-gradient(135deg, #5369e4, #4960da 65%, #4054c6); --accent-glow: rgb(var(--accent-rgb) / 0.18); --danger: #e5484d; --warn: #f5b454; /* App status dots */ --ok: #10b981; --ok-glow: rgb(16 185 129 / 0.45); --update: var(--accent); --update-glow: rgb(var(--accent-rgb) / 0.4); --idle: rgb(255 255 255 / 0.28); /* Panels */ --glass-border: rgb(255 255 255 / 0.1); --panel-rim: rgb(255 255 255 / 0.08); /* Clean surfaces - no noisy grain dithering */ --noise: none; --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"); /* Interactive fills */ --hover: rgb(255 255 255 / 0.06); --press: rgb(255 255 255 / 0.1); --selected: rgb(var(--accent-rgb) / 0.2); /* Blue-tinted secondary controls, saturated primary actions. */ --btn-fill: #24304c; --btn-fill-hover: #2e3e61; --btn-fill-press: #1d2840; --btn-border: rgb(133 162 255 / 0.23); --control-face: linear-gradient(180deg, rgb(255 255 255 / 0.09), transparent 48%, rgb(0 0 0 / 0.1)); --control-face-press: linear-gradient(180deg, rgb(0 0 0 / 0.14), transparent 75%); --btn-sheen: inset 0 1px 0 rgb(218 228 255 / 0.22), inset 0 -1px 0 rgb(0 0 0 / 0.24), inset 1px 0 0 rgb(255 255 255 / 0.035), 0 1px 1px rgb(0 0 0 / 0.24), 0 3px 6px -2px rgb(0 0 0 / 0.42); --btn-sheen-press: inset 0 2px 4px rgb(0 0 0 / 0.34), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 1px 0 rgb(255 255 255 / 0.025); --btn-sheen-hover: inset 0 1px 0 rgb(228 235 255 / 0.3), inset 0 -1px 0 rgb(0 0 0 / 0.26), inset 1px 0 0 rgb(255 255 255 / 0.05), 0 2px 3px rgb(0 0 0 / 0.24), 0 5px 10px -3px rgb(0 0 0 / 0.44); --btn-primary: #4960da; --btn-primary-hover: #5369e4; --btn-primary-press: #3d50bd; --btn-primary-text: #ffffff; --chip-fill: var(--btn-fill); --chip-fill-hover: var(--btn-fill-hover); --chip-fill-press: var(--btn-fill-press); --chip-radius: 999px; --knob: linear-gradient(180deg, #fff, #d9ddf0); /* Scrollbars (base.css): every scrolling area, slim, no arrow buttons */ --scroll-thumb: rgb(255 255 255 / 0.14); --scroll-thumb-hover: rgb(255 255 255 / 0.26); /* Custom window chrome */ --window-fill-top: #0d0d0d; --window-fill-bottom: #0d0d0d; --window-border: #303030; --window-shadow: none; --titlebar-fill: #0f0f0f; --titlebar-divider: rgb(255 255 255 / 0.08); --shell-fill: #0d0d0d; /* Floating surfaces: menus, tooltips, toasts, bars over a page */ --float-bg: #242424; --tooltip-bg: #1b1b1b; --toast-bg: #242424; --bar-fill: #1c1c1c; --scrim: rgb(0 0 0 / 0.75); /* Shape */ --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px; --radius-xl: 20px; --window-radius: 22px; --shell-panel-radius: var(--radius-md); /* Depth: a tight contact shadow plus a soft ambient one */ --elev-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 16px -6px rgb(0 0 0 / 0.4); --elev-2: 0 2px 4px rgb(0 0 0 / 0.32), 0 16px 40px -12px rgb(0 0 0 / 0.6); --elev-3: 0 4px 10px rgb(0 0 0 / 0.38), 0 28px 70px -16px rgb(0 0 0 / 0.72); --panel-edge: inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 -1px 0 rgb(0 0 0 / 0.2); --panel-depth: var(--panel-edge), var(--elev-1); --surface-depth: inset 0 1px 0 rgb(255 255 255 / 0.08), inset 0 -1px 0 rgb(0 0 0 / 0.2), 0 2px 3px -1px rgb(0 0 0 / 0.28), 0 5px 10px -5px rgb(0 0 0 / 0.38); /* Motion */ --ease-out: cubic-bezier(0.22, 1, 0.36, 1); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); --dur-fast: 120ms; --dur-med: 220ms; --dur-slow: 420ms; /* Layout */ --titlebar-h: 44px; --window-inset: 8px; --chrome-gap: 12px; --sidebar-w: 232px; --sidebar-w-collapsed: 68px; --gap: 14px; }
+/* Type, motion and layout: the same in both themes. */
+:root {
+  color-scheme: dark;
+  /* Readable handwriting throughout the app (bundled: @fontsource/comic-neue). Segoe UI covers characters outside the font's Latin glyph set. Page titles use a softer marker stroke; window chrome keeps its graffiti. */
+  --font-sans: "Comic Neue", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --font-brand: var(--font-display);
+  --font-handwritten: "Kalam", var(--font-brand);
+  --font-titlebar: "Permanent Marker", var(--font-brand);
+  /* Clean surfaces - no noisy grain dithering */
+  --noise: none;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E");
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-med: 220ms;
+  --dur-slow: 420ms;
+  --window-radius: 22px;
+  --titlebar-h: 44px;
+  --window-inset: 8px;
+  --chrome-gap: 10px;
+  --sidebar-w: 232px;
+  --sidebar-w-collapsed: 68px;
+  --gap: 10px;
+}
 
 /*
- * Navy theme: matte navy layers and raised controls.
+ * Style: the same in both themes. Panels are raised and lit from above; fields,
+ * icon tiles and the open page are sunk; a page has an outline but no fill, so
+ * its cards stand on the window. Nothing glows in the accent colour.
  */
-:root.dark { --panel-edge: inset 0 1px 0 rgb(194 208 255 / 0.06), inset 0 -1px 0 rgb(0 0 0 / 0.2); --surface-depth: inset 0 1px 0 rgb(194 208 255 / 0.1), inset 0 -1px 0 rgb(0 0 0 / 0.22), 0 2px 3px -1px rgb(0 0 0 / 0.28), 0 5px 10px -5px rgb(0 0 0 / 0.38); --bg-0: #141820; --bg-1: #1b202b; --solid-fill-top: #202738; --solid-fill-bottom: #1b202b; --bg-solid-panel: linear-gradient(180deg, var(--solid-fill-top), var(--solid-fill-bottom) 72%); --sidebar-fill: linear-gradient(180deg, #191f2b, #141820 72%); --surface-fill: linear-gradient(180deg, #2b3344, #242a37 78%); --input-fill: #171c26; --text-1: #f2f3f5; --text-2: #b7c0d3; --text-3: #919db3; --accent-rgb: 145 158 230; --accent-soft-rgb: 193 202 248; --accent-2: #919ee6; --accent-grad: linear-gradient(135deg, #919ee6, #6573c3); --glass-border: #303847; --panel-rim: #303847; --hover: #2b3241; --press: #343d4e; --selected: #303a55; --window-fill-top: #141820; --window-fill-bottom: #141820; --window-border: #303847; --window-shadow: none; --titlebar-fill: #141820; --titlebar-divider: #2a3240; --shell-fill: #141820; --float-bg: #242b39; --tooltip-bg: #303847; --toast-bg: #242b39; --bar-fill: #202633; --scrim: rgb(8 8 10 / 0.72); --chip-radius: 8px; --knob: #f2f3f5; --scroll-thumb: rgb(255 255 255 / 0.13); --scroll-thumb-hover: rgb(255 255 255 / 0.24); }
+:root {
+  --bg-solid-panel: linear-gradient(180deg, var(--solid-fill-top), var(--solid-fill-bottom));
+  --sidebar-fill: var(--bg-solid-panel);
+  --shell-fill: radial-gradient(1100px 760px at 50% -160px, var(--shell-light), var(--bg-0)) no-repeat var(--bg-0);
+  --window-fill-top: var(--bg-0);
+  --window-fill-bottom: var(--bg-0);
+  --window-shadow: none;
+  --titlebar-fill: transparent;
+  --titlebar-wash: linear-gradient(transparent, transparent);
+  --titlebar-divider: var(--frame-line);
+  --page-fill: transparent;
+  --page-depth: none;
+  --shell-rim: var(--frame-line);
 
-/* Navy controls sit one shade above the panels so actions are visible at rest. */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 26px;
+  --shell-panel-radius: 22px;
+  --btn-radius: 12px;
+  --btn-radius-small: 9px;
+  --icon-btn-radius: 10px;
+  --chip-radius: 999px;
+
+  --sunk: inset 0 1px 3px rgb(0 0 0 / 0.65), inset 0 -1px 0 rgb(255 255 255 / 0.04);
+  --control-face: linear-gradient(transparent, transparent);
+  --control-face-press: linear-gradient(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.08));
+  --btn-sheen: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 3px rgb(0 0 0 / 0.55);
+  --btn-sheen-press: inset 0 1px 3px rgb(0 0 0 / 0.65), inset 0 -1px 0 rgb(255 255 255 / 0.04);
+  --btn-sheen-hover: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.55), 0 5px 14px -4px rgb(0 0 0 / 0.5);
+  --chip-selected-border: transparent;
+  --check-fill: var(--btn-fill);
+  --on-shadow: none;
+  --glow-rgb: 0 0 0;
+  --accent-glow: rgb(0 0 0 / 0.35);
+  --idle: rgb(255 255 255 / 0.28);
+
+  /* Sidebar */
+  --icon-neutral: currentColor;
+  --nav-ink: var(--text-3);
+  --nav-hover-shadow: none;
+  --nav-on: var(--well);
+  --nav-on-shadow: var(--sunk);
+
+  /* A card's icon stands in a sunk tile; cards themselves carry no colour. */
+  --tile-fill: var(--well);
+  --tile-border: transparent;
+  --tile-shadow: var(--sunk);
+  --tab-ink: currentColor;
+  --bare-card: var(--surface-fill);
+  --card-rim: none;
+  --card-edge: var(--panel-border);
+
+  --elev-1: 0 1px 2px rgb(0 0 0 / 0.5), 0 12px 24px -8px rgb(0 0 0 / 0.6);
+  --elev-2: 0 2px 4px rgb(0 0 0 / 0.5), 0 18px 36px -6px rgb(0 0 0 / 0.7);
+  --elev-3: 0 2px 4px rgb(0 0 0 / 0.5), 0 18px 36px -6px rgb(0 0 0 / 0.8), 0 30px 80px -10px rgb(0 0 0 / 0.4);
+  --panel-edge: inset 0 1px 0 var(--edge);
+  --panel-depth: var(--panel-edge), var(--elev-1);
+  --surface-depth: inset 0 1px 0 var(--edge), 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 16px -8px rgb(0 0 0 / 0.55);
+}
+
+/*
+ * Dark (default): the colours of the router app. Neutral greys;
+ * on, chosen and primary are off-white.
+ */
+:root:where(:not(.dark)) {
+  /* Layers, from the window up: bg, raised panel (hi to lo), sunk well, raised key inside a panel. */
+  --bg-0: #121214;
+  --bg-1: #1d1d20;
+  --solid-fill-top: #28282b;
+  --solid-fill-bottom: #1d1d20;
+  --surface-fill: linear-gradient(180deg, #28282b, #1d1d20);
+  --input-fill: #131315;
+  --well: #131315;
+
+  --text-1: #f3f3f4;
+  --text-2: #c3c3c9;
+  --text-3: #a4a4aa;
+
+  /* "On", chosen and primary are contrast, not colour: off-white with ink on it. */
+  --on: #ececee;
+  --on-ink: #18181a;
+  --on-kbd: rgb(0 0 0 / 0.12);
+  --accent-rgb: 236 236 238;
+  --accent-soft-rgb: 243 243 244;
+  --accent: rgb(var(--accent-rgb));
+  --accent-2: #c9c9ce;
+  --accent-grad: linear-gradient(180deg, #f6f6f7, #dedee1);
+  --bar-sheen: rgb(0 0 0 / 0.16);
+
+  /* Colour only where it says something. The -rgb ones have no Navy value: the page's own shade follows as the fallback. */
+  --ok: #74d19a;
+  --ok-glow: rgb(116 209 154 / 0.3);
+  --warn: #e7b761;
+  --danger: #ff8f86;
+  --update: #58a6f5;
+  --update-glow: rgb(51 140 237 / 0.35);
+  --good: #74d19a;
+  --good-rgb: 116 209 154;
+  --notice: #e7b761;
+  --notice-rgb: 231 183 97;
+  --bad: #ff8f86;
+  --bad-rgb: 255 143 134;
+  --stop: #d0312a;
+  --stop-rgb: 208 49 42;
+  --stop-hover: #dc3f37;
+  --stop-press: #b02823;
+  --info: #58a6f5;
+  --info-rgb: 51 140 237;
+
+  --glass-border: rgb(255 255 255 / 0.08);
+  --panel-border: rgb(255 255 255 / 0.045);
+  --edge: rgb(255 255 255 / 0.07);
+  --panel-rim: rgb(255 255 255 / 0.08);
+  --line: rgb(255 255 255 / 0.08);
+  --frame-line: rgb(255 255 255 / 0.13);
+  --hover: rgb(255 255 255 / 0.06);
+  --press: rgb(255 255 255 / 0.1);
+  --selected: rgb(255 255 255 / 0.12);
+
+  --btn-fill: #37373b;
+  --btn-fill-hover: #414146;
+  --btn-fill-press: #2c2c30;
+  --btn-border: rgb(255 255 255 / 0.07);
+  --btn-primary: #ececee;
+  --btn-primary-hover: #ffffff;
+  --btn-primary-press: #cfcfd3;
+  --btn-primary-text: #18181a;
+  --chip-fill: #2f2f33;
+  --chip-fill-hover: #3a3a3f;
+  --chip-fill-press: #262629;
+  --chip-selected-fill: #ececee;
+  --chip-selected-ink: #18181a;
+  --chip-selected-dim: #4c4c52;
+  /* Dark letters on white look thinner than white ones on dark. */
+  --chip-selected-stroke: 0.3px;
+  --switch-off: #3d3d42;
+  --knob: #ffffff;
+  --knob-on: #18181a;
+
+  --scroll-thumb: rgb(255 255 255 / 0.16);
+  --scroll-thumb-hover: rgb(255 255 255 / 0.28);
+
+  /* A quiet light over the top of the window. */
+  --shell-light: #232326;
+  --window-border: #2c2c30;
+
+  --float-bg: #2a2a2e;
+  --tooltip-bg: #2a2a2e;
+  --toast-bg: #2a2a2e;
+  --bar-fill: #232326;
+  --scrim: rgb(8 8 10 / 0.66);
+
+  --tile-ink: var(--text-1);
+  --neutral-tint: rgb(255 255 255 / 0.08);
+  --neutral-ink: #c3c3c9;
+  --card-tone: 236 236 238;
+
+  /* The start-up window (splash/Splash.svelte). */
+  --splash-base: #121214;
+  --splash-top: #28282b;
+  --splash-ink: #f3f3f4;
+  --splash-muted: #a4a4aa;
+  --splash-dim: #77777d;
+  --splash-signal: #ececee;
+  --splash-glow: 0.35;
+}
+
+/*
+ * Navy: matte navy layers and blurple actions, in the same style.
+ */
 :root.dark {
+  --bg-0: #141820;
+  --bg-1: #1b202b;
+  --solid-fill-top: #202738;
+  --solid-fill-bottom: #1b202b;
+  --surface-fill: linear-gradient(180deg, #2b3344, #242a37);
+  --input-fill: #171c26;
+  --well: #141820;
+
+  --text-1: #f2f3f5;
+  --text-2: #b7c0d3;
+  --text-3: #9ba7bd;
+
+  --on-kbd: rgb(0 0 0 / 0.25);
+  --accent-rgb: 145 158 230;
+  --accent-soft-rgb: 193 202 248;
+  --accent: rgb(var(--accent-rgb));
+  --accent-2: #919ee6;
+  --accent-grad: linear-gradient(180deg, #6658be, #5d50b4);
+  --bar-sheen: rgb(255 255 255 / 0.35);
+
+  --ok: #10b981;
+  --ok-glow: rgb(16 185 129 / 0.45);
+  --warn: #f5b454;
+  --danger: #e5484d;
+  --update: var(--accent);
+  --update-glow: rgb(var(--accent-rgb) / 0.4);
+
+  --glass-border: #303847;
+  --panel-border: rgb(194 208 255 / 0.06);
+  --edge: rgb(194 208 255 / 0.1);
+  --panel-rim: #303847;
+  --line: rgb(194 208 255 / 0.1);
+  --frame-line: rgb(194 208 255 / 0.17);
+  --hover: rgb(194 208 255 / 0.07);
+  --press: rgb(194 208 255 / 0.12);
+  --selected: #303a55;
+
   --btn-fill: #35425d;
   --btn-fill-hover: #404f6e;
   --btn-fill-press: #2d3850;
-  --btn-control-border: rgb(174 191 243 / 0.36);
+  --btn-border: rgb(181 201 248 / 0.1);
   --btn-primary: #5d50b4;
   --btn-primary-hover: #6658be;
   --btn-primary-press: #493d94;
+  --btn-primary-text: #ffffff;
   --chip-fill: #303b53;
   --chip-fill-hover: #3a4763;
   --chip-fill-press: #2b3449;
-  --chip-selected-fill: #3f4b70;
-  --chip-selected-border: rgb(var(--accent-rgb) / 0.65);
-  --btn-border: rgb(181 201 248 / 0.19);
+  --chip-selected-fill: #5d50b4;
+  --chip-selected-ink: #ffffff;
+  --chip-selected-dim: rgb(255 255 255 / 0.8);
+  --chip-selected-stroke: 0;
+  --switch-off: #404f6e;
+  --knob: #f2f3f5;
+  --knob-on: #ffffff;
+
+  --scroll-thumb: rgb(255 255 255 / 0.13);
+  --scroll-thumb-hover: rgb(255 255 255 / 0.24);
+
+  --shell-light: #202738;
+  --window-border: #303847;
+  --float-bg: #242b39;
+  --tooltip-bg: #303847;
+  --toast-bg: #242b39;
+  --bar-fill: #202633;
+  --scrim: rgb(8 8 10 / 0.72);
+
+  --tile-ink: rgb(var(--accent-soft-rgb));
+  --neutral-tint: rgb(var(--accent-rgb) / 0.14);
+  --neutral-ink: rgb(var(--accent-soft-rgb));
+  --card-tone: 193 202 248;
 }
 /* A modal's backdrop covers the window's frame (`.shell`), not the transparent margin around it where the frame's shadow is drawn (lib/portal.ts); the whole window while maximized. */
 :root { --modal-inset: var(--window-inset); --modal-radius: var(--window-radius); --modal-viewport-height: calc(100dvh - 2 * var(--modal-inset)); }

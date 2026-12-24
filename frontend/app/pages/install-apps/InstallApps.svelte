@@ -142,7 +142,7 @@
 
   .apps {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr));
     gap: 10px;
   }
 
@@ -152,8 +152,8 @@
     gap: 10px;
     margin-bottom: 20px;
     padding: 12px 14px;
-    border-color: rgb(229 72 77 / 0.35);
-    color: #ffb4b0;
+    border-color: rgb(var(--bad-rgb, 229 72 77) / 0.35);
+    color: var(--bad, #ffb4b0);
     font-size: 13px;
   }
 

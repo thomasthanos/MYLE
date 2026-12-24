@@ -82,7 +82,7 @@
     width: 25px;
     height: 25px;
     border-radius: 6px;
-    background: color-mix(in srgb, var(--accent) 12%, var(--bar-fill));
+    background: var(--tile-fill); box-shadow: var(--tile-shadow);
     color: rgb(var(--accent-soft-rgb));
   }
   .queue-summary { display: grid; gap: 1px; min-width: 0; font-size: 12px; line-height: 1.25; }

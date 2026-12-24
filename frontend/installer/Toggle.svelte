@@ -72,7 +72,7 @@
   }
 
   .toggle.checked .icon {
-    color: #dce0ff;
+    color: #e4e4e6;
     background: rgb(var(--accent-rgb) / 0.16);
     box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.12);
   }

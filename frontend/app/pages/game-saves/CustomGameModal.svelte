@@ -148,7 +148,7 @@
   .path > span,
   .picked { overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
 
-  .remove { color: rgb(255 145 145 / 0.68); }
+  .remove { color: rgb(var(--bad-rgb, 255 145 145) / 0.68); }
 
   .empty { color: var(--text-3); }
 

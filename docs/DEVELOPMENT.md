@@ -109,14 +109,14 @@ scripts/
   update-psl.mjs              extension/psl.js from the psl crate's list
   update-sidestore.mjs        refreshes the SideStore source
   prepare-extension.mjs       the Firefox mirror, plus the store zips
-  tests/                      42 node --test suites for everything outside Rust
+  tests/                      57 node --test suites for everything outside Rust
 site/                         the static site (Cloudflare Pages; wrangler.toml)
 frontend/                     Svelte 5 + TypeScript, the Vite root
   index.html                  main window → main.ts → app/
   splash.html                 updater window → splash.ts → splash/
   installer.html              setup/uninstaller window → installer/
   mobile.html                 MYLE Passwords for phones → mobile/
-  notice.html                 the Game Saves notice window → notice/
+  notice.html                 the corner notice window → notice/
   app/App.svelte              titlebar + sidebar + content
   app/shell/                  Titlebar, Sidebar, ContentArea
   app/pages/registry.ts       ← every page is listed here
@@ -185,7 +185,7 @@ Svelte 5 (runes: `$state`, `$derived`, `$props`), TypeScript, Vite 8. No SvelteK
 | `splash.html` → `splash.ts` | the updater's splash |
 | `installer.html` → `installer/` | setup and uninstaller |
 | `mobile.html` → `mobile/` | MYLE Passwords (the Password Manager page in a phone shell) |
-| `notice.html` → `notice.ts` | the Game Saves notice pop-up |
+| `notice.html` → `notice.ts` | the notice pop-up at the corner of the screen |
 
 ### Add a page
 
@@ -205,7 +205,9 @@ Icons come from <a href="https://lucide.dev/icons"><img alt="Lucide" src="https:
 
 ### Frontend conventions
 
-- **Panels.** `.surface` for a card inside a page; `.glass` for the big raised shell panels (always solid). Colours only from `styles/tokens.css`, so they follow the theme (`:root.dark` is the default).
+- **Panels.** `.surface` for a card inside a page; `.glass` for the big raised shell panels (always solid). Colours only from `styles/tokens.css`, so they follow the theme (Dark is the default, `:root.dark` is Navy).
+- **Style.** Both themes share one style, in the `:root` block of `tokens.css`: panels are raised, fields, icon tiles and the open page are sunk (`--well`, `--sunk`), a page has an outline (`--shell-rim`) but no fill, and nothing glows. A theme block holds colours only.
+- **Colour in Dark.** On, chosen and primary are off-white with dark ink (`--on`, `--on-ink`), never a hue; colour only says something: `--good`, `--notice`, `--bad`, `--stop`, `--info`. Where Navy keeps its own shade, write it as the fallback: `rgb(var(--good-rgb, 62 207 142) / 0.2)`.
 - **State.** A page's state is a class in `state.svelte.ts`, exported as one singleton, because `ContentArea` destroys the page component on navigation and scan results must survive it.
 - **IPC.** Each page has an `api.ts` with typed `invoke` wrappers and the shapes Rust sends. The page never builds a path or a command line: it sends ids, and Rust resolves everything else from its own tables.
 - **Long lists** are virtualised (`DiskAnalyzer`'s folder list) or drawn to a canvas (`Treemap`).
@@ -341,7 +343,7 @@ Uses a bundled **Ludusavi v0.31.0** with its own config directory, so it never t
 - The frontend sends opaque ids. Titles reach Ludusavi over stdin, never as arguments.
 - Settings are saved atomically in the app data: launcher roots, custom games, exclusions, path mappings, database metadata and the last scheduled result.
 - **Daily/Weekly auto-backup** creates a per-user Windows Scheduled Task with the chosen calendar trigger, a logon catch-up trigger, and `StartWhenAvailable` with a calendar end boundary so sleep/resume catches up a missed run. It has no elevation and never wakes the PC. Start-up repairs older or disabled tasks and launches an overdue run. The headless process compares calendar slots in date-aware local time under the operation lock; a PC-local activation timestamp stops a newly chosen schedule from backing up an earlier slot. `Off` and uninstall both remove the task.
-- A **scheduled run ends with a notice of MYLE's own** (`game_saves/notice.rs`, window in `frontend/notice/`): the headless backup starts `MYLE.exe --game-saves-notice=<base64 JSON>`, which opens only a small frameless, transparent, always-on-top window at the bottom right of the main screen's work area. It does not take the focus, plays a short chime (Web Audio, no sound file) and closes itself after a few seconds (longer after a failure, and not while the pointer is on it). It has its own WebView2 profile (`internal\webview-notice`). Clicking it runs `MYLE.exe --open-game-saves`: a running MYLE is focused and goes to Game Saves. Preview with `npx vite` at `/notice.html?kind=backedUp` (or `nothingNew`, `failed`).
+- A **scheduled run ends with a notice of MYLE's own** (`game_saves/notice.rs`, window in `frontend/notice/`): the headless backup starts `MYLE.exe --game-saves-notice=<base64 JSON>`, which opens only a small frameless, transparent, always-on-top window at the bottom right of the main screen's work area. It does not take the focus, plays a short chime (`chime.ts`, Web Audio, no sound file) and closes itself after a few seconds: the ring around × runs out (slower after a failure, and not while the pointer is on it). What each kind says is in `view.ts`. It has its own WebView2 profile (`internal\webview-notice`), so it cannot read the theme: the main window tells the backend (`set_notice_theme`), which keeps a `navy` marker file next to that profile. Clicking it runs `MYLE.exe --open-game-saves`: a running MYLE is focused and goes to Game Saves. Preview with `npx vite` at `/notice.html?kind=backedUp` (or `nothingNew`, `failed`, `freeOnSteam`; add `&navy` for the other theme).
 - A backup folder whose drive is not connected (Google Drive's `G:` while Drive is not running) does not stop a scan: the saves on this PC are listed with an unknown backup status and the page says the backups are out of reach. Backups and restores stop with the same explanation.
 - **Cloud backup**: buttons for Dropbox, Google Drive, MEGA and OneDrive. Each creates `<cloud>\Make Your Life Easier\Game Saves Backups` and makes it the backup folder — never the root of the cloud folder. Only each app's local synced folder is used; no cloud APIs, no accounts:
   - **Dropbox**: `info.json` in `%LOCALAPPDATA%` or `%APPDATA%\Dropbox` (personal and business), else `%USERPROFILE%\Dropbox`.

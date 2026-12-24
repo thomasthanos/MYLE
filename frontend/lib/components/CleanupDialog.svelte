@@ -157,7 +157,7 @@
     height: 42px;
     border-radius: 12px;
     color: var(--accent);
-    background: rgb(var(--accent-rgb) / .16);
+    background: var(--tile-fill); box-shadow: var(--tile-shadow);
   }
   .success { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
   .warning { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }

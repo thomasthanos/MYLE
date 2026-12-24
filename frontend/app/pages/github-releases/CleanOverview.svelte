@@ -175,7 +175,7 @@
 
   .hero { display: flex; align-items: center; gap: 12px; padding: 4px 2px 0; }
 
-  .hero-icon { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: rgb(62 207 142 / 0.12); color: #6fdba5; }
+  .hero-icon { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: rgb(var(--good-rgb, 62 207 142) / 0.12); color: var(--good, #6fdba5); }
 
   .hero-text { display: grid; gap: 2px; min-width: 0; }
 
@@ -205,7 +205,7 @@
 
   h3 { margin: 0; font-size: 12.8px; font-weight: 620; }
 
-  .released { color: #7fe0b0; font-size: 11.5px; }
+  .released { color: var(--good, #7fe0b0); font-size: 11.5px; }
 
   ol { margin: 0; padding: 4px; list-style: none; }
 
@@ -219,7 +219,7 @@
 
   .subject { flex: 1; min-width: 0; overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
 
-  .pill { flex: none; padding: 0 7px; border-radius: 999px; background: rgb(255 196 92 / 0.14); color: #ffd08a; font-size: 10.5px; line-height: 17px; }
+  .pill { flex: none; padding: 0 7px; border-radius: 999px; background: rgb(var(--notice-rgb, 255 196 92) / 0.14); color: var(--notice, #ffd08a); font-size: 10.5px; line-height: 17px; }
 
   .meta { flex: none; color: var(--text-3); font-size: 11px; }
 
@@ -239,7 +239,7 @@
 
   .quiet { display: grid; place-items: center; min-height: 80px; color: var(--text-3); }
 
-  .error { margin: 10px 14px; color: #ff9d9d; font-size: 12px; }
+  .error { margin: 10px 14px; color: var(--bad, #ff9d9d); font-size: 12px; }
 
   .keys { display: flex; flex-wrap: wrap; gap: 14px; margin: auto 0 0; padding-top: 4px; color: var(--text-3); font-size: 11px; }
 

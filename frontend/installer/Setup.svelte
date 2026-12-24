@@ -597,7 +597,7 @@
     border: 1px solid rgb(var(--accent-rgb) / 0.2);
     border-radius: 999px;
     background: rgb(var(--accent-rgb) / 0.1);
-    color: #cfd6ff;
+    color: #dadadc;
     font-size: 10.5px;
     font-weight: 600;
     white-space: nowrap;
@@ -654,8 +654,8 @@
   }
 
   .location.invalid {
-    border-color: rgb(229 72 77 / 0.6);
-    box-shadow: 0 0 0 2px rgb(229 72 77 / 0.08);
+    border-color: rgb(var(--bad-rgb, 229 72 77) / 0.6);
+    box-shadow: 0 0 0 2px rgb(var(--bad-rgb, 229 72 77) / 0.08);
   }
 
   .location-icon {
@@ -665,7 +665,7 @@
     height: 26px;
     flex: none;
     border-radius: 8px;
-    color: #bfc8ff;
+    color: #ceced0;
     background: rgb(var(--accent-rgb) / 0.1);
   }
 
@@ -697,7 +697,7 @@
   }
 
   .field-error {
-    color: #ff9f9b;
+    color: var(--bad, #ff9f9b);
   }
 
   .toggles {
@@ -743,7 +743,7 @@
   .extension.on {
     border-color: rgb(var(--accent-rgb) / 0.4);
     background: rgb(var(--accent-rgb) / 0.12);
-    color: #dce0ff;
+    color: #e4e4e6;
   }
 
   .extension:focus-visible {
@@ -763,7 +763,7 @@
   .extension.on .tick {
     border-color: transparent;
     background: rgb(var(--accent-rgb));
-    color: #fff;
+    color: var(--on-ink, #fff);
   }
 
   /* "Minimized / On screen at sign-in", under "Start with Windows". */
@@ -777,7 +777,7 @@
     border: 1px solid rgb(var(--accent-rgb) / 0.22);
     border-radius: 999px;
     background: rgb(var(--accent-rgb) / 0.1);
-    color: #c9cffa;
+    color: #d4d4d6;
     font-size: 10.5px;
     font-weight: 500;
     white-space: nowrap;
@@ -801,8 +801,8 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #ffb454;
-    box-shadow: 0 0 8px rgb(255 180 84 / 0.6);
+    background: var(--notice, #ffb454);
+    box-shadow: 0 0 8px rgb(var(--notice-rgb, 255 180 84) / 0.6);
   }
 
   .footer {
@@ -876,8 +876,8 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--ok, #3ecf8e);
-    box-shadow: 0 0 10px var(--ok-glow, rgb(62 207 142 / 0.6));
+    background: var(--ok);
+    box-shadow: 0 0 10px var(--ok-glow);
     animation: opening-pulse 0.9s ease-in-out infinite alternate;
   }
 
@@ -894,10 +894,10 @@
     width: min(100%, 400px);
     margin-top: 16px;
     padding: 11px 13px;
-    border: 1px solid rgb(255 180 84 / 0.22);
+    border: 1px solid rgb(var(--notice-rgb, 255 180 84) / 0.22);
     border-radius: 12px;
-    background: rgb(255 180 84 / 0.065);
-    color: #ffd6a1;
+    background: rgb(var(--notice-rgb, 255 180 84) / 0.065);
+    color: var(--notice, #ffd6a1);
     text-align: left;
   }
 
@@ -952,15 +952,15 @@
   }
 
   .mark-fail {
-    filter: drop-shadow(0 0 18px rgb(229 72 77 / 0.45));
+    filter: drop-shadow(0 0 18px rgb(var(--bad-rgb, 229 72 77) / 0.45));
   }
 
   .mark-fail circle {
-    stroke: #e5484d;
+    stroke: var(--bad, #e5484d);
   }
 
   .mark-fail path {
-    stroke: #ff9f9b;
+    stroke: var(--bad, #ff9f9b);
     stroke-width: 4;
     stroke-dasharray: 60;
     stroke-dashoffset: 60;
@@ -975,7 +975,7 @@
     font-family: var(--font-mono);
     font-size: 11.5px;
     line-height: 1.55;
-    color: #ffc2bf;
+    color: var(--bad, #ffc2bf);
     text-align: left;
   }
 
@@ -985,14 +985,14 @@
     z-index: 10;
     display: grid;
     place-items: center;
-    background: rgb(4 6 12 / 0.6);
+    background: rgb(6 6 8 / 0.6);
   }
 
   .dialog {
     width: 380px;
     padding: 20px 20px 16px;
     border-radius: 16px;
-    background: linear-gradient(180deg, #171c2b, #10141f);
+    background: linear-gradient(180deg, #1d1d1f, #151517);
     box-shadow:
       inset 0 0 0 1px rgb(255 255 255 / 0.08),
       0 24px 60px -20px rgb(0 0 0 / 0.9);

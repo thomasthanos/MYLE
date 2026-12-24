@@ -164,10 +164,10 @@
 
   .dialog-body { display: grid; gap: 14px; min-height: 0; padding: 20px; overflow: auto; border-radius: inherit; }
 
-  .top-rim { position: absolute; inset: 0 15% auto; height: 1px; background: linear-gradient(90deg, transparent, rgb(var(--accent-rgb) / 0.68), transparent); box-shadow: 0 0 16px rgb(var(--accent-rgb) / 0.2); pointer-events: none; }
+  .top-rim { position: absolute; inset: 0 15% auto; height: 1px; background: linear-gradient(90deg, transparent, rgb(var(--accent-rgb) / 0.68), transparent); box-shadow: 0 0 16px rgb(var(--glow-rgb) / 0.2); pointer-events: none; }
 
   header { display: flex; align-items: flex-start; gap: 11px; }
-  .chip-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 11px; background: rgb(var(--accent-rgb) / 0.09); color: rgb(var(--accent-soft-rgb) / 0.94); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06); }
+  .chip-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid var(--tile-border); border-radius: 11px; background: var(--tile-fill); color: rgb(var(--accent-soft-rgb) / 0.94); box-shadow: var(--tile-shadow); }
   .heading { min-width: 0; flex: 1; }
   .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   h2 { font-size: 17px; }
@@ -178,12 +178,12 @@
   h3 { color: var(--text-2); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; }
   ol { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
   li { display: flex; align-items: center; gap: 9px; color: var(--text-2); font-size: 11.5px; }
-  li > span { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.16); border-radius: 7px; background: rgb(var(--accent-rgb) / 0.07); color: rgb(var(--accent-soft-rgb) / 0.8); font-family: var(--font-mono); font-size: 9px; }
+  li > span { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border: 1px solid var(--tile-border); border-radius: 7px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb) / 0.8); font-family: var(--font-mono); font-size: 9px; }
 
   .notice, .bitlocker { display: flex; align-items: flex-start; gap: 9px; padding: 10px 11px; border-radius: 10px; font-size: 10.8px; line-height: 1.48; }
-  .notice { border: 1px solid rgb(241 177 71 / 0.2); background: rgb(241 177 71 / 0.065); color: rgb(237 210 164 / 0.82); }
-  .notice :global(svg) { flex: none; margin-top: 1px; color: rgb(244 184 83 / 0.9); }
-  .notice strong { color: rgb(250 221 172 / 0.94); font-size: 11px; }
+  .notice { border: 1px solid rgb(var(--notice-rgb, 241 177 71) / 0.2); background: rgb(var(--notice-rgb, 241 177 71) / 0.065); color: rgb(var(--notice-rgb, 237 210 164) / 0.82); }
+  .notice :global(svg) { flex: none; margin-top: 1px; color: rgb(var(--notice-rgb, 244 184 83) / 0.9); }
+  .notice strong { color: rgb(var(--notice-rgb, 250 221 172) / 0.94); font-size: 11px; }
   .notice p { margin-top: 2px; }
   .bitlocker { border: 1px solid rgb(255 255 255 / 0.055); background: rgb(255 255 255 / 0.02); color: var(--text-3); }
   .bitlocker :global(svg) { flex: none; margin-top: 1px; color: rgb(var(--accent-soft-rgb) / 0.72); }

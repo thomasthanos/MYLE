@@ -63,6 +63,6 @@
 </svg>
 
 <style>
-  svg { display: block; overflow: visible; color: var(--icon-neutral, #cbd2dd); filter: drop-shadow(0 1px 1px rgb(0 0 0 / .5)); }
+  svg { display: block; overflow: visible; color: var(--icon-neutral); filter: drop-shadow(0 1px 1px rgb(0 0 0 / .5)); }
   .face > :global(:first-child) { fill: var(--icon-glass-fill); }
 </style>

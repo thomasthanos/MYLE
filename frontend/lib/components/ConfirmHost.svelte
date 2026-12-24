@@ -87,7 +87,7 @@
 
   .warn {
     display: grid;
-    color: #ffb454;
+    color: var(--notice, #ffb454);
   }
 
   h2 {

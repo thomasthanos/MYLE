@@ -87,7 +87,7 @@
   h3 :global(.star) { margin-right: 4px; vertical-align: -1px; color: var(--warn); fill: var(--warn); }
   .actions { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--scrim); opacity: 0; transition: opacity 120ms ease; }
   .art:hover .actions, .art:focus-within .actions { opacity: 1; }
-  .actions :global(button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; min-width: 34px; padding: 0 12px; border: 1px solid var(--btn-border); border-radius: 17px; background: var(--btn-primary); color: var(--text-1); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+  .actions :global(button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; min-width: 34px; padding: 0 12px; border: 1px solid var(--btn-border); border-radius: 17px; background: var(--btn-primary); color: var(--on-ink, var(--text-1)); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
   .actions :global(button.quiet) { padding: 0; background: var(--scrim); }
   .actions :global(button.quiet.on) { color: var(--warn); }
   .actions :global(button.stop) { background: var(--danger); }

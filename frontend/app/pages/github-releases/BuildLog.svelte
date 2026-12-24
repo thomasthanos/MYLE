@@ -143,9 +143,9 @@
 
   .bar-fill { height: 100%; border-radius: inherit; background: var(--accent-grad); transition: width 0.4s var(--ease-out); }
 
-  .bar-fill.done { background: #3ecf8e; }
+  .bar-fill.done { background: var(--good, #3ecf8e); }
 
-  .bar-fill.failed { background: #e5484d; }
+  .bar-fill.failed { background: var(--stop, #e5484d); }
 
   .status-line { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12.3px; }
 
@@ -153,9 +153,9 @@
 
   .status-line span { min-width: 0; }
 
-  .problems-toggle { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: rgb(255 196 92 / 0.14); color: #ffd08a; font-size: 11.5px; }
+  .problems-toggle { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: rgb(var(--notice-rgb, 255 196 92) / 0.14); color: var(--notice, #ffd08a); font-size: 11.5px; }
 
-  .problems-toggle.bad { background: rgb(229 72 77 / 0.16); color: #ff9d9d; }
+  .problems-toggle.bad { background: rgb(var(--bad-rgb, 229 72 77) / 0.16); color: var(--bad, #ff9d9d); }
 
   .problems { display: grid; gap: 3px; max-height: min(220px, 30vh); padding: 6px; overflow: auto; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 10px; background: rgb(0 0 0 / 0.18); }
 
@@ -165,9 +165,9 @@
 
   .problem:disabled { cursor: default; }
 
-  .p-error { color: #ff9d9d; }
+  .p-error { color: var(--bad, #ff9d9d); }
 
-  .p-warning { color: #ffd08a; }
+  .p-warning { color: var(--notice, #ffd08a); }
 
   .msg { flex: 1; min-width: 0; overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
 
@@ -180,9 +180,9 @@
 
   .line.err { color: #d8c8c8; }
 
-  .line.error { color: #ff9d9d; }
+  .line.error { color: var(--bad, #ff9d9d); }
 
-  .line.warning { color: #ffd08a; }
+  .line.warning { color: var(--notice, #ffd08a); }
 
   .dropped { margin-bottom: 6px; color: var(--text-3); font-style: italic; }
 
@@ -192,7 +192,7 @@
 
   .link { padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
-  .status-line :global(.ok) { color: #3ecf8e; }
+  .status-line :global(.ok) { color: var(--good, #3ecf8e); }
 
-  .status-line :global(.bad) { color: #ff7b7b; }
+  .status-line :global(.bad) { color: var(--bad, #ff7b7b); }
 </style>

@@ -81,7 +81,7 @@ fn create_splash(app: &mut tauri::App) -> tauri::Result<()> {
     .shadow(true)
     .visible(false)
     .devtools(cfg!(debug_assertions))
-    .background_color(Color(10, 12, 18, 255))
+    .background_color(Color(18, 18, 20, 255))
     .data_directory(data_dir)
     .build()?;
     window_sizing::center_splash(&splash, monitor)?;
@@ -257,8 +257,8 @@ fn context() -> tauri::Context<tauri::Wry> {
 }
 /// What the notice page shows.
 #[tauri::command]
-fn notice_data(notice: tauri::State<'_, game_saves::notice::Notice>) -> game_saves::notice::Notice {
-    notice.inner().clone()
+fn notice_data(notice: tauri::State<'_, game_saves::notice::Notice>) -> game_saves::notice::NoticePage {
+    game_saves::notice::NoticePage::of(notice.inner())
 }
 /// The notice closes: by itself, by its ×, or clicked to open its page.
 #[tauri::command]
@@ -505,6 +505,7 @@ pub fn run() {
             splash_shown,
             finish_startup,
             main_ready,
+            game_saves::notice::set_notice_theme,
             taskbar::taskbar_pin_offer,
             taskbar::taskbar_pin,
             taskbar::taskbar_pin_dismiss,

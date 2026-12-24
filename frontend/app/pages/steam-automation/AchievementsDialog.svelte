@@ -314,7 +314,7 @@
   .list-head label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
   .hint { color: var(--text-3); }
   .state { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; min-height: 180px; padding: 24px; color: var(--text-2); font-size: 13px; text-align: center; }
-  .state.bad { color: #ffb4b0; }
+  .state.bad { color: var(--bad, #ffb4b0); }
   ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
   li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 9px 10px 9px 8px; border: 1px solid transparent; border-radius: var(--radius-md); background: rgb(255 255 255 / 0.025); content-visibility: auto; contain-intrinsic-size: auto 62px; transition: background var(--dur-fast), border-color var(--dur-fast); }
   li:hover { background: var(--hover); }

@@ -240,7 +240,7 @@
   .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .tabs button.active { background: var(--control-face), var(--selected); color: var(--text-1); box-shadow: var(--btn-sheen); }
   .tabs button:active { background-image: var(--control-face-press); box-shadow: var(--btn-sheen-press); }
-  .tabs button :global(svg) { flex: none; color: var(--tool-color); }
+  .tabs button :global(svg) { flex: none; color: var(--tab-ink); }
   .tool-panel { flex: 0 0 auto; min-width: 0; }
   .health-panel:not([hidden]),
   .disk-panel:not([hidden]) { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 0; }
@@ -261,7 +261,7 @@
   .status :global(svg) { flex: none; }
   .sound { flex: none; display: grid; place-items: center; width: 32px; height: 30px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text-2); cursor: pointer; }
   .sound:hover { border-color: var(--glass-border); background-color: var(--hover); color: var(--text-1); }
-  .banner { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 9px 12px; border-color: rgb(229 72 77 / 0.35); color: #ffb4b0; font-size: var(--fluid-md); }
+  .banner { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 9px 12px; border-color: rgb(var(--bad-rgb, 229 72 77) / 0.35); color: var(--bad, #ffb4b0); font-size: var(--fluid-md); }
   /* Columns follow the window: ~3 at 1080p, 4 at 1440p, 5 at 4K. */
   .grid { --cols: 3; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); align-items: stretch; gap: var(--fluid-gap-3); }
   @media (max-width: 760px) { .grid { --cols: 1; } }

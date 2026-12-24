@@ -86,12 +86,12 @@
   .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; }
   .legend { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--text-3); font-size: 11.5px; }
 
-  .banner { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; padding: 12px 14px; border-color: rgb(229 72 77 / 0.35); color: #ffb4b0; font-size: 13px; }
+  .banner { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; padding: 12px 14px; border-color: rgb(var(--bad-rgb, 229 72 77) / 0.35); color: var(--bad, #ffb4b0); font-size: 13px; }
 
   section { display: flex; flex-direction: column; min-width: 0; }
-  section[data-section="quick"] { --section-tone: #63d7e9; margin-bottom: 18px; }
+  section[data-section="quick"] { --section-tone: var(--tile-ink); margin-bottom: 18px; }
   section[data-section="repair"] { --section-tone: rgb(var(--accent-soft-rgb)); }
-  section[data-section="setup"] { --section-tone: #f0b86e; }
+  section[data-section="setup"] { --section-tone: var(--tile-ink); }
 
   h2 { margin-bottom: 8px; color: var(--text-2); font-size: 12.5px; font-weight: 600; }
 

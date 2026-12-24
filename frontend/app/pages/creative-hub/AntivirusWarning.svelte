@@ -106,8 +106,8 @@
     width: 40px;
     height: 40px;
     border-radius: 10px;
-    background: rgb(255 190 90 / 0.12);
-    color: rgb(255 200 90);
+    background: rgb(var(--notice-rgb, 255 190 90) / 0.12);
+    color: rgb(var(--notice-rgb, 255 200 90));
   }
   h2 {
     font-size: 16px;
@@ -129,10 +129,10 @@
     display: flex;
     gap: 10px;
     padding: 12px 14px;
-    border-radius: var(--radius-md, 10px);
-    border: 1px solid rgb(255 190 90 / 0.3);
-    background: rgb(255 190 90 / 0.08);
-    color: rgb(255 210 140);
+    border-radius: var(--radius-md);
+    border: 1px solid rgb(var(--notice-rgb, 255 190 90) / 0.3);
+    background: rgb(var(--notice-rgb, 255 190 90) / 0.08);
+    color: rgb(var(--notice-rgb, 255 210 140));
   }
   .warn p {
     margin: 0;

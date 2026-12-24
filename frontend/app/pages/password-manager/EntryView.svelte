@@ -208,9 +208,9 @@
 
   .folder { flex: none; padding: 1px 8px; border-radius: 999px; background: rgb(255 255 255 / 0.06); color: var(--text-2); font-size: 11.5px; }
 
-  .star.on { color: #ffd166; }
+  .star.on { color: var(--notice, #ffd166); }
 
-  .warning { display: flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid rgb(255 180 84 / 0.25); border-radius: 10px; background: rgb(255 180 84 / 0.08); color: #ffd08a; font-size: var(--entry-label); }
+  .warning { display: flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid rgb(var(--notice-rgb, 255 180 84) / 0.25); border-radius: 10px; background: rgb(var(--notice-rgb, 255 180 84) / 0.08); color: var(--notice, #ffd08a); font-size: var(--entry-label); }
 
   .fields { display: grid; gap: 4px; margin: 0; padding: var(--entry-padding); border: 1px solid rgb(255 255 255 / 0.06); border-radius: 18px; background: rgb(0 0 0 / 0.14); }
 
@@ -285,7 +285,7 @@
 
   .updated { flex: 1; min-width: 0; color: var(--text-3); font-size: var(--entry-label); }
 
-  .danger-text { color: #ff9d9d; }
+  .danger-text { color: var(--bad, #ff9d9d); }
 
   @container entry-panel (min-width: 1100px) {
     .view {

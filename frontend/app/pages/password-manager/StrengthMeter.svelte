@@ -26,15 +26,15 @@
   }
 
   .weak {
-    --tone: #ff8f8f;
+    --tone: var(--bad, #ff8f8f);
   }
 
   .fair {
-    --tone: #ffc466;
+    --tone: var(--notice, #ffc466);
   }
 
   .strong {
-    --tone: #5fd99a;
+    --tone: var(--good, #5fd99a);
   }
 
   .bars {

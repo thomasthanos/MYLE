@@ -458,7 +458,7 @@
     width: 36px;
     height: 36px;
     border-radius: 9px;
-    background: rgb(var(--accent-rgb) / 0.12);
+    background: var(--tile-fill); box-shadow: var(--tile-shadow);
     color: rgb(var(--accent-soft-rgb));
   }
   h2 {
@@ -484,7 +484,7 @@
     flex-direction: column;
     gap: 8px;
     padding: 12px 14px;
-    border-radius: var(--radius-md, 10px);
+    border-radius: var(--radius-md);
     background: rgb(255 255 255 / 0.02);
     border: 1px solid var(--glass-border);
   }
@@ -535,7 +535,7 @@
     align-items: center;
     gap: 6px;
     font-size: 11.5px;
-    color: rgb(52 211 153);
+    color: rgb(var(--good-rgb, 52 211 153));
     margin: 2px 0 0 0;
   }
   .error-msg {
@@ -543,7 +543,7 @@
     align-items: center;
     gap: 6px;
     font-size: 11.5px;
-    color: rgb(248 113 113);
+    color: rgb(var(--bad-rgb, 248 113 113));
     margin: 2px 0 0 0;
   }
   .prefix-inputs {
@@ -682,7 +682,7 @@
     font-weight: 500;
   }
   .match-badge.ok {
-    color: rgb(52 211 153);
+    color: rgb(var(--good-rgb, 52 211 153));
   }
   .match-badge.none {
     color: var(--text-3);
@@ -709,7 +709,7 @@
     align-items: center;
     gap: 6px;
     font-size: 12px;
-    color: rgb(52 211 153);
+    color: rgb(var(--good-rgb, 52 211 153));
     font-weight: 500;
   }
 </style>

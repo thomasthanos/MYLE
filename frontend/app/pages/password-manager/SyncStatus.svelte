@@ -57,10 +57,10 @@
   }
 
   .ok {
-    color: #8fe3b6;
+    color: var(--good, #8fe3b6);
   }
 
   .bad {
-    color: #ff9d9d;
+    color: var(--bad, #ff9d9d);
   }
 </style>

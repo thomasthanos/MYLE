@@ -267,14 +267,12 @@
     text-align: center;
     border: 1px solid rgb(255 255 255 / 0.08);
     border-radius: clamp(18px, 1.6vw, 24px);
-    background:
-      radial-gradient(circle at 50% 0%, rgb(var(--accent-rgb) / 0.12), transparent 60%),
-      linear-gradient(180deg, var(--solid-fill-top), var(--solid-fill-bottom));
+    background: var(--bare-card);
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.12),
       inset 0 -1px 0 rgb(0 0 0 / 0.35),
       0 24px 60px -20px rgb(0 0 0 / 0.75),
-      0 10px 30px -10px rgb(var(--accent-rgb) / 0.3);
+      0 10px 30px -10px rgb(var(--glow-rgb) / 0.3);
     transition: width var(--dur-med) var(--ease-out), padding var(--dur-med) var(--ease-out);
   }
 
@@ -284,23 +282,17 @@
     width: clamp(62px, 4.4vw, 74px);
     height: clamp(62px, 4.4vw, 74px);
     margin-bottom: 2px;
-    border: 1px solid rgb(var(--accent-rgb) / 0.35);
+    border: 1px solid var(--tile-border);
     border-radius: clamp(18px, 1.3vw, 22px);
     color: rgb(var(--accent-soft-rgb));
-    background:
-      radial-gradient(circle at 35% 25%, rgb(255 255 255 / 0.18), transparent 55%),
-      linear-gradient(150deg, rgb(var(--accent-rgb) / 0.28) 0%, rgb(18 22 36 / 0.9) 100%);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.2),
-      inset 0 -1px 0 rgb(0 0 0 / 0.4),
-      0 14px 32px -10px rgb(var(--accent-rgb) / 0.5),
-      0 4px 10px rgb(0 0 0 / 0.3);
+    background: var(--tile-fill);
+    box-shadow: var(--tile-shadow);
     transition: transform var(--dur-med) var(--ease-out), box-shadow var(--dur-med) var(--ease-out);
   }
 
   .lock.open {
     transform: scale(1.08);
-    box-shadow: 0 18px 40px -8px rgb(var(--accent-rgb) / 0.65);
+    box-shadow: 0 18px 40px -8px rgb(var(--glow-rgb) / 0.65);
   }
 
   h2 {
@@ -345,7 +337,7 @@
 
   .mono { font-family: var(--font-mono); letter-spacing: 0.04em; }
 
-  .error { color: #ff9d9d; font-size: 12px; }
+  .error { color: var(--bad, #ff9d9d); font-size: 12px; }
 
   .btn {
     height: clamp(40px, 2.9vw, 46px);
@@ -355,7 +347,7 @@
   }
 
   .btn.primary {
-    box-shadow: 0 6px 20px -5px rgb(var(--accent-rgb) / 0.45);
+    box-shadow: 0 6px 20px -5px rgb(var(--glow-rgb) / 0.45);
   }
 
   .hello {
@@ -363,7 +355,7 @@
     height: clamp(44px, 3.1vw, 50px);
     margin-top: 4px;
     font-size: clamp(13.5px, 0.95vw, 15px);
-    box-shadow: 0 8px 24px -6px rgb(var(--accent-rgb) / 0.5);
+    box-shadow: 0 8px 24px -6px rgb(var(--glow-rgb) / 0.5);
   }
 
   .or {
@@ -425,7 +417,7 @@
 
   legend { display: flex; align-items: center; gap: 9px; width: 100%; padding: 0; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
 
-  .step { display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid rgb(var(--accent-rgb) / 0.24); border-radius: 7px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); font-size: 11px; }
+  .step { display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid var(--tile-border); border-radius: 7px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb)); font-size: 11px; }
 
   .recovery-form .input { width: 100%; height: 43px; text-align: left; font-size: 13px; }
 
@@ -458,13 +450,13 @@
   .length-hint,
   .match-feedback { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 11.5px; }
 
-  .met { color: #5fd99a; }
+  .met { color: var(--good, #5fd99a); }
 
-  .input.bad { border-color: rgb(255 120 120 / 0.55); }
+  .input.bad { border-color: rgb(var(--bad-rgb, 255 120 120) / 0.55); }
 
-  .match-feedback.error { color: #ff9d9d; }
+  .match-feedback.error { color: var(--bad, #ff9d9d); }
 
-  .recovery-error { border: 1px solid rgb(255 120 120 / 0.2); border-radius: 9px; padding: 10px 12px; background: rgb(255 120 120 / 0.06); line-height: 1.5; }
+  .recovery-error { border: 1px solid rgb(var(--bad-rgb, 255 120 120) / 0.2); border-radius: 9px; padding: 10px 12px; background: rgb(var(--bad-rgb, 255 120 120) / 0.06); line-height: 1.5; }
 
   .btn.recover-button { min-height: 43px; height: auto; padding: 10px 12px; white-space: normal; font-size: 13px; font-weight: 600; }
 

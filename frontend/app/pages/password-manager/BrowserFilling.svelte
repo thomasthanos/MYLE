@@ -477,7 +477,7 @@
     display: grid;
     place-items: center;
     padding: clamp(12px, 3vh, 24px);
-    background: var(--scrim, rgba(0, 0, 0, 0.72));
+    background: var(--scrim);
     backdrop-filter: blur(8px);
   }
 
@@ -486,7 +486,7 @@
     flex-direction: column;
     width: min(100%, clamp(940px, 55vw, 1160px));
     max-height: calc(var(--modal-viewport-height) - clamp(24px, 6vh, 48px));
-    border-radius: var(--radius-xl, 18px);
+    border-radius: var(--radius-xl);
     border: 1px solid var(--glass-border);
     overflow: hidden;
   }
@@ -580,14 +580,14 @@
   }
 
   .status-card.good {
-    border-color: rgba(74, 222, 128, 0.32);
-    background: linear-gradient(135deg, rgba(74, 222, 128, 0.08) 0%, rgba(74, 222, 128, 0.02) 100%);
-    box-shadow: 0 4px 20px rgba(74, 222, 128, 0.06);
+    border-color: rgb(var(--good-rgb, 74 222 128) / 0.32);
+    background: linear-gradient(135deg, rgb(var(--good-rgb, 74 222 128) / 0.08) 0%, rgb(var(--good-rgb, 74 222 128) / 0.02) 100%);
+    box-shadow: 0 4px 20px rgb(var(--good-rgb, 74 222 128) / 0.06);
   }
 
   .status-card.bad {
-    border-color: rgba(248, 113, 113, 0.35);
-    background: rgba(248, 113, 113, 0.06);
+    border-color: rgb(var(--bad-rgb, 248 113 113) / 0.35);
+    background: rgb(var(--bad-rgb, 248 113 113) / 0.06);
   }
 
   .status-left {
@@ -604,19 +604,19 @@
     width: 36px;
     height: 36px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--tile-fill); box-shadow: var(--tile-shadow);
     color: var(--text-3);
   }
 
   .status-card.good .status-icon {
-    color: #4ade80;
-    background: rgba(74, 222, 128, 0.16);
-    box-shadow: 0 0 12px rgba(74, 222, 128, 0.3);
+    color: var(--good, #4ade80);
+    background: rgb(var(--good-rgb, 74 222 128) / 0.16);
+    box-shadow: 0 0 12px rgb(var(--good-rgb, 74 222 128) / 0.3);
   }
 
   .status-card.bad .status-icon {
-    color: #f87171;
-    background: rgba(248, 113, 113, 0.16);
+    color: var(--bad, #f87171);
+    background: rgb(var(--bad-rgb, 248 113 113) / 0.16);
   }
 
   .status-info {
@@ -678,7 +678,7 @@
     color: var(--text-2);
   }
   .checks li.done :global(svg) {
-    color: #4ade80;
+    color: var(--good, #4ade80);
   }
 
   /* Alert box */
@@ -693,9 +693,9 @@
   }
 
   .alert-box.warning {
-    border: 1px solid rgba(251, 191, 36, 0.3);
-    background: rgba(251, 191, 36, 0.08);
-    color: #fde68a;
+    border: 1px solid rgb(var(--notice-rgb, 251 191 36) / 0.3);
+    background: rgb(var(--notice-rgb, 251 191 36) / 0.08);
+    color: var(--notice, #fde68a);
   }
 
   /* Store Row */
@@ -828,8 +828,8 @@
     border-radius: 9999px;
     font-size: 0.7rem;
     font-weight: 600;
-    background: rgba(34, 197, 94, 0.15);
-    color: #4ade80;
+    background: rgb(var(--good-rgb, 34 197 94) / 0.15);
+    color: var(--good, #4ade80);
   }
 
   .path-row {
@@ -886,8 +886,8 @@
     height: 28px;
     flex-shrink: 0;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--tile-fill); box-shadow: var(--tile-shadow);
+    border: 1px solid var(--tile-border);
     font-size: 0.95rem;
   }
 
@@ -898,8 +898,8 @@
   }
 
   .browser-icon.firefox {
-    background: rgba(251, 146, 60, 0.12);
-    border-color: rgba(251, 146, 60, 0.25);
+    background: rgb(var(--notice-rgb, 251 146 60) / 0.12);
+    border-color: rgb(var(--notice-rgb, 251 146 60) / 0.25);
   }
 
   .browser-name {
@@ -929,8 +929,8 @@
     height: 21px;
     margin-top: 1px;
     border-radius: 50%;
-    background: rgb(var(--accent-rgb) / 0.15);
-    border: 1px solid rgb(var(--accent-rgb) / 0.3);
+    background: var(--tile-fill); box-shadow: var(--tile-shadow);
+    border: 1px solid var(--tile-border);
     color: rgb(var(--accent-soft-rgb));
     font-size: 0.72rem;
     font-weight: 700;
@@ -983,13 +983,13 @@
     color: #fff;
   }
   .chip.active-browser-chip {
-    border-color: rgba(74, 222, 128, 0.45);
-    background: rgba(74, 222, 128, 0.12);
-    color: #86efac;
+    border-color: rgb(var(--good-rgb, 74 222 128) / 0.45);
+    background: rgb(var(--good-rgb, 74 222 128) / 0.12);
+    color: var(--good, #86efac);
   }
   .chip.active-browser-chip:hover {
-    border-color: rgba(74, 222, 128, 0.7);
-    background: rgba(74, 222, 128, 0.22);
+    border-color: rgb(var(--good-rgb, 74 222 128) / 0.7);
+    background: rgb(var(--good-rgb, 74 222 128) / 0.22);
     color: #fff;
   }
 

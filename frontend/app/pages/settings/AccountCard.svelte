@@ -131,7 +131,7 @@
   h2 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
   .intro { display: flex; align-items: center; gap: 10px; }
   .intro p { margin: 2px 0 0; color: var(--text-2); font-size: 11.5px; line-height: 1.35; }
-  .badge { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.25); border-radius: 10px; background: linear-gradient(160deg, rgb(var(--accent-rgb) / 0.2), rgb(var(--accent-rgb) / 0.04)); color: rgb(var(--accent-soft-rgb)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14); }
+  .badge { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); color: rgb(var(--accent-soft-rgb)); box-shadow: var(--tile-shadow); }
   .providers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .provider { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 34px; border-radius: 9px; font-size: 12px; font-weight: 600; box-shadow: var(--btn-sheen); transition: background var(--dur-fast), filter var(--dur-fast), scale 140ms var(--ease-out); }
   .provider:hover { filter: brightness(1.06); }
@@ -151,9 +151,9 @@
   .fine :global(svg) { flex: none; margin-top: 1px; }
   .profile { display: flex; align-items: center; gap: 10px; }
   .avatar { position: relative; width: 40px; height: 40px; flex: none; }
-  .avatar img, .initials { width: 100%; height: 100%; border-radius: 50%; border: 2px solid rgb(var(--accent-rgb) / 0.5); box-shadow: 0 0 14px -2px rgb(var(--accent-rgb) / 0.35); }
+  .avatar img, .initials { width: 100%; height: 100%; border-radius: 50%; border: 2px solid rgb(var(--accent-rgb) / 0.5); box-shadow: 0 0 14px -2px rgb(var(--glow-rgb) / 0.35); }
   .avatar img { object-fit: cover; }
-  .initials { display: grid; place-items: center; background: var(--accent-grad); color: #fff; font-size: 14px; font-weight: 700; }
+  .initials { display: grid; place-items: center; background: var(--accent-grad); color: var(--on-ink, #fff); font-size: 14px; font-weight: 700; }
   .provider-dot { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 18px; height: 18px; border: 2px solid var(--solid-fill-bottom); border-radius: 50%; }
   .provider-dot.discord { background: #5865f2; color: #fff; }
   .provider-dot.google { background: #fff; }
@@ -165,7 +165,7 @@
   .sync-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 9px; background: rgb(0 0 0 / 0.22); }
   .sync-state { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0; color: var(--text-2); font-size: 11px; }
   .sync-state .text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .sync-state.error { color: rgb(255 170 150 / 0.9); }
+  .sync-state.error { color: rgb(var(--bad-rgb, 255 170 150) / 0.9); }
   .sync-actions { display: flex; align-items: center; gap: 5px; flex: none; }
   .sync-actions :global(.btn) { height: 26px; padding: 0 8px; font-size: 11px; }
   .ok-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok-glow); }

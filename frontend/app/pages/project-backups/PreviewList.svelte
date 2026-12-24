@@ -165,14 +165,14 @@
   .summary { color: var(--text-2); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
   .summary strong { color: var(--text-1); font-variant-numeric: tabular-nums; }
   .env { font-family: var(--font-mono); font-size: 10.5px; }
-  .skipped { color: rgb(245 188 95 / 0.85); font-size: 11px; overflow-wrap: anywhere; }
+  .skipped { color: rgb(var(--notice-rgb, 245 188 95) / 0.85); font-size: 11px; overflow-wrap: anywhere; }
   .rules { display: flex; flex-wrap: wrap; gap: 4px; max-height: 92px; overflow: auto; }
   .rule-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 7px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 6px; background: rgb(255 255 255 / 0.03); color: var(--text-2); font-size: 10.5px; }
   .rule-chip:hover { border-color: rgb(var(--accent-rgb) / 0.3); }
   .rule-chip.active { border-color: rgb(var(--accent-rgb) / 0.45); background: var(--selected); }
   .rule-name { font-family: var(--font-mono); }
   .rule-chip.detected .rule-name { color: rgb(var(--accent-soft-rgb) / 0.95); font-family: inherit; }
-  .rule-chip.gitignore .rule-name { color: rgb(245 188 95 / 0.9); }
+  .rule-chip.gitignore .rule-name { color: rgb(var(--notice-rgb, 245 188 95) / 0.9); }
   .rule-count { color: var(--text-3); font-size: 10px; }
   .tree-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .segmented { display: inline-flex; padding: 2px; border-radius: 7px; background: rgb(0 0 0 / 0.16); }
@@ -190,11 +190,11 @@
   .icon { display: grid; flex: none; place-items: center; color: var(--text-3); }
   .name { min-width: 0; overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
   li.left .name { color: var(--text-3); text-decoration: line-through; text-decoration-color: rgb(255 255 255 / 0.18); }
-  li.left .icon { color: rgb(255 145 145 / 0.6); }
+  li.left .icon { color: rgb(var(--bad-rgb, 255 145 145) / 0.6); }
   .meta { flex: none; margin-left: auto; color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .more-files { opacity: 0.8; }
   .tag { flex: none; margin-left: auto; padding: 0 5px; border-radius: 4px; background: rgb(255 255 255 / 0.05); color: var(--text-3); font-family: var(--font-mono); font-size: 10px; white-space: nowrap; }
   .tag.detected { background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb) / 0.95); font-family: inherit; }
-  .tag.gitignore { background: rgb(245 176 65 / 0.08); color: rgb(245 188 95 / 0.9); }
+  .tag.gitignore { background: rgb(var(--notice-rgb, 245 176 65) / 0.08); color: rgb(var(--notice-rgb, 245 188 95) / 0.9); }
   .empty, .more { padding: 6px 8px; color: var(--text-3); font-size: 10.5px; }
 </style>

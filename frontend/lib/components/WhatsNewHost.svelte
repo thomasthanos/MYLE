@@ -87,7 +87,7 @@
 
   header { display: flex; align-items: center; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid rgb(255 255 255 / 0.06); }
 
-  .icon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.25); border-radius: 10px; background: rgb(var(--accent-rgb) / 0.12); color: rgb(var(--accent-soft-rgb)); }
+  .icon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb)); }
 
   h2 { font-size: 17px; }
 

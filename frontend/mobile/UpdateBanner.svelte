@@ -86,7 +86,7 @@
   .fill {
     height: 100%;
     border-radius: 2px;
-    background: var(--accent-grad, #6366f1);
+    background: var(--accent-grad);
     transition: width 0.15s ease-out;
   }
 

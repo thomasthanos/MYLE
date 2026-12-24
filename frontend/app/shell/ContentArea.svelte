@@ -108,8 +108,11 @@
   .scroller {
     position: absolute;
     inset: 0;
+    --pad: clamp(14px, 1.2vw, 20px);
     overflow: auto;
-    padding: clamp(14px, 3vh, 28px) clamp(16px, 2vw, 32px);
+    /* The scrollbar's 10px always stand inside the right padding, so both sides match. */
+    scrollbar-gutter: stable;
+    padding: clamp(12px, 1.9vh, 20px) calc(var(--pad) - 10px) clamp(12px, 1.9vh, 20px) var(--pad);
     border-radius: inherit;
     contain: strict;
   }
@@ -125,7 +128,7 @@
 
   @media (max-height: 860px) {
     .scroller.fill {
-      padding-block: 18px;
+      padding-block: 14px;
     }
 
     .page.fill > :global(header) {

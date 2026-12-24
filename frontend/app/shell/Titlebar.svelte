@@ -65,9 +65,9 @@
 </header>
 
 <style>
-  .titlebar { position: relative; grid-area: title; display: flex; align-items: stretch; justify-content: space-between; height: var(--titlebar-h); margin-inline: calc(var(--frame-gap) * -1); padding-left: 17px; background: radial-gradient(70% 180% at 0% 0%, rgb(var(--accent-rgb) / 0.11), transparent 58%), radial-gradient(58% 170% at 100% 0%, rgb(var(--accent-rgb) / 0.07), transparent 62%), var(--titlebar-fill); }
+  .titlebar { position: relative; grid-area: title; display: flex; align-items: stretch; justify-content: space-between; height: var(--titlebar-h); margin-inline: calc(var(--frame-gap) * -1); padding-left: 17px; background: var(--titlebar-wash), var(--titlebar-fill); }
 
-  .titlebar::after { content: ""; position: absolute; right: 16px; bottom: 0; left: 16px; height: 1px; background: linear-gradient(90deg, transparent, var(--titlebar-divider) 18%, var(--titlebar-divider) 82%, transparent); pointer-events: none; }
+  .titlebar::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 1px; background: var(--titlebar-divider); pointer-events: none; }
 
   .brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-family: var(--font-titlebar); font-size: 16px; font-weight: 400; font-synthesis: none; line-height: 1.4; white-space: nowrap; /* Clicks fall through to the drag region. */ pointer-events: none; }
 

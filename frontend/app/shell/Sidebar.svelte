@@ -140,6 +140,7 @@
 {#snippet item(page: PageDef, active: boolean, onclick: () => void, badge = 0)}
   {@const shortcut = shortcutFor(page)}
   {@const setup = featureReadiness.setupLabel(page.id)}
+  {@const badgeMax = nav.collapsed ? 9 : 99}
   <button
     class="item"
     class:active
@@ -161,12 +162,11 @@
   >
     <span class="icon">
       <span class="glyph"><page.icon size={24} strokeWidth={1.65} /></span>
-      {#if badge}<i class="dot" aria-hidden="true">{badge > 9 ? "9+" : badge}</i>{/if}
     </span>
     <span class="label">{page.label}</span>
     {#if setup && !nav.collapsed}<span class="setup">{setup}</span>{/if}
     <span id="nav-about-{page.id}" hidden>{page.description}{page.ownerOnly ? ` ${OWNER_NOTE}` : ""}</span>
-    {#if badge}<span class="badge" aria-hidden="true">{badge > 99 ? "99+" : badge}</span>{/if}
+    {#if badge}<span class="badge" aria-hidden="true"><b>{badge > badgeMax ? `${badgeMax}+` : badge}</b></span>{/if}
   </button>
 {/snippet}
 
@@ -236,7 +236,7 @@
   .section + .section { margin-top: clamp(6px, calc(3cqh - 10px), 14px); }
   .sidebar:not(.collapsed) .section + .section { margin-top: clamp(4px, calc(2.6cqh - 9px), 12px); }
   .section-heading { display: flex; align-items: center; gap: 8px; min-height: 22px; margin: 0 0 clamp(3px, calc(1.5cqh - 6px), 6px); padding: 0 12px; color: var(--text-1); font-size: clamp(13px, 1.6cqh, 15px); font-weight: 700; line-height: 1.35; white-space: nowrap; }
-  .section-heading::after { content: ""; flex: 1; min-width: 16px; height: 1px; background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.35), transparent); }
+  .section-heading::after { content: ""; flex: 1; min-width: 16px; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
   .section-heading :global(svg) { flex: none; }
   .collapsed .section-heading { display: none; }
   .collapsed .section + .section { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgb(255 255 255 / 0.08); }
@@ -244,26 +244,27 @@
   .section .group { gap: clamp(0px, calc(1cqh - 5px), 5px); }
   .sidebar:not(.collapsed) .section .group { gap: clamp(0px, calc(0.8cqh - 4px), 4px); }
   .collapsed .section .group { gap: clamp(0px, calc(1cqh - 5px), 2px); }
-  .item { position: relative; display: flex; align-items: center; width: 100%; height: clamp(26px, 5cqh, 40px); border-radius: var(--radius-md); color: var(--text-2); overflow: hidden; transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast), scale 140ms var(--ease-out); }
+  .item { position: relative; display: flex; align-items: center; width: 100%; height: clamp(26px, 5cqh, 40px); border-radius: var(--radius-md); color: var(--nav-ink); overflow: hidden; transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast), scale 140ms var(--ease-out); }
   .sidebar:not(.collapsed) .item { height: clamp(32px, calc(4.8cqh + 4px), 38px); }
-  .item:hover { background: var(--control-face), var(--hover); color: var(--text-1); box-shadow: var(--btn-sheen); }
+  .item:hover { background: var(--control-face), var(--hover); color: var(--text-1); box-shadow: var(--nav-hover-shadow); }
   .item:active { scale: 0.96; background: var(--control-face-press), var(--press); box-shadow: var(--btn-sheen-press); transition-duration: var(--dur-fast), var(--dur-fast), 50ms, 50ms; }
   /* Inside the rounded item, so the ring is never cut by the panel's edge. */
   .item:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.75); outline-offset: -2px; }
-  .item.active { background: var(--control-face), var(--selected); color: var(--text-1); font-weight: 600; box-shadow: var(--btn-sheen); }
-  .item.active:hover { box-shadow: var(--btn-sheen-hover); }
-  .item.active:active { background: var(--control-face-press), var(--selected); box-shadow: var(--btn-sheen-press); }
-  /* Glowing accent pill on the active item. */
-  .item.active::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 18px; margin-top: -9px; border-radius: 0 3px 3px 0; background: var(--accent); }
+  .item.active { background: var(--control-face), var(--nav-on); color: var(--text-1); font-weight: 600; box-shadow: var(--nav-on-shadow); }
+  .item.active:hover { box-shadow: var(--nav-on-shadow); }
+  .item.active:active { background: var(--control-face-press), var(--nav-on); box-shadow: var(--btn-sheen-press); }
   /* The icon column is exactly as wide as the collapsed item, so icons never move. */
   .icon { position: relative; flex: none; display: grid; place-items: center; width: 48px; }
   .glyph { display: grid; place-items: center; width: 32px; height: clamp(26px, 5cqh, 32px); color: var(--icon-neutral); }
-  /* Count on the right while expanded; on the icon's corner while collapsed. */
-  .badge { flex: none; min-width: 19px; margin: 0 10px 0 auto; padding: 1px 6px; border-radius: 999px; background: var(--accent-grad); color: #fff; font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; box-shadow: 0 0 10px var(--accent-glow); transition: opacity var(--dur-med) var(--ease-out); }
-  /* The count sits on the icon's upper-right corner. */
-  .dot { position: absolute; top: 0; left: 30px; display: grid; place-items: center; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--accent-grad); color: #fff; font-size: 9px; font-style: normal; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--bg-1), 0 0 8px var(--accent-glow); opacity: 0; transform: scale(0.6); transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out); }
-  .collapsed .badge { opacity: 0; }
-  .collapsed .dot { opacity: 1; transform: scale(1); }
+  /* What waits on a page: a small raised key with a light on its corner. Collapsed, only the key stays, cut into the icon's corner. */
+  .badge { --badge-gap: var(--solid-fill-bottom); position: absolute; top: calc(50% - 10px); right: 11px; display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 7px; background: var(--btn-fill-hover); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 3px rgb(0 0 0 / 0.55); color: var(--text-1); pointer-events: none; transition-property: top, right, min-width, height, padding, border-radius; transition-duration: var(--dur-med); transition-timing-function: var(--ease-out); }
+  .item.active .badge { --badge-gap: var(--well); }
+  .badge::after { content: ""; position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--badge-gap); }
+  /* The handwriting font's digits sit off centre; these are trimmed to the digit itself, so the middle is the real middle. */
+  .badge b { display: block; font: 700 12px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif; font-variant-numeric: proportional-nums; text-box: trim-both cap alphabetic; }
+  .collapsed .badge { top: 2px; right: 3px; min-width: 17px; height: 16px; padding: 0 4px; border-radius: 6px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 0 0 2px var(--badge-gap); }
+  .collapsed .badge::after { display: none; }
+  .collapsed .badge b { font-size: 10px; }
   .label { white-space: nowrap; font-weight: 500; transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out); }
   .item.active .label { font-weight: 600; }
   .collapsed .label { opacity: 0; transform: translateX(-6px); }
@@ -283,5 +284,5 @@
     .bottom .divider { margin-block: 2px; }
   }
   @keyframes tip-in { from { opacity: 0; transform: translateX(-4px); } }
-  @media (prefers-reduced-motion: reduce) { .tooltip { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .tooltip { animation: none; } .badge { transition: none; } }
 </style>

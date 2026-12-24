@@ -9,6 +9,7 @@
   import { pages, type PageId } from "./pages/registry";
   import { canOpen, isSidebarToggle, pageForShortcut } from "../lib/sidebar";
   import { nav } from "../lib/nav.svelte";
+  import { settings } from "../lib/settings.svelte";
   import { account } from "./account/account.svelte";
   import type { Profile } from "./account/api";
   import type { WindowsTarget } from "./pages/password-manager/state.svelte";
@@ -42,6 +43,11 @@
     accountError: string | null;
   }
   // Modals cover the frame, or the whole window while it is maximized (tokens.css, lib/portal.ts).
+  // The notices at the corner of the screen run on their own and cannot read this window's theme.
+  $effect(() => {
+    if (isTauri()) void invoke("set_notice_theme", { navy: settings.dark }).catch(() => {});
+  });
+
   $effect(() => {
     document.documentElement.classList.toggle("maximized", maximized);
   });
@@ -295,7 +301,9 @@
   .shell > :global(.content) { z-index: 1; }
 
   .shell > :global(.sidebar),
-  .shell > :global(.content) { border-color: color-mix(in srgb, var(--glass-border), var(--text-2) 18%); }
+  .shell > :global(.content) { border-color: var(--shell-rim); }
+
+  .shell > :global(.content) { background: var(--page-fill); box-shadow: var(--page-depth); }
 
   /* One continuous masked rim avoids doubled lines and clipped corner highlights. */
   .shell::before { content: ""; position: absolute; z-index: 4; inset: 0; padding: 1px; border-radius: inherit; background: var(--window-border); mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; pointer-events: none; }

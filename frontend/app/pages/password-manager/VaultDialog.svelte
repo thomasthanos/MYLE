@@ -197,17 +197,17 @@
 
   .sample small { color: var(--text-3); }
 
-  .hint { color: #ffd08a; font-size: 11.5px; }
+  .hint { color: var(--notice, #ffd08a); font-size: 11.5px; }
 
-  .error { color: #ff9d9d; }
+  .error { color: var(--bad, #ff9d9d); }
   .row { display: flex; }
   .btn.secondary { border: 1px solid var(--glass-border); background: var(--surface-fill); color: var(--text-1); }
   .option { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--glass-border); border-radius: 10px; background: rgb(0 0 0 / 0.12); }
   .opt-line { display: flex; align-items: center; gap: 9px; width: 100%; color: var(--text-1); font-size: 12.5px; cursor: pointer; }
   .opt-line span { flex: 1; min-width: 0; }
   .opt-line :global(.check) { flex: none; }
-  .warn { padding-left: 25px; color: #ff8f8f; font-size: 11px; line-height: 1.45; }
-  .btn.danger { background: #c9383e; border-color: #c9383e; color: #fff; }
+  .warn { padding-left: 25px; color: var(--bad, #ff8f8f); font-size: 11px; line-height: 1.45; }
+  .btn.danger { background: var(--stop, #c9383e); border-color: var(--bad, #c9383e); color: #fff; }
 
   footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 </style>

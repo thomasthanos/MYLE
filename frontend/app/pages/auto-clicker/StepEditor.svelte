@@ -49,7 +49,7 @@
   .step.active, .step.picking { border-color: var(--accent); box-shadow: inset 3px 0 var(--accent), var(--surface-depth); }
 
   header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .order { display: grid; place-items: center; flex: none; min-width: 32px; height: 32px; padding: 0 6px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 10px; background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.25), rgb(var(--accent-rgb) / 0.1)); color: rgb(var(--accent-soft-rgb)); font-size: 14px; font-weight: 700; }
+  .order { display: grid; place-items: center; flex: none; min-width: 32px; height: 32px; padding: 0 6px; border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb)); font-size: 14px; font-weight: 700; }
   .heading { flex: 1; min-width: 0; }
   h3 { margin: 0; color: var(--text-1); font-size: 14px; font-weight: 700; line-height: 1.25; }
   .heading span { display: block; overflow: hidden; color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }

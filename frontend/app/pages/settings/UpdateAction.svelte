@@ -91,7 +91,6 @@ SOFTWARE.
 
   :global(:root.dark) .updates-panel {
     --update-ink: rgb(var(--accent-soft-rgb));
-    --update-border: var(--btn-control-border);
     --update-tile: linear-gradient(
       155deg, color-mix(in srgb, var(--accent) 20%, var(--bar-fill)), var(--bar-fill)
     );
@@ -111,7 +110,7 @@ SOFTWARE.
   }
 
   .update-action:disabled { cursor: default; }
-  .update-action:not(:disabled) { border-color: var(--update-border, var(--glass-border)); }
+  .update-action:not(:disabled) { border-color: var(--glass-border); }
   .update-action:focus-visible { outline-color: var(--update-ink); }
   .update-action:not(:disabled):hover {
     border-color: color-mix(in srgb, var(--update-ink) 36%, var(--glass-border));

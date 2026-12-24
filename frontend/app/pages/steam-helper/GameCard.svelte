@@ -266,11 +266,11 @@
   }
 
   .review.good {
-    color: #34d399;
+    color: var(--good, #34d399);
   }
 
   .review.mid {
-    color: #fbbf24;
+    color: var(--notice, #fbbf24);
   }
 
   .review.none {
@@ -327,7 +327,7 @@
   }
 
   .free-text {
-    color: #34d399;
+    color: var(--good, #34d399);
     font-size: 11.5px;
     font-weight: 700;
   }
@@ -348,7 +348,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    color: #34d399;
+    color: var(--good, #34d399);
     font-size: 11px;
     font-weight: 700;
     white-space: nowrap;
@@ -358,7 +358,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    color: #f5b454;
+    color: var(--notice, #f5b454);
     font-size: 11px;
     font-weight: 600;
     white-space: nowrap;

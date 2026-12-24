@@ -1,5 +1,6 @@
 // ! What a scheduled backup leaves on the screen: a small window of MYLE's ! own at the bottom right, over every other window, with a chime. The ! headless backup starts `MYLE.exe --game-saves-notice=<data>`, a run of ! the app with only this window, which exits when it closes. Clicking it ! opens MYLE at Game Saves.
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -14,10 +15,12 @@ pub const OPEN_STEAM_HELPER_FLAG: &str = "--open-steam-helper";
 /// The same, for the Discord Quests page.
 pub const OPEN_DISCORD_QUESTS_FLAG: &str = "--open-discord-quests";
 pub const LABEL: &str = "game-saves-notice";
-const WIDTH: f64 = 380.0;
-const HEIGHT: f64 = 112.0;
-/// From the work area's edges (above the taskbar).
-const MARGIN: f64 = 14.0;
+/// The card (400 × 144) and the room its shadow needs around it, which is also its distance from
+/// the work area's edges (above the taskbar). The same numbers as in `Notice.svelte`.
+const WIDTH: f64 = 440.0;
+const HEIGHT: f64 = 184.0;
+/// Names a notice carries; the rest are only counted.
+const MAX_TITLES: usize = 3;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +39,9 @@ pub struct Notice {
     pub kind: NoticeKind,
     /// Games backed up.
     pub games: u64,
+    /// The first few of them by name.
+    #[serde(default)]
+    pub titles: Vec<String>,
     /// Games that could not be.
     pub failed: Vec<String>,
     /// Why nothing could be backed up at all.
@@ -51,51 +57,52 @@ pub struct Notice {
     #[serde(default)]
     pub quest_count: usize,
 }
+/// What a scheduled run backed up.
+#[derive(Clone, Debug, Default)]
+pub struct Backed {
+    pub games: u64,
+    pub titles: Vec<String>,
+    pub failed: Vec<String>,
+}
 impl Notice {
+    fn new(kind: NoticeKind, at: u64) -> Self {
+        Self {
+            kind,
+            games: 0,
+            titles: Vec::new(),
+            failed: Vec::new(),
+            error: None,
+            at,
+            offer: None,
+            title: None,
+            quest_count: 0,
+        }
+    }
     /// From a scheduled run's outcome: games backed up and games that failed,
     /// or why it could not run.
-    pub fn from_result(result: &Result<(u64, Vec<String>), String>, at: u64) -> Self {
+    pub fn from_result(result: &Result<Backed, String>, at: u64) -> Self {
         match result {
-            Ok((games, failed)) => Notice {
-                kind: if !failed.is_empty() {
+            Ok(backed) => {
+                let kind = if !backed.failed.is_empty() {
                     NoticeKind::Failed
-                } else if *games > 0 {
+                } else if backed.games > 0 {
                     NoticeKind::BackedUp
                 } else {
                     NoticeKind::NothingNew
-                },
-                games: *games,
-                failed: failed.clone(),
-                error: None,
-                at,
-                offer: None,
-                title: None,
-                quest_count: 0,
-            },
-            Err(error) => Notice {
-                kind: NoticeKind::Failed,
-                games: 0,
-                failed: Vec::new(),
-                error: Some(error.clone()),
-                at,
-                offer: None,
-                title: None,
-                quest_count: 0,
-            },
+                };
+                Self {
+                    games: backed.games,
+                    titles: backed.titles.iter().take(MAX_TITLES).cloned().collect(),
+                    failed: backed.failed.clone(),
+                    ..Self::new(kind, at)
+                }
+            }
+            Err(error) => Self { error: Some(error.clone()), ..Self::new(NoticeKind::Failed, at) },
         }
     }
     /// A game has just become free on Steam.
     pub fn free_on_steam(news: FreeNews, at: u64) -> Self {
-        Self {
-            kind: NoticeKind::FreeOnSteam,
-            games: 0,
-            failed: Vec::new(),
-            error: None,
-            at,
-            offer: Some(news),
-            title: None,
-            quest_count: 0,
-        }
+        Self { offer: Some(news), ..Self::new(NoticeKind::FreeOnSteam, at) }
     }
     /// One notice for the quests that finished during a Discord Quests session.
     // Used by Discord Quests (shelved/discord-quests); kept for when it returns.
@@ -103,28 +110,14 @@ impl Notice {
     pub fn quests_done(games: &[String], at: u64) -> Option<Self> {
         let first = games.first()?;
         Some(Self {
-            kind: NoticeKind::QuestDone,
-            games: 0,
-            failed: Vec::new(),
-            error: None,
-            at,
-            offer: None,
             title: (games.len() == 1).then(|| first.clone()),
             quest_count: games.len(),
+            ..Self::new(NoticeKind::QuestDone, at)
         })
     }
     #[allow(dead_code)]
     pub fn quests_signed_out(at: u64) -> Self {
-        Self {
-            kind: NoticeKind::QuestSignedOut,
-            games: 0,
-            failed: Vec::new(),
-            error: None,
-            at,
-            offer: None,
-            title: None,
-            quest_count: 0,
-        }
+        Self::new(NoticeKind::QuestSignedOut, at)
     }
     fn encode(&self) -> Option<String> {
         serde_json::to_vec(self).ok().map(|json| URL_SAFE_NO_PAD.encode(json))
@@ -132,6 +125,34 @@ impl Notice {
     fn decode(data: &str) -> Option<Self> {
         let json = URL_SAFE_NO_PAD.decode(data).ok()?;
         serde_json::from_slice(&json).ok()
+    }
+}
+/// Marks that MYLE is on its Navy theme. The notice has a web view profile of its own, so it cannot
+/// read the main window's settings; this stands next to that profile.
+fn navy_marker() -> Option<PathBuf> {
+    crate::storage::local_item("webview-notice").ok().map(|folder| folder.join("navy"))
+}
+/// The main window's theme, for the notices to come.
+#[tauri::command]
+pub fn set_notice_theme(navy: bool) {
+    let Some(marker) = navy_marker() else { return };
+    if navy {
+        let _ = marker.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(marker, []);
+    } else {
+        let _ = std::fs::remove_file(marker);
+    }
+}
+/// What the notice page shows, and in which theme.
+#[derive(Serialize)]
+pub struct NoticePage {
+    #[serde(flatten)]
+    notice: Notice,
+    navy: bool,
+}
+impl NoticePage {
+    pub fn of(notice: &Notice) -> Self {
+        Self { notice: notice.clone(), navy: navy_marker().is_some_and(|marker| marker.exists()) }
     }
 }
 /// Puts the notice on the screen from the headless backup. It never holds
@@ -177,7 +198,7 @@ pub fn create_window(app: &App) -> tauri::Result<()> {
         let work = monitor.work_area();
         let right = f64::from(work.position.x) / scale + f64::from(work.size.width) / scale;
         let bottom = f64::from(work.position.y) / scale + f64::from(work.size.height) / scale;
-        builder = builder.position(right - WIDTH - MARGIN, bottom - HEIGHT - MARGIN);
+        builder = builder.position(right - WIDTH, bottom - HEIGHT);
     }
     let window = builder.build()?;
     crate::webview_policy::harden(&window)?;
@@ -204,9 +225,24 @@ pub fn open_page(kind: NoticeKind) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn backed(games: u64, failed: &[&str]) -> Backed {
+        Backed { games, titles: Vec::new(), failed: failed.iter().map(|name| (*name).to_string()).collect() }
+    }
+    #[test]
+    fn a_notice_names_only_the_first_few_games() {
+        let titles = ["A", "B", "C", "D"].map(String::from).to_vec();
+        let notice = Notice::from_result(&Ok(Backed { games: 4, titles, failed: Vec::new() }), 0);
+        assert_eq!((notice.games, notice.titles), (4, vec!["A".to_string(), "B".into(), "C".into()]));
+    }
+    #[test]
+    fn the_page_gets_the_notice_and_the_theme_side_by_side() {
+        let page = NoticePage { notice: Notice::new(NoticeKind::BackedUp, 5), navy: true };
+        let json = serde_json::to_value(page).unwrap();
+        assert_eq!((json["kind"].as_str(), json["navy"].as_bool()), (Some("backedUp"), Some(true)));
+    }
     #[test]
     fn a_notice_survives_the_command_line() {
-        let notice = Notice::from_result(&Ok((3, vec!["Hades \"II\"".into()])), 1_790_000_000);
+        let notice = Notice::from_result(&Ok(backed(3, &["Hades \"II\""])), 1_790_000_000);
         assert_eq!(notice.kind, NoticeKind::Failed);
         let data = notice.encode().unwrap();
         assert!(data.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
@@ -215,7 +251,7 @@ mod tests {
     }
     #[test]
     fn a_free_game_notice_survives_the_command_line() {
-        let news = FreeNews { game: "Hades \"II\"".into(), ends_at: Some(1_794_247_200), more: 2 };
+        let news = FreeNews { game: "Hades \"II\"".into(), ends_at: Some(1_794_247_200), more: 2, label: "Free to keep".into(), cover: None };
         let notice = Notice::free_on_steam(news.clone(), 1_790_000_000);
         assert_eq!(notice.kind, NoticeKind::FreeOnSteam);
         assert_eq!(notice.offer.as_ref(), Some(&news));
@@ -264,8 +300,8 @@ mod tests {
     }
     #[test]
     fn what_a_scheduled_run_says() {
-        assert_eq!(Notice::from_result(&Ok((2, vec![])), 0).kind, NoticeKind::BackedUp);
-        assert_eq!(Notice::from_result(&Ok((0, vec![])), 0).kind, NoticeKind::NothingNew);
+        assert_eq!(Notice::from_result(&Ok(backed(2, &[])), 0).kind, NoticeKind::BackedUp);
+        assert_eq!(Notice::from_result(&Ok(backed(0, &[])), 0).kind, NoticeKind::NothingNew);
         let failed = Notice::from_result(&Err("G:\\ is not connected".into()), 0);
         assert_eq!((failed.kind, failed.error.as_deref()), (NoticeKind::Failed, Some("G:\\ is not connected")));
     }

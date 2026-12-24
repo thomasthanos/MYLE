@@ -28,11 +28,11 @@
   .label :global(svg) { flex: none; color: rgb(var(--accent-soft-rgb) / 0.8); }
   .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
   .stat.ok .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok-glow); }
-  .stat.warn .dot { background: #f5bc5f; box-shadow: 0 0 8px rgb(245 188 95 / 0.45); }
-  .stat.danger .dot { background: var(--danger); box-shadow: 0 0 8px rgb(229 72 77 / 0.5); }
+  .stat.warn .dot { background: var(--notice, #f5bc5f); box-shadow: 0 0 8px rgb(var(--notice-rgb, 245 188 95) / 0.45); }
+  .stat.danger .dot { background: var(--danger); box-shadow: 0 0 8px rgb(var(--bad-rgb, 229 72 77) / 0.5); }
   .stat.accent .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
   strong { color: var(--text-1); font-size: 17px; font-weight: 600; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-  .stat.ok strong { color: #a8e8c8; }
-  .stat.warn strong { color: rgb(245 188 95 / 0.95); }
-  .stat.danger strong { color: rgb(255 145 145 / 0.95); }
+  .stat.ok strong { color: var(--good, #a8e8c8); }
+  .stat.warn strong { color: rgb(var(--notice-rgb, 245 188 95) / 0.95); }
+  .stat.danger strong { color: rgb(var(--bad-rgb, 255 145 145) / 0.95); }
 </style>

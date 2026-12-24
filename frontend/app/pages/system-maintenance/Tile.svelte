@@ -33,20 +33,20 @@
 </article>
 
 <style>
-  .tile { --icon: 34px; display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; padding: 11px 12px; border: 1px solid rgb(255 255 255 / 0.075); border-radius: var(--radius-lg); background: linear-gradient(180deg, rgb(255 255 255 / 0.052), rgb(255 255 255 / 0.018)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.085); transition: border-color var(--dur-fast); }
+  .tile { --icon: 34px; display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; padding: 11px 12px; border: 1px solid rgb(255 255 255 / 0.075); border-radius: var(--radius-lg); background: var(--bare-card); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.085); transition: border-color var(--dur-fast); }
   .tile:hover { border-color: rgb(255 255 255 / 0.13); }
   .tile.working { border-color: color-mix(in srgb, var(--section-tone) 45%, transparent); }
 
   .identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .icon { display: grid; place-items: center; flex: none; width: var(--icon); height: var(--icon); border: 1px solid color-mix(in srgb, var(--section-tone) 20%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--section-tone) 11%, transparent); color: var(--section-tone); }
+  .icon { display: grid; place-items: center; flex: none; width: var(--icon); height: var(--icon); border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--section-tone); }
   .text { min-width: 0; }
   h3, .summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   h3 { font-size: 13.5px; line-height: 1.35; }
   .summary { color: var(--text-3); font-size: 11.5px; line-height: 1.4; }
   .working .summary { color: var(--section-tone); }
-  .ok .summary { color: #6fe0ac; }
-  .warn .summary { color: #eec27d; }
-  .error .summary { color: #ffaaa6; }
+  .ok .summary { color: var(--good, #6fe0ac); }
+  .warn .summary { color: var(--notice, #eec27d); }
+  .error .summary { color: var(--bad, #ffaaa6); }
   .description { color: var(--text-2); font-size: 13px; line-height: 1.5; text-wrap: pretty; }
 
   .actions { display: flex; gap: 6px; }

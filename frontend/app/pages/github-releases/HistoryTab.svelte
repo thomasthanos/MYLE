@@ -408,7 +408,7 @@
   .views button:hover { color: var(--text-1); }
   .views button.active { background: rgb(var(--accent-rgb) / 0.16); color: var(--text-1); }
   .views span { padding: 0 6px; border-radius: 99px; background: rgb(255 255 255 / 0.08); color: var(--text-2); font-size: 10.5px; font-variant-numeric: tabular-nums; }
-  .views span.warn { background: rgb(255 196 92 / 0.16); color: #ffd08a; }
+  .views span.warn { background: rgb(var(--notice-rgb, 255 196 92) / 0.16); color: var(--notice, #ffd08a); }
   .selection.idle { border-color: rgb(255 255 255 / 0.06); background: rgb(255 255 255 / 0.03); }
   .tag-name { font-size: 12.5px; }
   .opt { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.3px; }
@@ -416,7 +416,7 @@
   .editor { display: grid; gap: 8px; padding: 12px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 12px; background: rgb(255 255 255 / 0.03); }
   .editor-head strong { flex: 1; font-size: 13px; }
   .notes { min-height: 160px; resize: vertical; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
-  .leftovers { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid rgb(255 120 120 / 0.3); border-radius: 10px; background: rgb(255 120 120 / 0.06); font-size: 12.3px; }
+  .leftovers { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid rgb(var(--bad-rgb, 255 120 120) / 0.3); border-radius: 10px; background: rgb(var(--bad-rgb, 255 120 120) / 0.06); font-size: 12.3px; }
   .leftovers-head,
   .leftovers-foot { display: flex; align-items: center; gap: 9px; }
   .leftovers-head strong { flex: 1; }
@@ -432,8 +432,8 @@
   code { font-family: var(--font-mono); font-size: 11px; }
   .badge { margin-left: 6px; padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 600; }
   .draft { background: rgb(255 255 255 / 0.1); color: var(--text-2); }
-  .pre { background: rgb(255 196 92 / 0.16); color: #ffd08a; }
+  .pre { background: rgb(var(--notice-rgb, 255 196 92) / 0.16); color: var(--notice, #ffd08a); }
   .list .icon-btn { width: 28px; height: 28px; }
-  .icon-btn.danger:hover { color: #ff9d9d; }
+  .icon-btn.danger:hover { color: var(--bad, #ff9d9d); }
   .quiet { display: grid; place-items: center; align-content: center; gap: 10px; min-height: 160px; color: var(--text-3); font-size: 12.5px; }
 </style>

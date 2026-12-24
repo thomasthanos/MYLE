@@ -683,7 +683,7 @@
   .episode-title.seen { color: var(--text-2); }
   .mark { display: grid; place-items: center; width: 24px; height: 24px; margin-right: 6px; padding: 0; border: 1px solid rgb(255 255 255 / 0.15); border-radius: 50%; background: rgb(255 255 255 / 0.035); color: var(--text-3); cursor: pointer; transition: color 140ms ease, background 140ms ease, border-color 140ms ease; }
   .mark:hover { border-color: rgb(var(--accent-soft-rgb) / 0.5); background: rgb(var(--accent-rgb) / 0.12); color: var(--text-1); }
-  .mark[aria-pressed="true"] { border-color: transparent; background: rgb(var(--accent-rgb)); color: #fff; }
+  .mark[aria-pressed="true"] { border-color: transparent; background: rgb(var(--accent-rgb)); color: var(--on-ink, #fff); }
   .btn.go-on { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 34px; margin: 0 10px 9px; border-radius: 10px; }
   .go-on span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .playing-version { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid rgb(var(--accent-rgb) / 0.26); border-radius: 999px; background: rgb(var(--accent-rgb) / 0.1); color: var(--text-1); font-size: 11px; }
@@ -724,14 +724,14 @@
   .playback-options { --select-menu-width: 132px; }
   .transport :global(.select-menu) { gap: 2px; padding: 5px; max-height: min(310px, 48dvh, var(--popover-space, 310px)); }
   .transport :global(.select-menu .menu-item) { min-height: 30px; padding: 5px 8px; }
-  .play-toggle { min-width: 56px; width: 56px; height: 56px; border-radius: 50%; padding: 0; justify-content: center; box-shadow: 0 6px 21px rgb(var(--accent-rgb) / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.22); }
+  .play-toggle { min-width: 56px; width: 56px; height: 56px; border-radius: 50%; padding: 0; justify-content: center; box-shadow: 0 6px 21px rgb(var(--glow-rgb) / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.22); }
   .volume { gap: 9px; padding: 0 6px; color: rgb(255 255 255 / 0.76); }
   .volume input { width: clamp(64px, 9vw, 112px); }
   .timeline input[type="range"], .volume input[type="range"] { height: 5px; padding: 0; border: 0; border-radius: 999px; outline: none; background: linear-gradient(to right, rgb(var(--accent-rgb)) 0 var(--progress, 0%), rgb(255 255 255 / 0.2) var(--progress, 0%) 100%); cursor: pointer; appearance: none; }
   .timeline input[type="range"]::-webkit-slider-runnable-track, .volume input[type="range"]::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: transparent; }
-  .timeline input[type="range"]::-webkit-slider-thumb, .volume input[type="range"]::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -5px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.18); appearance: none; }
+  .timeline input[type="range"]::-webkit-slider-thumb, .volume input[type="range"]::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -5px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--glow-rgb) / 0.18); appearance: none; }
   .timeline input[type="range"]::-moz-range-track, .volume input[type="range"]::-moz-range-track { height: 5px; border-radius: 999px; background: transparent; }
-  .timeline input[type="range"]::-moz-range-thumb, .volume input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.18); }
+  .timeline input[type="range"]::-moz-range-thumb, .volume input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--glow-rgb) / 0.18); }
   .timeline input[type="range"]:focus-visible, .volume input[type="range"]:focus-visible { outline: 2px solid rgb(var(--accent-soft-rgb)); outline-offset: 5px; }
   .timeline input[type="range"]:disabled { cursor: default; opacity: 0.45; }
   input[type="checkbox"] { accent-color: rgb(var(--accent-rgb)); }

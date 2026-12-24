@@ -117,13 +117,13 @@
 
   header { display: flex; align-items: center; gap: 10px; }
 
-  .icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: rgb(var(--accent-rgb) / 0.16); color: rgb(var(--accent-soft-rgb)); }
+  .icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb)); }
 
   h2 { margin: 0; font-size: 17px; }
 
   p { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
 
-  .error { color: #ffb6a8; }
+  .error { color: var(--bad, #ffb6a8); }
 
   footer { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

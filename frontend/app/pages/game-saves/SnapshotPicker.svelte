@@ -131,7 +131,7 @@
 
   header { display: flex; align-items: flex-start; gap: 10px; }
 
-  .heading-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid rgb(var(--accent-rgb) / 0.17); border-radius: 10px; background: rgb(var(--accent-rgb) / 0.08); color: var(--accent); }
+  .heading-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--accent); }
 
   .heading { flex: 1; }
 
@@ -161,11 +161,11 @@
   .destination strong { overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: 10px; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
 
   .destination.missing strong,
-  .problem { color: rgb(245 188 95 / 0.82); }
+  .problem { color: rgb(var(--notice-rgb, 245 188 95) / 0.82); }
 
   .problem { font-size: 11.5px; }
 
-  .safety { display: flex; align-items: center; gap: 7px; color: rgb(92 218 166 / 0.72); font-size: 11.5px; }
+  .safety { display: flex; align-items: center; gap: 7px; color: rgb(var(--good-rgb, 92 218 166) / 0.72); font-size: 11.5px; }
 
   footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 

@@ -58,7 +58,7 @@
 <style>
   .cloud-storage { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; margin-bottom: var(--fluid-gap-3); padding: 15px 18px; border: 1px solid var(--glass-border); border-radius: 14px; background: var(--bg-1); box-shadow: var(--surface-depth); }
   .cloud-heading { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 180px; }
-  .cloud-symbol { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); }
+  .cloud-symbol { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb)); }
   .cloud-heading h2 { margin: 0; color: var(--text-1); font-size: 14px; font-weight: 700; }
   .cloud-heading p { margin: 3px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.4; }
   .info { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; color: var(--text-3); cursor: help; }
@@ -70,7 +70,7 @@
   .stop-btn { min-height: 37px; padding: 0 14px; font-size: 13px; border-radius: 9px; }
   .status { flex-basis: 100%; margin: 0; padding: 10px 0 0 54px; border-top: 1px solid var(--panel-rim); overflow: hidden; color: var(--text-2); font-size: 12px; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis; }
   .status.waiting { color: var(--text-1); white-space: normal; }
-  .status.error { color: #ffb4b0; white-space: normal; }
+  .status.error { color: var(--bad, #ffb4b0); white-space: normal; }
   .status button { padding: 2px 5px; text-decoration: underline; color: var(--text-1); }
   @media (max-width: 600px) { .cloud-storage { padding: 13px; gap: 12px; } .cloud-heading { flex-basis: calc(100% - 44px); } .all-btn, .stop-btn { width: 100%; } .status { padding-left: 0; } }
 </style>

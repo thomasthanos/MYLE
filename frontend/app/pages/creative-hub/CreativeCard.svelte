@@ -195,7 +195,7 @@
 
   .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
-  .icon { display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid rgb(255 255 255 / 0.1); border-radius: 13px; background: linear-gradient(160deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.03)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18); color: var(--accent); }
+  .icon { display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid var(--tile-border); border-radius: 13px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--accent); }
 
   img { border-radius: 8px; object-fit: contain; }
 
@@ -209,8 +209,8 @@
     font-weight: 600;
   }
   .chip.unavailable {
-    border-color: rgb(255 190 90 / 0.3);
-    background: rgb(255 190 90 / 0.08);
+    border-color: rgb(var(--notice-rgb, 255 190 90) / 0.3);
+    background: rgb(var(--notice-rgb, 255 190 90) / 0.08);
     color: var(--warn);
   }
 
@@ -252,7 +252,7 @@
   }
 
   /* Revert button: same size/layout as the primary, but muted amber tint */
-  .btn.revert { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid rgb(255 200 80 / 0.25); border-radius: var(--radius-md, 8px); background: rgb(255 200 80 / 0.08); color: rgb(255 215 100); font-size: 13px; font-weight: 500; cursor: pointer; transition: background var(--dur-fast), border-color var(--dur-fast); }
+  .btn.revert { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid rgb(var(--notice-rgb, 255 200 80) / 0.25); border-radius: var(--radius-md); background: rgb(var(--notice-rgb, 255 200 80) / 0.08); color: rgb(var(--notice-rgb, 255 215 100)); font-size: 13px; font-weight: 500; cursor: pointer; transition: background var(--dur-fast), border-color var(--dur-fast); }
 
-  .btn.revert:hover { background: rgb(255 200 80 / 0.16); border-color: rgb(255 200 80 / 0.45); }
+  .btn.revert:hover { background: rgb(var(--notice-rgb, 255 200 80) / 0.16); border-color: rgb(var(--notice-rgb, 255 200 80) / 0.45); }
 </style>

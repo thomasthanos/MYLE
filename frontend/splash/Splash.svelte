@@ -320,15 +320,15 @@
   }
 
   .splash {
-    --base: #080b12;
-    --ink: #eef5ff;
-    --muted: #9aa9bf;
-    --dim: #5b6880;
+    --base: var(--splash-base, #080b12);
+    --ink: var(--splash-ink, #eef5ff);
+    --muted: var(--splash-muted, #9aa9bf);
+    --dim: var(--splash-dim, #5b6880);
     --line: rgb(148 170 210 / 0.12);
-    --done: #7ee8c0;
-    --error: #ff9c74;
-    --signal: #7dd3fc; /* checking: cool cyan */
-    --glow: 0.85;
+    --done: var(--good, #7ee8c0);
+    --error: var(--bad, #ff9c74);
+    --signal: var(--splash-signal, #7dd3fc); /* checking */
+    --glow: var(--splash-glow, 0.85);
 
     position: relative;
     isolation: isolate;
@@ -339,17 +339,17 @@
     height: 100dvh;
     min-height: 300px;
     padding: 16px clamp(15px, 6vw, 22px) 14px;
-    background: radial-gradient(120% 70% at 50% -10%, #111a2c, transparent 62%), var(--base);
+    background: radial-gradient(120% 70% at 50% -10%, var(--splash-top, #111a2c), transparent 62%), var(--base);
     color: var(--ink);
     font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     transition: --signal 700ms var(--ease-out);
   }
 
-  .splash[data-phase="downloading"] { --signal: #6ee7b7; }
-  .splash[data-phase="verifying"] { --signal: #c4b5fd; }
-  .splash[data-phase="installing"] { --signal: #5eead4; }
-  .splash:is([data-phase="restarting"], [data-phase="starting"]) { --signal: #b6f7dc; }
+  .splash[data-phase="downloading"] { --signal: var(--info, #6ee7b7); }
+  .splash[data-phase="verifying"] { --signal: var(--splash-signal, #c4b5fd); }
+  .splash[data-phase="installing"] { --signal: var(--splash-signal, #5eead4); }
+  .splash:is([data-phase="restarting"], [data-phase="starting"]) { --signal: var(--good, #b6f7dc); }
   .splash[data-phase="error"] { --signal: var(--error); }
 
   /* Tauri starts dragging when the pointer targets the drag region itself. */

@@ -183,9 +183,9 @@
   .better-discord:not(.working) .foot { flex-basis: 0; }
   .mod-states { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
   .status { max-width: 100%; min-height: 20px; padding: 2px 7px; border: 1px solid rgb(255 255 255 / 0.035); border-radius: 10px; background: rgb(255 255 255 / 0.015); color: var(--text-3); font-size: 11.25px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .mod-state.ok { color: rgb(62 207 142 / 0.92); }
+  .mod-state.ok { color: rgb(var(--good-rgb, 62 207 142) / 0.92); }
 
-  .mod-state.warn { color: #ffd9a8; }
+  .mod-state.warn { color: var(--notice, #ffd9a8); }
   .channel-chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .channel-indicator { display: grid; width: 12px; place-items: center; font-weight: 700; }
   .channel-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -209,8 +209,8 @@
     cursor: default;
   }
 
-  .status.installed { border-color: rgb(62 207 142 / 0.1); background: rgb(62 207 142 / 0.035); }
-  .status.installed:not(.mod-state) { color: rgb(80 220 158 / 0.78); }
+  .status.installed { border-color: rgb(var(--good-rgb, 62 207 142) / 0.1); background: rgb(var(--good-rgb, 62 207 142) / 0.035); }
+  .status.installed:not(.mod-state) { color: rgb(var(--good-rgb, 80 220 158) / 0.78); }
   .status.update:not(.mod-state) {
     border-color: var(--glass-border);
     background: color-mix(in srgb, var(--text-1) 4%, transparent);

@@ -459,7 +459,7 @@ pub fn run(mode: Mode, cli: Cli) -> (i32, AfterExit) {
                 .shadow(true)
                 .visible(false)
                 .devtools(cfg!(debug_assertions))
-                .background_color(tauri::window::Color(10, 12, 18, 255))
+                .background_color(tauri::window::Color(18, 18, 20, 255))
                 .data_directory(webview_dir.clone());
             let window = if uninstalling {
                 let size = tauri::LogicalSize::new(420.0, 550.0);

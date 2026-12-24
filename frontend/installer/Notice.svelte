@@ -80,13 +80,13 @@
     height: 100dvh;
     display: flex;
     flex-direction: column;
-    background: radial-gradient(ellipse at 50% 0%, #18223c 0%, #0d121e 65%, #080a11 100%);
+    background: radial-gradient(ellipse at 50% 0%, #232325 0%, #131315 65%, #0b0b0d 100%);
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 12px;
     box-shadow:
       0 18px 45px rgba(0, 0, 0, 0.75),
       inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    color: #edf5ff;
+    color: #f5f5f7;
     font-family: var(--font-sans, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
     overflow: hidden;
     user-select: none;
@@ -117,7 +117,7 @@
   .name {
     font-weight: 500;
     letter-spacing: 0.01em;
-    background: linear-gradient(180deg, #ffffff 30%, #8ba2ff 130%);
+    background: linear-gradient(180deg, #ffffff 30%, #aaaaac 130%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
@@ -129,7 +129,7 @@
     font-family: var(--font-brand);
     font-size: 10.5px;
     font-weight: 600;
-    color: #cfd6ff;
+    color: #dadadc;
     background: rgba(107, 133, 255, 0.14);
     box-shadow: inset 0 0 0 1px rgba(107, 133, 255, 0.25);
   }
@@ -199,7 +199,7 @@
   .message {
     font-size: 13px;
     line-height: 1.5;
-    color: #aab9d0;
+    color: #b9b9bb;
     margin: 0;
     word-break: break-word;
   }

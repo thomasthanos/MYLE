@@ -134,10 +134,7 @@
   .admin-tag { display: inline-flex; align-items: center; gap: 3px; margin-left: 7px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); font-size: 10px; font-weight: 600; line-height: 1.4; vertical-align: 1px; white-space: nowrap; }
   .head { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
   .head .check { margin-top: 1px; }
-  .icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 9px; background: rgb(125 211 252 / .09); color: #7dd3fc; box-shadow: inset 0 1px 0 rgb(255 255 255 / .1); }
-  .card:nth-child(2) .icon { color: #f5c26b; background: rgb(245 194 107 / .08); }
-  .card:nth-child(3) .icon { color: #98dfbd; background: rgb(152 223 189 / .08); }
-  .card:nth-child(5) .icon { color: #c4b5fd; background: rgb(196 181 253 / .08); }
+  .icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 9px; background: var(--tile-fill); color: var(--tile-ink); box-shadow: var(--tile-shadow); }
   .titles { flex: 1; min-width: 0; }
   .name { display: block; overflow-wrap: anywhere; font-size: var(--fluid-sm); font-weight: 600; line-height: 1.25; }
   .desc { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fluid-xs); line-height: 1.3; }

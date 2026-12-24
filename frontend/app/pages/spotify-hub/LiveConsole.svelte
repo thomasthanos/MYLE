@@ -143,6 +143,6 @@
 
   .empty { font-family: var(--font-mono); }
   .trimmed { margin-bottom: 5px; font-style: italic; }
-  .stop-note { margin-top: 7px; color: rgb(245 188 95 / 0.78); }
+  .stop-note { margin-top: 7px; color: rgb(var(--notice-rgb, 245 188 95) / 0.78); }
   .jump { position: absolute; right: 10px; bottom: 10px; }
 </style>

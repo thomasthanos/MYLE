@@ -30,7 +30,7 @@
     overflow: hidden;
     text-align: center;
     background:
-      radial-gradient(90% 60% at 50% 22%, rgb(92 108 255 / 0.2), transparent 70%),
+      radial-gradient(90% 60% at 50% 22%, rgb(126 126 128 / 0.2), transparent 70%),
       linear-gradient(180deg, rgb(255 255 255 / 0.035), rgb(255 255 255 / 0.01));
     box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.05);
   }
@@ -67,7 +67,7 @@
     font-size: 11.5px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: #cfd6ff;
+    color: #dadadc;
     background: rgb(var(--accent-rgb) / 0.14);
     box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.24);
   }
@@ -83,6 +83,6 @@
   .copyright {
     margin-top: auto;
     font-size: 11px;
-    color: rgb(200 210 240 / 0.28);
+    color: rgb(212 212 214 / 0.28);
   }
 </style>
