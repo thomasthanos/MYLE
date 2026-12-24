@@ -83,7 +83,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 base64 = "0.22"
-png = "0.18"
 uuid = { version = "1", features = ["v4"] }
 # Password Manager (the vault itself is vault/): XChaCha20-Poly1305 for the
 # Windows Hello key, and key material that is wiped from memory when dropped.
@@ -159,4 +158,6 @@ codegen-units = 16
 incremental = true
 
 [dev-dependencies]
+# Password Manager: the test that reads a QR code from a picture draws one first.
+png = "0.18"
 qrcode = { version = "0.14.1", default-features = false }
