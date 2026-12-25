@@ -70,13 +70,31 @@
   const lastCleanedLabel = $derived(cleanerState.lastCleaned ? formatRelative(cleanerState.lastCleaned) : "Never");
   const lastCleanedTitle = $derived(cleanerState.lastCleaned ? new Date(cleanerState.lastCleaned).toLocaleString() : "No cleanup yet");
   const selectedCount = $derived(cleanerState.selection.length);
+  /** The next thing to do is a scan: before the first one, and once what was ticked is cleaned. */
+  const scanNext = $derived(!cleanerState.scanned || (cleanerState.freed !== null && !selectedCount));
+
+  /* A scan can be over in a blink. The light goes over every card once all the same, while the results are already there to use. */
+  const SWEEP_MS = 1500;
+  let sweeping = $state(false);
+  let sweptFrom = 0;
+  $effect(() => {
+    if (cleanerState.scanning) {
+      sweptFrom = performance.now();
+      sweeping = true;
+      return;
+    }
+    // Stopped by hand or failed: the light goes at once.
+    const left = cleanerState.scanned ? SWEEP_MS - (performance.now() - sweptFrom) : 0;
+    const timer = setTimeout(() => (sweeping = false), Math.max(0, left));
+    return () => clearTimeout(timer);
+  });
 
   async function closeCleanup(rescan = false) {
     cleanerState.dismissCelebration();
     await tick();
     if (rescan) {
       toolbar?.focus({ preventScroll: true });
-      void cleanerState.scan();
+      void cleanerState.rescan();
     } else if (document.activeElement === document.body) {
       scanButton?.focus({ preventScroll: true });
     }
@@ -97,7 +115,9 @@
   label="Cleanup controls"
   bind:element={toolbar}
   stats={[
-    { label: "Available to clean", value: cleanerState.scanned || cleanerState.total > 0 ? formatSize(cleanerState.total) : "—", pending: cleanerState.phase === "scanning" || cleanerState.phase === "scanning-all" },
+    cleanerState.freed !== null
+      ? { label: "Freed", value: formatSize(cleanerState.freed) }
+      : { label: "Available to clean", value: cleanerState.scanned || cleanerState.total > 0 ? formatSize(cleanerState.total) : "—", pending: cleanerState.scanning },
     { label: selectedCount ? `Selected · ${selectedCount}` : "Selected", value: formatSize(cleanerState.selectedBytes) },
     { label: "Last cleaned", value: lastCleanedLabel, title: lastCleanedTitle, small: true },
   ]}
@@ -111,7 +131,7 @@
         {:else}
           <button
             class="btn"
-            class:primary={!cleanerState.scanned}
+            class:primary={scanNext}
             type="button"
             disabled={locked}
             title="With the system folders. Windows asks for administrator approval, and MYLE may use it for up to five minutes."
@@ -139,7 +159,7 @@
       {:else}
         <button
           class="btn"
-          class:primary={!cleanerState.scanned}
+          class:primary={scanNext}
           type="button"
           bind:this={scanButton}
           disabled={locked || cleanerState.appElevated === null}
@@ -156,9 +176,9 @@
         <CheckCheck size={15} />
         {cleanerState.allTicked ? "Deselect all" : "Select all"}
       </button>
-      <button class="btn primary" type="button" disabled={locked || !selectedCount} onclick={() => cleanerState.clean()}>
+      <button class="btn primary" type="button" disabled={locked || !cleanerState.selectedBytes} title={selectedCount && !cleanerState.selectedBytes ? "There is nothing in what is ticked" : undefined} onclick={() => cleanerState.clean()}>
         <Sparkles size={15} />
-        Clean{selectedCount ? ` ${formatSize(cleanerState.selectedBytes)}` : ""}
+        Clean{cleanerState.selectedBytes ? ` ${formatSize(cleanerState.selectedBytes)}` : ""}
       </button>
     </div>
   {/snippet}
@@ -185,7 +205,7 @@
 {#if cleanerState.categories.length}
   <div class="grid">
     {#each cleanerState.categories as category, index (category.id)}
-      <CleanerCard {category} {index} />
+      <CleanerCard {category} {index} {sweeping} />
     {/each}
   </div>
 {:else if !cleanerState.error}

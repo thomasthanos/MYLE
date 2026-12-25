@@ -148,7 +148,7 @@ test("only an explicit admin scan includes system folders, even when a helper is
   assert.equal(state.isTicked("prefetch"), false);
   await state.allowAdmin();
   assert.equal(adminScans, 2);
-  assert.equal(standardScans, 1);
+  assert.equal(standardScans, 3, "Scan everything looks at the user's folders again as well");
   assert.equal(state.total, 7_500);
   assert.deepEqual(state.sizes.temp, { bytes: 1_500, files: 6, locked: false });
   assert.equal(state.isTicked("prefetch"), true);
@@ -198,6 +198,7 @@ test.beforeEach(() => {
   state.cleaned.clear();
   state.phase = "idle";
   state.scanned = false;
+  state.freed = null;
   state.adminGranted = false;
   state.progress = null;
   state.settling = false;
@@ -439,10 +440,9 @@ test("declining administrator access excludes system-only categories from select
     return { bytes: 3_000, locked: [] };
   };
   await state.allowAdmin();
-  assert.equal(state.isCleaned("temp"), false, "the previously excluded system folders can now be cleaned");
-  assert.equal(state.isTicked("prefetch"), true);
-  assert.equal(state.isTicked("temp"), true);
-  assert.equal(state.selectedBytes, 4_000);
+  assert.equal(state.cleaned.size, 0, "everything is measured anew, what was cleaned as well");
+  assert.deepEqual([...state.selected].sort(), ["prefetch", "recycle-bin", "temp"]);
+  assert.equal(state.selectedBytes, 8_000);
 });
 test("a failed category scan keeps ownership until its Downloads preview finishes", async () => {
   let finishDownloads;
@@ -532,6 +532,46 @@ test("a category with nothing freed still reports which bytes are confirmed in u
     id: "temp", title: "Temporary Files", freed: 0, remaining: 400,
     inUse: 1, inUseBytes: 250, otherSkipped: 1, systemFoldersSkipped: true, closeFirst: [],
   }]);
+});
+test("after a clean the top says what was freed, and counts only what can still go", async () => {
+  const cache = { id: "shader-cache", title: "Graphics Shader Cache", description: "", hint: "", icon: "shader-cache", mayNeedAdmin: false, adminOnly: false, optIn: true };
+  await scanAll([], { deferScan: true });
+  state.categories = [...categories, cache];
+  cleanerApi.scan = async (emit, ids) => {
+    const all = [["temp", ids ? 400 : 1_000], ["prefetch", 0], ["recycle-bin", ids ? 0 : 4_000], ["shader-cache", 9_000]];
+    for (const [id, bytes] of all) if (!ids || ids.includes(id)) emit({ event: "category", data: { id, bytes, files: 1, locked: false } });
+    return { bytes: 0, locked: [] };
+  };
+  cleanerApi.clean = async (ids, emit) => {
+    for (const id of ids) emit({ event: "category", data: { id, bytes: id === "temp" ? 600 : 4_000, files: 1, skipped: 0, skippedBytes: 0, adminSkipped: 0, adminSkippedBytes: 0, locked: false } });
+    return { freed: 4_600, files: 2, skipped: 0, skippedBytes: 0, adminSkipped: 0, adminSkippedBytes: 0, locked: [] };
+  };
+  await state.scan();
+  assert.deepEqual([state.total, state.selectedBytes, state.freed], [14_000, 5_000, null]);
+  const running = state.clean();
+  await settle();
+  confirmState.answer(true);
+  await running;
+  assert.equal(state.freed, 4_600);
+  assert.equal(state.total, 9_000, "the 400 B a program holds are not offered again before a scan");
+  assert.match(state.status, /^Cleaned · 8\.8 KB more in the cards you have not ticked$/);
+  state.toggle("shader-cache");
+  assert.equal(state.status, "Cleaned", "it is ticked now");
+  await state.rescan();
+  assert.deepEqual([state.freed, state.cleaned.size, state.total], [null, 0, 14_000], "a scan starts over");
+});
+test("Scan everything keeps a cache that was ticked by hand", async () => {
+  const cache = { id: "shader-cache", title: "Graphics Shader Cache", description: "", hint: "", icon: "shader-cache", mayNeedAdmin: false, adminOnly: false, optIn: true };
+  await scanAll([], { deferScan: true });
+  state.categories = [...categories, cache];
+  const scan = cleanerApi.scan;
+  cleanerApi.scan = async (emit, ids) => { emit({ event: "category", data: { id: "shader-cache", bytes: 9_000, files: 1, locked: false } }); return scan(emit, ids); };
+  await state.scan();
+  state.toggle("shader-cache");
+  await state.allowAdmin();
+  assert.equal(state.isTicked("shader-cache"), true);
+  assert.equal(state.adminGranted, true);
+  assert.equal(state.canScanSystemFolders, true, "both ways to scan stay on the page");
 });
 test("cleanup measures only the categories it cleaned in each pass", async () => {
   await scanAll([], { elevated: true });

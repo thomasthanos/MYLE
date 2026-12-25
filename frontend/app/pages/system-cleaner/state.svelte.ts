@@ -55,7 +55,7 @@ export interface CelebrationSummary {
   systemNote: string | null;
   items: CleanedCategorySummary[];
 }
-type Phase = "idle" | "scanning" | "scanning-all" | "scanning-admin" | "cleaning";
+type Phase = "idle" | "scanning" | "scanning-all" | "cleaning";
 const isStringArray = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
 class CleanerState {
   categories = $state<CleanerCategory[]>([]);
@@ -85,7 +85,8 @@ class CleanerState {
   error = $state<string | null>(null);
   /** The Downloads folder's last preview: what the scan found, and what stays. */
   downloads = $state<Preview | null>(null);
-  readonly canScanSystemFolders = $derived(this.appElevated === false && !this.adminGranted && this.categories.some((category) => category.mayNeedAdmin));
+  /** Two ways to scan: with the system folders, after the administrator prompt, or without them. */
+  readonly canScanSystemFolders = $derived(this.appElevated === false && this.categories.some((category) => category.mayNeedAdmin));
   readonly busy = $derived(this.phase !== "idle");
 
   dismissCelebration() {
@@ -104,18 +105,20 @@ class CleanerState {
     if (!this.soundEnabled) stopCleanAudio();
     else if (this.phase === "cleaning") prepareCleanAudio();
   }
-  readonly scanning = $derived(this.phase === "scanning" || this.phase === "scanning-all" || this.phase === "scanning-admin");
+  readonly scanning = $derived(this.phase === "scanning" || this.phase === "scanning-all");
   readonly selectable = $derived(this.categories.filter((category) => this.canSelectCategory(category)));
   readonly bulkSelectable = $derived(this.selectable.filter(({ optIn }) => !optIn));
   readonly selection = $derived(this.selectable.filter(({ id }) => this.selected.has(id)));
-  readonly total = $derived(Object.values(this.sizes).reduce((sum, measured) => sum + measured.bytes, 0));
+  /** What can still go. What a clean left behind (a program holds it) waits for the next scan. */
+  readonly total = $derived(Object.entries(this.sizes).reduce((sum, [id, measured]) => (this.cleaned.has(id) ? sum : sum + measured.bytes), 0));
+  /** Freed since the last scan; null while nothing was cleaned after it. */
+  freed = $state<number | null>(null);
   readonly selectedBytes = $derived(this.selection.reduce((sum, { id }) => sum + this.sizes[id].bytes, 0));
   readonly allSelected = $derived(this.bulkSelectable.length > 0 && this.bulkSelectable.every(({ id }) => this.selected.has(id)));
   readonly allTicked = $derived(this.scanned && this.allSelected);
   readonly status = $derived.by(() => {
     if (this.phase === "scanning") return "Scanning…";
     if (this.phase === "scanning-all") return "Scanning user and system folders…";
-    if (this.phase === "scanning-admin") return "Scanning system folders…";
     if (this.phase === "cleaning") {
       if (this.settling) return "Checking what is left…";
       const p = this.progress;
@@ -123,6 +126,10 @@ class CleanerState {
     }
     if (!this.categories.length) return this.error ? "Nothing to scan yet" : "Getting ready…";
     if (!this.scanned) return "Ready to scan";
+    if (this.freed !== null) {
+      const unticked = this.total - this.selectedBytes;
+      return [this.freed ? "Cleaned" : "Nothing was freed", unticked ? `${formatSize(unticked)} more in the cards you have not ticked` : this.total ? "" : "nothing else to clean"].filter(Boolean).join(" · ");
+    }
     if (!this.adminGranted && this.categories.some((category) => category.mayNeedAdmin)) return "Scan completed · system folders not scanned";
     return this.autoSelected ? "Scan completed · available categories selected" : "Scan completed";
   });
@@ -200,6 +207,7 @@ class CleanerState {
     this.error = null;
     this.sizes = {};
     this.cleaned.clear();
+    this.freed = null;
     this.autoSelected = false;
     const systemPass = includeSystem ? this.#measureSystemFolders() : undefined;
     const downloadsPass = this.#measureDownloads(stopped);
@@ -227,8 +235,7 @@ class CleanerState {
     if (!this.scanning) return;
     this.#scanRun++;
     void cleanerApi.cancelScan().catch(() => {});
-    // The system folders are added to figures that are there: those stay.
-    if (this.phase !== "scanning-admin") this.sizes = {};
+    this.sizes = {};
     this.phase = "idle";
   }
   async #measureDownloads(stopped = () => false) {
@@ -265,23 +272,17 @@ class CleanerState {
     for (const { id } of this.bulkSelectable) if (!this.#unticked.has(id)) this.selected.add(id);
     this.#persistSelection();
   }
-  /** Asks for administrator approval and adds system folders to the existing results. */
+  /** Scans everything, the system folders too, after the administrator prompt. Caches ticked by hand stay ticked. */
   async allowAdmin() {
     if (this.busy || !this.canScanSystemFolders) return;
-    if (!this.scanned) return this.scan(true);
-    this.phase = "scanning-admin";
-    const run = ++this.#scanRun;
-    const previouslyAvailable = new Set(this.selectable.map(({ id }) => id));
-    const added = await this.#measureSystemFolders();
-    if (run !== this.#scanRun) return;
-    if (added) {
-      this.#addSystemFolders(added);
-      for (const { id } of this.bulkSelectable) {
-        if (added[id] && !previouslyAvailable.has(id) && !this.#unticked.has(id)) this.selected.add(id);
-      }
-      this.#persistSelection();
-    }
-    this.phase = "idle";
+    const byHand = this.selection.filter(({ optIn }) => optIn);
+    await this.scan(true);
+    for (const category of byHand) if (this.canSelectCategory(category)) this.selected.add(category.id);
+    this.#persistSelection();
+  }
+  /** Looks again at what the last scan looked at. */
+  rescan(): Promise<void> {
+    return this.adminGranted && this.canScanSystemFolders ? this.allowAdmin() : this.scan();
   }
 
   async #measureSystemFolders(): Promise<Record<string, Measured> | undefined> {
@@ -300,7 +301,6 @@ class CleanerState {
 
   #addSystemFolders(admin: Record<string, Measured>) {
     for (const [id, system] of Object.entries(admin)) {
-      if (this.sizes[id]?.locked) this.cleaned.delete(id);
       this.sizes[id] = addSystemMeasurement(this.sizes[id], system);
     }
     this.adminGranted = true;
@@ -416,6 +416,7 @@ class CleanerState {
         this.selected.delete(id);
       }
       this.#persistSelection();
+      this.freed = (this.freed ?? 0) + freed;
       this.lastCleaned = Date.now();
       writeJson(KEY.lastCleaned, this.lastCleaned);
       this.barPercent = 1;

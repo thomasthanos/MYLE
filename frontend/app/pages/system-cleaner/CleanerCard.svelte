@@ -1,6 +1,7 @@
 <script lang="ts">
   import AppWindow from "@lucide/svelte/icons/app-window";
   import Boxes from "@lucide/svelte/icons/boxes";
+  import CheckCheck from "@lucide/svelte/icons/check-check";
   import FileClock from "@lucide/svelte/icons/file-clock";
   import FolderDown from "@lucide/svelte/icons/folder-down";
   import Globe from "@lucide/svelte/icons/globe";
@@ -19,7 +20,7 @@
   import { cleanerState } from "./state.svelte";
   import { health } from "./health.svelte";
 
-  let { category, index }: { category: CleanerCategory; index: number } = $props();
+  let { category, index, sweeping }: { category: CleanerCategory; index: number; sweeping: boolean } = $props();
   const disabledReasonId = $props.id();
   const isDownloads = $derived(category.id === DOWNLOADS);
   const downloadCount = $derived(cleanerState.downloads?.items.length ?? 0);
@@ -32,13 +33,10 @@
   const measured = $derived(cleanerState.sizes[category.id]);
   const checked = $derived(cleanerState.isTicked(category.id));
   const requiresAdmin = $derived(cleanerState.requiresAdmin(category));
-  const scanningSystemFiles = $derived(
-    (cleanerState.phase === "scanning-admin" || cleanerState.phase === "scanning-all") && category.mayNeedAdmin,
-  );
-  const pending = $derived(
-    ((cleanerState.phase === "scanning" || cleanerState.phase === "scanning-all") && !requiresAdmin && !measured) ||
-    (scanningSystemFiles && category.adminOnly),
-  );
+  const scanningSystemFiles = $derived(cleanerState.phase === "scanning-all" && category.mayNeedAdmin);
+  const pending = $derived((cleanerState.scanning && !requiresAdmin && !measured) || (scanningSystemFiles && category.adminOnly));
+  /** Every card the scan looks at, until all of it is done. */
+  const lit = $derived(sweeping && (!requiresAdmin || cleanerState.phase === "scanning-all"));
   const locked = $derived(measured?.locked ?? false);
   const limitedToUser = $derived(category.mayNeedAdmin && !cleanerState.adminGranted && !category.adminOnly);
   /** Emptied since the last scan: off until the next one measures it again. */
@@ -60,7 +58,7 @@
   const canTick = $derived(!disabledReason);
 </script>
 
-<article class="card surface" class:blocked={!canTick} class:on={checked} class:done class:admin={requiresAdmin} class:scanning={pending} class:working={cleanerState.phase === "cleaning" && checked} style:--scan-delay="{index * 90}ms" data-tip-override={disabledReason}>
+<article class="card surface" class:blocked={!canTick} class:on={checked} class:done class:admin={requiresAdmin} class:scanning={lit} class:working={cleanerState.phase === "cleaning" && checked} style:--scan-delay="{index * 45}ms" data-tip-override={disabledReason}>
   <!-- The whole head ticks the box: a big target, and the cursor shows when it cannot. -->
   <label class="head">
     <span class="icon"><Icon size={18} strokeWidth={1.7} /></span>
@@ -77,8 +75,10 @@
     {/if}
     <input class="check" type="checkbox" aria-label="Include {category.title}" aria-describedby={canTick ? undefined : disabledReasonId} {checked} disabled={!canTick} onchange={() => cleanerState.toggle(category.id)} />
   </label>
-  {#if !done}
-    <div class="foot">
+  <div class="foot">
+    {#if done}
+      <span class="hint cleaned"><CheckCheck size={13} /> Cleaned{measured?.bytes ? " · what is left could not go" : ""}</span>
+    {:else}
       <span class="hint" data-tip={limitedToUser && measured ? "Scan everything also counts the shared Windows files." : category.hint}>
         {#if scanningSystemFiles && !category.adminOnly}
           {#if measured}{measured.files.toLocaleString()} user files <span aria-hidden="true">·</span>{/if}
@@ -101,8 +101,8 @@
           {category.hint}
         {/if}
       </span>
-    </div>
-  {/if}
+    {/if}
+  </div>
   {#if disabledReason}<span id={disabledReasonId} hidden>{disabledReason}</span>{/if}
 </article>
 
@@ -142,4 +142,5 @@
   .size { flex: none; font-size: var(--fs-md); font-weight: 600; font-variant-numeric: tabular-nums; }
   .foot { display: flex; align-items: center; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
   .hint { display: flex; align-items: center; gap: 4px; color: var(--text-2); font-size: var(--fs-sm); flex-wrap: wrap; }
+  .cleaned :global(svg) { color: var(--ok); }
 </style>
