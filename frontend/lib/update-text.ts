@@ -45,7 +45,10 @@ export function isWorking(step: UpdateStep): boolean {
 export function headline(state: UpdateState): string {
   const version = state.release?.version ?? "";
   switch (state.step) {
-    case "none": return state.checking ? "Looking for updates…" : state.checkedAt ? "MYLE is up to date" : `MYLE ${state.current}`;
+    case "none":
+      if (state.checking) return "Looking for updates…";
+      if (state.problem) return "Could not check for updates";
+      return state.checkedAt ? "Up to date" : "Not checked yet";
     case "available": return `MYLE ${version} is out`;
     case "downloading": return `Downloading MYLE ${version}`;
     case "verifying": return `Checking MYLE ${version}`;
@@ -60,10 +63,7 @@ export function headline(state: UpdateState): string {
 /** The line under it: what happens next, or what the user can do. */
 export function detail(state: UpdateState, progress: UpdateProgress | null = null): string {
   switch (state.step) {
-    case "none": {
-      const looked = state.checkedAt ? `Version ${state.current}. Last checked ${ago(state.checkedAt)}.` : "";
-      return state.checking ? `Version ${state.current}` : looked;
-    }
+    case "none": return state.checking ? "This takes a moment" : state.checkedAt ? `Last checked ${ago(state.checkedAt)}` : "";
     case "available": return state.release ? `You have ${state.current}. The download is ${formatBytes(state.release.size)}.` : "";
     case "downloading": return progress ? formatTransfer(progress) : "Starting…";
     case "verifying": return "Making sure it is whole and comes from MYLE";

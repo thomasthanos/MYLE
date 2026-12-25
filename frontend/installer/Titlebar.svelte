@@ -15,7 +15,7 @@
 
 <header class="titlebar" data-tauri-drag-region>
   <div class="brand">
-    <Logo size={18} />
+    <Logo size={22} />
     <span class="name">MYLE</span>
     <span class="badge">{label}</span>
   </div>

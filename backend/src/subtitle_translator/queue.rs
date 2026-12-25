@@ -780,7 +780,9 @@ mod tests {
             Some(folder.join("Subtitles").as_path())
         );
         assert_eq!(
-            media::published_subtitle_paths(&video, Format::Ass).collect::<Vec<_>>(),
+            media::published_subtitle_paths(&video, Format::Ass)
+                .filter(|path| path.is_file())
+                .collect::<Vec<_>>(),
             [new_subtitles, old_subtitles]
         );
     }

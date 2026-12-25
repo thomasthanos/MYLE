@@ -42,7 +42,7 @@
 <div class="notice-window {kind}">
   <header class="titlebar" data-tauri-drag-region>
     <div class="brand">
-      <Logo size={16} />
+      <Logo size={20} />
       <span class="name">MYLE</span>
       <span class="badge">Setup</span>
     </div>

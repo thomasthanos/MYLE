@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 const read = async (path) => (await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const filling = await read("frontend/app/pages/password-manager/BrowserFilling.svelte");
-const settings = await read("frontend/app/pages/settings/Settings.svelte");
+const settings = await read("frontend/app/pages/settings/BrowserCard.svelte") + await read("frontend/app/pages/settings/search.svelte.ts");
 const native = await read("backend/src/passwords/browser.rs");
 
 test("every browser the app looks for is named in the setup, with its own page for extensions", () => {
@@ -29,7 +29,7 @@ test("the browser-contact listener is removed even when the dialog closes first"
 });
 test("Settings leads to the same setup, and finds it by search", () => {
   assert.match(settings, /<BrowserFilling onclose=/);
-  assert.match(settings, /extension: "browser extension chrome web store/);
+  assert.match(settings, /browser: "browser extension chrome web store/);
 });
 test("the store page is the official listing of MYLE Passwords, put in at build time", async () => {
   assert.match(await read("frontend/lib/extension.ts"), /import\.meta\.env\.VITE_EXTENSION_URL/);

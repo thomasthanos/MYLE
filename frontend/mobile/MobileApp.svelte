@@ -125,7 +125,7 @@
 
 <div class="shell" class:away>
   <header class="bar">
-    <span class="brand"><Logo size={26} /><span>MYLE Passwords</span></span>
+    <span class="brand"><Logo size={30} /><span>MYLE Passwords</span></span>
     {#if p.status === "unlocked"}
       <button class="icon-btn" title="Lock now" aria-label="Lock the vault" onclick={() => p.lock()}><Lock size={18} /></button>
     {/if}

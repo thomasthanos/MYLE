@@ -301,7 +301,7 @@
 <ContextMenuHost appActions />
 
 <style>
-  .shell { --frame-gap: var(--gap); position: relative; isolation: isolate; display: grid; grid-template-areas: "title title" "side main"; grid-template-rows: var(--titlebar-h) minmax(0, 1fr); grid-template-columns: var(--sidebar-w) minmax(0, 1fr); gap: var(--chrome-gap) var(--frame-gap); width: calc(100vw - var(--window-inset) * 2); height: calc(100vh - var(--window-inset) * 2); margin: var(--window-inset); border-radius: var(--window-radius); padding: 0 var(--frame-gap) var(--frame-gap); overflow: hidden; background: linear-gradient(180deg, var(--window-fill-top), var(--window-fill-bottom)); box-shadow: var(--window-shadow); }
+  .shell { --frame-gap: var(--gap); position: relative; isolation: isolate; display: grid; grid-template-areas: "title title" "side main"; grid-template-rows: var(--titlebar-h) minmax(0, 1fr); grid-template-columns: var(--sidebar-w) minmax(0, 1fr); gap: var(--chrome-gap) var(--frame-gap); width: calc(100vw - var(--window-inset) * 2); height: calc(100vh - var(--window-inset) * 2); margin: var(--window-inset); border-radius: var(--window-radius); padding: 0 var(--frame-gap) var(--frame-gap); overflow: hidden; }
 
   .shell > :global(.app-backdrop) { position: absolute; inset: 0; z-index: 0; border-radius: inherit; }
 
@@ -312,7 +312,8 @@
   .shell > :global(.sidebar),
   .shell > :global(.content) { border-color: var(--shell-rim); }
 
-  .shell > :global(.content) { background: var(--page-fill); box-shadow: var(--page-depth); }
+  /* The page stands on the window itself. */
+  .shell > :global(.content) { background: none; box-shadow: none; }
 
   /* One continuous masked rim avoids doubled lines and clipped corner highlights. */
   .shell::before { content: ""; position: absolute; z-index: 4; inset: 0; padding: 1px; border-radius: inherit; background: var(--window-border); mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude; pointer-events: none; }

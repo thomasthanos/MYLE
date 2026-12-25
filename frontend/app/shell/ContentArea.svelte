@@ -117,6 +117,8 @@
     padding: clamp(12px, 1.9vh, 20px) var(--side-room) clamp(12px, 1.9vh, 20px) var(--pad);
     border-radius: inherit;
     contain: strict;
+    /* What 100cqh is for a page: the height it has without scrolling. */
+    container: page / size;
   }
 
   /* A page that fills the height: its own parts scroll; the page scrolls only when the window is too short for them. */

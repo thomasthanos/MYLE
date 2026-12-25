@@ -591,17 +591,31 @@ pub(super) fn published_subtitle_paths(
     video: &Path,
     format: Format,
 ) -> impl Iterator<Item = PathBuf> {
-    let filename = video.file_stem().map(|stem| {
-        let mut name = stem.to_os_string();
-        name.push(".el.");
-        name.push(format.extension());
-        name
-    });
+    // An enhanced export shares the translation of the episode it was made from.
+    let own = video.file_stem().map(ToOwned::to_owned);
+    let source = own
+        .as_ref()
+        .and_then(|stem| stem.to_str())
+        .map(|stem| (stem, super::episodes::source_stem(stem)))
+        .filter(|(stem, source)| stem != source)
+        .map(|(_, source)| source.into());
+    let names: Vec<std::ffi::OsString> = own
+        .into_iter()
+        .chain(source)
+        .map(|mut name| {
+            name.push(".el.");
+            name.push(format.extension());
+            name
+        })
+        .collect();
     video
         .parent()
         .into_iter()
         .flat_map(output_locations)
-        .filter_map(move |folder| Some(folder.join("Subtitles").join(filename.as_ref()?)))
+        .flat_map(move |folder| {
+            let folder = folder.join("Subtitles");
+            names.clone().into_iter().map(move |name| folder.join(name))
+        })
 }
 
 /// Whether MYLE has saved a finished translation of `video`, in any session.
@@ -956,6 +970,17 @@ mod tests {
         assert!(!abandoned.exists() && !stage.exists());
         assert!(still_written.exists() && not_ours.exists() && episodes.exists());
         sweep_scratch(&root.join("missing"));
+    }
+
+    #[test]
+    fn an_enhanced_export_counts_as_translated_with_its_episode() {
+        let root = crate::test_dirs::temp_dir("subtitle-export-translated");
+        let subtitles = subtitles_folder(&root);
+        std::fs::create_dir_all(&subtitles).unwrap();
+        std::fs::write(subtitles.join("Σειρά - 01.el.ass"), "subtitles").unwrap();
+        let output = output_folder(&root);
+        assert!(is_translated(&output.join("Σειρά - 01.enhanced.1080p.mkv")));
+        assert!(!is_translated(&output.join("Σειρά - 02.enhanced.1080p.mkv")));
     }
 
     #[test]

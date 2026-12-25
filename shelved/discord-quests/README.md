@@ -31,8 +31,7 @@ Frontend:
 - `frontend/app/account/snapshot.ts`: `myle.discordQuests.show` in `SYNCED_KEYS`.
 - `frontend/app/feature-readiness.svelte.ts`: `discordQuests` and the "Connect" label.
 - `frontend/app/App.svelte`: the warm-up branch that preloaded quests and their artwork, `"discord-quests"` in the idle preload list, and the `discord-quests://status` listener.
-- `frontend/app/pages/settings/Settings.svelte`: the "Show Discord Quests" switch (Appearance), its search words and CSS.
-- `frontend/app/pages/settings/SyncedData.svelte`: the "Discord Quests" row.
+- `frontend/app/pages/settings/`: the "Show Discord Quests" switch, its words in `search.svelte.ts`, and "Discord Quests" among what the account keeps (`AccountCard.svelte`).
 
 Scripts and tests:
 

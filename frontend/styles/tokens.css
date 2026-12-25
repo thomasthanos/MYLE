@@ -26,8 +26,13 @@
  * Style: the same in both themes. Panels are raised and lit from above; fields,
  * icon tiles and the open page are sunk; a page has an outline but no fill, so
  * its cards stand on the window. Nothing glows in the accent colour.
+ *
+ * `.in-dark` and `.in-navy` give a part of a page one theme, whatever the app wears
+ * (Settings shows both side by side).
  */
-:root {
+:root,
+.in-dark,
+.in-navy {
   --bg-solid-panel: linear-gradient(180deg, var(--solid-fill-top), var(--solid-fill-bottom));
   --sidebar-fill: var(--bg-solid-panel);
   --shell-fill: radial-gradient(1100px 760px at 50% -160px, var(--shell-light), var(--bg-0)) no-repeat var(--bg-0);
@@ -85,7 +90,8 @@
  * Dark (default): the colours of the router app. Neutral greys;
  * on, chosen and primary are off-white.
  */
-:root:where(:not(.dark)) {
+:root:where(:not(.dark)),
+.in-dark {
   /* Layers, from the window up: bg, raised panel (hi to lo), sunk well, raised key inside a panel. */
   --bg-0: #121214;
   --bg-1: #1d1d20;
@@ -161,21 +167,13 @@
   --scrim: rgb(8 8 10 / 0.66);
 
   --tile-ink: var(--text-1);
-
-  /* The start-up window (splash/Splash.svelte). */
-  --splash-base: #121214;
-  --splash-top: #28282b;
-  --splash-ink: #f3f3f4;
-  --splash-muted: #a4a4aa;
-  --splash-dim: #77777d;
-  --splash-signal: #ececee;
-  --splash-glow: 0.35;
 }
 
 /*
  * Navy: matte navy layers and blurple actions, in the same style.
  */
-:root.dark {
+:root.dark,
+.in-navy {
   --bg-0: #141820;
   --bg-1: #1b202b;
   --solid-fill-top: #202738;
@@ -188,6 +186,7 @@
   --text-2: #b7c0d3;
   --text-3: #9ba7bd;
 
+  --on-ink: #ffffff;
   --on-kbd: rgb(0 0 0 / 0.25);
   --accent-rgb: 145 158 230;
   --accent-soft-rgb: 193 202 248;

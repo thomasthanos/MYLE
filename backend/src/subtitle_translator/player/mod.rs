@@ -1,7 +1,7 @@
 mod engine;
 mod pointer;
+mod subtitles;
 
-use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE,
 };
 
-use super::{ResultKind, SubtitleTranslator, enhance::ExportKind, episodes, media};
+use super::{ResultKind, SubtitleTranslator, enhance::ExportKind, episodes};
 use engine::{Engine, Track};
 
 #[derive(Default)]
@@ -34,7 +34,12 @@ struct Player {
     token: String,
     playlist: Vec<PathBuf>,
     first: usize,
+    current: usize,
     chosen_subtitle: Option<PathBuf>,
+    /// What the user chose by hand for an episode stays with it, and its folder
+    /// is looked through for the others.
+    imported: HashMap<usize, PathBuf>,
+    subtitle_folder: Option<PathBuf>,
     auto_subtitles: bool,
     pending_subtitle: Option<PathBuf>,
     subtitle_file: Option<String>,
@@ -312,67 +317,6 @@ fn name(path: &Path) -> String {
         .into_owned()
 }
 
-fn subtitle_rank(stem: &str, path: &Path) -> Option<(u8, u32, bool)> {
-    let ass = path.extension()?.eq_ignore_ascii_case("ass")
-        || path.extension()?.eq_ignore_ascii_case("ssa");
-    if !ass && !path.extension()?.eq_ignore_ascii_case("srt") {
-        return None;
-    }
-    let base = path.file_stem()?.to_str()?.to_lowercase();
-    let suffix = base.strip_prefix(stem)?;
-    if suffix.is_empty() {
-        return Some((1, 0, ass));
-    }
-    let mut parts = suffix.strip_prefix('.')?.split('.');
-    let language = parts.next()?;
-    if !matches!(language, "el" | "ell" | "gre" | "gr" | "greek") {
-        return None;
-    }
-    let (review, number) = match parts.next() {
-        Some("reviewed") => (
-            true,
-            parts.next().map(str::parse).transpose().ok()?.unwrap_or(1),
-        ),
-        Some(version) => (false, version.parse().ok()?),
-        None => (false, 1),
-    };
-    parts
-        .next()
-        .is_none()
-        .then_some((if review { 3 } else { 2 }, number, ass))
-}
-
-fn find_subtitle(video: &Path) -> Option<PathBuf> {
-    let folder = video.parent()?;
-    let stem = video.file_stem()?.to_str()?.to_lowercase();
-    let short = episodes::short_path(video);
-    let short_stem = short
-        .as_ref()
-        .and_then(|path| path.file_stem())
-        .and_then(|stem| stem.to_str())
-        .map(str::to_lowercase);
-    media::output_locations(folder)
-        .map(|output| output.join("Subtitles"))
-        .chain(std::iter::once(folder.to_owned()))
-        .enumerate()
-        .filter_map(|(priority, folder)| Some((priority, std::fs::read_dir(folder).ok()?)))
-        .flat_map(|(priority, entries)| {
-            entries
-                .filter_map(Result::ok)
-                .map(move |entry| (priority, entry.path()))
-        })
-        .filter_map(|(priority, path)| {
-            let rank = subtitle_rank(&stem, &path).or_else(|| {
-                short_stem
-                    .as_ref()
-                    .and_then(|stem| subtitle_rank(stem, &path))
-            })?;
-            path.is_file().then_some(((rank, Reverse(priority)), path))
-        })
-        .max()
-        .map(|(_, path)| path)
-}
-
 fn vlc_library() -> Result<PathBuf, String> {
     ["ProgramFiles", "ProgramW6432"]
         .into_iter()
@@ -414,7 +358,7 @@ pub(crate) async fn subtitle_translator_player_open(
                             .clone()
                     })
                     .filter(|file| file.is_file())
-                    .or_else(|| find_subtitle(&session.video.as_ref()?.path))
+                    .or_else(|| subtitles::find(&session.video.as_ref()?.path, None))
             } else {
                 None
             };
@@ -480,6 +424,9 @@ pub(crate) async fn subtitle_translator_player_open(
         token: token.clone(),
         playlist: paths.clone(),
         first: index,
+        current: index,
+        imported: HashMap::new(),
+        subtitle_folder: None,
         chosen_subtitle: subtitle,
         auto_subtitles,
         surface,
@@ -562,16 +509,20 @@ pub(crate) async fn subtitle_translator_player_load(
         let opened = Opened {
             enhanced: version.is_some(),
         };
-        player.pending_subtitle = (index == player.first)
-            .then(|| player.chosen_subtitle.clone())
-            .flatten()
+        let also = player.subtitle_folder.as_deref();
+        player.pending_subtitle = player
+            .imported
+            .get(&index)
+            .or(player.chosen_subtitle.as_ref().filter(|_| index == player.first))
             .filter(|path| path.is_file())
+            .cloned()
             .or_else(|| {
                 player
                     .auto_subtitles
-                    .then(|| find_subtitle(video))
+                    .then(|| subtitles::find(video, also))
                     .flatten()
             });
+        player.current = index;
         player.subtitle_file = None;
         player.notice = None;
         player.starting = true;
@@ -693,6 +644,8 @@ pub(crate) async fn subtitle_translator_player_import_subtitles(
         player.engine.add_subtitle(&path)?;
         player.subtitle_file = Some(name(&path));
         player.notice = None;
+        player.subtitle_folder = path.parent().map(Path::to_owned);
+        player.imported.insert(player.current, path);
         Ok(())
     })
 }
@@ -725,6 +678,7 @@ fn close(player: Option<Player>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::media;
     use super::*;
 
     #[test]
@@ -915,26 +869,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_reviewed_greek_exports_for_only_the_matching_episode() {
-        let root = crate::test_dirs::temp_dir("player-subtitles");
-        let video = root.join("Wangan Midnight - 07 - Highway.mkv");
-        let nested = media::subtitles_folder(&root);
-        std::fs::create_dir_all(&nested).unwrap();
-        let reviewed = nested.join("Wangan Midnight - 07.el.reviewed.2.ass");
-        for path in [
-            reviewed.clone(),
-            nested.join("Wangan Midnight - 07.el.reviewed.ass"),
-            nested.join("Wangan Midnight - 07.el.ass"),
-            nested.join("Wangan Midnight - 08.el.reviewed.3.ass"),
-            root.join("Wangan Midnight - 07 - Highway.srt"),
-        ] {
-            std::fs::write(path, "subtitle").unwrap();
-        }
-        assert_eq!(find_subtitle(&video), Some(reviewed));
-        assert!(find_subtitle(&root.join("Wangan Midnight - 09.mkv")).is_none());
-    }
-
-    #[test]
     #[ignore = "uses the installed 64-bit VLC runtime and local MKV"]
     fn plays_a_local_mkv_and_attaches_its_greek_subtitles() {
         use std::time::{Duration, Instant};
@@ -943,7 +877,7 @@ mod tests {
         };
         let video =
             PathBuf::from(std::env::var_os("MYLE_TEST_SUBTITLE_VIDEO").expect("sample MKV"));
-        let subtitle = find_subtitle(&video).expect("existing Greek subtitles for the sample");
+        let subtitle = subtitles::find(&video, None).expect("existing Greek subtitles for the sample");
         let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
         let host = unsafe {
             CreateWindowExW(

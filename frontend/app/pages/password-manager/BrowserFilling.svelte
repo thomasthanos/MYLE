@@ -15,6 +15,7 @@
   import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api, type BrowserSetup, type InstalledBrowser } from "./api";
   import { passwords as p } from "./state.svelte";
+  import { browserIcon, browserProblem, browserState, MISSING, outdated, RELOAD } from "./browsers";
   import { ago } from "../../../lib/format";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -51,9 +52,6 @@
     };
   });
 
-  const icons: Record<string, string> = {
-    Chrome: "Google-Chrome", Edge: "Microsoft-Edge", Brave: "Brave", Vivaldi: "Vivaldi", Opera: "Opera", Firefox: "Firefox", Zen: "Zen-Browser", LibreWolf: "LibreWolf",
-  };
   /** Where each browser keeps its extensions. */
   const pages: Record<string, string> = {
     Edge: "edge://extensions", Brave: "brave://extensions", Vivaldi: "vivaldi://extensions", Opera: "opera://extensions",
@@ -62,31 +60,17 @@
   const storeOf = (browser: InstalledBrowser) => (browser.family === "firefox" ? FIREFOX_EXTENSION_URL : EXTENSION_URL);
 
   const browsers = $derived(setup?.installedBrowsers ?? []);
-  const older = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true }) < 0;
 
-  /** How a browser stands, in a few words. */
-  function stateOf(browser: InstalledBrowser): { text: string; tone: "ok" | "warn" | "off"; install?: boolean } {
+  /** What there is to say about a browser's state. */
+  function explain(browser: InstalledBrowser): string {
     const { contact } = browser;
-    if (contact) {
-      const version = contact.version ? `Extension ${contact.version}` : "Connected";
-      const outdated = !!contact.version && !!setup?.bundledVersion && older(contact.version, setup.bundledVersion);
-      if (outdated && contact.copy !== "store") {
-        return { tone: "warn", text: `${version}, from MYLE's folder. Press Reload on it once in ${pageOf(browser)}: from then on it updates itself.` };
-      }
-      return { tone: "ok", text: `${version} · asked ${ago(contact.at)}${outdated ? ". Its store brings the newer one by itself." : ""}` };
-    }
-    if (browser.extensionInstalled) return { tone: "off", text: "The extension is there. It connects the next time you use the browser." };
-    return { tone: "off", text: "Without the extension", install: true };
+    if (!contact) return browser.extensionInstalled ? "The extension is there. It connects the next time you use the browser." : "Without the extension";
+    const version = contact.version ? `Extension ${contact.version}` : "Connected", old = outdated(browser, setup?.bundledVersion ?? null);
+    if (browserState(browser, setup?.bundledVersion ?? null) === RELOAD) return `${version}, from MYLE's folder. Press Reload on it once in ${pageOf(browser)}: from then on it updates itself.`;
+    return `${version} · asked ${ago(contact.at)}${old ? ". Its store brings the newer one by itself." : ""}`;
   }
 
-  /** What stands between MYLE and all the browsers. */
-  const problem = $derived.by(() => {
-    if (!setup?.enabled) return null;
-    if (setup.elevated) return { title: "MYLE runs as administrator", text: "Browsers cannot reach it like this. Close MYLE and start it normally.", repair: false };
-    if (setup.registrationError) return { title: "The browsers cannot find MYLE", text: setup.registrationError, repair: true };
-    if (setup.serverListening === false) return { title: "MYLE does not hear the browsers", text: setup.serverError ?? "", repair: true };
-    return null;
-  });
+  const problem = $derived(browserProblem(setup));
   /** A start MYLE turned away after the last good one. */
   const refusal = $derived(setup?.lastRefusal && setup.lastRefusal.at > (setup.lastContact?.at ?? 0) ? setup.lastRefusal : null);
 
@@ -178,14 +162,14 @@
     {#if browsers.length}
       <ul class="browsers" aria-label="Browsers on this PC">
         {#each browsers as browser (browser.name)}
-          {@const state = stateOf(browser)}
+          {@const state = browserState(browser, setup.bundledVersion)}
           <li>
-            <span class="tile" aria-hidden="true">{#if icons[browser.name]}<img src="/icons/installapps/{icons[browser.name]}.svg" alt="" draggable="false" />{:else}<Globe size={18} />{/if}</span>
-            <span class="text"><strong>{browser.name}</strong><small>{state.text}</small></span>
-            {#if state.install}
+            <span class="tile" aria-hidden="true">{#if browserIcon(browser.name)}<img src={browserIcon(browser.name)} alt="" draggable="false" />{:else}<Globe size={18} />{/if}</span>
+            <span class="text"><strong>{browser.name}</strong><small>{explain(browser)}</small></span>
+            {#if state === MISSING}
               <button type="button" class="btn small" onclick={() => install(browser)}><Puzzle size={13} /> Get the extension</button>
             {:else}
-              <span class="state {state.tone}"><i aria-hidden="true"></i>{state.tone === "ok" ? "Connected" : state.tone === "warn" ? "Reload it" : "Waiting"}</span>
+              <span class="state {state.tone}"><i aria-hidden="true"></i>{state.label}</span>
             {/if}
           </li>
         {/each}

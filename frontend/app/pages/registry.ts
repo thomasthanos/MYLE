@@ -77,8 +77,8 @@ const defs = [
     outline: "panes", load: () => import("./subtitle-translator/SubtitleTranslator.svelte"),
     description: "Translate English MKV subtitles to Greek with DeepSeek." },
   { id: "settings", label: "Settings", group: "bottom", icon: IconSettings,
-    outline: "settings", load: () => import("./settings/Settings.svelte"),
-    description: "Your account, sync, appearance and updates." },
+    outline: "board", load: () => import("./settings/Settings.svelte"),
+    description: "Your account, how MYLE looks and starts, and its updates." },
 ] as const satisfies readonly PageDef[];
 export type PageId = (typeof defs)[number]["id"];
 export const pages: readonly (PageDef & { id: PageId })[] = defs;

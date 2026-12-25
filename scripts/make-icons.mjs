@@ -1,6 +1,6 @@
 // Every size of the app's icon, made from two pictures in backend/icons:
 //   app-icon.png        the whole icon, from 48 px up
-//   app-icon-small.png  only the face: under 48 px the letters cannot be read
+//   app-icon-small.png  only the figure, on nothing: under 48 px the letters cannot be read
 // Run `node scripts/make-icons.mjs` after changing one of them. The phones' own
 // pictures are not made here: backend/mobile/ios-icon and android-icon.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -212,6 +212,8 @@ write("extension/icons/mark.png", encodePng(shrink(small, 96)));
 // Drawn at up to 40 and 118 px in the app, so these hold on a screen at 250%.
 write("frontend/lib/assets/logo-small.png", encodePng(shrink(small, 96)));
 write("frontend/lib/assets/logo.png", encodePng(shrink(full, 320)));
+// Settings shows the figure at 132 px.
+write("frontend/lib/assets/figure.png", encodePng(shrink(small, 320)));
 write("site/assets/app-icon-small.png", encodePng(shrink(small, 96)));
 write("site/assets/app-icon.png", encodePng(shrink(full, 256)));
 // The readme's banner carries the icon in itself: GitHub shows no other file from inside an SVG.

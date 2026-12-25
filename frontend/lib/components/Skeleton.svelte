@@ -1,6 +1,6 @@
 <script module lang="ts">
-  /** The outline of what is coming: cards, a list beside its details, rows of settings, a plain list, or lines of text. */
-  export type SkeletonShape = "cards" | "panes" | "settings" | "list" | "text";
+  /** The outline of what is coming: cards, a list beside its details, rows of settings, the board of the Settings page, a plain list, or lines of text. */
+  export type SkeletonShape = "cards" | "panes" | "settings" | "board" | "list" | "text";
 </script>
 
 <script lang="ts">
@@ -33,6 +33,15 @@
         {/each}
       </div>
     {/each}
+  {:else if shape === "board"}
+    <div class="column">
+      <div class="card"><i class="block"></i>{@render row(0)}</div>
+      <div class="card list">{#each rows as index (index)}{@render row(index)}{/each}</div>
+    </div>
+    <div class="column">
+      <div class="card">{@render row(1)}<i class="block tall"></i></div>
+      <div class="pair">{#each [3, 2] as size (size)}<div class="card list">{#each rows.slice(0, size) as index (index)}{@render row(index)}{/each}</div>{/each}</div>
+    </div>
   {:else if shape === "text"}
     {#each rows as index (index)}<i class="line" style:width="{[38, 92, 84, 88, 60][index % 5]}%"></i>{/each}
   {:else}
@@ -49,7 +58,13 @@
 
   .settings { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 20px; }
 
+  .board { grid-template-columns: minmax(0, 0.92fr) minmax(0, 2.2fr); }
+
+  @media (max-width: 1100px) { .board { grid-template-columns: minmax(0, 1fr); } }
+
   .column { display: grid; align-content: start; gap: 12px; }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
   .card { display: grid; align-content: start; gap: 12px; padding: 14px; border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--surface-fill); }
 
@@ -70,6 +85,8 @@
   .heading { width: 120px; margin-top: 6px; }
 
   .block { height: 150px; border-radius: var(--radius-sm); }
+
+  .tall { height: max(150px, 33vh); }
 
   @media (prefers-reduced-motion: no-preference) {
     i { animation: breathe 1.1s var(--ease-in-out) 300ms infinite alternate; }

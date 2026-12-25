@@ -133,8 +133,6 @@ a {
 .brand img {
   width: 34px;
   height: 34px;
-  border-radius: 6px;
-  box-shadow: 0 9px 24px rgb(53 71 181 / 0.25);
 }
 
 .site-nav {
@@ -352,7 +350,6 @@ a {
 .preview-bar img {
   width: 22px;
   height: 22px;
-  border-radius: 7px;
 }
 
 .preview-window {

@@ -145,7 +145,7 @@ backend/                      Rust + Tauri
   mobile/plugin/              its native code (Kotlin, Swift)
   catalog/                    creative-apps.json, custom-apps.json (baked into the exe)
   resources/                  what ships next to the exe (Ludusavi, Spicetify)
-  icons/                      app-icon.png and app-icon-small.png (the sources; under 48 px only the face) and the PNG/ICO that `node scripts/make-icons.mjs` makes from them
+  icons/                      app-icon.png and app-icon-small.png (the sources; under 48 px only the figure, without the tile) and the PNG/ICO that `node scripts/make-icons.mjs` makes from them
   tauri.conf.json             name, version, windows, resources
   capabilities/               the Tauri capability files
 extension/                    the browser extension (Manifest V3 + the Firefox manifest)
@@ -219,7 +219,7 @@ Icons come from <a href="https://lucide.dev/icons"><img alt="Lucide" src="https:
 - **Tooltips.** `title="…"` on the element is all it takes (`lib/tip.ts`, `TooltipHost.svelte`): the first line is the name, the rest explains, `(Ctrl+N)` at the end becomes keys and a path gets its own letters. An icon-only button shows its `aria-label`. Nothing appears that only repeats what is written in full on the element. `data-tip-side="right"` picks the side, `data-no-tooltip` turns it off. Things drawn on a canvas use `lib/tooltip.svelte.ts`.
 - **Sizes, times and errors** are written by `lib/format.ts` (`formatBytes`, `ago`, `formatRelative`, `formatDuration`, `formatClock`, `formatTransfer`) and `lib/errors.ts` (`errorMessage`), never by a page.
 - **Panels.** `.surface` for a card inside a page; `.glass` for the big raised shell panels (always solid). Colours only from `styles/tokens.css`, so they follow the theme (Dark is the default, `:root.dark` is Navy).
-- **Style.** Both themes share one style, in the `:root` block of `tokens.css`: panels are raised, fields, icon tiles and the open page are sunk (`--well`, `--sunk`), a page has an outline (`--shell-rim`) but no fill, and nothing glows. A theme block holds colours only.
+- **Style.** Both themes share one style, in the `:root` block of `tokens.css`: panels are raised, fields, icon tiles and the open page are sunk (`--well`, `--sunk`), a page has an outline (`--shell-rim`) but no fill, and nothing glows. A theme block holds colours only, the same names in both. `.in-dark` or `.in-navy` gives a part of a page one theme, whatever the app wears.
 - **Colour in Dark.** On, chosen and primary are off-white with dark ink (`--on`, `--on-ink`), never a hue; colour only says something: `--good`, `--notice`, `--bad`, `--stop`, `--info`. Where Navy keeps its own shade, write it as the fallback: `rgb(var(--good-rgb, 62 207 142) / 0.2)`.
 - **State.** A page's state is a class in `state.svelte.ts`, exported as one singleton, because `ContentArea` destroys the page component on navigation and scan results must survive it.
 - **IPC.** Each page has an `api.ts` with typed `invoke` wrappers and the shapes Rust sends. The page never builds a path or a command line: it sends ids, and Rust resolves everything else from its own tables.
@@ -517,15 +517,17 @@ The Password Manager on phones: see, copy and edit the logins, with their 2FA co
 
 ### Settings
 
-`frontend/app/pages/settings/`, `group: "bottom"`, searched by one box (Ctrl+F or `/`):
+`frontend/app/pages/settings/`, `group: "bottom"`: one board of cards that fills the window, laid out in `Settings.svelte` by the room it has (one column, two, or the picture of the app with everything around it). What a card is made of is `Panel.svelte` (its frame) and `SettingRow.svelte` (one line with its switch or buttons).
 
-| Section | What |
+| Card | What |
 |---|---|
-| **Account & sync** | Discord or Google sign-in, "Sync now", sign out, and what is stored in the account versus what stays on this PC |
-| **Appearance** | The theme (Dark or Navy), both shown side by side in one small mock of the shell |
-| **Startup & tray** | Start with Windows, start minimized, stay beside the clock when closed |
-| **Updates** | Check now, download updates by themselves or not, the update's progress, and when MYLE last looked |
-| **About** | Version, the GitHub link, "What's new" |
+| **MYLE** (`MyleCard`) | The version, whether there is a newer one and what to do about it (`lib/updater.svelte.ts`, words in `lib/update-text.ts`), "What's new", download updates by themselves or not, the links |
+| **Account** (`AccountCard`) | Discord or Google sign-in, "Sync now", sign out, and what goes to the account versus what stays on this PC |
+| **Appearance** (`ThemeCard`) | The app drawn in Dark and in Navy, one over the other: press a side to wear it, drag the line to compare. It is made of the app's own classes under `.in-dark` and `.in-navy` (`tokens.css`), so it cannot drift from the real themes |
+| **Starting and closing** (`WindowsCard`) | Start with Windows, start minimized, stay beside the clock when closed, and, only when there is something to do, the publisher's approval and the old cleanup service |
+| **Browser extension** (`BrowserCard`) | The browsers of this PC and which of them reach MYLE; any of them opens the same setup as the Password Manager (`BrowserFilling.svelte`) |
+
+The search (Ctrl+F or `/`, `search.svelte.ts`) moves nothing: what was meant keeps its light and the rest steps back. What the page asks Windows is kept in `state.svelte.ts`, so the switches never jump when it opens again.
 
 The choices are written to `HKCU\Software\ThomasThanos\MakeYourLifeEasier` (start-up, tray) or to the settings file (`theme`), and the setup keeps its own remembered shortcut state in step (`src/startup.rs`, `src/shortcut_preferences.rs`). What the account keeps is one row of `user_settings`, made by `docs/supabase/account.sql`.
 

@@ -68,7 +68,7 @@
     </div>
 
     <div class="body">
-      <div class="from"><Logo size={16} /><span>{view.page}</span><time>{time}</time></div>
+      <div class="from"><Logo size={20} /><span>{view.page}</span><time>{time}</time></div>
       <strong>{view.title}</strong>
       <p>{view.text}</p>
       <!-- Its ::before covers the card, so a click anywhere opens the page. -->

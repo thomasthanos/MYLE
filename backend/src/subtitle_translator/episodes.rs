@@ -133,14 +133,38 @@ fn natural(left: &str, right: &str) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| left.cmp(&right))
 }
 
-fn generated_video(stem: &str) -> bool {
-    let stem = stem.to_lowercase();
-    stem.rsplit_once(".el.burned").is_some_and(|(_, tail)| {
+/// An export with the Greek subtitles drawn into its picture.
+pub(super) fn is_burned(stem: &str) -> bool {
+    stem.to_lowercase().rsplit_once(".el.burned").is_some_and(|(_, tail)| {
         tail.is_empty()
             || tail.strip_prefix('.').is_some_and(|number| {
                 !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
             })
-    }) || enhanced_source(&stem).is_some()
+    })
+}
+
+fn generated_video(stem: &str) -> bool {
+    is_burned(stem) || enhanced_source(&stem.to_lowercase()).is_some()
+}
+
+/// The name of the episode `stem` was enhanced from, or `stem` itself.
+pub(super) fn source_stem(stem: &str) -> &str {
+    let lower = stem.to_lowercase();
+    // What an enhancement adds is plain ASCII: as long in either case.
+    enhanced_source(&lower)
+        .and_then(|source| stem.get(..stem.len().checked_sub(lower.len() - source.len())?))
+        .unwrap_or(stem)
+}
+
+/// A series (however its words are separated), a season and a number.
+pub(super) type Episode = (String, u32, u32);
+
+/// The episode a file is about, going by its name without the extension.
+pub(super) fn episode_of(stem: &str) -> Option<Episode> {
+    let name = episode_name(Path::new(&format!("{}.mkv", stem.to_lowercase())))?;
+    let series = name.series.replace('.', " ");
+    let series = series.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some((series, name.season.unwrap_or(1), name.number))
 }
 
 /// The episode a finished enhancement was made from: `Show - 01` for

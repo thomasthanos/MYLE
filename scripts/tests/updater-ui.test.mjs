@@ -33,9 +33,11 @@ test("each step of an update says which version it is about and what comes next"
   for (const step of steps) assert.match(headline({ ...nothing, step, release }), /13\.3\.0/, step);
   assert.deepEqual(steps.filter(isWorking), ["verifying", "installing", "restarting"], "nothing to press meanwhile");
   assert.equal(headline({ ...nothing, checking: true }), "Looking for updates…");
-  assert.equal(headline({ ...nothing, checkedAt: Date.now() / 1000 }), "MYLE is up to date");
-  assert.equal(detail({ ...nothing, checkedAt: Date.now() / 1000 }), "Version 13.2.4. Last checked just now.");
-  assert.equal(headline(nothing), "MYLE 13.2.4", "not asked yet: nothing is claimed");
+  const asked = { ...nothing, checkedAt: Date.now() / 1000 };
+  assert.equal(headline(asked), "Up to date");
+  assert.equal(detail(asked), "Last checked just now");
+  assert.equal(headline({ ...asked, problem: { during: "check", text: "No internet." } }), "Could not check for updates", "an old answer is no answer");
+  assert.equal(headline(nothing) + detail(nothing), "Not checked yet", "not asked yet: nothing is claimed");
   assert.equal(detail({ ...nothing, step: "ready", release, later: true }), "It goes in the next time MYLE starts.");
   assert.match(detail({ ...nothing, step: "ready", release, waitingFor: ["Photoshop 2027", "A project backup"] }), /when this is done: Photoshop 2027, A project backup$/);
 });
@@ -102,7 +104,7 @@ test("the release workflow still finds the feed and the signers in the updater's
 test("the splash's first frame has the theme's own colours and the icon, without any script of ours", () => {
   const html = read("frontend/splash.html"), tokens = read("frontend/styles/tokens.css"), opening = read("backend/src/opening.rs");
   const colour = (theme) => tokens.slice(tokens.search(theme)).match(/--bg-0: (#\w{6})/)[1];
-  const dark = colour(/--bg-0/), navy = colour(/:root\.dark \{/);
+  const dark = colour(/--bg-0/), navy = colour(/:root\.dark,/);
   assert.ok(html.includes("html { background: " + dark + ";") && html.includes("html.dark { background: " + navy + ";"));
   const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ");
   assert.ok(opening.includes("Color(" + rgb(dark) + ", 255)") && opening.includes("Color(" + rgb(navy) + ", 255)"), "the window's own colour");
