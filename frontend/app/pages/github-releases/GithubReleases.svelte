@@ -257,7 +257,8 @@
 
   .list-head .section-title { margin: 0; }
 
-  .list-scroll { display: grid; flex: 1; align-content: start; gap: 2px; min-height: 0; padding: 7px; overflow: auto; }
+  /* Rows as tall as what is in them: a long list scrolls, it is not squeezed. */
+  .list-scroll { display: grid; flex: 1; grid-auto-rows: max-content; align-content: start; gap: 2px; min-height: 0; padding: 7px; overflow: auto; }
 
   .item { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 56px; padding: 9px 12px; border-radius: var(--radius-sm); text-align: left; transition: background var(--dur-fast); }
 

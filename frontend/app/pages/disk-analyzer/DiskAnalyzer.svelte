@@ -23,6 +23,7 @@
   import Usb from "@lucide/svelte/icons/usb";
   import X from "@lucide/svelte/icons/x";
   import ProgressBar from "../../../lib/components/ProgressBar.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
   import { deletionShare, formatSize, sizeOf, type Drive } from "./api";
   import FileTypes from "./FileTypes.svelte";
   import FolderTree from "./FolderTree.svelte";
@@ -41,7 +42,8 @@
 
   let layoutMode = $state<"split" | "treemap" | "list">("split");
   let showDrives = $state(false);
-  const drivesExpanded = $derived(!d.done || showDrives);
+  /* Closed from the press of Scan on, so the page does not open and close again around the results. */
+  const drivesExpanded = $derived(showDrives || (!d.done && d.phase !== "scanning"));
   const deletingShare = $derived(deletionShare(d.deleting));
 
   const tabs: { id: View; label: string; icon: typeof Files }[] = [
@@ -101,13 +103,13 @@
   <header class="picker-header">
     <div class="picker-title-area">
       <span class="picker-symbol"><HardDrive size={19} /></span>
-      <div class="picker-copy"><h2>Scan target</h2><p>{d.done ? d.target ?? "Choose a drive or a folder." : "Choose a drive or a folder."}</p></div>
+      <div class="picker-copy"><h2>Scan target</h2><p title={drivesExpanded ? undefined : d.target}>{(!drivesExpanded && d.target) || "Choose a drive or a folder."}</p></div>
       {#if d.done}
         <button type="button" class="btn ghost small drive-toggle" aria-expanded={drivesExpanded} aria-controls="da-drive-grid" onclick={() => showDrives = !showDrives}>
           {drivesExpanded ? "Hide drives" : "Change drive"}
         </button>
       {/if}
-      {#if folderPicked}
+      {#if folderPicked && drivesExpanded}
         <div class="folder-badge" title={d.target ?? ""}>
           <FolderOpen size={13} />
           <span class="folder-path">{d.target}</span>
@@ -155,6 +157,18 @@
   </header>
 
   <div id="da-drive-grid" class="drive-grid" class:collapsed={!drivesExpanded} role="group" aria-label="Available storage drives">
+    {#if d.drivesError}
+      <div class="whole">
+        <Banner tone="bad" title="The drives could not be read">
+          {d.drivesError}
+          {#snippet actions()}<button type="button" class="btn small" onclick={() => void d.load()}>Try again</button>{/snippet}
+        </Banner>
+      </div>
+    {:else if !d.drives.length}
+      <div class="whole">
+        {#if d.drivesRead}<p class="no-drives">Windows shows no drive here. Folder… scans any folder it can open.</p>{:else}<Skeleton shape="cards" count={3} label="Looking for drives" />{/if}
+      </div>
+    {/if}
     {#each d.drives as drive (drive.root)}
       {@const usedRatio = drive.total ? (drive.total - drive.free) / drive.total : 0}
       {@const pct = Math.round(usedRatio * 100)}
@@ -199,10 +213,13 @@
   </div>
 </section>
 
-<CloudStorage />
-
 {#if d.error && d.phase === "idle"}
-  <div class="message"><Banner tone="bad">{d.error}</Banner></div>
+  <div class="message">
+    <Banner tone="bad">
+      {d.error}
+      {#snippet actions()}<button type="button" class="btn small" disabled={!d.target} onclick={() => void d.scan()}>Try again</button>{/snippet}
+    </Banner>
+  </div>
 {/if}
 
 {#if scanning && d.progress}
@@ -318,10 +335,12 @@
               class="btn small recycle"
               disabled={!d.selection.size || d.busy}
               title="Move the selected items to the Recycle Bin (Del)"
+              aria-label={d.selection.size > 1 ? `Move ${d.selection.size} to Recycle Bin` : "Move to Recycle Bin"}
               onclick={() => d.recycle()}
             >
               <Trash2 size={14} />
-              {d.selection.size > 1 ? `Move ${d.selection.size} to Recycle Bin` : "Move to Recycle Bin"}
+              <span class="wide">{d.selection.size > 1 ? `Move ${d.selection.size} to Recycle Bin` : "Move to Recycle Bin"}</span>
+              <span class="narrow">Recycle{d.selection.size > 1 ? ` ${d.selection.size}` : ""}</span>
             </button>
           </div>
           <div id="disk-{d.view}-panel" class="panel" role="tabpanel" aria-labelledby="disk-{d.view}-tab">
@@ -376,28 +395,33 @@
   </section>
 {/if}
 
+<CloudStorage />
+
 <style>
   .scan-picker { overflow: hidden; flex-shrink: 0; margin-bottom: 12px; }
   .drive-grid.collapsed { display: none; }
-  .scan-picker.compact .picker-header { padding-block: 12px; border-bottom: 0; }
+  .scan-picker.compact .picker-header { border-bottom-color: transparent; }
   .drive-toggle { white-space: nowrap; }
   .picker-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px 20px; padding: 16px 18px; border-bottom: 1px solid var(--panel-rim); }
   .picker-title-area { display: flex; align-items: center; flex-wrap: wrap; gap: 11px; min-width: 0; }
   .picker-symbol { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: var(--tile-radius); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--icon-neutral); }
   .picker-copy h2 { margin: 0; font-size: var(--fs-lg); line-height: 1.3; font-weight: 700; color: var(--text-1); }
-  .picker-copy p { margin: 3px 0 0; font-size: var(--fs-sm); line-height: 1.4; color: var(--text-3); }
+  .picker-copy { min-width: 0; }
+  .picker-copy p { overflow: hidden; max-width: min(420px, 40vw); margin: 3px 0 0; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-sm); line-height: 1.4; color: var(--text-3); }
   .folder-badge { display: inline-flex; align-items: center; gap: 7px; max-width: 250px; padding: 5px 8px; border-radius: var(--radius-xs); background: var(--selected); color: rgb(var(--accent-soft-rgb)); font-size: var(--fs-sm); }
   .folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .folder-clear-btn { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-xs); color: var(--text-2); background: transparent; cursor: pointer; }
   .folder-clear-btn:hover:not(:disabled) { background: var(--hover); color: var(--text-1); }
   .picker-actions-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-left: auto; }
   .drive-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; padding: 16px 18px 18px; }
+  .whole { grid-column: 1 / -1; }
+  .no-drives { padding: 6px 2px; color: var(--text-3); font-size: var(--fs-sm); }
   .drive-card { position: relative; display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 15px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--surface-fill); color: var(--text-1); text-align: left; cursor: pointer; box-shadow: var(--surface-depth); transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast); }
   .drive-card:hover:not(:disabled) { border-color: rgb(var(--accent-rgb) / 0.55); background: var(--surface-fill); box-shadow: var(--btn-sheen-hover); }
   .drive-card.selected { border-color: rgb(var(--accent-rgb) / 0.85); background: var(--selected); box-shadow: var(--btn-sheen); }
   .drive-card.selected:hover:not(:disabled) { background: var(--selected); box-shadow: var(--btn-sheen-hover); }
   .drive-card:active:not(:disabled), .drive-card.selected:active:not(:disabled) { background-image: var(--control-face-press); box-shadow: var(--btn-sheen-press); }
-  .drive-card:focus-visible, .mode button:focus-visible, .folder-pick-btn:focus-visible, .scan-action-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .drive-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   .drive-card:disabled:not(.selected) { opacity: 0.5; cursor: default; }
   .card-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .drive-icon-pill { display: inline-flex; align-items: baseline; justify-content: center; flex: none; width: 36px; height: 36px; padding-top: 5px; border-radius: var(--radius-sm); background: var(--hover); color: var(--text-2); font-size: var(--fs-2xl); font-weight: 700; line-height: 1.1; }
@@ -419,9 +443,6 @@
   .drive-card .meter-fill.critical { background: var(--danger); }
   .usage-pct { flex: none; min-width: 48px; font-size: var(--fs-xs); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
   .usage-pct.capacity-alert { color: var(--danger); }
-
-  :global(.spin) { animation: da-spin 1.5s linear infinite; }
-  @keyframes da-spin { to { transform: rotate(360deg); } }
 
   .message { margin-bottom: 12px; }
   .scanning { display: grid; gap: 8px; margin-bottom: 12px; padding: 12px; border-radius: var(--radius-sm); animation: fade-in var(--dur-med) var(--ease-out) both; }
@@ -446,7 +467,7 @@
   .permanent-delete { color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); }
   .permanent-delete:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 
-  .results { display: flex; flex-direction: column; gap: 12px; flex: 1 0 480px; min-height: 480px; }
+  .results { display: flex; flex-direction: column; gap: 12px; --room: clamp(350px, 50vh, 480px); flex: 1 0 var(--room); min-height: var(--room); }
   .crumbs-bar { padding: 6px 8px 6px 10px; }
   .crumbs {
     display: flex;
@@ -543,20 +564,30 @@
   .crumb-size-pill { color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .crumb-size-pill .mode-tag { color: var(--text-3); font-weight: 400; }
 
-  .split { display: grid; gap: 12px; flex: 1; min-height: 420px; }
+  .split { display: grid; gap: 12px; flex: 1; min-height: 0; }
   .split.mode-split { grid-template-columns: minmax(320px, 1fr) minmax(400px, 1.4fr); }
   .split.mode-treemap { grid-template-columns: minmax(0, 1fr); }
   .split.mode-list { grid-template-columns: minmax(0, 1fr); }
 
-  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+  .pane { container: pane / inline-size; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
   .tabs-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 8px 10px 6px; border-bottom: 1px solid var(--glass-border); }
   .recycle { margin-left: auto; }
+  .recycle .narrow { display: none; }
+  @container pane (max-width: 470px) {
+    .recycle .wide, .recycle > :global(svg) { display: none; }
+    .recycle .narrow { display: inline; }
+  }
   .panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  .status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-block: 8px 12px; color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
   .status .warn { color: var(--warn); display: inline-flex; align-items: center; gap: 4px; }
   .status .hint { color: var(--text-3); display: inline-flex; align-items: center; gap: 4px; }
   .status .selected { margin-left: auto; color: rgb(var(--accent-soft-rgb)); font-weight: 600; }
-  .empty { display: grid; flex: 1; align-content: center; min-height: 260px; }
+  .empty { display: grid; flex: 1; align-content: center; margin-bottom: 12px; }
+  /* On a short window the words stay, and the page does not scroll for a picture. */
+  @media (max-height: 760px) {
+    .empty > :global(.empty) { min-height: 0; padding-block: 18px; }
+    .empty :global(.icon) { display: none; }
+  }
 
   @media (max-width: 1050px) {
     .split.mode-split { grid-template-columns: minmax(0, 1fr); flex: none; }

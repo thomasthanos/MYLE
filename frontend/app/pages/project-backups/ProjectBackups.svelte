@@ -55,8 +55,10 @@
   let guideHidden = $state(readFlag(GUIDE_KEY, false));
   const hasDestination = $derived(!!pb.provider && !!pb.page.settings.cloudFolder);
   const hasBackup = $derived(pb.projects.some((project) => !!project.lastBackup));
+  /** The list could not be read: that is not the same as having no projects. */
+  const unread = $derived(!!pb.error && !pb.loading && !pb.projects.length);
   /** First-run steps, until the first backup is made (or the user hides them). */
-  const showGuide = $derived(!pb.loading && !guideHidden && (!hasDestination || !pb.projects.length || !hasBackup));
+  const showGuide = $derived(!pb.loading && !unread && !guideHidden && (!hasDestination || !pb.projects.length || !hasBackup));
 
   function hideGuide() {
     guideHidden = true;
@@ -297,7 +299,7 @@
   </div>
 
   {#if showGuide}
-    <section class="guide surface" aria-labelledby="guide-heading" transition:slide={{ duration: 160 }}>
+    <section class="guide surface" aria-labelledby="guide-heading" out:slide={{ duration: 160 }}>
       <div class="guide-head">
         <h2 class="section-title" id="guide-heading">Three steps to the first backup</h2>
         <button class="icon-btn" title="Hide these steps" aria-label="Hide the getting started steps" onclick={hideGuide}><X size={14} /></button>
@@ -317,7 +319,10 @@
             <strong>Add a project folder</strong>
             <small>Build output, dependencies and caches (node_modules, target, .venv, bin/obj and more) are left out by themselves; .env files are kept.</small>
           </span>
-          {#if !pb.projects.length}<button class="btn small" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={13} /> Add</button>{/if}
+          {#if !pb.projects.length}
+            <button class="btn small" disabled={pb.locked} title="Brings in the projects of the Backup Projects app" onclick={() => pb.importProjects()}><Download size={13} /> Import</button>
+            <button class="btn small" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={13} /> Add</button>
+          {/if}
         </li>
         <li class:done={hasBackup}>
           <span class="step-mark">{#if hasBackup}<Check size={12} />{:else}3{/if}</span>
@@ -397,13 +402,16 @@
     {#if pb.loading}
       <Skeleton shape="list" label="Loading Project Backups" />
     {:else if !pb.projects.length}
-      <EmptyState icon={FolderCode} title="No projects yet">
-        Add a project folder, or bring in the ones you back up with the Backup Projects app.
-        {#snippet actions()}
-          <button class="btn primary" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={14} /> Add a project</button>
-          <button class="btn" disabled={pb.locked} onclick={() => pb.importProjects()}><Download size={14} /> Import</button>
-        {/snippet}
-      </EmptyState>
+      <!-- The steps above say it too, with the same buttons. -->
+      {#if !showGuide && !unread}
+        <EmptyState icon={FolderCode} title="No projects yet">
+          Add a project folder, or bring in the ones you back up with the Backup Projects app.
+          {#snippet actions()}
+            <button class="btn primary" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={14} /> Add a project</button>
+            <button class="btn" disabled={pb.locked} onclick={() => pb.importProjects()}><Download size={14} /> Import</button>
+          {/snippet}
+        </EmptyState>
+      {/if}
     {:else if !shown}
       <EmptyState icon={SearchX} title={pb.query ? `No project matches “${pb.query}”` : "Nothing in this group right now"}>
         {#snippet actions()}<button class="btn" onclick={() => { pb.query = ""; pb.setFilter("all"); }}>Show all projects</button>{/snippet}

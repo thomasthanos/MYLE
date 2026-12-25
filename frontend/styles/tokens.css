@@ -97,7 +97,8 @@
   --bg-1: #1d1d20;
   --solid-fill-top: #28282b;
   --solid-fill-bottom: #1d1d20;
-  --surface-fill: linear-gradient(180deg, #28282b, #1d1d20);
+  --surface-top: #28282b;
+  --surface-fill: linear-gradient(180deg, var(--surface-top), #1d1d20);
   --input-fill: #131315;
   --well: #131315;
 
@@ -178,7 +179,8 @@
   --bg-1: #1b202b;
   --solid-fill-top: #202738;
   --solid-fill-bottom: #1b202b;
-  --surface-fill: linear-gradient(180deg, #2b3344, #242a37);
+  --surface-top: #2b3344;
+  --surface-fill: linear-gradient(180deg, var(--surface-top), #242a37);
   --input-fill: #171c26;
   --well: #141820;
 

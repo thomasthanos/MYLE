@@ -56,7 +56,7 @@
 </section>
 
 <style>
-  .cloud-storage { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; margin-bottom: 12px; padding: 12px 18px; }
+  .cloud-storage { display: flex; align-items: center; flex-wrap: wrap; flex: none; gap: 12px 16px; padding: 12px 18px; }
   .cloud-heading { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 180px; }
   .cloud-symbol { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: var(--tile-radius); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb)); }
   .cloud-heading h2 { margin: 0; color: var(--text-1); font-size: var(--fs-lg); font-weight: 700; }

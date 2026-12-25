@@ -139,7 +139,7 @@
         <Popover align="start">
           {#snippet trigger({ toggle })}
             <button class="version" class:warn={mismatched} onclick={toggle} title={mismatched ? "The version files disagree" : `${versionFiles} version ${versionFiles === 1 ? "file" : "files"}`}>
-              {#if mismatched}<CircleAlert size={12} />{/if}v{entry.versions.current ?? "?"}
+              {#if mismatched}<CircleAlert size={12} />{/if}<span>v{entry.versions.current ?? "?"}</span>
             </button>
           {/snippet}
           {#snippet children()}
@@ -239,7 +239,7 @@
       <div class="fact ci-wrapper ci-{ci}">
         <button class="ci-btn" onclick={() => void openUrl(run.htmlUrl)} title="{run.displayTitle ?? run.name ?? 'Last Actions run'} (open in GitHub)">
           {#if ci === "running"}<LoaderCircle size={13} class="spin" />{:else if ci === "ok"}<CircleCheck size={13} />{:else if ci === "cancelled"}<CircleSlash size={13} />{:else}<CircleX size={13} />{/if}
-          {run.name ?? "CI"} <em>{ci === "running" ? "running" : ci === "ok" ? "passed" : ci === "cancelled" ? "cancelled" : "failed"} · {ago(run.updatedAt ?? run.createdAt)}</em>
+          <span class="run">{run.name ?? "CI"}</span> <em>{ci === "running" ? "running" : ci === "ok" ? "passed" : ci === "cancelled" ? "cancelled" : "failed"} · {ago(run.updatedAt ?? run.createdAt)}</em>
         </button>
         {#if ci === "running"}
           <button
@@ -294,7 +294,9 @@
 
   h2 { overflow: hidden; font-size: var(--fs-xl); text-overflow: ellipsis; white-space: nowrap; }
 
-  .version { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--radius-xs); background: var(--btn-fill); box-shadow: var(--btn-sheen); font-family: var(--font-mono); font-size: var(--fs-xs); }
+  .version { display: inline-flex; align-items: center; gap: 5px; max-width: 160px; height: 22px; padding: 0 8px; border-radius: var(--radius-xs); background: var(--btn-fill); box-shadow: var(--btn-sheen); font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+  .version span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .version:hover { background: var(--btn-fill-hover); }
 
@@ -319,7 +321,7 @@
   .last small,
   .last em { color: var(--text-3); font-size: var(--fs-xs); font-style: normal; }
 
-  .last strong { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: var(--fs-md); }
+  .last strong { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-family: var(--font-mono); font-size: var(--fs-md); }
 
   .last strong.none { color: var(--text-2); font-family: inherit; font-weight: 500; }
 
@@ -339,7 +341,7 @@
 
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 0 18px 12px; color: var(--text-2); font-size: var(--fs-sm); }
 
-  .fact { display: inline-flex; align-items: center; gap: 7px; min-height: var(--btn-h-small); white-space: nowrap; }
+  .fact { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; min-height: var(--btn-h-small); white-space: nowrap; }
 
   .fact em { color: var(--text-3); font-style: normal; }
 
@@ -355,7 +357,12 @@
 
   .fact.ci-running { color: var(--info); }
 
-  .ci-btn { display: inline-flex; align-items: center; gap: 7px; }
+  .ci-btn { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+
+  .ci-btn :global(svg),
+  .ci-btn em { flex: none; }
+
+  .run { overflow: hidden; text-overflow: ellipsis; }
 
   .ci-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
 

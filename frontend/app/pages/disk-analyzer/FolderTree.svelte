@@ -160,7 +160,7 @@
         aria-pressed={d.sort === column.key}
         title="Sort by {column.label.toLowerCase()}"
         onclick={() => d.setSort(column.key)}>{column.label}</button>
-      {#if column.key === "name"}<span class="col share" aria-hidden="true"></span>{/if}
+      {#if column.key === "name"}<span aria-hidden="true"></span>{/if}
     {/each}
   </div>
   <div
@@ -274,8 +274,8 @@
   .lock { display: grid; flex: none; color: var(--text-3); }
   .unread { flex: none; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); font-size: var(--fs-xs); }
   .share { position: relative; display: flex; align-items: center; height: 14px; border-radius: var(--radius-xs); background: rgb(255 255 255 / 0.05); overflow: hidden; }
-  .share .bar { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: rgb(var(--accent-rgb) / 0.55); }
-  .share em { position: relative; margin-left: auto; padding-right: 5px; color: var(--text-2); font-size: var(--fs-xs); font-style: normal; font-variant-numeric: tabular-nums; }
+  .share .bar { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: rgb(var(--accent-rgb) / 0.32); }
+  .share em { position: relative; margin-left: auto; padding-right: 5px; color: var(--text-1); font-size: var(--fs-xs); font-style: normal; font-variant-numeric: tabular-nums; }
   .size, .files, .modified { justify-self: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .size { color: var(--text-1); }
   .files, .modified { color: var(--text-3); }

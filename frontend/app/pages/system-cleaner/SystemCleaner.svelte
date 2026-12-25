@@ -16,6 +16,7 @@
   import { formatRelative } from "../../../lib/format";
   import { formatSize } from "./api";
   import CleanerCard from "./CleanerCard.svelte";
+  import CleanerHero from "./CleanerHero.svelte";
   import CleanOverlay from "./CleanOverlay.svelte";
   import { PageModules } from "../../shell/page-modules.svelte";
   import { cleanerState } from "./state.svelte";
@@ -36,7 +37,7 @@
   let diskOpened = $state(false);
   let previewTimer: ReturnType<typeof setTimeout>;
   let scanButton = $state<HTMLButtonElement>();
-  let toolbar: HTMLElement;
+  let toolbar = $state<HTMLElement>();
 
   function loadPanel(id: Tool) {
     if (id === "health") return panels.load(id, () => import("./SoftwareHealth.svelte"));
@@ -74,7 +75,7 @@
     cleanerState.dismissCelebration();
     await tick();
     if (rescan) {
-      toolbar.focus({ preventScroll: true });
+      toolbar?.focus({ preventScroll: true });
       void cleanerState.scan();
     } else if (document.activeElement === document.body) {
       scanButton?.focus({ preventScroll: true });
@@ -88,44 +89,53 @@
 
 <div id="cleaner-cleanup-panel" class="tool-panel" role="tabpanel" aria-labelledby="cleaner-cleanup-tab" hidden={tab !== "cleanup"} inert={showCleanup}>
 
-<section class="hero surface" aria-label="Cleanup controls" tabindex="-1" bind:this={toolbar}>
-  <div class="stats">
-    <div class="stat">
-      <span class="label">Available to clean</span>
-      <strong class="value" class:shimmer={cleanerState.phase === "scanning" || cleanerState.phase === "scanning-all"}>{cleanerState.scanned || cleanerState.total > 0 ? formatSize(cleanerState.total) : "—"}</strong>
-    </div>
-    <div class="stat">
-      <span class="label">Selected{selectedCount ? ` · ${selectedCount}` : ""}</span>
-      <strong class="value" class:accent={selectedCount > 0}>{formatSize(cleanerState.selectedBytes)}</strong>
-    </div>
-    <div class="stat"><span class="label">Last cleaned</span><strong class="value small" title={lastCleanedTitle}>{lastCleanedLabel}</strong></div>
-  </div>
+{#snippet cancelScan()}
+  <button class="btn" type="button" onclick={() => cleanerState.cancelScan()}><X size={15} /> Cancel scan</button>
+{/snippet}
 
-  <div class="actions">
+<CleanerHero
+  label="Cleanup controls"
+  bind:element={toolbar}
+  stats={[
+    { label: "Available to clean", value: cleanerState.scanned || cleanerState.total > 0 ? formatSize(cleanerState.total) : "—", pending: cleanerState.phase === "scanning" || cleanerState.phase === "scanning-all" },
+    { label: selectedCount ? `Selected · ${selectedCount}` : "Selected", value: formatSize(cleanerState.selectedBytes) },
+    { label: "Last cleaned", value: lastCleanedLabel, title: lastCleanedTitle, small: true },
+  ]}
+>
+  {#snippet actions()}
     <div class="action-group" role="group" aria-label="Scan options">
-      {#if cleanerState.scanning}
-        <button class="btn" type="button" onclick={() => cleanerState.cancelScan()}><X size={15} /> Cancel scan</button>
-      {:else if cleanerState.canScanSystemFolders}
-        <button
-          class="btn"
-          class:primary={!cleanerState.scanned}
-          type="button"
-          disabled={locked}
-          title="With the system folders. Windows asks for administrator approval, and MYLE may use it for up to five minutes."
-          onclick={() => cleanerState.allowAdmin()}
-        >
-          <ShieldCheck size={15} /> Scan everything
-        </button>
-        <button
-          class="btn"
-          type="button"
-          bind:this={scanButton}
-          disabled={locked || cleanerState.appElevated === null}
-          title="Scan without requesting administrator approval"
-          onclick={() => cleanerState.scan()}
-        >
-          <RadarIcon size={15} /> Scan without admin
-        </button>
+      <!-- Cancel takes the place of the scan that runs, so no button moves. -->
+      {#if cleanerState.canScanSystemFolders}
+        {#if cleanerState.scanning && cleanerState.phase !== "scanning"}
+          {@render cancelScan()}
+        {:else}
+          <button
+            class="btn"
+            class:primary={!cleanerState.scanned}
+            type="button"
+            disabled={locked}
+            title="With the system folders. Windows asks for administrator approval, and MYLE may use it for up to five minutes."
+            onclick={() => cleanerState.allowAdmin()}
+          >
+            <ShieldCheck size={15} /> Scan everything
+          </button>
+        {/if}
+        {#if cleanerState.phase === "scanning"}
+          {@render cancelScan()}
+        {:else}
+          <button
+            class="btn"
+            type="button"
+            bind:this={scanButton}
+            disabled={locked || cleanerState.appElevated === null}
+            title="Scan without requesting administrator approval"
+            onclick={() => cleanerState.scan()}
+          >
+            <RadarIcon size={15} /> Scan without admin
+          </button>
+        {/if}
+      {:else if cleanerState.scanning}
+        {@render cancelScan()}
       {:else}
         <button
           class="btn"
@@ -142,39 +152,45 @@
       {/if}
     </div>
     <div class="action-group" role="group" aria-label="Selection and cleanup">
-      {#if cleanerState.scanned}
-        <button class="btn ghost" type="button" disabled={locked || !cleanerState.bulkSelectable.length} title="Downloads, shader and developer caches are selected from their cards." onclick={() => cleanerState.toggleAll()}>
-          <CheckCheck size={15} />
-          {cleanerState.allTicked ? "Deselect all" : "Select all"}
-        </button>
-      {/if}
+      <button class="btn ghost" type="button" disabled={locked || !cleanerState.bulkSelectable.length} title={cleanerState.scanned ? "Downloads, shader and developer caches are selected from their cards." : "Scan first"} onclick={() => cleanerState.toggleAll()}>
+        <CheckCheck size={15} />
+        {cleanerState.allTicked ? "Deselect all" : "Select all"}
+      </button>
       <button class="btn primary" type="button" disabled={locked || !selectedCount} onclick={() => cleanerState.clean()}>
         <Sparkles size={15} />
         Clean{selectedCount ? ` ${formatSize(cleanerState.selectedBytes)}` : ""}
       </button>
     </div>
-  </div>
-
-  <div class="hero-footer">
-    <p class="status" role="status">
-      {#if cleanerState.phase !== "idle"}<LoaderCircle size={13} class="spin" />{:else if cleanerState.scanned}<CheckCheck size={13} />{/if}
-      {cleanerState.status}
-    </p>
+  {/snippet}
+  {#snippet status()}
+    {#if cleanerState.phase !== "idle"}<LoaderCircle size={13} class="spin" />{:else if cleanerState.scanned}<CheckCheck size={13} />{/if}
+    {cleanerState.status}
+  {/snippet}
+  {#snippet corner()}
     <button class="icon-btn" type="button" aria-label="Cleanup sound" aria-pressed={cleanerState.soundEnabled} title={cleanerState.soundEnabled ? "Mute cleanup sound" : "Enable cleanup sound"} onclick={() => cleanerState.toggleSound()}>
       {#if cleanerState.soundEnabled}<Volume2 size={15} />{:else}<VolumeX size={15} />{/if}
     </button>
-  </div>
-</section>
+  {/snippet}
+</CleanerHero>
 
 {#if cleanerState.error}
-  <div class="message"><Banner tone="bad">{cleanerState.error}</Banner></div>
+  <div class="message">
+    <Banner tone="bad">
+      {cleanerState.error}
+      {#snippet actions()}<button class="btn small" type="button" disabled={locked} onclick={() => void cleanerState.retry()}>Try again</button>{/snippet}
+    </Banner>
+  </div>
 {/if}
 
-<div class="grid">
-  {#each cleanerState.categories as category, index (category.id)}
-    <CleanerCard {category} {index} />
-  {/each}
-</div>
+{#if cleanerState.categories.length}
+  <div class="grid">
+    {#each cleanerState.categories as category, index (category.id)}
+      <CleanerCard {category} {index} />
+    {/each}
+  </div>
+{:else if !cleanerState.error}
+  <div class="loading"><Skeleton shape="cards" count={9} label="Loading what can be cleaned" /></div>
+{/if}
 
 </div>
 {#snippet panelLoading(id: "health" | "disk")}
@@ -184,14 +200,14 @@
       {#snippet actions()}<button class="btn small" onclick={() => loadPanel(id)}>Try again</button>{/snippet}
     </Banner>
   {:else}
-    <Skeleton shape={id === "health" ? "cards" : "panes"} label="Loading {id === "health" ? "Software Health" : "Disk Analyzer"}" />
+    <Skeleton shape="panes" label="Loading {id === "health" ? "Software Health" : "Disk Analyzer"}" />
   {/if}
 {/snippet}
 
 <div id="cleaner-health-panel" class="tool-panel health-panel" role="tabpanel" aria-labelledby="cleaner-health-tab" hidden={tab !== "health"}>
   {#if healthOpened}
     {@const SoftwareHealth = panels.loaded.health}
-    {#if SoftwareHealth}<SoftwareHealth />{:else if tab === "health"}{@render panelLoading("health")}{/if}
+    {#if SoftwareHealth}<SoftwareHealth active={tab === "health"} />{:else if tab === "health"}{@render panelLoading("health")}{/if}
   {/if}
 </div>
 <div id="cleaner-disk-panel" class="tool-panel disk-panel" role="tabpanel" aria-labelledby="cleaner-disk-tab" hidden={tab !== "disk"}>
@@ -217,38 +233,15 @@
   .health-panel:not([hidden]),
   .disk-panel:not([hidden]) { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 0; }
 
-  .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; margin-bottom: 12px; padding: 14px 18px 8px; }
-
-  .hero:focus { outline: none; }
-
-  .stats { display: flex; flex-wrap: wrap; gap: 9px 34px; }
-
-  .stat { display: grid; gap: 2px; }
-
-  .label { color: var(--text-3); font-size: var(--fs-sm); }
-
-  .value { min-width: 60px; font-size: var(--fs-xl); font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
-
-  .value.small { font-size: var(--fs-lg); line-height: 1.45; }
-
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-left: auto; }
-
   .action-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-
-  .hero-footer { display: flex; flex: 1 0 100%; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding-top: 6px; border-top: 1px solid var(--line); }
-
-  .status { display: flex; align-items: center; gap: 7px; color: var(--text-3); font-size: var(--fs-sm); }
-
-  .status :global(svg) { flex: none; }
 
   .message { margin-bottom: 12px; }
 
   /* Columns follow the window: ~3 at 1080p, 4 at 1440p, 5 at 4K. */
-  .grid { --cols: 3; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); align-items: stretch; gap: 12px; }
-  @media (max-width: 760px) { .grid { --cols: 1; } }
-  @media (min-width: 761px) and (max-width: 1199px) { .grid { --cols: 2; } }
-  @media (min-width: 2200px) { .grid { --cols: 4; } }
-  @media (min-width: 3200px) { .grid { --cols: 5; } }
-
-  @media (max-width: 860px) { .actions { margin-left: 0; } }
+  .grid, .loading { --cols: 3; }
+  .grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); align-items: stretch; gap: 12px; }
+  @media (max-width: 760px) { .grid, .loading { --cols: 1; } }
+  @media (min-width: 761px) and (max-width: 1199px) { .grid, .loading { --cols: 2; } }
+  @media (min-width: 2200px) { .grid, .loading { --cols: 4; } }
+  @media (min-width: 3200px) { .grid, .loading { --cols: 5; } }
 </style>

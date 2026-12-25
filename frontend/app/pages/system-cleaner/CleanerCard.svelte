@@ -50,7 +50,7 @@
     if (health.busy) return "Wait for the Software Health operation to finish.";
     if (requiresAdmin) return cleanerState.appElevated
       ? "Run Scan to measure this system folder."
-      : "Choose Scan system folders and approve administrator access to scan this category.";
+      : "Choose Scan everything and approve administrator access to scan this category.";
     if (!cleanerState.scanned) return "Run a scan before selecting this category.";
     if (done) return "This category was already processed. Scan again to select it.";
     if (!measured) return "Scan again to measure this category before selecting it.";
@@ -69,7 +69,7 @@
       <span class="desc">{category.description}</span>
     </span>
     {#if pending}
-      <span class="scan-state"><Radar size={14} /> Scanning</span>
+      <span class="scan-state" role="img" aria-label="Scanning" title="Scanning"><Radar size={15} /></span>
     {:else if measured && !requiresAdmin}
       <strong class="size measured">{formatSize(measured.bytes)}</strong>
     {:else}
@@ -79,7 +79,7 @@
   </label>
   {#if !done}
     <div class="foot">
-      <span class="hint" data-tip={limitedToUser && measured ? "Choose Scan system folders to include shared Windows files." : category.hint}>
+      <span class="hint" data-tip={limitedToUser && measured ? "Scan everything also counts the shared Windows files." : category.hint}>
         {#if scanningSystemFiles && !category.adminOnly}
           {#if measured}{measured.files.toLocaleString()} user files <span aria-hidden="true">·</span>{/if}
           <span class="scan-state"><Radar size={12} /> Scanning system files</span>
@@ -137,6 +137,8 @@
   .titles { flex: 1; min-width: 0; }
   .name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; overflow-wrap: anywhere; font-size: var(--fs-md); font-weight: 600; line-height: 1.25; }
   .desc { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.3; }
+  /* As wide for a sign as for a size: the words beside it do not wrap anew while a scan runs. */
+  .size, .head .scan-state { min-width: 58px; justify-content: flex-end; text-align: right; }
   .size { flex: none; font-size: var(--fs-md); font-weight: 600; font-variant-numeric: tabular-nums; }
   .foot { display: flex; align-items: center; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
   .hint { display: flex; align-items: center; gap: 4px; color: var(--text-2); font-size: var(--fs-sm); flex-wrap: wrap; }

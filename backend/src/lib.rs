@@ -4,6 +4,7 @@ mod autoclicker;
 mod autologin;
 mod apps;
 pub mod cleaner;
+mod closing;
 mod cloud;
 mod com;
 mod console;
@@ -458,6 +459,7 @@ pub fn run() {
             cleaner::downloads::cleaner_downloads_delete,
             cleaner::health::cleaner_health_scan,
             cleaner::health::cleaner_health_apply_batch,
+            cleaner::health::cleaner_health_recheck,
             cleaner::health::cleaner_health_restore_list,
             cleaner::health::cleaner_health_restore,
             cleaner::health::cleaner_health_reveal,

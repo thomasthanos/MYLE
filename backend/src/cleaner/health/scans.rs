@@ -5,7 +5,7 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use uuid::Uuid;
 use super::{registry_leftovers, sys};
-use super::{Finding, Target};
+use super::{Blocked, Finding, Target};
 /// Reports how far a scan is, 0..1.
 pub type Tick<'a> = &'a (dyn Fn(f32) + Sync);
 pub(super) struct Scan {
@@ -47,6 +47,20 @@ pub(super) fn finding(module: &'static str, title: impl Into<String>) -> Finding
         cleanup_action: None,
         recommended: false,
         review_reason: None,
+        blocked: None,
+    }
+}
+/// For what is the whole PC's: only an administrator changes that.
+fn machine_wide(hive: &str) -> Option<Blocked> {
+    (hive == "HKLM" && !crate::elevated_pipe::is_elevated(std::process::id())).then_some(Blocked::Admin)
+}
+/// What people call the browser `exe`.
+pub(super) fn browser_name(exe: &str) -> &'static str {
+    match exe {
+        "msedge.exe" => "Microsoft Edge",
+        "brave.exe" => "Brave",
+        "firefox.exe" => "Firefox",
+        _ => "Google Chrome",
     }
 }
 // ─── Installed software, once, for several scans ─────────────────────────────
@@ -619,14 +633,12 @@ fn unclaimed_confidence(idle_days: u64, empty: bool) -> u8 {
 }
 /// What a leftover holds and since when, for the person deciding about it.
 fn contents_line(files: usize, names: &[String], idle_days: u64) -> String {
-    let since = format!("Nothing in it changed for {idle_days} days.");
-    match files {
-        0 => format!("It is empty. {since}"),
-        1 => format!("It holds one file, {}. {since}", names.join("")),
-        _ => {
-            let more = if files > names.len() { ", …" } else { "" };
-            format!("It holds {files} files, such as {}{more}. {since}", names.join(", "))
-        }
+    match (files, names) {
+        (0, _) => format!("Empty, and unchanged for {idle_days} days."),
+        (1, [name, ..]) => format!("One file, {name}, unchanged for {idle_days} days."),
+        (_, []) => format!("{files} files, unchanged for {idle_days} days."),
+        (_, [one]) => format!("{files} files, such as {one}, unchanged for {idle_days} days."),
+        (_, [some @ .., last]) => format!("{files} files, such as {} and {last}, unchanged for {idle_days} days.", some.join(", ")),
     }
 }
 /// Whether a folder nothing claims may be shown for review: a readable name
@@ -784,44 +796,37 @@ fn leftovers(tick: Tick) -> Scan {
                     // Single-pass stats gathering (size, file count, sample names).
                     let (size, files, names) = sys::folder_stats(&path, 20_000, 3);
                     let empty = files == 0;
-                    // User data directories in AppData are always deletable by the current user.
-                    let deletable = user_data || sys::can_delete(&path);
                     let mut f = finding("leftovers", name.clone());
                     f.path = Some(path.to_string_lossy().into_owned());
                     f.size = Some(size);
-                    let mut holds = contents_line(files, &names, idle);
+                    f.detail = contents_line(files, &names, idle);
+                    if let Some(owner) = owner {
+                        f.app = Some(owner.name.clone());
+                        f.evidence.push(format!("{} was installed here. Its uninstaller is gone, and no program is left in the folder.", owner.name));
+                        f.review_reason = Some("A missing uninstaller does not prove that nobody wants the rest. Look inside first.".into());
+                    } else {
+                        f.evidence.push(
+                            "Nothing on this PC goes by this name: no installed program, running or recently run app, service, Store app, shortcut, command-line tool or game.".into(),
+                        );
+                        f.confidence = Some(unclaimed_confidence(idle, empty));
+                        if empty && directory_is_empty(&path) {
+                            f.recommended = true;
+                        } else if saves {
+                            f.review_reason = Some("Games keep their saves here. Check that none of them is a game you still play.".into());
+                        } else if !programs.is_empty() {
+                            f.review_reason = Some("It has programs of its own. Check that none is a portable app you still start by hand.".into());
+                        } else {
+                            f.review_reason = Some("Found by its name only, and a program's folder can be named differently from the program. Look inside first.".into());
+                        }
+                    }
                     if !programs.is_empty() {
                         let more = if programs.len() > 3 { ", …" } else { "" };
-                        holds.push_str(&format!(
-                            " Its programs ({}{more}) don't run, start with Windows, have a shortcut or sit on the PATH.",
+                        f.evidence.push(format!(
+                            "The programs in it ({}{more}) do not run, do not start with Windows, and have no shortcut or place on the PATH.",
                             programs[..programs.len().min(3)].join(", ")
                         ));
                     }
-                    if let Some(owner) = owner {
-                        f.detail = format!(
-                            "The registered uninstaller for {} is missing. No app executable was found in its old installation folder. {holds}",
-                            owner.name
-                        );
-                        f.review_reason = Some("A missing uninstaller does not prove all remaining data is unwanted. Review the folder before moving it to the Recycle Bin.".into());
-                    } else {
-                        f.detail = format!(
-                            "Nothing on this PC uses this name: no installed program, running or recently run app, service, Store app, shortcut, command-line tool or game. {holds}"
-                        );
-                        f.confidence = Some(unclaimed_confidence(idle, empty));
-                        if empty && deletable && directory_is_empty(&path) {
-                            f.recommended = true;
-                        } else if saves {
-                            f.review_reason = Some("Games keep their saves here: check none of them is a game you still play before moving it to the Recycle Bin.".into());
-                        } else if !programs.is_empty() {
-                            f.review_reason = Some("It has programs of its own: check it is not a portable app you still start by hand before moving it to the Recycle Bin.".into());
-                        } else {
-                            f.review_reason = Some("Found by its name only: a program's data folder can be named differently from the program. Check what is inside before moving it to the Recycle Bin.".into());
-                        }
-                    }
-                    if !deletable {
-                        f.flags.push("Needs administrator".into());
-                        f.detail.push_str(" Only an administrator can move it: run MYLE as administrator for this one.");
-                    }
+                    f.blocked = sys::needs_admin(&path).then_some(Blocked::Admin);
                     f.actions = vec!["recycle"];
                     findings.push((f, Target::Paths(vec![path])));
                 }
@@ -868,11 +873,12 @@ fn leftovers(tick: Tick) -> Scan {
         if app.install_location.is_some() {
             continue;
         }
-        let mut f = finding("leftovers", format!("Registry: {}", app.name));
-        f.detail = format!("An Uninstall entry under {hive} with no uninstaller and no folder.");
+        let mut f = finding("leftovers", app.name.clone());
+        f.detail = "An entry in Windows' list of apps, with no uninstaller and no folder.".into();
         f.path = Some(format!("{hive}\\{key_name}"));
         f.confidence = Some(60);
-        f.review_reason = Some("No installation folder was registered. This entry alone cannot prove the application was uninstalled.".into());
+        f.blocked = machine_wide(hive);
+        f.review_reason = Some("It never said where it was installed, so the entry alone does not prove that the app is gone.".into());
         f.actions = vec!["deleteKey"];
         out.push((
             f,
@@ -909,25 +915,24 @@ fn broken() -> Vec<(Finding, Target)> {
             .into_iter()
             .collect();
         let mut f = finding("broken", app.name.clone());
-        let mut why = Vec::new();
-        if uninstaller_missing {
-            why.push("its uninstaller is gone");
-        }
-        if location_missing {
-            why.push("its install folder is gone");
-        }
         f.detail = format!(
-            "This entry is broken: {}. Windows still lists it.",
-            why.join(" and ")
+            "Windows still lists it, but {}.",
+            match (uninstaller_missing, location_missing) {
+                (true, true) => "its uninstaller and its folder are gone",
+                (true, false) => "its uninstaller is gone",
+                _ => "its folder is gone",
+            }
         );
         f.path = Some(format!("{hive}\\{key_name}"));
         f.confidence = Some(75);
         f.recommended = location_missing && uninstaller_missing;
         if location_status == sys::Presence::Unknown || uninstaller_status == sys::Presence::Unknown
         {
-            f.review_reason = Some("Some installation information could not be verified. Review this entry; remaining folders are kept by default.".into());
+            f.review_reason = Some("MYLE could not check all it says about its installation.".into());
+        } else if !f.recommended {
+            f.review_reason = Some("Part of it is still there. Folders that are left stay, unless you choose otherwise.".into());
         }
-        f.flags = why.iter().map(|w| w.to_string()).collect();
+        f.blocked = machine_wide(hive);
         f.actions = vec!["forceClean", "deleteKey"];
         out.push((
             f,
@@ -946,6 +951,10 @@ struct Rule {
     /// Relative to %LOCALAPPDATA% (`L:`) or %APPDATA% (`R:`).
     rel: &'static str,
     what: &'static str,
+    /// What it is good for, and what going costs.
+    about: &'static str,
+    /// Why somebody may want to keep it.
+    careful: Option<&'static str>,
     exe: Option<&'static str>,
 }
 impl Rule {
@@ -964,87 +973,124 @@ const REDUNDANT: &[Rule] = &[
         app: "Google Chrome",
         rel: r"L:Google\Chrome\User Data\Crashpad\reports",
         what: "crash reports",
+        about: "What it wrote down when something went wrong.",
+        careful: None,
         exe: Some("chrome.exe"),
     },
     Rule {
         app: "Google Chrome",
         rel: r"L:Google\Chrome\User Data\GrShaderCache",
         what: "shader cache",
+        about: "Graphics it gets ready again while you browse.",
+        careful: None,
         exe: Some("chrome.exe"),
     },
     Rule {
         app: "Brave",
         rel: r"L:BraveSoftware\Brave-Browser\User Data\Crashpad\reports",
         what: "crash reports",
+        about: "What it wrote down when something went wrong.",
+        careful: None,
         exe: Some("brave.exe"),
     },
     Rule {
         app: "Discord",
         rel: r"R:discord\Crashpads",
         what: "crash dumps",
+        about: "What it wrote down when it crashed.",
+        careful: None,
         exe: Some("Discord.exe"),
     },
     Rule {
         app: "Discord",
         rel: r"R:discord\logs",
         what: "logs",
+        about: "Its own notes about what it did.",
+        careful: None,
         exe: Some("Discord.exe"),
     },
     Rule {
         app: "Slack",
         rel: r"R:Slack\logs",
         what: "logs",
+        about: "Its own notes about what it did.",
+        careful: None,
         exe: Some("slack.exe"),
     },
     Rule {
         app: "Spotify",
         rel: r"L:Spotify\Storage",
         what: "media cache",
+        about: "Songs and pictures it keeps, so they start sooner.",
+        careful: Some("Songs you downloaded for listening without internet are in it too. Spotify has to download them again."),
         exe: Some("Spotify.exe"),
     },
     Rule {
         app: "Spotify",
         rel: r"L:Spotify\Browser\Crashpad",
         what: "crash dumps",
+        about: "What it wrote down when it crashed.",
+        careful: None,
         exe: Some("Spotify.exe"),
     },
     Rule {
         app: "Steam",
         rel: r"L:Steam\htmlcache",
         what: "web cache",
+        about: "Pages of the shop and of the browser in games. Websites you signed in to there ask you again.",
+        careful: None,
         exe: Some("steam.exe"),
     },
     Rule {
         app: "Zoom",
         rel: r"R:Zoom\logs",
         what: "logs",
+        about: "Its own notes about what it did.",
+        careful: None,
         exe: Some("Zoom.exe"),
     },
     Rule {
         app: "Adobe",
         rel: r"L:Adobe\CameraRaw\Cache",
-        what: "cache",
+        what: "Camera Raw cache",
+        about: "Previews of your photos. They are made again when you open a photo.",
+        careful: None,
         exe: None,
     },
     Rule {
         app: "Unity",
         rel: r"L:Unity\cache",
         what: "package cache",
+        about: "Packages it downloaded. A project gets the ones it needs again.",
+        careful: None,
         exe: None,
     },
     Rule {
         app: "pip",
         rel: r"L:pip\cache",
         what: "download cache",
+        about: "Packages it downloaded. It gets the ones it needs again.",
+        careful: None,
         exe: None,
     },
     Rule {
         app: "npm",
         rel: r"L:npm-cache\_cacache",
         what: "download cache",
+        about: "Packages it downloaded. It gets the ones it needs again.",
+        careful: None,
         exe: None,
     },
 ];
+/// The program a cache folder of the list belongs to: its file, and its name.
+pub(super) fn cache_owner(path: &Path) -> Option<(&'static str, &'static str)> {
+    let rule = cache_rule(path)?;
+    Some((rule.exe?, rule.app))
+}
+fn cache_rule(path: &Path) -> Option<&'static Rule> {
+    let (local, roaming) = (sys::env_dir("LOCALAPPDATA"), sys::env_dir("APPDATA"));
+    REDUNDANT.iter().find(|rule| rule.path(local.as_deref(), roaming.as_deref()).as_deref() == Some(path))
+}
 fn redundant() -> Vec<(Finding, Target)> {
     let local = sys::env_dir("LOCALAPPDATA");
     let roaming = sys::env_dir("APPDATA");
@@ -1060,25 +1106,16 @@ fn redundant() -> Vec<(Finding, Target)> {
         if size < 1_000_000 {
             continue;
         }
-        let mut f = finding("redundant", format!("{}: {}", rule.app, rule.what));
-        let running = rule.exe.map(sys::running_status).transpose();
-        if matches!(running, Ok(Some(true))) {
-            f.detail = format!(
-                "{} is currently open and using this cache. Close {} to clean it.",
-                rule.app, rule.app
-            );
-            f.review_reason = Some(format!(
-                "{} is running. Moving files while in use will be blocked by Windows.",
-                rule.app
-            ));
-            f.recommended = false;
-        } else if running.is_ok() {
-            f.detail = "Rebuilt by the app when needed; settings and sign-ins are left alone.".into();
-            f.recommended = true;
-        } else {
-            f.detail = format!("Could not check if {} is running.", rule.app);
-            f.review_reason =
-                Some("Close the app before moving its cache to the Recycle Bin.".into());
+        let mut f = finding("redundant", format!("{} {}", rule.app, rule.what));
+        f.app = Some(rule.app.into());
+        f.detail = rule.about.into();
+        f.review_reason = rule.careful.map(Into::into);
+        match rule.exe.map(sys::running_status).transpose() {
+            Ok(running) => {
+                f.recommended = rule.careful.is_none();
+                f.blocked = running.filter(|&open| open).map(|_| Blocked::program(rule.app));
+            }
+            Err(_) => f.review_reason = Some(format!("MYLE could not check whether {} is open. Close it first.", rule.app)),
         }
         f.path = Some(path.to_string_lossy().into_owned());
         f.size = Some(size);
@@ -1117,7 +1154,9 @@ fn hibernation(tick: Tick) -> Vec<(Finding, Target)> {
             }
             let enabled = startup_enabled(hive, &name);
             let mut f = finding("hibernation", name.clone());
-            f.detail = format!("Starts with Windows ({hive}): {command}");
+            f.evidence.push(format!("Command: {command}"));
+            f.evidence.push(if hive == "HKLM" { "It starts for everyone who uses this PC." } else { "It starts for you only." }.into());
+            f.blocked = machine_wide(hive);
             f.path = Some(program);
             f.enabled = Some(enabled);
             f.flags = vec!["Startup".into()];
@@ -1153,7 +1192,7 @@ fn hibernation(tick: Tick) -> Vec<(Finding, Target)> {
                     None => true,
                 };
                 let mut f = finding("hibernation", name.trim_end_matches(".lnk").to_string());
-                f.detail = "A shortcut in your Startup folder.".into();
+                f.evidence.push("A shortcut in your Startup folder.".into());
                 f.path = Some(entry.path().to_string_lossy().into_owned());
                 f.enabled = Some(enabled);
                 f.flags = vec!["Startup folder".into()];
@@ -1199,11 +1238,10 @@ fn hibernation(tick: Tick) -> Vec<(Finding, Target)> {
         }
         for (name, path, ram, cpu, count) in programs.into_iter().take(12) {
             let mut f = finding("hibernation", name);
-            let processes = if count > 1 { format!(" ({count} processes)") } else { String::new() };
             f.detail = format!(
-                "Runs in the background{processes}: {:.0} MB memory, {:.0} s CPU so far.",
-                ram as f64 / 1_048_576.0,
-                cpu
+                "{} the processor for {} so far.",
+                if count > 1 { format!("{count} processes, which kept") } else { "Kept".into() },
+                if cpu < 90.0 { format!("{cpu:.0} seconds") } else { format!("{:.0} minutes", cpu / 60.0) }
             );
             f.path = Some(path);
             f.size = Some(ram);
@@ -1230,7 +1268,7 @@ fn hibernation(tick: Tick) -> Vec<(Finding, Target)> {
                 continue;
             }
             let mut f = finding("hibernation", display);
-            f.detail = format!("A third-party service set to start automatically: {name}");
+            f.evidence.push(format!("Service: {name}"));
             f.path = Some(program);
             f.enabled = Some(true);
             f.flags = vec!["Service".into(), "Auto".into()];
@@ -1275,14 +1313,6 @@ fn permissions() -> Vec<(Finding, Target)> {
                     continue;
                 }
                 let mut f = finding("permissions", name);
-                f.detail = format!(
-                    "{label}: {}.",
-                    if value == "Allow" {
-                        "access is allowed"
-                    } else {
-                        "access is blocked"
-                    }
-                );
                 f.path = Some(if app.contains('#') {
                     app.replace('#', "\\")
                 } else {
@@ -1313,12 +1343,6 @@ fn permissions() -> Vec<(Finding, Target)> {
                 continue;
             }
             let mut f = finding("permissions", name);
-            f.detail = if disabled {
-                "Running in the background is blocked."
-            } else {
-                "It may run in the background when it is not open."
-            }
-            .into();
             f.path = Some(app);
             f.enabled = Some(!disabled);
             f.flags = vec!["Background".into()];
@@ -1457,7 +1481,7 @@ fn notifications(tick: Tick) -> Vec<(Finding, Target)> {
                 continue;
             }
             let mut f = finding("notifications", name);
-            f.detail = "Windows notifications from this app.".into();
+            f.evidence.push(format!("Windows knows it as {app}."));
             f.enabled = Some(enabled);
             f.flags = vec!["Windows".into()];
             f.actions = if enabled {
@@ -1495,6 +1519,12 @@ fn chrome_profiles(user_data: &Path) -> Vec<PathBuf> {
         .filter(|p| p.join("Preferences").is_file())
         .collect()
 }
+/// A website as people write it: `https://www.example.com:443` is `example.com`.
+fn site_name(address: &str) -> String {
+    let host = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host = host.trim_end_matches('/').trim_end_matches(":443").trim_end_matches(":80");
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
 fn chrome_sites(exe: &'static str, rel: &str) -> Vec<(Finding, Target)> {
     let Some(local) = sys::env_dir("LOCALAPPDATA") else {
         return Vec::new();
@@ -1519,17 +1549,16 @@ fn chrome_sites(exe: &'static str, rel: &str) -> Vec<(Finding, Target)> {
             if entry.get("setting").and_then(|s| s.as_i64()) != Some(1) {
                 continue; // 1 = allow.
             }
-            let site = key.split(',').next().unwrap_or(key).to_string();
-            let mut f = finding("notifications", site.clone());
-            f.detail = format!(
-                "{} may show push notifications from this site.",
-                exe.trim_end_matches(".exe")
-            );
-            f.enabled = Some(true);
-            f.flags = vec![exe.trim_end_matches(".exe").to_string()];
-            if sys::running(exe) {
-                f.flags.push("Close the browser".into());
-            }
+            let site = key.split(',').next().unwrap_or(key);
+            let mut f = finding("notifications", site_name(site));
+            let browser = browser_name(exe);
+            f.app = Some(browser.into());
+            f.detail = match profile.file_name().and_then(|name| name.to_str()) {
+                Some("Default") | None => browser.into(),
+                Some(name) => format!("{browser}, {name}"),
+            };
+            f.flags = vec!["Website".into()];
+            f.blocked = sys::running(exe).then(|| Blocked::program(browser));
             f.actions = vec!["block"];
             out.push((
                 f,
@@ -1558,13 +1587,12 @@ fn firefox_sites() -> Vec<(Finding, Target)> {
             continue;
         }
         // permissions.sqlite is a locked binary; counting needs the browser's own tools. Offer a single switch to block new requests via user.js.
-        let mut f = finding("notifications", "Firefox: site notifications");
-        f.detail = "Block new notification requests in this Firefox profile (existing ones stay until you clear them in Settings).".into();
+        let mut f = finding("notifications", "New websites in Firefox");
+        f.app = Some("Firefox".into());
+        f.detail = "Blocks their requests from now on. Websites you already allowed stay.".into();
         f.path = Some(entry.path().to_string_lossy().into_owned());
-        f.flags = vec!["Firefox".into()];
-        if sys::running("firefox.exe") {
-            f.flags.push("Close Firefox".into());
-        }
+        f.flags = vec!["Website".into()];
+        f.blocked = sys::running("firefox.exe").then(|| Blocked::program("Firefox"));
         f.actions = vec!["block"];
         out.push((
             f,
@@ -1655,15 +1683,13 @@ pub(super) fn recycle_check(module: &str, path: &Path) -> Result<(), String> {
         "installers" if temp_folders().any(|parent| path.parent() == Some(parent.as_path())) && old_installer(path, &meta) => Ok(()),
         "installers" => Err("It changed after the scan, so it stays.".into()),
         "redundant" => {
-            let local = sys::env_dir("LOCALAPPDATA");
-            let roaming = sys::env_dir("APPDATA");
-            let rule = REDUNDANT
-                .iter()
-                .find(|rule| meta.is_dir() && rule.path(local.as_deref(), roaming.as_deref()).as_deref() == Some(path))
-                .ok_or("It is not one of the known cache folders, so it stays.")?;
+            let rule = cache_rule(path).filter(|_| meta.is_dir()).ok_or("It is not one of the known cache folders, so it stays.")?;
+            if let Some(careful) = rule.careful {
+                return Err(careful.into());
+            }
             match rule.exe.map(sys::running_status) {
                 None | Some(Ok(false)) => Ok(()),
-                Some(Ok(true)) => Err(format!("{} is running and uses this {}. Close it, then clean again.", rule.app, rule.what)),
+                Some(Ok(true)) => Err(Blocked::program(rule.app).reason()),
                 Some(Err(_)) => Err(format!("MYLE could not check whether {} is running, so its {} stays.", rule.app, rule.what)),
             }
         }
@@ -1727,14 +1753,16 @@ fn installers() -> Vec<(Finding, Target)> {
                 continue;
             }
             let mut f = finding("installers", entry.file_name().to_string_lossy().into_owned());
-            f.detail = format!("An old installer in {}.", dir.display());
+            let age = meta.modified().map(sys::days_since).unwrap_or_default();
+            f.detail = format!("In {}, {age} days old.", if downloads { "Downloads" } else { "the temporary files" });
             if downloads {
                 f.flags.push("Downloads".into());
+                f.review_reason = Some("You downloaded it yourself. Keep it if you may need it again.".into());
             }
             f.path = Some(path.to_string_lossy().into_owned());
             f.size = Some(meta.len());
             f.confidence = Some(85);
-            f.recommended = true;
+            f.recommended = !downloads;
             f.actions = vec!["recycle"];
             out.push((f, Target::Paths(vec![path])));
         }
@@ -1744,9 +1772,9 @@ fn installers() -> Vec<(Finding, Target)> {
 // ─── 8. Suspicious software & extensions ─────────────────────────────────────
 fn suspicious(tick: Tick) -> Vec<(Finding, Target)> {
     let mut out = Vec::new();
-    out.extend(browser_extensions("Chrome", r"Google\Chrome\User Data"));
+    out.extend(browser_extensions("Google Chrome", r"Google\Chrome\User Data"));
     tick(0.1);
-    out.extend(browser_extensions("Edge", r"Microsoft\Edge\User Data"));
+    out.extend(browser_extensions("Microsoft Edge", r"Microsoft\Edge\User Data"));
     tick(0.2);
     out.extend(browser_extensions(
         "Brave",
@@ -1795,10 +1823,10 @@ fn browser_extensions(browser: &'static str, rel: &str) -> Vec<(Finding, Target)
             }
             let mut flags = Vec::new();
             if matches!(location, 5) {
-                flags.push("Unpacked / developer mode".to_string());
+                flags.push("loaded from a folder");
             }
             if matches!(location, 4) {
-                flags.push("Side-loaded".to_string());
+                flags.push("added by another program");
             }
             if data
                 .get("was_installed_by_default")
@@ -1807,24 +1835,23 @@ fn browser_extensions(browser: &'static str, rel: &str) -> Vec<(Finding, Target)
                 && !from_store
                 && !matches!(location, 10)
             {
-                flags.push("Not from the Web Store".to_string());
+                flags.push("not from the Web Store");
             }
             if flags.is_empty() {
                 continue;
             }
-            let mut f = finding("suspicious", format!("{name} ({browser})"));
-            f.detail = format!(
-                "Extension {ext_id} in {}.",
-                profile
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            );
-            f.flags = flags;
+            let mut f = finding("suspicious", name);
+            f.app = Some(browser.into());
+            f.detail = format!("In {browser}: {}.", flags.join(", "));
+            f.evidence.push(format!(
+                "Extension {ext_id}, in the profile {} of {browser}.",
+                profile.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            ));
+            f.flags = vec!["Extension".into()];
             f.confidence = Some(50);
             // Never auto-removed: show it, and open the extensions page to act.
             let exe = match browser {
-                "Edge" => "msedge.exe",
+                "Microsoft Edge" => "msedge.exe",
                 "Brave" => "brave.exe",
                 _ => "chrome.exe",
             };
@@ -1842,7 +1869,7 @@ fn browser_extensions(browser: &'static str, rel: &str) -> Vec<(Finding, Target)
 }
 fn scheme(browser: &str) -> &'static str {
     match browser {
-        "Edge" => "edge://",
+        "Microsoft Edge" => "edge://",
         "Brave" => "brave://",
         _ => "chrome://",
     }
@@ -1875,18 +1902,16 @@ fn suspicious_startup() -> Vec<(Finding, Target)> {
         }
         let mut f = finding("suspicious", name.clone());
         f.detail = if sig.signer.is_empty() {
-            format!("A startup program with no signature: {program}")
+            "It starts with Windows, and nobody signed it.".into()
         } else {
-            format!(
-                "A startup program whose signature ({}) is not valid: {program}",
-                sig.signer
-            )
+            format!("It starts with Windows, and its signature ({}) is not valid.", sig.signer)
         };
+        f.blocked = machine_wide(hive);
         f.path = Some(program);
         f.enabled = Some(startup_enabled(hive, &name));
         f.flags = vec!["Startup".into(), "Unsigned".into()];
         f.confidence = Some(45);
-        f.actions = vec!["disable"];
+        f.actions = vec![if f.enabled == Some(true) { "disable" } else { "enable" }];
         out.push((
             f,
             Target::Startup {
@@ -1929,12 +1954,12 @@ fn suspicious_tasks() -> Vec<(Finding, Target)> {
             continue;
         }
         let mut f = finding("suspicious", name.trim_start_matches('\\').to_string());
-        f.detail = format!("A scheduled task running an unsigned program: {exe}");
+        f.detail = "Windows runs it on a schedule, and nobody signed it.".into();
         f.path = Some(exe);
         f.enabled = Some(true);
         f.flags = vec!["Scheduled task".into(), "Unsigned".into()];
         f.confidence = Some(45);
-        f.actions = vec!["disable", "enable"];
+        f.actions = vec!["disable"];
         out.push((f, Target::Task { name }));
     }
     out
@@ -2253,11 +2278,11 @@ mod tests {
         assert_eq!(unclaimed_confidence(IDLE_DAYS + 65, false), 70);
         assert_eq!(unclaimed_confidence(400, true), 95);
         assert!(unclaimed_confidence(IDLE_DAYS, true) > unclaimed_confidence(IDLE_DAYS, false));
-        assert_eq!(contents_line(0, &[], 40), "It is empty. Nothing in it changed for 40 days.");
-        assert_eq!(contents_line(1, &["a.ini".into()], 40), "It holds one file, a.ini. Nothing in it changed for 40 days.");
+        assert_eq!(contents_line(0, &[], 40), "Empty, and unchanged for 40 days.");
+        assert_eq!(contents_line(1, &["a.ini".into()], 40), "One file, a.ini, unchanged for 40 days.");
         assert_eq!(
             contents_line(12, &["a.ini".into(), "b.log".into(), "c.json".into()], 40),
-            "It holds 12 files, such as a.ini, b.log, c.json, …. Nothing in it changed for 40 days."
+            "12 files, such as a.ini, b.log and c.json, unchanged for 40 days."
         );
         let dir = std::env::temp_dir().join(format!("myle-health-contents-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join(r"deep\er")).unwrap();
@@ -2267,12 +2292,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
-    fn a_folder_this_user_made_can_be_deleted() {
-        let dir = std::env::temp_dir().join(format!("myle-health-delete-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&dir).unwrap();
-        assert!(sys::can_delete(&dir));
-        std::fs::remove_dir(&dir).unwrap();
-        assert!(!sys::can_delete(&dir), "a folder that is gone can't be moved either");
+    fn only_missing_rights_need_an_administrator() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = crate::test_dirs::temp_dir("health-rights");
+        assert!(!sys::needs_admin(&dir));
+        let file = dir.join("held.log");
+        let held = fs::OpenOptions::new().create(true).truncate(true).write(true).share_mode(0).open(&file).unwrap();
+        assert!(!sys::needs_admin(&file), "a program holds it: that program has to close, nothing else");
+        drop(held);
+        fs::remove_file(&file).unwrap();
+        assert!(!sys::needs_admin(&file), "it is gone");
+        if !crate::elevated_pipe::is_elevated(std::process::id()) {
+            assert!(sys::needs_admin(&sys::env_dir("SystemRoot").unwrap().join("System32")));
+        }
+    }
+    #[test]
+    fn websites_and_programs_go_by_the_names_people_know() {
+        for (address, name) in [("https://www.example.com:443", "example.com"), ("http://news.example.org:80/", "news.example.org"), ("https://example.com:8443", "example.com:8443"), ("[*.]example.com", "[*.]example.com")] {
+            assert_eq!(site_name(address), name);
+        }
+        let logs = sys::env_dir("APPDATA").unwrap().join(r"discord\logs");
+        assert_eq!(cache_owner(&logs), Some(("Discord.exe", "Discord")));
+        assert_eq!(cache_owner(&logs.join("one.log")), None, "the folder itself, not something in it");
+        let pip = sys::env_dir("LOCALAPPDATA").unwrap().join(r"pip\cache");
+        assert_eq!(cache_owner(&pip), None, "no program to close");
     }
     #[test]
     #[ignore = "scans this PC's leftovers (PowerShell, AppData); changes nothing"]

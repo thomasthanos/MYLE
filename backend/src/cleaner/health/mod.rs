@@ -41,7 +41,7 @@ pub struct Finding {
     pub confidence: Option<u8>,
     /// For switches: on now?
     pub enabled: Option<bool>,
-    /// Short labels: "Unsigned", "Developer mode", "Needs administrator"…
+    /// Short labels: "Unsigned", "Developer mode", "Camera"…
     pub flags: Vec<String>,
     /// What can be done: "recycle", "forceClean", "deleteKey", "disable",
     /// "enable", "manual", "revoke", "allow", "mute", "unmute", "block", "open".
@@ -49,7 +49,30 @@ pub struct Finding {
     pub cleanup_action: Option<&'static str>,
     pub recommended: bool,
     pub review_reason: Option<String>,
+    /// What stands in the way right now; without it, it can be cleaned or changed.
+    pub blocked: Option<Blocked>,
 }
+/// What has to happen before a finding can be cleaned or changed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Blocked {
+    /// Its program is open, and uses it.
+    Program { name: String },
+    /// This account may not.
+    Admin,
+}
+impl Blocked {
+    fn program(name: &str) -> Self {
+        Self::Program { name: name.into() }
+    }
+    fn reason(&self) -> String {
+        match self {
+            Self::Program { name } => format!("{name} is open and uses it. Close {name}, then try again."),
+            Self::Admin => ADMIN_ONLY.into(),
+        }
+    }
+}
+const ADMIN_ONLY: &str = "Only an administrator can do this. Restart MYLE as administrator.";
 /// What a finding points at; never leaves the backend.
 #[derive(Clone, Debug)]
 pub enum Target {
@@ -191,6 +214,8 @@ pub struct ApplyResult {
     pub message: Option<String>,
     pub title: String,
     pub app: Option<String>,
+    /// The findings that stay but are different now: a switch that was used, one that turned out to be blocked.
+    pub changed: Vec<Finding>,
 }
 /// The outcome of one change, before it becomes an `ApplyResult`.
 #[derive(Clone, Debug, PartialEq)]
@@ -199,11 +224,23 @@ enum Outcome {
     AlreadyGone,
     /// Left in place on purpose, with the reason.
     Kept(String),
+    /// Left in place until something else happens, with the reason.
+    Blocked(Blocked, String),
     Failed(String),
 }
 impl From<Result<(), String>> for Outcome {
     fn from(result: Result<(), String>) -> Self {
-        result.map_or_else(Self::Failed, |()| Self::Cleaned)
+        match result {
+            Ok(()) => Self::Cleaned,
+            Err(message) if message == ADMIN_ONLY => Blocked::Admin.into(),
+            Err(message) => Self::Failed(message),
+        }
+    }
+}
+impl From<Blocked> for Outcome {
+    fn from(blocked: Blocked) -> Self {
+        let reason = blocked.reason();
+        Self::Blocked(blocked, reason)
     }
 }
 impl ApplyResult {
@@ -211,7 +248,7 @@ impl ApplyResult {
         let (status, message) = match outcome {
             Outcome::Cleaned => ("cleaned", None),
             Outcome::AlreadyGone => ("alreadyGone", None),
-            Outcome::Kept(reason) => ("kept", Some(reason)),
+            Outcome::Kept(reason) | Outcome::Blocked(_, reason) => ("kept", Some(reason)),
             Outcome::Failed(reason) => ("failed", Some(reason)),
         };
         Self {
@@ -221,6 +258,7 @@ impl ApplyResult {
             message,
             title: finding.map_or_else(|| "Unavailable item".into(), |f| f.title.clone()),
             app: finding.and_then(|f| f.app.clone()),
+            changed: Vec::new(),
         }
     }
 }
@@ -277,6 +315,14 @@ fn target_identity(target: &Target) -> String {
         Target::Info => "info".into(),
     }
 }
+/// The program that has to be closed before `target` is changed: its file, and its name for people.
+fn program_of(module: &str, target: &Target) -> Option<(&'static str, &'static str)> {
+    match target {
+        Target::Paths(paths) if module == "redundant" => paths.first().and_then(|path| scans::cache_owner(path)),
+        Target::ChromeSite { exe, .. } | Target::FirefoxNotify { exe, .. } => Some((exe, scans::browser_name(exe))),
+        _ => None,
+    }
+}
 fn prepare_finding(f: &mut Finding, target: &Target) {
     let identity = if matches!(target, Target::Info) {
         format!("info:{}:{:?}", f.title, f.path)
@@ -296,7 +342,7 @@ fn prepare_finding(f: &mut Finding, target: &Target) {
     };
     if f.cleanup_action.is_some() && !f.recommended && f.review_reason.is_none() {
         f.review_reason =
-            Some("Review before cleaning; this may still belong to software you use.".into());
+            Some("It may still belong to a program you use.".into());
     }
 }
 /// One finding per id (the first): the page keys its list by id, and a
@@ -360,7 +406,6 @@ mod identity_tests {
             actions: vec![],
             cleanup_action: None,
             recommended: false,
-            review_reason: None,
             ..Default::default()
         };
         let mut items: Vec<_> = ["first", "second", "third"].map(|detail| (process(detail), Target::Info)).into();
@@ -443,7 +488,6 @@ mod identity_tests {
             actions: vec!["recycle"],
             cleanup_action: None,
             recommended: false,
-            review_reason: None,
             ..Default::default()
         };
         prepare_finding(&mut f, &Target::Paths(vec![PathBuf::from(r"C:\old")]));
@@ -469,7 +513,7 @@ mod identity_tests {
     async fn native_commands_refuse_concurrent_changes_and_stale_ids() {
         let guard = OPERATION.lock().await;
         assert!(
-            apply_batch(vec![], false, None)
+            apply_batch(vec![], false, &[], None)
                 .await
                 .unwrap_err()
                 .contains("busy")
@@ -487,6 +531,7 @@ mod identity_tests {
                 action: "recycle".into(),
             }],
             false,
+            &[],
             None,
         )
         .await
@@ -515,7 +560,6 @@ mod identity_tests {
             actions: vec!["deleteKey", "forceClean"],
             cleanup_action: Some("deleteKey"),
             recommended: false,
-            review_reason: None,
             ..Default::default()
         };
         let requests = vec![
@@ -673,18 +717,42 @@ pub async fn cleaner_health_scan(
     .await
     .map_err(|e| e.to_string())
 }
-/// Does `action` to the findings `ids` of the last scan.
+/// The findings whose program was closed since the scan, or opened again, as they stand now. Asked every few seconds
+/// while the page shows such a finding; costs one look at what runs.
+#[tauri::command(async)]
+pub fn cleaner_health_recheck() -> Vec<Finding> {
+    // A scan or a change replaces the findings itself.
+    if OPERATION.try_lock().is_err() {
+        return Vec::new();
+    }
+    let Some(running) = crate::cleaner::targets::running_programs() else { return Vec::new() };
+    let mut store = FOUND.lock().unwrap_or_else(|p| p.into_inner());
+    store.values_mut().filter_map(|(finding, target)| look_again(finding, target, &running)).collect()
+}
+/// The finding, if its program was closed or opened since it was last looked at.
+fn look_again(finding: &mut Finding, target: &Target, running: &std::collections::HashSet<String>) -> Option<Finding> {
+    let (exe, name) = program_of(finding.module, target)?;
+    let now = running.contains(&exe.to_lowercase()).then(|| Blocked::program(name));
+    (finding.blocked != now).then(|| {
+        finding.blocked = now;
+        finding.clone()
+    })
+}
+/// Does `action` to the findings `ids` of the last scan. `close_programs`: the ones the user agreed to close, by name;
+/// no other is touched, also one that was opened since the question.
 #[tauri::command]
 pub async fn cleaner_health_apply_batch(
     items: Vec<BatchItem>,
     automatic: Option<bool>,
+    close_programs: Vec<String>,
     on_event: Channel<BatchProgress>,
 ) -> Result<Vec<ApplyResult>, String> {
-    apply_batch(items, automatic.unwrap_or(false), Some(on_event)).await
+    apply_batch(items, automatic.unwrap_or(false), &close_programs, Some(on_event)).await
 }
 async fn apply_batch(
     items: Vec<BatchItem>,
     automatic: bool,
+    close_programs: &[String],
     on_event: Option<Channel<BatchProgress>>,
 ) -> Result<Vec<ApplyResult>, String> {
     let _operation = OPERATION
@@ -719,18 +787,17 @@ async fn apply_batch(
     let total = items.len();
     let elevated = crate::elevated_pipe::is_elevated(std::process::id());
     let mut covered: HashMap<String, ApplyResult> = HashMap::new();
+    // The programs that did not close: asked once, not once for each of their items.
+    let mut open: HashMap<&'static str, Outcome> = HashMap::new();
     let mut results = Vec::new();
+    let say = |done: usize, current: String| {
+        if let Some(channel) = &on_event {
+            let _ = channel.send(BatchProgress { done, total, current });
+        }
+    };
     for (index, (request, item)) in items.into_iter().enumerate() {
         let BatchItem { id, action } = request;
-        if let Some(channel) = &on_event {
-            let _ = channel.send(BatchProgress {
-                done: index,
-                total,
-                current: item
-                    .as_ref()
-                    .map_or_else(|| "Unavailable item".into(), |(f, _)| f.title.clone()),
-            });
-        }
+        say(index, item.as_ref().map_or_else(|| "Unavailable item".into(), |(f, _)| f.title.clone()));
         let Some((finding, target)) = item else {
             results.push(ApplyResult::of(id, None, Outcome::Failed("Scan again: this item is no longer listed.".into())));
             continue;
@@ -738,7 +805,7 @@ async fn apply_batch(
         // Scan & clean leaves the choice to this backend: each finding is
         // cleaned with its own action, or kept with the reason.
         let action = if automatic {
-            match automatic_choice(&finding, &target, elevated) {
+            match automatic_choice(&finding, &target) {
                 Ok(chosen) if action == "auto" || action == chosen => chosen.to_string(),
                 Ok(_) => {
                     results.push(ApplyResult::of(id, Some(&finding), Outcome::Kept("Choose this item in the list to apply a different action.".into())));
@@ -781,30 +848,112 @@ async fn apply_batch(
             target
         };
         let claims = action_claims(&target, &action);
-        let outcome = apply_one(&finding, &target, &action, automatic, elevated).await;
-        let result = ApplyResult::of(id, Some(&finding), outcome);
+        // Its program goes first: Windows does not move files that are in use, and a browser writes its settings over ours.
+        let program = program_of(finding.module, &target).filter(|(exe, _)| !automatic && crate::processes::runs(exe));
+        let outcome = match program {
+            Some((exe, _)) if open.contains_key(exe) => open[exe].clone(),
+            Some((exe, name)) => {
+                let closed = if close_programs.iter().any(|agreed| agreed == name) {
+                    say(index, format!("Closing {name}…"));
+                    let used = target.clone();
+                    blocking(move || {
+                        crate::closing::close(exe, name)?;
+                        // Its helpers go a moment later, and hold its files until then.
+                        if let Target::Paths(paths) = &used {
+                            paths.iter().for_each(|path| crate::closing::wait_for(path));
+                        }
+                        Ok(())
+                    })
+                    .await
+                    .and_then(|closed| closed)
+                } else {
+                    Err(Blocked::program(name).reason())
+                };
+                match closed {
+                    Ok(()) => {
+                        say(index, finding.title.clone());
+                        apply_one(&finding, &target, &action, automatic, elevated).await
+                    }
+                    Err(reason) => {
+                        let outcome = Outcome::Blocked(Blocked::program(name), reason);
+                        open.insert(exe, outcome.clone());
+                        outcome
+                    }
+                }
+            }
+            None => apply_one(&finding, &target, &action, automatic, elevated).await,
+        };
+        let changed = settle(&id, &target, &action, &outcome);
+        let mut result = ApplyResult::of(id, Some(&finding), outcome);
         for claim in claims {
             covered.insert(claim, result.clone());
         }
+        result.changed = changed;
         results.push(result);
     }
-    if let Some(channel) = &on_event {
-        let _ = channel.send(BatchProgress {
-            done: total,
-            total,
-            current: String::new(),
-        });
-    }
+    say(total, String::new());
     Ok(results)
+}
+/// The way back of a switch: what it offers once `action` was done, and whether it is on then.
+fn switched(action: &str) -> Option<(&'static str, bool)> {
+    Some(match action {
+        "disable" => ("enable", false),
+        "enable" => ("disable", true),
+        "revoke" => ("allow", false),
+        "allow" => ("revoke", true),
+        "mute" => ("unmute", false),
+        "unmute" => ("mute", true),
+        _ => return None,
+    })
+}
+/// Brings the findings kept here up to date with what was just done, and returns the ones that stay but are different:
+/// the page needs no new scan for it.
+fn settle(id: &str, target: &Target, action: &str, outcome: &Outcome) -> Vec<Finding> {
+    let mut store = FOUND.lock().unwrap_or_else(|p| p.into_inner());
+    match outcome {
+        Outcome::Cleaned | Outcome::AlreadyGone => match switched(action) {
+            Some((back, on)) => {
+                // The same start-up entry can stand in two categories.
+                let same = target_identity(target);
+                store
+                    .values_mut()
+                    .filter(|(finding, other)| finding.enabled.is_some() && target_identity(other) == same)
+                    .map(|(finding, _)| {
+                        finding.enabled = Some(on);
+                        finding.actions = vec![back];
+                        finding.clone()
+                    })
+                    .collect()
+            }
+            None => {
+                if action != "open" {
+                    store.remove(id);
+                }
+                Vec::new()
+            }
+        },
+        Outcome::Blocked(blocked, _) => store
+            .get_mut(id)
+            .map(|(finding, _)| {
+                finding.blocked = Some(blocked.clone());
+                finding.clone()
+            })
+            .into_iter()
+            .collect(),
+        Outcome::Kept(_) | Outcome::Failed(_) => Vec::new(),
+    }
 }
 /// What Scan & clean does with a finding on its own: the action, or why the
 /// finding stays. Only items with positive evidence of what they are and
 /// whose owner is gone qualify: recommended folders and files the Recycle Bin
 /// takes back, and a known app's leftovers whose proof held at the scan
 /// (`Proof`, checked again right before the change).
-fn automatic_choice(finding: &Finding, target: &Target, elevated: bool) -> Result<&'static str, String> {
+fn automatic_choice(finding: &Finding, target: &Target) -> Result<&'static str, String> {
     const NO_EVIDENCE: &str = "MYLE found this item but has no evidence strong enough to remove it on its own. Review it in the list.";
     let review = || finding.review_reason.clone().unwrap_or_else(|| NO_EVIDENCE.into());
+    if let Some(blocked) = finding.blocked.as_ref().filter(|_| finding.recommended) {
+        return Err(blocked.reason());
+    }
     match target {
         Target::Paths(_) if matches!(finding.module, "leftovers" | "redundant" | "installers") => {
             if finding.flags.iter().any(|flag| flag == "Downloads") {
@@ -816,16 +965,7 @@ fn automatic_choice(finding: &Finding, target: &Target, elevated: bool) -> Resul
                 Err(review())
             }
         }
-        Target::AppLeftover { .. } => {
-            let action = finding.cleanup_action.filter(|_| finding.recommended).ok_or_else(review)?;
-            if !elevated && finding.flags.iter().any(|flag| flag == "Needs administrator") {
-                return Err(format!(
-                    "Needs administrator: {} is machine-wide. Restart MYLE as administrator to remove it; it was checked and has a backup plan.",
-                    finding.path.as_deref().unwrap_or("this item")
-                ));
-            }
-            Ok(action)
-        }
+        Target::AppLeftover { .. } => finding.cleanup_action.filter(|_| finding.recommended).ok_or_else(review),
         Target::UninstallKey { .. } => Err(finding.review_reason.clone().unwrap_or_else(|| {
             "A broken entry in Windows' list of installed apps is removed only when you choose it: it may be the last record of what was installed.".into()
         })),
@@ -999,7 +1139,7 @@ fn writable(hive: &str, path: &str) -> Result<winreg::RegKey, String> {
 }
 fn denied(hive: &str, error: std::io::Error) -> String {
     if error.kind() == std::io::ErrorKind::PermissionDenied && hive == "HKLM" {
-        "Needs administrator: run MYLE as administrator for this one.".into()
+        ADMIN_ONLY.into()
     } else {
         error.to_string()
     }
@@ -1007,10 +1147,7 @@ fn denied(hive: &str, error: std::io::Error) -> String {
 /// Before a browser file is edited: the browser must be closed.
 fn closed(exe: &str) -> Result<(), String> {
     if sys::running(exe) {
-        Err(format!(
-            "Close {} first: it rewrites its settings while open.",
-            exe.trim_end_matches(".exe")
-        ))
+        Err(format!("Close {} first: it writes over its settings while it is open.", scans::browser_name(exe)))
     } else {
         Ok(())
     }
@@ -1038,6 +1175,22 @@ async fn recycle_and_remember(
     }
     result
 }
+/// What was done, for the history: "Zoom, camera (blocked)".
+fn in_words(finding: &Finding, action: &str) -> String {
+    let done = match action {
+        "disable" => "turned off",
+        "enable" => "turned on",
+        "allow" => "allowed",
+        "mute" => "muted",
+        "unmute" => "unmuted",
+        "manual" => "only when needed",
+        _ => "blocked",
+    };
+    match (finding.module, finding.flags.first()) {
+        ("permissions", Some(what)) => format!("{}, {} ({done})", finding.title, what.to_lowercase()),
+        _ => format!("{} ({done})", finding.title),
+    }
+}
 /// Runs a Windows tool (reg.exe, schtasks.exe) on a blocking thread: each
 /// takes up to seconds, and the async workers stay free for the app.
 async fn run_tool(program: &str, args: &[&str]) -> Result<String, String> {
@@ -1061,10 +1214,29 @@ fn recycle_outcome(result: Result<(), String>) -> Outcome {
             Outcome::Kept("It changed right before it was moved, so it stays. Scan again to check it.".into())
         }
         Err(message) if message.ends_with(GONE) => Outcome::AlreadyGone,
-        Err(message) if message.ends_with(ADMIN) => {
-            Outcome::Kept(format!("Needs administrator: {message} Restart MYLE as administrator to move it."))
-        }
+        Err(message) if message.ends_with(ADMIN) => Blocked::Admin.into(),
         Err(message) => Outcome::Failed(message),
+    }
+}
+/// Moves `paths` to the Recycle Bin; one that a program holds open says which program.
+async fn move_to_bin(module: &'static str, title: &str, paths: Vec<PathBuf>, rule: Option<&'static str>) -> Outcome {
+    let result = recycle_and_remember(module, title, paths.clone(), rule).await;
+    if result.as_ref().is_err_and(|message| message.ends_with(crate::disk_analyzer::delete::IN_USE)) {
+        let holders = blocking(move || {
+            let mut names: Vec<String> = paths.iter().flat_map(|path| crate::closing::holders(path)).collect();
+            names.dedup();
+            names
+        });
+        return Outcome::Failed(in_use(&holders.await.unwrap_or_default()));
+    }
+    recycle_outcome(result)
+}
+/// Who to close, in a sentence.
+fn in_use(names: &[String]) -> String {
+    match names {
+        [] => "A program has something in it open. Close that program, then try again.".into(),
+        [one] => format!("{one} has something in it open. Close it, then try again."),
+        [rest @ .., last] => format!("{} and {last} have something in it open. Close them, then try again.", rest.join(", ")),
     }
 }
 /// The items of `paths` still there; `Err` when one cannot be checked.
@@ -1107,7 +1279,7 @@ async fn apply_one(
                     }
                 }
             }
-            recycle_outcome(recycle_and_remember(module, title, present, automatic.then_some(module)).await)
+            move_to_bin(module, title, present, automatic.then_some(module)).await
         }
         (Target::UninstallKey { hive, path, dirs }, "deleteKey" | "forceClean") => {
             let (entry_hive, entry_path) = (*hive, path.clone());
@@ -1135,16 +1307,14 @@ async fn apply_one(
             }
             if action == "forceClean" {
                 let present: Vec<PathBuf> = dirs.iter().filter(|d| d.is_dir()).cloned().collect();
-                if !present.is_empty()
-                    && let Err(error) = recycle_and_remember(module, &format!("{title}: folders"), present, None).await
-                {
-                    return Outcome::Failed(error);
+                if !present.is_empty() {
+                    match move_to_bin(module, &format!("{title}: folders"), present, None).await {
+                        Outcome::Cleaned | Outcome::AlreadyGone => {}
+                        stays => return stays,
+                    }
                 }
             }
-            match delete_key(&key) {
-                Ok(()) => Outcome::Cleaned,
-                Err(error) => Outcome::Failed(denied(hive, error)),
-            }
+            delete_key(&key).map_err(|error| denied(hive, error)).into()
         }
         (Target::AppLeftover { keys, folders, proof, prune }, "deleteKey" | "recycle") => {
             clean_app_leftover(finding, keys, folders, proof, prune.as_ref(), elevated).await
@@ -1187,11 +1357,8 @@ async fn clean_app_leftover(
         Ok(Err(outcome)) => return outcome,
         Err(error) => return Outcome::Failed(error),
     };
-    let machine = keys.iter().filter(|key| key.hive == "HKLM").count();
-    if machine > 0 && !elevated {
-        return Outcome::Kept(format!(
-            "Needs administrator: {machine} of its Registry keys are machine-wide (HKLM). Restart MYLE as administrator to remove them."
-        ));
+    if !elevated && keys.iter().any(|key| key.hive == "HKLM") {
+        return Blocked::Admin.into();
     }
     if !keys.is_empty() {
         let outcome = remove_keys(finding.module, &finding.title, keys, prune.cloned()).await;
@@ -1200,7 +1367,7 @@ async fn clean_app_leftover(
         }
     }
     if !folders.is_empty() {
-        return recycle_outcome(recycle_and_remember(finding.module, &finding.title, folders, Some("owned")).await);
+        return move_to_bin(finding.module, &finding.title, folders, Some("owned")).await;
     }
     Outcome::Cleaned
 }
@@ -1211,7 +1378,7 @@ async fn remove_keys(module: &'static str, title: &str, keys: Vec<KeyRef>, prune
     for key in &keys {
         if let Err(error) = key_parent(key, true) {
             return if error.kind() == std::io::ErrorKind::PermissionDenied {
-                Outcome::Kept(format!("Needs administrator: Windows does not let this account remove {}.", key.shown()))
+                Blocked::Admin.into()
             } else {
                 Outcome::Failed(format!("MYLE could not open {}: {error}", key.shown()))
             };
@@ -1318,7 +1485,7 @@ fn backup_keys(keys: &[KeyRef], file: &Path) -> Result<(), String> {
 }
 async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Result<(), String> {
     let module = finding.module;
-    let title = &finding.title;
+    let title = &in_words(finding, action);
     match (target, action) {
         (
             Target::Startup {
@@ -1351,7 +1518,7 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
             }
             remember(
                 module,
-                &format!("{title} ({action}d)"),
+                title,
                 Undo::Binary {
                     hive: (*hive).into(),
                     path: approved.clone(),
@@ -1371,7 +1538,7 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
         (Target::Service { name, start }, "manual") => {
             remember(
                 module,
-                &format!("{title}: Manual"),
+                title,
                 Undo::Service {
                     name: name.clone(),
                     start: *start,
@@ -1384,7 +1551,7 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
             let old = sys::string(&key, "Value");
             remember(
                 module,
-                &format!("{title} ({action})"),
+                title,
                 Undo::Text {
                     hive: "HKCU".into(),
                     path: path.clone(),
@@ -1400,7 +1567,6 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
             set_dwords(
                 module,
                 title,
-                action,
                 "HKCU",
                 path,
                 &names,
@@ -1412,7 +1578,6 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
             set_dwords(
                 module,
                 title,
-                action,
                 "HKCU",
                 path,
                 &names,
@@ -1435,7 +1600,7 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
             site["setting"] = serde_json::json!(2);
             remember(
                 module,
-                &format!("{title} (blocked)"),
+                title,
                 Undo::ChromeSite {
                     exe: (*exe).into(),
                     prefs: prefs.to_string_lossy().into_owned(),
@@ -1463,7 +1628,7 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
             text.push_str("user_pref(\"permissions.default.desktop-notification\", 2); // MYLE: block new notification requests\n");
             remember(
                 module,
-                &format!("{title} (blocked)"),
+                title,
                 Undo::UserJs {
                     exe: (*exe).into(),
                     path: user_js.to_string_lossy().into_owned(),
@@ -1480,7 +1645,7 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
         (Target::Task { name }, "disable") => {
             remember(
                 module,
-                &format!("{title} (disabled)"),
+                title,
                 Undo::Task { name: name.clone() },
             )?;
             run_tool("schtasks.exe", &["/Change", "/TN", name, "/Disable"])
@@ -1499,7 +1664,7 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
 }
 fn task_error(error: &str) -> String {
     if error.to_lowercase().contains("denied") {
-        "Needs administrator: run MYLE as administrator for this task.".into()
+        ADMIN_ONLY.into()
     } else {
         error.to_string()
     }
@@ -1507,7 +1672,6 @@ fn task_error(error: &str) -> String {
 fn set_dwords(
     module: &str,
     title: &str,
-    action: &str,
     hive: &str,
     path: &str,
     names: &[String],
@@ -1517,7 +1681,7 @@ fn set_dwords(
     let old: Vec<Option<u32>> = names.iter().map(|n| sys::dword(&key, n)).collect();
     remember(
         module,
-        &format!("{title} ({action})"),
+        title,
         Undo::Dword {
             hive: hive.into(),
             path: path.into(),
@@ -1665,6 +1829,88 @@ mod reveal_tests {
     }
 }
 #[cfg(test)]
+mod blocked_tests {
+    use super::*;
+    fn keep(finding: &Finding, target: &Target) {
+        FOUND.lock().unwrap().insert(finding.id.clone(), (finding.clone(), target.clone()));
+    }
+    fn kept(id: &str) -> Option<Finding> {
+        FOUND.lock().unwrap().get(id).map(|(finding, _)| finding.clone())
+    }
+    /// A start-up entry as two scans find it.
+    fn start_up(module: &'static str) -> (Finding, Target) {
+        let mut finding = scans::finding(module, "Fixture");
+        finding.enabled = Some(true);
+        finding.actions = vec!["disable"];
+        let target = Target::Startup { hive: "HKCU", approved: "Software\\Fixture".into(), name: "health-settle".into() };
+        prepare_finding(&mut finding, &target);
+        (finding, target)
+    }
+    #[test]
+    fn a_switch_turns_over_wherever_it_is_listed_and_needs_no_new_scan() {
+        let [(first, target), (second, _)] = ["hibernation", "suspicious"].map(start_up);
+        assert_ne!(first.id, second.id);
+        keep(&first, &target);
+        keep(&second, &target);
+        let changed = settle(&first.id, &target, "disable", &Outcome::Cleaned);
+        assert_eq!(changed.len(), 2);
+        assert!(changed.iter().all(|finding| finding.enabled == Some(false) && finding.actions == ["enable"]));
+        assert!(settle(&second.id, &target, "enable", &Outcome::Failed("no".into())).is_empty());
+        let back = settle(&second.id, &target, "enable", &Outcome::Cleaned);
+        assert!(back.iter().all(|finding| finding.enabled == Some(true) && finding.actions == ["disable"]));
+        assert_eq!(kept(&first.id).unwrap().enabled, Some(true));
+        // Opened in the browser: nothing about it changed. Cleaned: it is gone from here too.
+        assert!(settle(&first.id, &target, "open", &Outcome::Cleaned).is_empty() && kept(&first.id).is_some());
+        for id in [&first.id, &second.id] {
+            assert!(settle(id, &target, "manual", &Outcome::Cleaned).is_empty() && kept(id).is_none());
+        }
+    }
+    #[test]
+    fn a_cache_waits_while_its_program_is_open_and_not_a_moment_longer() {
+        let logs = sys::env_dir("APPDATA").unwrap().join(r"discord\logs");
+        let target = Target::Paths(vec![logs]);
+        let mut finding = scans::finding("redundant", "Discord logs");
+        let (open, closed) = (std::collections::HashSet::from(["discord.exe".to_string()]), std::collections::HashSet::new());
+        assert!(look_again(&mut finding, &target, &closed).is_none());
+        assert_eq!(look_again(&mut finding, &target, &open).unwrap().blocked, Some(Blocked::program("Discord")));
+        assert!(look_again(&mut finding, &target, &open).is_none(), "said once");
+        assert_eq!(look_again(&mut finding, &target, &closed).unwrap().blocked, None);
+        // The same folder as a leftover has no program to wait for.
+        finding.module = "leftovers";
+        assert!(look_again(&mut finding, &target, &open).is_none());
+    }
+    #[test]
+    fn what_blocks_an_item_reaches_the_page_and_stays_with_it() {
+        assert_eq!(serde_json::to_value(Blocked::program("Discord")).unwrap(), serde_json::json!({ "kind": "program", "name": "Discord" }));
+        assert_eq!(serde_json::to_value(Blocked::Admin).unwrap(), serde_json::json!({ "kind": "admin" }));
+        assert_eq!(Outcome::from(Err::<(), _>(denied("HKLM", std::io::ErrorKind::PermissionDenied.into()))), Blocked::Admin.into());
+        assert_eq!(recycle_outcome(Err(format!(r"C:\ProgramData\Old: {}", crate::disk_analyzer::delete::ADMIN))), Blocked::Admin.into());
+        let mut finding = scans::finding("leftovers", "Old");
+        let target = Target::Paths(vec![PathBuf::from(r"C:\ProgramData\Old health fixture")]);
+        prepare_finding(&mut finding, &target);
+        keep(&finding, &target);
+        let changed = settle(&finding.id, &target, "recycle", &Blocked::Admin.into());
+        assert_eq!(changed[0].blocked, Some(Blocked::Admin));
+        let result = ApplyResult::of(finding.id.clone(), Some(&finding), Blocked::Admin.into());
+        assert_eq!((result.ok, result.status, result.message.as_deref()), (false, "kept", Some(ADMIN_ONLY)));
+        FOUND.lock().unwrap().remove(&finding.id);
+    }
+    #[test]
+    fn the_history_says_what_was_done_in_words() {
+        let mut finding = scans::finding("permissions", "Zoom");
+        finding.flags = vec!["Camera".into()];
+        assert_eq!(in_words(&finding, "revoke"), "Zoom, camera (blocked)");
+        assert_eq!(in_words(&scans::finding("hibernation", "Steam"), "disable"), "Steam (turned off)");
+        assert_eq!(in_words(&scans::finding("notifications", "example.com"), "block"), "example.com (blocked)");
+    }
+    #[test]
+    fn whoever_holds_a_file_is_named() {
+        assert_eq!(in_use(&["Notepad".into()]), "Notepad has something in it open. Close it, then try again.");
+        assert_eq!(in_use(&["A".into(), "B".into(), "C".into()]), "A, B and C have something in it open. Close them, then try again.");
+        assert!(in_use(&[]).starts_with("A program has"));
+    }
+}
+#[cfg(test)]
 mod apply_tests {
     use super::*;
     use crate::test_dirs::TestKey;
@@ -1751,7 +1997,7 @@ mod apply_tests {
         let needs_admin = apply_one(&admin_finding, &admin_target, "deleteKey", true, false).await;
         let still_there = key.present().unwrap();
         assert_eq!(reinstalled, Outcome::Kept("Fixture app is installed again.".into()));
-        assert!(matches!(needs_admin, Outcome::Kept(ref reason) if reason.starts_with("Needs administrator")), "{needs_admin:?}");
+        assert_eq!(needs_admin, Blocked::Admin.into());
         assert!(still_there);
     }
 
@@ -1801,19 +2047,21 @@ mod apply_tests {
         cache.recommended = true;
         let paths = Target::Paths(vec![PathBuf::from(r"C:\Cache")]);
         prepare_finding(&mut cache, &paths);
-        assert_eq!(automatic_choice(&cache, &paths, false), Ok("recycle"));
+        assert_eq!(automatic_choice(&cache, &paths), Ok("recycle"));
         let mut setup = cache.clone();
         setup.flags.push("Downloads".into());
-        assert!(automatic_choice(&setup, &paths, false).unwrap_err().contains("Downloads"));
+        assert!(automatic_choice(&setup, &paths).unwrap_err().contains("Downloads"));
         let mut folder = cache.clone();
         folder.recommended = false;
         folder.review_reason = Some("Found by its name only.".into());
-        assert_eq!(automatic_choice(&folder, &paths, false), Err("Found by its name only.".into()));
+        assert_eq!(automatic_choice(&folder, &paths), Err("Found by its name only.".into()));
         let (mut machine, target) = leftover(vec![KeyRef { hive: "HKLM", path: r"SOFTWARE\Fixture".into() }], Vec::new(), None);
-        machine.flags.push("Needs administrator".into());
-        assert!(automatic_choice(&machine, &target, false).unwrap_err().starts_with("Needs administrator"));
-        assert_eq!(automatic_choice(&machine, &target, true), Ok("deleteKey"));
+        assert_eq!(automatic_choice(&machine, &target), Ok("deleteKey"));
+        machine.blocked = Some(Blocked::Admin);
+        assert_eq!(automatic_choice(&machine, &target), Err(ADMIN_ONLY.into()));
+        cache.blocked = Some(Blocked::program("Discord"));
+        assert!(automatic_choice(&cache, &paths).unwrap_err().starts_with("Discord is open"));
         let broken = Target::UninstallKey { hive: "HKCU", path: "Software\\Fixture".into(), dirs: Vec::new() };
-        assert!(automatic_choice(&cache, &broken, true).unwrap_err().contains("only when you choose it"));
+        assert!(automatic_choice(&Finding { blocked: None, ..cache }, &broken).unwrap_err().contains("only when you choose it"));
     }
 }

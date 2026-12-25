@@ -190,9 +190,13 @@
     if (showReview || reviewing) await loadCues(showReview);
   }
 
+  /** Asks for the page's state again, after the first answer did not come. */
+  let askAgain = $state<(() => void) | null>(null);
+
   onMount(() => {
     let alive = true;
     let polling = false;
+    askAgain = () => { error = ""; void refresh(true); };
     async function refresh(initial = false) {
       if (polling || (!initial && (pending || !view?.progress))) return;
       polling = true;
@@ -421,7 +425,7 @@
 </script>
 
 <PageHeader title="AI Subtitle Translator" subtitle="Turns the English or Russian subtitles of a video, or of a whole folder, into Greek.">
-  <span class="page-status"><span class="light" class:on={view?.hasKey} class:off={view && !view.hasKey}></span>{view ? (view.hasKey ? "DeepSeek is ready" : "DeepSeek needs a key") : "Checking the key…"}</span>
+  <span class="page-status"><span class="light" class:on={view?.hasKey} class:off={view && !view.hasKey}></span>{view ? (view.hasKey ? "DeepSeek is ready" : "DeepSeek needs a key") : error ? "Not checked" : "Checking the key…"}</span>
   <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={openAiSettings}><KeyRound size={14} /> API keys</button>
 </PageHeader>
 
@@ -475,7 +479,7 @@
     {/if}
 
     {#if problem}
-      <Banner tone="bad">{problem}{#snippet actions()}{#if view && !view.hasKey}<button type="button" class="btn small" disabled={locked} onclick={openAiSettings}>API keys</button>{/if}{/snippet}</Banner>
+      <Banner tone="bad">{problem}{#snippet actions()}{#if view && !view.hasKey}<button type="button" class="btn small" disabled={locked} onclick={openAiSettings}>API keys</button>{:else if !view}<button type="button" class="btn small" onclick={() => askAgain?.()}>Try again</button>{/if}{/snippet}</Banner>
     {/if}
 
     {#if statusHeading && (sourcePath || active || importing)}

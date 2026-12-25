@@ -225,7 +225,7 @@ impl Model {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_enhance(
     state: State<'_, SubtitleTranslator>,
     options: Options,

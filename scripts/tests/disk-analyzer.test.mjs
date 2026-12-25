@@ -582,6 +582,30 @@ test("declining keeps everything, and protected items are never offered", async 
   assert.equal(moved, false);
   assert.match(toast.visible.at(-1).title, /stays where it is/);
 });
+test("a second press opens neither a second question nor a second folder picker", async () => {
+  await scanned();
+  const views = deferred();
+  const nodes = diskApi.nodes;
+  diskApi.nodes = async (...args) => { await views.promise; return nodes(...args); };
+  const first = state.recycle([2]), second = state.recycle([2]);
+  views.resolve();
+  await settle();
+  const third = state.recycle([2]);
+  await settle();
+  confirmState.answer(false);
+  assert.equal(confirmState.current, null, "nothing waits behind the first question");
+  await Promise.all([first, second, third]);
+
+  let pickers = 0;
+  const picked = deferred();
+  diskApi.pickFolder = () => { pickers++; return picked.promise; };
+  const picking = state.pickFolder(), again = state.pickFolder();
+  picked.resolve(null);
+  await Promise.all([picking, again]);
+  assert.equal(pickers, 1);
+  await state.pickFolder();
+  assert.equal(pickers, 2, "after the first is closed it opens again");
+});
 test("the question says plainly when a lot would move", () => {
   const big = view(9, "Videos", "dir", 12 * 1024 ** 3, 12 * 1024 ** 3, { files: 4321, caution: "Save games of Skyrim. Back them up in Game Saves first." });
   const cloud = view(10, "doc.pdf", "cloud", 10, 0);

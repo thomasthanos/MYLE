@@ -65,7 +65,7 @@ pub(crate) async fn subtitle_translator_resume_enhancement(
     enhance::enhance_folder(&state, options, &episodes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_forget_enhancement(
     state: State<'_, SubtitleTranslator>,
 ) -> Result<View, String> {

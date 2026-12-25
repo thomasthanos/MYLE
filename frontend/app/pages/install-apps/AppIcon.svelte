@@ -41,7 +41,7 @@
 
   // Fallback tile: the first letter on a hue derived from the id.
   const hue = $derived([...app.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7));
-  const label = { installed: "Installed", update: "Update available", missing: "Not installed", unknown: "Checking…" };
+  const label = $derived({ installed: "Installed", update: "Update available", missing: "Not installed", unknown: appsState.unknownLabel });
 </script>
 
 <div class="app-icon" class:custom-svg={isCustomSvg} style:--size="{size}px" {@attach lookUpWhenVisible}>

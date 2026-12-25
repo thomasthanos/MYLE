@@ -73,6 +73,9 @@ export function recycleQuestion(items: readonly NodeView[], locked: number, mode
 }
 class DiskAnalyzerState {
   drives = $state.raw<Drive[]>([]);
+  /** The drives were read once: an empty list is really empty. */
+  drivesRead = $state(false);
+  drivesError = $state<string | null>(null);
   /** What Scan scans: a drive's root or a chosen folder. */
   target = $state<string | null>(null);
   phase = $state<Phase>("idle");
@@ -139,12 +142,14 @@ class DiskAnalyzerState {
     this.#loadPromise = (async () => {
       try {
         this.drives = await diskApi.drives();
+        this.drivesRead = true;
+        this.drivesError = null;
         if (!this.target) {
           const first = this.drives.find((d) => d.system) ?? this.drives.find((d) => d.kind === "fixed") ?? this.drives[0];
           this.target = first?.root ?? null;
         }
       } catch (err) {
-        this.error = message(err);
+        this.drivesError = message(err);
       }
     })();
     try {
@@ -162,17 +167,23 @@ class DiskAnalyzerState {
   choose(root: string) {
     if (!this.busy) this.target = root;
   }
+  /** A question or the folder picker is on screen, or on its way there: a second press does not open another. */
+  #asking = false;
   /** Lets the user pick a folder, then scans it. */
   async pickFolder() {
-    if (this.busy) return;
+    if (this.busy || this.#asking) return;
+    this.#asking = true;
     try {
       const folder = await diskApi.pickFolder();
-      if (!folder) return;
+      if (!folder || this.busy) return;
       this.target = folder;
-      await this.scan();
     } catch (err) {
       toast.error(`The folder picker did not open: ${message(err)}`);
+      return;
+    } finally {
+      this.#asking = false;
     }
+    await this.scan();
   }
   async scan() {
     const root = this.target;
@@ -551,26 +562,31 @@ class DiskAnalyzerState {
   async deletePermanently(ids: number[]) {
     return this.#remove(ids, true);
   }
-  async #remove(ids: number[], permanent: boolean) {
-    const scanId = this.scanId;
-    const wanted = ids.filter((id) => id !== SMALLER_ID);
-    if (scanId === null || this.phase !== "ready" || !wanted.length) return;
+  /** What may go, once the user says so; null when nothing does. */
+  async #askToRemove(scanId: number, ids: number[], permanent: boolean): Promise<NodeView[] | null> {
     let views: NodeView[];
     try {
-      views = await diskApi.nodes(scanId, wanted);
+      views = await diskApi.nodes(scanId, ids);
     } catch (err) {
       toast.error(message(err));
-      return;
+      return null;
     }
     const allowed = views.filter((view) => !view.protected);
     const locked = views.length - allowed.length;
     if (!allowed.length) {
       const one = views[0];
       toast.info(views.length === 1 && one ? `“${one.name}” stays where it is. ${one.reason ?? ""}`.trim() : "None of these can be moved to the Recycle Bin.");
-      return;
+      return null;
     }
-    if (!(await confirm(recycleQuestion(allowed, locked, this.sizeMode, permanent)))) return;
-    if (this.phase !== "ready" || this.scanId !== scanId) return;
+    return (await confirm(recycleQuestion(allowed, locked, this.sizeMode, permanent))) ? allowed : null;
+  }
+  async #remove(ids: number[], permanent: boolean) {
+    const scanId = this.scanId;
+    const wanted = ids.filter((id) => id !== SMALLER_ID);
+    if (scanId === null || this.phase !== "ready" || !wanted.length || this.#asking) return;
+    this.#asking = true;
+    const allowed = await this.#askToRemove(scanId, wanted, permanent).finally(() => { this.#asking = false; });
+    if (!allowed || this.phase !== "ready" || this.scanId !== scanId) return;
     this.phase = "deleting";
     this.deletingPermanently = permanent;
     this.deleting = { done: 0, total: allowed.length, current: allowed[0].name };

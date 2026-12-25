@@ -58,7 +58,7 @@
 
 <div class="sa">
   <PageHeader title="Steam Automation" subtitle="Adds playtime, collects trading cards, unlocks achievements and sells what you have twice.">
-    <span class="page-status" title={ready && status?.steamRunning ? "The Steam app is open on this PC" : "Open the Steam app on this PC"}><span class="light" class:on={ready && status?.steamRunning}></span>{ready ? (status?.steamRunning ? "Steam is open" : "Steam is closed") : "Starting…"}</span>
+    <span class="page-status" title={ready && status?.steamRunning ? "The Steam app is open on this PC" : "Open the Steam app on this PC"}><span class="light" class:on={ready && status?.steamRunning}></span>{ready ? (status?.steamRunning ? "Steam is open" : "Steam is closed") : page.error ? "Not checked" : "Starting…"}</span>
     {#if connected}<span class="page-status" title="The Steam account MYLE acts for"><span class="light on"></span>{status?.steamAccount ? `Signed in as ${status.steamAccount}` : "Signed in"}</span>{/if}
     <button class="btn" type="button" title={paused ? "Let everything run again" : "Stop everything until you press Resume"} onclick={() => void page.setPaused(!paused)}>{#if paused}<Play size={14} /> Resume{:else}<Pause size={14} /> Pause{/if}</button>
     <Popover align="end">
@@ -80,7 +80,9 @@
   <Tabs group="steam" label="Steam Automation" {tabs} value={page.view} onchange={(view) => (page.view = view)} />
 
   <div class="main" id="steam-{page.view}-panel" role="tabpanel" aria-labelledby="steam-{page.view}-tab">
-    {#if page.error}<Banner tone="bad">{page.error}</Banner>{/if}
+    {#if page.error || page.settingsError}
+      <Banner tone="bad">{page.error ?? page.settingsError}{#snippet actions()}<button class="btn small" type="button" onclick={() => void page.retry()}>Try again</button>{/snippet}</Banner>
+    {/if}
     {#if page.actionError}<Banner tone="bad" ondismiss={() => (page.actionError = null)}>{page.actionError}</Banner>{/if}
     {#if banner}<Banner tone="warn">{banner}</Banner>{/if}
     {#if status?.purchaseDatesUnknown}<Banner tone="warn">Purchase dates could not be read, so games under 2 hours are left alone for now.</Banner>{/if}

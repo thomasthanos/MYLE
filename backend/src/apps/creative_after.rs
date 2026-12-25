@@ -20,11 +20,6 @@ use super::process::{
 /// A console of the program's own: the user watches what it does.
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
-/// `text` as a NUL-terminated UTF-16 string for a Windows call.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(Some(0)).collect()
-}
-
 /// The app whose files `files` replace: its folder is what its own uninstall
 /// entry records.
 const FILES_APP: &str = "FL Studio 2026";
@@ -332,7 +327,7 @@ fn replace(source: &Path, target: &Path) -> Result<(), CopyError> {
     if !source.is_file() {
         return Err(CopyError::Other(format!("{} is not in the package.", source.display())));
     }
-    let _ = close_holders(target);
+    close_holders(target);
     for attempt in 0..20 {
         match copy_checked(source, target) {
             Ok(()) => return Ok(()),
@@ -391,51 +386,13 @@ fn replace_elevated(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     }
 }
 
-/// Ends every program Windows reports as holding `target` open (Restart
-/// Manager), so the file can be written.
-fn close_holders(target: &Path) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::RestartManager::{
-        RmEndSession, RmGetList, RmRegisterResources, RmStartSession, RM_PROCESS_INFO,
-    };
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-    const SESSION_KEY: usize = 32;
-    let wide = wide(&target.to_string_lossy());
-    let mut key = [0u16; SESSION_KEY + 1];
-    let mut session = 0u32;
-    // SAFETY: every buffer is live for the calls; the session is ended below.
-    unsafe {
-        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 {
-            return Ok(());
-        }
-        let files = [wide.as_ptr()];
-        let founded = RmRegisterResources(session, 1, files.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null());
-        let mut needed = 0u32;
-        let mut count = 0u32;
-        let mut reason = 0u32;
-        let probe = RmGetList(session, &mut needed, &mut count, std::ptr::null_mut(), &mut reason);
-        let mut processes = vec![RM_PROCESS_INFO::default(); usize::try_from(needed).unwrap_or(0).max(1)];
-        let mut count = processes.len() as u32;
-        let listed = RmGetList(session, &mut needed, &mut count, processes.as_mut_ptr(), &mut reason);
-        RmEndSession(session);
-        // 234 is ERROR_MORE_DATA: the first call only says how many there are.
-        if founded != 0 || (probe != 0 && probe != 234) || listed != 0 {
-            return Ok(());
-        }
-        for process in processes.into_iter().take(count as usize) {
-            if process.Process.dwProcessId == std::process::id() {
-                continue;
-            }
-            let handle = OpenProcess(PROCESS_TERMINATE, 0, process.Process.dwProcessId);
-            if handle.is_null() {
-                continue;
-            }
-            TerminateProcess(handle, 0);
-            CloseHandle(handle);
-        }
+/// Ends every program that holds `target` open, so the file can be written.
+fn close_holders(target: &Path) {
+    let holders = crate::closing::holding(&[target.to_path_buf()]);
+    holders.iter().for_each(|(id, _)| crate::closing::end(*id));
+    if !holders.is_empty() {
+        std::thread::sleep(Duration::from_millis(800));
     }
-    std::thread::sleep(Duration::from_millis(800));
-    Ok(())
 }
 
 /// Imports a `.reg` file: first as this user (which covers HKCU), then, if
@@ -505,13 +462,5 @@ mod tests {
         std::fs::write(&file, "ABC-123\n  987-654  \n").unwrap();
         assert_eq!(read_args(&file).unwrap(), vec!["ABC-123".to_string(), "987-654".to_string()]);
         assert!(read_args(&dir.join("missing.c")).is_err());
-    }
-
-    #[test]
-    fn a_wide_string_ends_once_with_a_zero() {
-        let wide = wide("Ελληνικά");
-        assert_eq!(wide.last(), Some(&0));
-        assert_eq!(wide.iter().filter(|&&unit| unit == 0).count(), 1);
-        assert_eq!(wide.len(), "Ελληνικά".chars().count() + 1);
     }
 }

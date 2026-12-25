@@ -505,7 +505,7 @@ pub(crate) async fn subtitle_translator_import(
     Ok(state.view())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_translate(
     state: State<'_, SubtitleTranslator>,
     track: u32,
@@ -707,7 +707,7 @@ pub(crate) fn subtitle_translator_cues(
         .collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_recheck(
     state: State<'_, SubtitleTranslator>,
     track: u32,
@@ -790,7 +790,7 @@ pub(crate) fn subtitle_translator_recheck(
     Ok(state.view())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_burn(
     state: State<'_, SubtitleTranslator>,
     track: u32,
@@ -846,7 +846,7 @@ pub(crate) fn subtitle_translator_burn(
     Ok(state.view())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_cancel(state: State<'_, SubtitleTranslator>) -> View {
     {
         let mut session = state.lock();

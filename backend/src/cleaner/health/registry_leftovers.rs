@@ -653,7 +653,7 @@ fn vmware_folder(folder: &Path, in_use: Option<String>, elevated: bool) -> Optio
         if names.is_empty() { String::new() } else { format!(" in {}", names.iter().take(4).cloned().collect::<Vec<_>>().join(", ")) }
     );
     item.evidence = vec!["Owner: the folder is VMware's vendor folder in ProgramData.".into()];
-    let needs_admin = !sys::can_delete(folder);
+    let needs_admin = sys::needs_admin(folder);
     let target = Target::AppLeftover { keys: Vec::new(), folders: vec![folder.to_path_buf()], proof: Proof::Vmware, prune: None };
     offer(&mut item, "recycle", in_use, needs_admin, elevated);
     Some((item, target))
@@ -671,7 +671,7 @@ fn offer(item: &mut Finding, action: &'static str, kept: Option<String>, machine
             item.recommended = true;
             item.confidence = Some(95);
             if machine && !elevated {
-                item.flags.push("Needs administrator".into());
+                item.blocked = Some(super::Blocked::Admin);
             }
         }
     }
@@ -904,7 +904,7 @@ mod tests {
         assert!(item.evidence.iter().any(|line| line.contains("2 in the 64-bit view, 1 in the 32-bit view")));
         assert!(item.evidence.iter().any(|line| line.contains("12 Registry keys and 15 values")));
         assert_eq!(item.actions, vec!["deleteKey"]);
-        assert!(item.recommended && item.flags.iter().any(|flag| flag == "Needs administrator"));
+        assert!(item.recommended && item.blocked == Some(super::super::Blocked::Admin));
         let Target::AppLeftover { keys, proof: Proof::ComInterfaces { .. }, .. } = target else { panic!("wrong target") };
         assert_eq!(keys.len(), 3);
         // A VMware product still installed keeps them, with the reason.

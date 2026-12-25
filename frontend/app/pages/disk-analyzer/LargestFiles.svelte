@@ -24,7 +24,7 @@
   const SIZES = [
     { id: "all", label: "All" },
     { id: "huge", label: "Over 5 GB" },
-    { id: "large", label: "1 to 5 GB" },
+    { id: "large", label: "1–5 GB" },
     { id: "medium", label: "Under 1 GB" },
   ] as const;
   let sizeFilter = $state<(typeof SIZES)[number]["id"]>("all");
@@ -207,7 +207,7 @@
 </div>
 
 <style>
-  .files { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; padding-top: 6px; }
+  .files { container-type: inline-size; display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; padding-top: 6px; }
 
   .controls-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--line); }
 
@@ -296,5 +296,6 @@
   @container (max-width: 540px) {
     .row { grid-template-columns: 24px minmax(0, 1fr) 76px; }
     .bar { display: none; }
+    .controls-bar > :global(.tabs) { order: 1; }
   }
 </style>

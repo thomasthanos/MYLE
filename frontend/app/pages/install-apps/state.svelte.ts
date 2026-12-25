@@ -266,6 +266,8 @@ class InstallAppsState {
     if (!s.installed) return "missing";
     return "installed";
   }
+  /** For an app nobody knows about yet: being looked up, or winget did not answer. */
+  readonly unknownLabel = $derived(this.wingetError && !this.checking ? "Not checked" : "Checking…");
   statusInfo(app: AppEntry): AppStatus | undefined {
     const s = this.statuses[key(app.id)];
     const update = this.updatesById.get(key(app.id));
@@ -356,7 +358,9 @@ class InstallAppsState {
       // Read first: what is installed while winget answers counts as new.
       const mark = await api.installedMark().catch(() => null);
       const report = await api.installed();
-      const next: Record<string, AppStatus> = {};
+      // Without an answer from winget what it said last stands: "Not installed" would be a guess.
+      const silent = !!report.wingetError && !report.winget.length;
+      const next: Record<string, AppStatus> = silent ? { ...this.statuses } : {};
       for (const p of report.winget) {
         next[key(p.id)] = { installed: true, version: p.version, available: p.available ?? undefined };
       }
@@ -372,10 +376,10 @@ class InstallAppsState {
         };
       }
       this.statuses = next;
-      this.updates = report.updates ?? [];
+      if (!report.wingetError || report.updates?.length) this.updates = report.updates ?? [];
       // A tick left on an update winget no longer offers must not become a fresh install.
       if (!report.wingetError) this.#pruneUpdateSelection();
-      this.checkedOnce = true;
+      if (!silent) this.checkedOnce = true;
       this.#lastCheck = Date.now();
       writeJson(KEY.statuses, next);
       writeJson(KEY.updates, this.updates);

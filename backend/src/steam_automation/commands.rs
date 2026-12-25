@@ -246,11 +246,11 @@ pub async fn steam_automation_status(state: State<'_, SteamAutomationState>) -> 
     status.steam_account = account;
     Ok(status)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn steam_automation_settings(state: State<'_, SteamAutomationState>) -> Settings {
     state.settings()
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn steam_automation_set_settings(state: State<'_, SteamAutomationState>, settings: Settings) -> Result<(), String> {
     state.saved_settings()?;
     settings::save(&folder()?.join("settings.json"), &settings)?;
@@ -258,7 +258,7 @@ pub fn steam_automation_set_settings(state: State<'_, SteamAutomationState>, set
     state.wake();
     Ok(())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn steam_automation_pause(state: State<'_, SteamAutomationState>, paused: bool) -> Result<(), String> {
     let settings = Settings { paused, ..state.saved_settings()? };
     settings::save(&folder()?.join("settings.json"), &settings)?;
@@ -267,7 +267,7 @@ pub fn steam_automation_pause(state: State<'_, SteamAutomationState>, paused: bo
     Ok(())
 }
 /// Starts or stops one feature for now. The automatic switches only decide what happens when MYLE opens.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn steam_automation_set_started(state: State<'_, SteamAutomationState>, feature: String, on: bool) -> Result<(), String> {
     let settings = state.settings();
     let mut started = state.started(&settings);
@@ -285,7 +285,7 @@ pub fn steam_automation_set_started(state: State<'_, SteamAutomationState>, feat
     Ok(())
 }
 /// Idles one game by hand, or stops it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn steam_automation_idle_game(state: State<'_, SteamAutomationState>, appid: u32, on: bool) {
     let mut manual = state.manual.lock().unwrap_or_else(|p| p.into_inner());
     if on {
@@ -298,7 +298,7 @@ pub fn steam_automation_idle_game(state: State<'_, SteamAutomationState>, appid:
     state.wake();
 }
 /// Stops everything that is running, by feature and by hand. The automatic switches stay as they are.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn steam_automation_stop_all(state: State<'_, SteamAutomationState>) {
     *state.started.lock().unwrap_or_else(|p| p.into_inner()) = Some(Started::default());
     state.manual.lock().unwrap_or_else(|p| p.into_inner()).clear();

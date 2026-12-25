@@ -49,15 +49,19 @@ fn named(name: &str) -> impl Iterator<Item = Process> {
 pub fn runs(name: &str) -> bool {
     named(name).next().is_some()
 }
-/// The same, but only in this user's session: someone else signed in to this PC may have it open too.
-pub fn runs_here(name: &str) -> bool {
+/// The copies of it in this user's session: someone else signed in to this PC may have it open too.
+pub fn here(name: &str) -> Vec<Process> {
     let session = |process: u32| {
         let mut session = 0u32;
         // SAFETY: a plain query that fills a local.
         (unsafe { ProcessIdToSessionId(process, &mut session) } != 0).then_some(session)
     };
-    let mine = session(std::process::id());
-    mine.is_some() && named(name).any(|process| session(process.id) == mine)
+    let Some(mine) = session(std::process::id()) else { return Vec::new() };
+    named(name).filter(|process| session(process.id) == Some(mine)).collect()
+}
+/// Whether this user has it open.
+pub fn runs_here(name: &str) -> bool {
+    !here(name).is_empty()
 }
 /// The program file `pid` runs, if it can be asked (it can for elevated
 /// processes too: only limited information is needed).

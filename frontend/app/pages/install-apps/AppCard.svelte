@@ -30,7 +30,7 @@
   );
   const stable = $derived.by(() => {
     if (!vencord) return null;
-    if (info?.activated === undefined) return { label: "Checking…", tone: "idle" };
+    if (info?.activated === undefined) return { label: appsState.unknownLabel, tone: "idle" };
     if (!info.installed) return { label: "Not installed", tone: "idle" };
     if (info.stableAvailable === undefined) return { label: "Checking Stable…", tone: "idle" };
     if (!info.stableAvailable) {
@@ -56,7 +56,7 @@
         return installedVersion ? `Update ${installedVersion} → ${offeredVersion}` : `WinGet offers ${offeredVersion}`;
       case "installed": return installedVersion ? `Installed · ${installedVersion}` : "Installed";
       case "missing": return app.version ? `Not installed · ${app.version}` : "Not installed";
-      default: return "Checking…";
+      default: return appsState.unknownLabel;
     }
   });
   const statusTitle = $derived(
@@ -85,7 +85,7 @@
         <div class="mod-states" role="group" aria-label="BetterDiscord channels">
           {#each betterDiscordChannels as channel (channel.key)}
             {@const patched = channel.available && channel.patched}
-            {@const state = channel.available === undefined ? "checking" : !channel.available ? "not found" : patched ? "patched" : "ready to patch"}
+            {@const state = channel.available === undefined ? appsState.unknownLabel.toLowerCase() : !channel.available ? "not found" : patched ? "patched" : "ready to patch"}
             <span class="status mod-state channel-chip" class:installed={patched} class:ok={patched} class:warn={channel.available && !patched} title={`Discord ${channel.label} ${state}`}>
               {channel.label}
               <span class="channel-indicator" aria-hidden="true">

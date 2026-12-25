@@ -181,7 +181,7 @@
 
   .select-btn.open :global(.chevron) { transform: rotate(180deg); color: rgb(var(--accent-soft-rgb)); }
 
-  .select-menu { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 100%; max-height: 240px; overflow-y: auto; gap: 4px; padding: 8px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--float-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 28px -6px rgb(0 0 0 / 0.75); }
+  .select-menu { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; min-width: 100%; max-height: 240px; overflow-y: auto; gap: 4px; padding: 8px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--float-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 28px -6px rgb(0 0 0 / 0.75); }
 
   .select-menu :global(.menu-item) { min-height: 38px; padding: 8px 12px; }
   .select-menu .label { white-space: normal; overflow-wrap: anywhere; }

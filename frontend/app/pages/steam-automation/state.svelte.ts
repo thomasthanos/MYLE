@@ -23,6 +23,8 @@ class SteamAutomationState {
   signingIn = $state(false);
   /** Reading the status failed. Cleared by the next answer. */
   error = $state<string | null>(null);
+  /** The settings could not be read: nothing can be changed until they are. */
+  settingsError = $state<string | null>(null);
   /** Something the owner asked for failed. Cleared by their next action. */
   actionError = $state<string | null>(null);
 
@@ -110,9 +112,21 @@ class SteamAutomationState {
   async #loadSettings() {
     try {
       this.settings = await api.settings();
+      this.settingsError = null;
     } catch (error) {
-      this.error = messageOf(error);
+      this.settingsError = messageOf(error);
     }
+  }
+
+  /** What did not come, asked for again. */
+  async retry() {
+    await Promise.all([this.refresh(), this.settings ? null : this.#loadSettings()]);
+  }
+
+  /** Changes reach the backend one at a time, in the order they were made: each one carries all the settings. */
+  #line: Promise<void> = Promise.resolve();
+  #inOrder(action: () => Promise<unknown>): Promise<void> {
+    return this.#line = this.#line.then(() => this.#attempt(action));
   }
 
   async #attempt(action: () => Promise<unknown>) {
@@ -128,7 +142,7 @@ class SteamAutomationState {
     if (!this.settings) return;
     const next = { ...this.settings, ...change };
     this.settings = next;
-    await this.#attempt(() => api.setSettings(next));
+    await this.#inOrder(() => api.setSettings(next));
     this.#settle();
   }
 
@@ -146,13 +160,13 @@ class SteamAutomationState {
   async setPaused(paused: boolean) {
     if (paused) this.stopJob();
     if (this.settings) this.settings = { ...this.settings, paused };
-    await this.#attempt(() => api.pause(paused));
+    await this.#inOrder(() => api.pause(paused));
     this.#settle();
   }
 
   async setStarted(feature: Feature, on: boolean) {
     if (this.status) this.status = { ...this.status, started: { ...this.status.started, [feature]: on } };
-    await this.#attempt(() => api.setStarted(feature, on));
+    await this.#inOrder(() => api.setStarted(feature, on));
     this.#settle();
   }
 
@@ -169,14 +183,14 @@ class SteamAutomationState {
       return;
     }
     void this.change({ idleGames: on ? [...others, appid] : others });
-    await this.#attempt(() => api.idleGame(appid, on));
+    await this.#inOrder(() => api.idleGame(appid, on));
     this.#settle();
   }
 
   async stopAll() {
     this.stopJob();
     void this.change({ idleGames: [] });
-    await this.#attempt(() => api.stopAll());
+    await this.#inOrder(() => api.stopAll());
     this.#settle();
   }
 

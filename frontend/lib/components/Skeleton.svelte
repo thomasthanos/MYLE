@@ -52,7 +52,8 @@
 <style>
   .skeleton { --bone: color-mix(in srgb, var(--text-1) 9%, transparent); display: grid; gap: 12px; min-width: 0; animation: appear 180ms var(--ease-out) 120ms both; }
 
-  .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+  /* A page with a fixed number of columns says so in --cols, and its cards come where these were. */
+  .cards { grid-template-columns: repeat(var(--cols, auto-fill), minmax(min(100%, 250px), 1fr)); }
 
   .panes { flex: 1; grid-template-columns: minmax(180px, 1fr) minmax(0, 1.7fr); min-height: 260px; }
 

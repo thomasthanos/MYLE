@@ -121,6 +121,7 @@ class CleanerState {
       const p = this.progress;
       return p?.current ? `Cleaning ${p.current} (${p.step}/${p.total})` : "Cleaning…";
     }
+    if (!this.categories.length) return this.error ? "Nothing to scan yet" : "Getting ready…";
     if (!this.scanned) return "Ready to scan";
     if (!this.adminGranted && this.categories.some((category) => category.mayNeedAdmin)) return "Scan completed · system folders not scanned";
     return this.autoSelected ? "Scan completed · available categories selected" : "Scan completed";
@@ -134,14 +135,14 @@ class CleanerState {
   }
 
   async #readCategories() {
+    this.error = null;
     try {
       // Downloads is measured and cleaned by its own commands, with the same card, tick and Clean button as the rest.
-      const [categories, elevated] = await Promise.all([cleanerApi.categories(), cleanerApi.isElevated()]);
+      const [categories, elevated] = await Promise.all([cleanerApi.categories(), cleanerApi.isElevated().catch(() => false)]);
       this.appElevated = elevated;
       this.categories = [...categories, DOWNLOADS_CATEGORY];
       const known = new Set(this.categories.map((c) => c.id)); // drop ids of an older build
       for (const id of [...this.selected]) if (!known.has(id)) this.selected.delete(id);
-      this.error = "";
       this.#loaded = true;
     } catch (err) {
       this.error = message(err);
@@ -304,8 +305,38 @@ class CleanerState {
     }
     this.adminGranted = true;
   }
+  async #askToClean(selectedBefore: number, { withAdmin, withDownloads, others, systemFolders }: { withAdmin: boolean; withDownloads: boolean; others: number; systemFolders: number }): Promise<boolean> {
+    const adminReady = withAdmin && (await cleanerApi.adminReady().catch(() => false)); // the scan's helper still runs: no second prompt
+    const adminLine = withAdmin
+      ? this.appElevated || adminReady ? "System folders are included." : "Windows will ask for administrator approval."
+      : systemFolders ? "System folders will be skipped." : "";
+    const going = withDownloads ? (this.downloads?.items ?? []) : [];
+    const downloadLine = going.length
+      ? [
+        `\nDeleted from Downloads for good (${going.length.toLocaleString()} ${going.length === 1 ? "item" : "items"}):`,
+        ...going.slice(0, NAMED).map(({ name, isDir, size }) => `• ${name}${isDir ? " (folder)" : ""}, ${formatSize(size)}`),
+        going.length > NAMED ? `• and ${(going.length - NAMED).toLocaleString()} more` : "",
+      ].filter(Boolean).join("\n") + "\n"
+      : "";
+    return confirm({
+      title: withDownloads && !others ? "Clean Downloads?" : "Clean selected items?",
+      message: [
+        `Free about ${formatSize(selectedBefore)}. This cannot be undone.`,
+        downloadLine,
+        adminLine,
+      ].filter(Boolean).join("\n"),
+      confirmLabel: "Clean now",
+      danger: true,
+    });
+  }
+  /** The button on an error: the list again when it never came, else the scan. */
+  retry(): Promise<void> {
+    return this.categories.length ? this.scan() : this.load();
+  }
+  /** From the press of Clean until its question is answered, so a second press does not ask again. */
+  #asking = false;
   async clean() {
-    if (this.busy) return;
+    if (this.busy || this.#asking) return;
     const chosen = this.selection;
     if (!chosen.length) return;
     const withDownloads = chosen.some((c) => c.id === DOWNLOADS);
@@ -317,28 +348,8 @@ class CleanerState {
     const systemSteps = chosen.filter((c) => c.mayNeedAdmin);
     const systemIds = systemSteps.map(({ id }) => id);
     const withAdmin = this.adminGranted && systemSteps.length > 0;
-    const adminReady = withAdmin && (await cleanerApi.adminReady().catch(() => false)); // the scan's helper still runs: no second prompt
-    const adminLine = withAdmin
-      ? this.appElevated || adminReady ? "System folders are included." : "Windows will ask for administrator approval."
-      : systemSteps.length ? "System folders will be skipped." : "";
-    const going = withDownloads ? (this.downloads?.items ?? []) : [];
-    const downloadLine = going.length
-      ? [
-        `\nDeleted from Downloads for good (${going.length.toLocaleString()} ${going.length === 1 ? "item" : "items"}):`,
-        ...going.slice(0, NAMED).map(({ name, isDir, size }) => `• ${name}${isDir ? " (folder)" : ""}, ${formatSize(size)}`),
-        going.length > NAMED ? `• and ${(going.length - NAMED).toLocaleString()} more` : "",
-      ].filter(Boolean).join("\n") + "\n"
-      : "";
-    const ok = await confirm({
-      title: withDownloads && !ids.length ? "Clean Downloads?" : "Clean selected items?",
-      message: [
-        `Free about ${formatSize(selectedBefore)}. This cannot be undone.`,
-        downloadLine,
-        adminLine,
-      ].filter(Boolean).join("\n"),
-      confirmLabel: "Clean now",
-      danger: true,
-    });
+    this.#asking = true;
+    const ok = await this.#askToClean(selectedBefore, { withAdmin, withDownloads, others: ids.length, systemFolders: systemSteps.length }).finally(() => { this.#asking = false; });
     if (!ok || this.busy) return;
     const outcomes = new Map<string, Outcome>();
     const downloadSteps = Number(withDownloads);

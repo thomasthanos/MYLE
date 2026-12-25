@@ -149,6 +149,22 @@ test("winget is asked again only after something was installed or removed, or ho
   assert.equal(failed.checks(), 1);
   assert.equal(saved.get("myle.apps.checked"), "null");
 });
+test("without an answer from winget nothing is called not installed", async () => {
+  const silent = { updates: [], winget: [], wingetError: "winget is not available", custom: [] };
+  const app = { id: "Spotify.Spotify", name: "Spotify", source: "winget", category: "Media" };
+  const other = { id: "Mozilla.Firefox", name: "Firefox", source: "winget", category: "Browsers" };
+  // The first check of all fails: nobody knows, and the cards say so.
+  const first = harness(silent);
+  await first.state.checkInstalled();
+  assert.deepEqual([first.state.statusOf(app), first.state.unknownLabel], ["unknown", "Not checked"]);
+  // A later one fails: what winget said last stands.
+  const later = harness(report(3));
+  await later.state.checkInstalled();
+  later.current.report = silent;
+  await later.state.checkInstalled();
+  assert.deepEqual([later.state.statusOf(app), later.state.statusOf(other), later.state.updates.length], ["update", "missing", 3]);
+  assert.equal(later.state.wingetError, "winget is not available");
+});
 test("repeated Discord PTB requests apply the patch only once", async () => {
   const h = harness(report(20, [{
     id: "Custom.Vencord",

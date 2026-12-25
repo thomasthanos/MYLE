@@ -253,6 +253,49 @@ test("the question names what goes from Downloads, and counts the rest", async (
   confirmState.answer(false);
   await cleaning;
 });
+test("pressing Clean twice asks once", async () => {
+  await scanAll([], { elevated: true });
+  let answerReady;
+  cleanerApi.adminReady = () => new Promise((resolve) => { answerReady = resolve; });
+  let cleaned = 0;
+  cleanerApi.clean = async () => { cleaned++; return { freed: 0, files: 0, skipped: 0, skippedBytes: 0, adminSkipped: 0, adminSkippedBytes: 0, locked: [] }; };
+  cleanerApi.cleanElevated = cleanerApi.clean;
+
+  const first = state.clean(), second = state.clean(); // the second while the first still looks for the helper
+  await settle();
+  answerReady(true);
+  await settle();
+  const third = state.clean(); // and one more with the question on screen
+  await settle();
+  confirmState.answer(false);
+  assert.equal(confirmState.current, null, "no second question waits behind the first");
+  await Promise.all([first, second, third]);
+  assert.equal(cleaned, 0);
+
+  const again = state.clean();
+  await settle();
+  answerReady(true);
+  await settle();
+  assert.ok(confirmState.current, "after an answer it asks again");
+  confirmState.answer(false);
+  await again;
+});
+test("a list that could not be read is asked for again, and then the page scans", async () => {
+  await scanAll([], { deferScan: true });
+  state.categories = [];
+  cleanerApi.categories = async () => { throw new Error("Windows did not answer."); };
+  await state.load();
+  assert.equal(state.error, "Windows did not answer.");
+  assert.equal(state.status, "Nothing to scan yet");
+  cleanerApi.categories = async () => categories;
+  cleanerApi.isElevated = async () => { throw new Error("No answer."); }; // not a reason to stay without a Scan button
+  await state.retry();
+  assert.equal(state.error, null);
+  assert.equal(state.appElevated, false);
+  assert.equal(state.status, "Ready to scan");
+  await state.retry();
+  assert.equal(state.scanned, true, "with the list there, trying again is a scan");
+});
 test("a scan can be stopped, and what comes in after that is not listened to", async () => {
   await scanAll([], { deferScan: true });
   let end, emit, stops = 0;

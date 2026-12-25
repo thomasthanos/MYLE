@@ -87,7 +87,7 @@ fn full_screen() -> bool {
     unsafe { SHQueryUserNotificationState(&mut state) == 0 && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN) }
 }
 /// Whether Steam has a game open.
-fn steam_game() -> bool {
+pub(crate) fn steam_game() -> bool {
     winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .open_subkey(r"Software\Valve\Steam")
         .and_then(|key| key.get_value::<u32, _>("RunningAppID"))

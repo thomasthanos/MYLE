@@ -48,15 +48,15 @@
 
   .open:focus-visible { outline-offset: -3px; border-radius: var(--radius-md); }
 
-  .art { display: grid; flex: none; place-items: center; width: 137px; height: 64px; background: var(--well); color: var(--text-3); }
+  .art { display: grid; flex: 0 1 137px; place-items: center; min-width: 92px; height: 64px; background: var(--well); color: var(--text-3); }
 
   img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
-  .body { display: grid; gap: 4px; min-width: 0; }
+  .body { display: grid; flex: 1 1 150px; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 
   .name { overflow: hidden; font-size: var(--fs-md); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 
-  .meta { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; }
+  .meta { display: flex; align-items: center; gap: 8px; overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; }
 
   .have { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--ok); font-size: var(--fs-sm); }
 </style>

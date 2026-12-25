@@ -158,7 +158,7 @@
 
   dialog { position: relative; display: flex; flex-direction: column; width: min(100%, 460px); max-width: none; max-height: 100%; margin: 0; padding: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-md); animation: appear 140ms var(--ease-out) both; }
 
-  .body { display: grid; gap: 12px; min-height: 0; padding: 14px 20px 18px; overflow: auto; overscroll-behavior: contain; }
+  .body { display: grid; grid-auto-rows: max-content; gap: 12px; min-height: 0; padding: 14px 20px 18px; overflow: auto; overscroll-behavior: contain; }
 
   header { display: flex; align-items: center; gap: 9px; margin-right: -8px; }
 

@@ -350,7 +350,7 @@ pub(crate) async fn subtitle_translator_pick_episode(
     Ok(state.view())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_run_folder(
     state: State<'_, SubtitleTranslator>,
     budget_cents: u32,

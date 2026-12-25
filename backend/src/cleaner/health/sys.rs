@@ -403,11 +403,10 @@ pub fn days_since(time: SystemTime) -> u64 {
         .as_secs()
         / 86_400
 }
-/// Whether this user may remove the folder itself (opened for DELETE, as
-/// moving it to the Recycle Bin needs). A folder an installer made as
-/// administrator usually lets other users only read it.
-pub fn can_delete(path: &Path) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+/// Whether Windows refuses this account the right to move `path`. One that is gone, or that a program holds open, is
+/// not a matter of rights.
+pub fn needs_admin(path: &Path) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -426,11 +425,11 @@ pub fn can_delete(path: &Path) -> bool {
             std::ptr::null_mut(),
         );
         if handle == INVALID_HANDLE_VALUE {
-            return false;
+            return GetLastError() == ERROR_ACCESS_DENIED;
         }
         CloseHandle(handle);
     }
-    true
+    false
 }
 /// Moves files or folders to the Recycle Bin, one at a time (no prompt, no
 /// progress). It goes through the Disk Analyzer's guarded shell operation:
