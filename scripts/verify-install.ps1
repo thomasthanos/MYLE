@@ -7,7 +7,7 @@
   ./scripts/verify-install.ps1 -Removed     # after uninstalling, data removed
 
 .EXAMPLE
-  # After uninstalling and choosing "Keep my settings and data": the settings
+  # After uninstalling and choosing "Keep them": the settings
   # stay, everything Windows remembered about the program must still be gone.
   ./scripts/verify-install.ps1 -Removed -KeptData
 #>

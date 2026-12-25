@@ -248,7 +248,7 @@ $uninstallProcesses += $confirmed
 $window = Wait-UninstallControl $rootElement "Uninstall MYLE" $children $windowType
 $copy = [Diagnostics.Process]::GetProcessById($window.Current.ProcessId)
 $uninstallProcesses += $copy
-Press-UninstallControl $window "Keep my settings and data" $radioButtonType
+Press-UninstallControl $window "Keep them" $radioButtonType
 Press-UninstallControl $window "Uninstall" $buttonType
 Press-UninstallControl $window "Finish" $buttonType
 Wait-UninstallExit $confirmed $copy 0

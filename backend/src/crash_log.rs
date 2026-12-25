@@ -178,7 +178,8 @@ mod tests {
         const CHILD: &str = "MYLE_TEST_NATIVE_CRASH";
         if std::env::var_os(CHILD).is_some() {
             use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
-            install();
+            // Not `install`: it leaves an administrator's process alone, and CI runs as one.
+            native::install();
             let folder = folder().unwrap();
             std::fs::create_dir_all(&folder).unwrap();
             println!("log: {}", folder.join(FILE).display());
