@@ -87,7 +87,7 @@ test("the pages use the very commands Rust has", () => {
     assert.ok(pages.includes('"' + command + '"'), command + " is used");
   }
   // The names of the steps and of the state's parts, on both sides.
-  const steps = rust.match(/pub enum Step \{([\s\S]*?)\n\}/)[1].match(/^    ([A-Z]\w+),/gm).map((line) => line.trim().slice(0, -1).toLowerCase());
+  const steps = rust.match(/pub enum Step \{([\s\S]*?)\n\}/)[1].match(/^ {4}([A-Z]\w+),/gm).map((line) => line.trim().slice(0, -1).toLowerCase());
   const known = read("frontend/lib/update-text.ts").match(/export type UpdateStep =([\s\S]*?);/)[1].match(/"\w+"/g).map((name) => name.slice(1, -1));
   assert.deepEqual(known.sort(), steps.sort());
 });
