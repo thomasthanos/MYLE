@@ -16,7 +16,7 @@ export type MaintenanceStatusKind =
   | "stopped"
   | "needsAdmin"
   | "error";
-export interface MaintenanceCardStatus {
+interface MaintenanceCardStatus {
   state: MaintenanceStatusKind;
   label: string;
   actionId?: string;

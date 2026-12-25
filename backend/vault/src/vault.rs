@@ -6,13 +6,15 @@
 //! addresses and user names are sealed too.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::crypto::{self, KdfParams, Key};
+use super::strength::{Strength, strength, strength_near};
+use super::{merge, store};
 
 const FORMAT_VERSION: u32 = 1;
 const MASTER_AAD: &str = "myle-vault|master";
@@ -20,10 +22,19 @@ const RECOVERY_AAD: &str = "myle-vault|recovery";
 /// Names the header's seal (`seal_header`) and its layout.
 const HEADER_AAD: &str = "myle-vault|header|v1";
 /// Old passwords kept per entry.
-const HISTORY: usize = 10;
+pub(crate) const HISTORY: usize = 10;
+/// How long a deleted entry can be brought back.
+const KEEP_DELETED: u64 = 30 * 24 * 60 * 60;
 /// The longest sealed entry the account takes: `password_items.ciphertext`
 /// is checked `<= 262144` (docs/supabase/password-manager.sql).
 const MAX_SYNCED_CIPHERTEXT: usize = 262_144;
+
+/// The websites MYLE never offers to save logins on: one entry of its own,
+/// sealed, synced and merged like a login, and never listed as one.
+const NEVER_ID: &str = "6e657665-722d-4173-8b00-4d594c450001";
+/// What an older MYLE, which does list it, calls it.
+const NEVER_TITLE: &str = "Websites MYLE never asks about";
+const NEVER_MOST: usize = 2000;
 
 /// How long `entry` is once sealed (`crypto::seal`: version, base64 nonce,
 /// base64 of the text and its 16-byte tag), with a few characters to spare.
@@ -36,9 +47,27 @@ fn entry_aad(id: &str, revision: u64) -> String {
     format!("myle-entry|{id}|{revision}")
 }
 
-/// A deletion is sealed too, so only someone with the vault key can delete
-/// an entry: the account (or anyone who reaches it) cannot.
-const TOMBSTONE: &[u8] = b"deleted";
+/// A deletion is sealed too, with its time, so only someone with the vault
+/// key can delete an entry or say when it went: the account (or anyone who
+/// reaches it) cannot.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tombstone {
+    deleted_at: u64,
+}
+
+fn seal_tombstone(key: &Key, id: &str, revision: u64, at: u64) -> Result<String, String> {
+    let body = serde_json::to_vec(&Tombstone { deleted_at: at }).map_err(|e| e.to_string())?;
+    crypto::seal(key, &tombstone_aad(id, revision), &body)
+}
+
+/// When a genuine deletion was made. An older MYLE sealed no time with it:
+/// what the row says then, but never a time still to come.
+fn open_tombstone(key: &Key, id: &str, revision: u64, sealed: &str, row: u64) -> Option<u64> {
+    let body = crypto::open(key, &tombstone_aad(id, revision), sealed).ok()?;
+    let at = serde_json::from_slice::<Tombstone>(&body).map_or(row, |t| t.deleted_at);
+    Some(at.min(now()))
+}
 
 fn tombstone_aad(id: &str, revision: u64) -> String {
     format!("myle-tombstone|{id}|{revision}")
@@ -49,9 +78,14 @@ fn tombstone_aad(id: &str, revision: u64) -> String {
 /// from the account by itself only if someone with the vault key made it.
 /// The account (or anyone who reaches it) cannot make one, and cannot hand
 /// back an older one: the seal holds how many times the header changed.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 struct HeaderSeal {
     epoch: u64,
+    /// How many times the recovery code was replaced. An older MYLE knows
+    /// nothing of it and seals none: its header, with the recovery wrap it
+    /// has always had, never brings an earlier code back (`VaultFile::take`).
+    #[serde(default)]
+    recovery: u64,
 }
 
 /// What the seal covers, as a JSON array: no field can run into the next.
@@ -71,17 +105,17 @@ fn header_aad(header: &RemoteHeader) -> String {
     .expect("strings and numbers always serialize")
 }
 
-fn seal_header(key: &Key, header: &RemoteHeader, epoch: u64) -> Result<String, String> {
-    let body = serde_json::to_vec(&HeaderSeal { epoch }).map_err(|e| e.to_string())?;
+fn seal_header(key: &Key, header: &RemoteHeader, seal: HeaderSeal) -> Result<String, String> {
+    let body = serde_json::to_vec(&seal).map_err(|e| e.to_string())?;
     crypto::seal(key, &header_aad(header), &body)
 }
 
-/// The epoch `header`'s seal vouches for, when it was made with `key` over
-/// exactly this header; `None` without a seal or with one that does not fit.
-fn seal_epoch(key: &Key, header: &RemoteHeader) -> Option<u64> {
+/// What `header`'s seal says, when it was made with `key` over exactly this
+/// header; `None` without a seal or with one that does not fit.
+fn read_seal(key: &Key, header: &RemoteHeader) -> Option<HeaderSeal> {
     let seal = header.header_seal.as_deref()?;
     let body = crypto::open(key, &header_aad(header), seal).ok()?;
-    serde_json::from_slice::<HeaderSeal>(&body).ok().map(|s| s.epoch)
+    serde_json::from_slice(&body).ok()
 }
 
 /// How a key for `finish_unlock` was found.
@@ -111,13 +145,20 @@ pub fn check_master(master: &str) -> Result<(), String> {
             "Use at least {MIN_MASTER_LENGTH} characters for the master password."
         ));
     }
-    if crate::generator::strength(master) == crate::generator::Strength::Weak {
+    if strength(master) == Strength::Weak {
         return Err(
-            "That master password is too easy to guess. Make it longer or mix in other characters."
+            "That master password is too easy to guess. Try a few words that have nothing to do with each other."
                 .into(),
         );
     }
     Ok(())
+}
+
+/// What a saved recovery code says about itself.
+pub fn recovery_sheet(code: &str) -> Zeroizing<String> {
+    Zeroizing::new(format!(
+        "MYLE Password Manager: recovery code\r\n\r\n{code}\r\n\r\nIf you forget your master password, this code opens your vault and lets you set a new one.\r\nKeep it away from your devices, printed or on a drive you put away. Anyone who has it and your vault can read your passwords.\r\n"
+    ))
 }
 
 pub fn now() -> u64 {
@@ -142,10 +183,30 @@ pub struct Prefs {
     /// The list shows each website's icon, fetched from the website.
     #[serde(default = "shown")]
     pub website_icons: bool,
+    /// Seconds a copied password stays on the clipboard.
+    #[serde(default = "clipboard_seconds")]
+    pub clipboard_seconds: u32,
+    /// Days after the last backup when the page suggests a new one; 0 never.
+    #[serde(default = "backup_reminder_days")]
+    pub backup_reminder_days: u32,
+    /// When a backup was last saved (seconds since 1970); 0 never.
+    #[serde(default)]
+    pub last_backup_at: u64,
+    /// How the user likes new passwords made, in the app and in the browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<super::generator::Options>,
 }
 
 fn shown() -> bool {
     true
+}
+
+fn clipboard_seconds() -> u32 {
+    30
+}
+
+fn backup_reminder_days() -> u32 {
+    90
 }
 
 impl Default for Prefs {
@@ -155,6 +216,10 @@ impl Default for Prefs {
             browser_filling: true,
             filling_default_applied: true,
             website_icons: true,
+            clipboard_seconds: clipboard_seconds(),
+            backup_reminder_days: backup_reminder_days(),
+            last_backup_at: 0,
+            generator: None,
         }
     }
 }
@@ -178,6 +243,21 @@ pub struct Record {
     /// `None` when it has never been synced. A push only replaces that one.
     #[serde(default)]
     pub base_revision: Option<u64>,
+    /// That revision itself, still sealed, while there are changes here to
+    /// send: what tells one side's changes from the other's (`merge`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+/// An entry deleted here or on another device, sealed as it was. It stays on
+/// this device, and only for a while (`KEEP_DELETED`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trashed {
+    pub id: String,
+    pub revision: u64,
+    pub ciphertext: String,
+    pub deleted_at: u64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -208,6 +288,11 @@ pub struct VaultFile {
     /// device's own header stays in use until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_header: Option<RemoteHeader>,
+    /// Of the header, only the recovery code changed here since the last sync.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_code_dirty: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trash: Vec<Trashed>,
 }
 
 impl VaultFile {
@@ -222,42 +307,61 @@ impl VaultFile {
         }
     }
 
-    /// The header's epoch, when its seal opens with `key`.
-    fn epoch(&self, key: &Key) -> Option<u64> {
-        seal_epoch(key, &self.header())
+    /// What this header's seal says, when it opens with `key`.
+    fn seal_state(&self, key: &Key) -> Option<HeaderSeal> {
+        read_seal(key, &self.header())
     }
 
     /// Seals the header as it is now with `key`.
-    fn seal(&mut self, key: &Key, epoch: u64) -> Result<(), String> {
-        self.header_seal = Some(seal_header(key, &self.header(), epoch)?);
+    fn seal(&mut self, key: &Key, seal: HeaderSeal) -> Result<(), String> {
+        self.header_seal = Some(seal_header(key, &self.header(), seal)?);
         Ok(())
     }
 
-    /// Takes the master password's part of `header` (its key settings and
-    /// wrap) in place of this one's. The recovery wrap stays: no MYLE ever
-    /// changes it for a vault it already has, so a different one from the
-    /// account is never genuine.
-    fn take_master(&mut self, key: &Key, header: &RemoteHeader, epoch: u64) -> Result<(), String> {
+    /// Takes what is newer in `header`: the master password's part (its key
+    /// settings and wrap), and a recovery code no older than this one's.
+    /// `seal`: what its seal says. Without one that opens, its recovery code
+    /// proves nothing, and this one's stays.
+    fn take(&mut self, key: &Key, header: &RemoteHeader, seal: Option<HeaderSeal>, epoch: u64) -> Result<(), String> {
+        let ours = self.seal_state(key).unwrap_or_default();
         self.kdf = header.kdf.clone();
         self.wrapped_key = header.wrapped_key.clone();
-        if header.vault_id == self.vault_id
-            && header.recovery_wrapped_key == self.recovery_wrapped_key
-            && seal_epoch(key, header) == Some(epoch)
-        {
+        let their_code = seal.map(|s| s.recovery).filter(|code| *code >= ours.recovery);
+        if their_code.is_some() {
+            self.recovery_wrapped_key = header.recovery_wrapped_key.clone();
+        }
+        let sealed = HeaderSeal { epoch, recovery: their_code.unwrap_or(ours.recovery) };
+        let same_code = header.recovery_wrapped_key == self.recovery_wrapped_key;
+        if header.vault_id == self.vault_id && same_code && seal == Some(sealed) {
             // The same header to the letter: the same seal as the account's.
             self.header_seal = header.header_seal.clone();
         } else {
-            self.seal(key, epoch)?;
+            self.seal(key, sealed)?;
         }
         self.pending_header = None;
-        self.header_dirty = false;
+        // From an older MYLE, which does not know the recovery code in use
+        // now: the account gets it back.
+        self.header_dirty = !same_code;
+        self.only_code_dirty = !same_code;
         Ok(())
+    }
+
+    fn keep_deleted(&mut self, id: &str, revision: u64, ciphertext: String, at: u64) {
+        self.trash.retain(|t| t.id != id);
+        self.trash.push(Trashed { id: id.to_string(), revision, ciphertext, deleted_at: at });
+    }
+
+    /// Whether anything was old enough to go.
+    fn drop_old_deleted(&mut self) -> bool {
+        let (before, since) = (self.trash.len(), now().saturating_sub(KEEP_DELETED));
+        self.trash.retain(|t| t.deleted_at >= since);
+        self.trash.len() != before
     }
 
     /// Whether `key` is this vault's key: it opens the header's seal or one
     /// of the entries. `None`: a vault with neither has nothing to tell by.
     fn key_fits(&self, key: &Key) -> Option<bool> {
-        if self.epoch(key).is_some() {
+        if self.seal_state(key).is_some() {
             return Some(true);
         }
         let mut sealed = self.records.iter().filter(|r| !r.ciphertext.is_empty()).peekable();
@@ -310,6 +414,31 @@ pub struct DeleteAll {
     pub damaged: usize,
 }
 
+/// A deleted entry, as the page lists it.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedInfo {
+    pub id: String,
+    pub title: String,
+    pub username: String,
+    pub urls: Vec<String>,
+    pub deleted_at: u64,
+    /// When it goes for good.
+    pub gone_at: u64,
+}
+
+/// What an import did.
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Added {
+    pub added: usize,
+    /// Logins the vault had already that got something from the file (a 2FA
+    /// key, an earlier password).
+    pub completed: usize,
+    /// The vault had them already, whole.
+    pub same: usize,
+}
+
 /// Kept in memory as `Zeroizing<Entry>`, which wipes it when dropped.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, Zeroize)]
 #[serde(rename_all = "camelCase", default)]
@@ -350,10 +479,12 @@ pub struct Summary {
     pub folder: String,
     pub updated_at: u64,
     pub has_password: bool,
-    pub strength: super::generator::Strength,
+    pub strength: Strength,
     /// Other entries use the same password.
     pub reused: bool,
     pub history_count: usize,
+    /// Since when it has this password.
+    pub password_since: u64,
     /// It has a 2FA key: the page can ask for its codes.
     pub has_totp: bool,
     /// Its passkeys (never their keys).
@@ -390,11 +521,66 @@ pub struct EntryInput {
 struct Unlocked {
     key: Key,
     entries: BTreeMap<String, Zeroizing<Entry>>,
+    /// The entry with the websites never asked about (`NEVER_ID`).
+    never: Option<Zeroizing<Entry>>,
     /// Entries in the file that did not open with the key (damaged, or not
     /// made with it). They stay in the file untouched and are not shown.
     damaged: usize,
     /// The websites' icons, read from disk the first time they are asked for.
     icons: Option<IconCache>,
+    /// How strong each password is, rated once: it takes longer than the
+    /// rest of a list together.
+    strengths: HashMap<String, Strength>,
+    /// A recovery code shown to the user, not in use before they have it.
+    new_code: Option<Key>,
+}
+
+impl Unlocked {
+    fn new(key: Key) -> Self {
+        Self { key, entries: BTreeMap::new(), never: None, damaged: 0, icons: None, strengths: HashMap::new(), new_code: None }
+    }
+
+    /// Shows an entry in the open vault, or takes it out.
+    fn set(&mut self, id: &str, entry: Option<Entry>) {
+        if id == NEVER_ID {
+            self.never = entry.map(Zeroizing::new);
+            return;
+        }
+        self.strengths.remove(id);
+        match entry {
+            Some(entry) => self.entries.insert(id.to_string(), Zeroizing::new(entry)),
+            None => self.entries.remove(id),
+        };
+    }
+
+    /// An entry of the file, whatever it holds.
+    fn get(&self, id: &str) -> Option<&Zeroizing<Entry>> {
+        if id == NEVER_ID { self.never.as_ref() } else { self.entries.get(id) }
+    }
+}
+
+/// What happened to a vault file that could not be read.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "at")]
+pub enum Mishap {
+    /// An earlier copy took its place, saved then (seconds since 1970).
+    Restored(u64),
+    /// There was no copy to go back to. The file is kept beside, and this
+    /// device has no vault until it gets one from the account or a backup.
+    Lost,
+}
+
+fn read_file(bytes: &[u8]) -> Option<VaultFile> {
+    serde_json::from_slice(bytes).ok()
+}
+
+/// A file only a later MYLE can read is not a damaged one.
+fn made_by_newer(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Versioned {
+        version: u32,
+    }
+    serde_json::from_slice::<Versioned>(bytes).is_ok_and(|file| file.version > FORMAT_VERSION)
 }
 
 /// The websites' icons for the list (`icons.rs` fetches them). Which sites
@@ -417,6 +603,7 @@ pub struct CachedIcon {
 }
 
 const ICONS_AAD: &str = "myle-vault|icons";
+const DRAFT_AAD: &str = "myle-vault|draft";
 
 pub struct Vault {
     path: PathBuf,
@@ -431,6 +618,7 @@ pub struct Vault {
     last_used_wall: SystemTime,
     failed_tries: u32,
     retry_at: Option<Instant>,
+    mishap: Option<Mishap>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -449,32 +637,57 @@ pub struct StatusInfo {
     status: Status,
     auto_lock_minutes: u32,
     website_icons: bool,
+    clipboard_seconds: u32,
+    backup_reminder_days: u32,
+    last_backup_at: u64,
     /// Entries that did not open with the key; shown as a warning.
     damaged: usize,
+    mishap: Option<Mishap>,
 }
 
 impl Vault {
     pub fn status_info(&self) -> StatusInfo {
+        let prefs = self.prefs();
         StatusInfo {
             status: self.status(),
-            auto_lock_minutes: self.prefs().auto_lock_minutes,
-            website_icons: self.prefs().website_icons,
+            auto_lock_minutes: prefs.auto_lock_minutes,
+            website_icons: prefs.website_icons,
+            clipboard_seconds: prefs.clipboard_seconds,
+            backup_reminder_days: prefs.backup_reminder_days,
+            last_backup_at: prefs.last_backup_at,
             damaged: self.damaged(),
+            mishap: self.mishap,
         }
     }
 
     pub fn open(path: PathBuf) -> Result<Self, String> {
-        let file = match std::fs::read(&path) {
-            Ok(bytes) => Some(
-                serde_json::from_slice::<VaultFile>(&bytes)
-                    .map_err(|_| "The password vault file is damaged.".to_string())?,
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        let mut mishap = None;
+        let read = match std::fs::read(&path) {
+            Ok(bytes) if made_by_newer(&bytes) => {
+                return Err("This vault was made by a newer version of the app.".into());
+            }
+            Ok(bytes) => read_file(&bytes).ok_or(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(false),
             Err(error) => return Err(error.to_string()),
         };
-        if file.as_ref().is_some_and(|f| f.version > FORMAT_VERSION) {
-            return Err("This vault was made by a newer version of the app.".into());
-        }
+        let file = match read {
+            Ok(file) => Some(file),
+            // Damaged (a failing disk, another program), or gone without
+            // MYLE removing it: the newest copy that can be read.
+            Err(damaged) => match store::restore(&path, read_file) {
+                Some((file, saved)) => {
+                    mishap = Some(Mishap::Restored(saved));
+                    Some(file)
+                }
+                None => {
+                    if damaged {
+                        store::set_aside(&path);
+                        mishap = Some(Mishap::Lost);
+                    }
+                    None
+                }
+            },
+        };
         let mut vault = Self {
             path,
             file,
@@ -483,6 +696,7 @@ impl Vault {
             last_used_wall: SystemTime::now(),
             failed_tries: 0,
             retry_at: None,
+            mishap,
         };
         if let Some(file) = vault.file.as_mut()
             && file.vault_id.is_empty()
@@ -549,16 +763,14 @@ impl Vault {
             header_dirty: true,
             header_seal: None,
             pending_header: None,
+            only_code_dirty: false,
+            trash: Vec::new(),
         };
-        file.seal(&vault_key, 1)?;
+        file.seal(&vault_key, HeaderSeal { epoch: 1, recovery: 0 })?;
         self.file = Some(file);
         self.write()?;
-        self.unlocked = Some(Unlocked {
-            key: vault_key,
-            entries: BTreeMap::new(),
-            damaged: 0,
-            icons: None,
-        });
+        self.mishap = None;
+        self.unlocked = Some(Unlocked::new(vault_key));
         Ok(code)
     }
 
@@ -654,25 +866,19 @@ impl Vault {
 
     fn finish_unlock(&mut self, key: Key, from: KeyFrom) -> Result<(), String> {
         self.settle_header(&key, from)?;
-        let file = self.file.as_ref().ok_or("There is no vault yet.")?;
-        let mut entries = BTreeMap::new();
-        let mut damaged = 0;
+        let file = self.file.as_mut().ok_or("There is no vault yet.")?;
+        let mut open = Unlocked::new(key);
+        // Written with the next change: nothing needs it sooner.
+        file.drop_old_deleted();
         // One entry that does not open (damaged, or slipped in by someone
         // without the key) must not keep the rest of the vault shut.
         for record in file.records.iter().filter(|r| !r.deleted) {
-            match open_entry(&key, &record.id, record.revision, &record.ciphertext) {
-                Some(entry) => {
-                    entries.insert(record.id.clone(), Zeroizing::new(entry));
-                }
-                None => damaged += 1,
+            match open_entry(&open.key, &record.id, record.revision, &record.ciphertext) {
+                Some(entry) => open.set(&record.id, Some(entry)),
+                None => open.damaged += 1,
             }
         }
-        self.unlocked = Some(Unlocked {
-            key,
-            entries,
-            damaged,
-            icons: None,
-        });
+        self.unlocked = Some(open);
         self.touch();
         Ok(())
     }
@@ -691,21 +897,21 @@ impl Vault {
         if from == KeyFrom::Given && file.key_fits(key) != Some(true) {
             return Ok(());
         }
-        let ours = file.epoch(key);
+        let ours = file.seal_state(key).unwrap_or_default();
         let mut changed = false;
         if let Some(held) = file.pending_header.clone()
             && held.vault_id == file.vault_id
         {
-            let theirs = seal_epoch(key, &held);
+            let theirs = read_seal(key, &held);
             match theirs {
-                Some(epoch) if epoch >= ours.unwrap_or(0) => {
-                    file.take_master(key, &held, epoch)?;
+                Some(seal) if seal.epoch >= ours.epoch => {
+                    file.take(key, &held, theirs, seal.epoch)?;
                     changed = true;
                 }
                 // Proven by the master password: newer than this header.
                 _ if from == KeyFrom::HeldWrap => {
-                    let epoch = ours.unwrap_or(0).max(theirs.unwrap_or(0)) + 1;
-                    file.take_master(key, &held, epoch)?;
+                    let epoch = ours.epoch.max(theirs.unwrap_or_default().epoch) + 1;
+                    file.take(key, &held, theirs, epoch)?;
                     changed = true;
                 }
                 _ => {}
@@ -713,8 +919,8 @@ impl Vault {
         }
         // A header from before seals (or a seal that does not fit it) is
         // sealed now, as the header this device already uses.
-        if file.epoch(key).is_none() {
-            file.seal(key, ours.unwrap_or(0))?;
+        if file.seal_state(key).is_none() {
+            file.seal(key, ours)?;
             changed = true;
         }
         if changed {
@@ -797,7 +1003,33 @@ impl Vault {
         let Some(cache) = &unlocked.icons else { return Ok(()) };
         let plain = Zeroizing::new(serde_json::to_vec(cache).map_err(|e| e.to_string())?);
         let sealed = crypto::seal(&unlocked.key, ICONS_AAD, &plain)?;
-        write_atomic(&self.icons_path(), sealed.as_bytes())
+        store::replace(&self.icons_path(), sealed.as_bytes())
+    }
+
+    fn draft_path(&self) -> PathBuf {
+        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
+        self.path.with_file_name(format!("{stem}-draft.bin"))
+    }
+
+    /// Keeps a login the user has not saved yet, sealed, in place of the one
+    /// kept before (`None`: it was saved, or thrown away). It is still there
+    /// when the vault locks in the middle of it, or MYLE closes.
+    pub fn keep_draft(&self, draft: Option<&str>) -> Result<(), String> {
+        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
+        let Some(draft) = draft else {
+            let _ = std::fs::remove_file(self.draft_path());
+            return Ok(());
+        };
+        let sealed = crypto::seal(&unlocked.key, DRAFT_AAD, draft.as_bytes())?;
+        store::replace(&self.draft_path(), sealed.as_bytes())
+    }
+
+    /// The login kept so, if it is this vault's.
+    pub fn draft(&self) -> Result<Option<Zeroizing<String>>, String> {
+        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
+        let Ok(sealed) = std::fs::read_to_string(self.draft_path()) else { return Ok(None) };
+        let Ok(plain) = crypto::open(&unlocked.key, DRAFT_AAD, sealed.trim()) else { return Ok(None) };
+        Ok(std::str::from_utf8(&plain).ok().map(|text| Zeroizing::new(text.to_string())))
     }
 
     /// Deletes the icon cache (website icons were turned off).
@@ -829,14 +1061,52 @@ impl Vault {
         let master_key = crypto::derive(new_master, &kdf)?;
         let wrapped = crypto::wrap(&master_key, MASTER_AAD, key)?;
         let file = self.file.as_mut().ok_or("There is no vault yet.")?;
-        let epoch = file.epoch(key).unwrap_or(0) + 1;
+        let ours = file.seal_state(key).unwrap_or_default();
         file.kdf = kdf;
         file.wrapped_key = wrapped;
-        file.seal(key, epoch)?;
+        file.seal(key, HeaderSeal { epoch: ours.epoch + 1, ..ours })?;
         // This header replaces whatever the account held.
         file.pending_header = None;
         file.header_dirty = true;
-        self.write()
+        file.only_code_dirty = false;
+        self.write()?;
+        self.copies_start_over();
+        Ok(())
+    }
+
+    /// A new recovery code, to show to the user. The one they have stays in
+    /// use until they say they have this one (`use_new_recovery_code`).
+    pub fn new_recovery_code(&mut self, master: &str) -> Result<Zeroizing<String>, String> {
+        self.verify_master(master)?;
+        let (code, key) = crypto::new_recovery_code();
+        self.unlocked()?.new_code = Some(key);
+        Ok(code)
+    }
+
+    /// From now on the code shown last opens the vault without its master
+    /// password, here and on every device the account reaches, and the one
+    /// before it no longer does.
+    pub fn use_new_recovery_code(&mut self) -> Result<(), String> {
+        let unlocked = self.unlocked.as_mut().ok_or("The vault is locked.")?;
+        let file = self.file.as_mut().ok_or("There is no vault yet.")?;
+        let code = unlocked.new_code.take().ok_or("Make a new recovery code first.")?;
+        let ours = file.seal_state(&unlocked.key).unwrap_or_default();
+        file.recovery_wrapped_key = crypto::wrap(&code, RECOVERY_AAD, &unlocked.key)?;
+        file.seal(&unlocked.key, HeaderSeal { epoch: ours.epoch + 1, recovery: ours.recovery + 1 })?;
+        file.pending_header = None;
+        file.only_code_dirty |= !file.header_dirty;
+        file.header_dirty = true;
+        self.write()?;
+        self.copies_start_over();
+        Ok(())
+    }
+
+    /// The copies kept so far open with a master password or a recovery code
+    /// that no longer should: they go, and the file as it is now is the first
+    /// of the new ones.
+    fn copies_start_over(&self) {
+        store::forget_copies(&self.path);
+        store::keep_today(&self.path, now());
     }
 
     fn unlocked(&mut self) -> Result<&mut Unlocked, String> {
@@ -846,32 +1116,77 @@ impl Vault {
     }
 
     pub fn summaries(&mut self) -> Result<Vec<Summary>, String> {
-        let unlocked = self.unlocked()?;
+        let Unlocked { entries, strengths, .. } = self.unlocked()?;
         let mut uses: HashMap<&str, usize> = HashMap::new();
-        for entry in unlocked.entries.values().filter(|e| !e.password.is_empty()) {
+        for entry in entries.values().filter(|e| !e.password.is_empty()) {
             *uses.entry(entry.password.as_str()).or_default() += 1;
         }
-        Ok(unlocked
-            .entries
+        Ok(entries
             .iter()
-            .map(|(id, e)| summary_of(id, e, uses.get(e.password.as_str()).is_some_and(|n| *n > 1)))
+            .map(|(id, e)| {
+                let reused = uses.get(e.password.as_str()).is_some_and(|n| *n > 1);
+                summary_of(id, e, reused, rated(strengths, id, e))
+            })
             .collect())
+    }
+
+    /// The logins that share a password, by their ids: one list for each such
+    /// password, the longest first.
+    pub fn shared_passwords(&mut self) -> Result<Vec<Vec<String>>, String> {
+        let mut by_password: HashMap<&str, Vec<String>> = HashMap::new();
+        for (id, entry) in self.unlocked()?.entries.iter().filter(|(_, entry)| !entry.password.is_empty()) {
+            by_password.entry(&entry.password).or_default().push(id.clone());
+        }
+        let mut shared: Vec<Vec<String>> = by_password.into_values().filter(|ids| ids.len() > 1).collect();
+        shared.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        Ok(shared)
     }
 
     /// One login's summary, as `summaries` gives it, without copying every
     /// other login (a browser's request names one by its id). `None` when
     /// there is no such login.
     pub fn summary(&mut self, id: &str) -> Result<Option<Summary>, String> {
-        let unlocked = self.unlocked()?;
-        let Some(entry) = unlocked.entries.get(id) else {
+        let Unlocked { entries, strengths, .. } = self.unlocked()?;
+        let Some(entry) = entries.get(id) else {
             return Ok(None);
         };
         let reused = !entry.password.is_empty()
-            && unlocked
-                .entries
-                .iter()
-                .any(|(other, e)| other != id && e.password == entry.password);
-        Ok(Some(summary_of(id, entry, reused)))
+            && entries.iter().any(|(other, e)| other != id && e.password == entry.password);
+        Ok(Some(summary_of(id, entry, reused, rated(strengths, id, entry))))
+    }
+
+    /// The logins themselves, for looking through them without copying any.
+    pub fn logins(&mut self) -> Result<impl Iterator<Item = (&str, &Entry)>, String> {
+        Ok(self.unlocked()?.entries.iter().map(|(id, entry)| (id.as_str(), &**entry)))
+    }
+
+    /// The websites (by the part one owner controls) MYLE never offers to
+    /// save logins on.
+    pub fn never_sites(&mut self) -> Result<Vec<String>, String> {
+        Ok(self.unlocked()?.never.as_ref().map(|entry| entry.urls.clone()).unwrap_or_default())
+    }
+
+    /// Adds `site` to them, or takes it out.
+    pub fn set_never(&mut self, site: &str, never: bool) -> Result<(), String> {
+        let site = site.trim().to_lowercase();
+        let mut entry = match &self.unlocked()?.never {
+            Some(entry) => (**entry).clone(),
+            None => Entry { title: NEVER_TITLE.into(), created_at: now(), ..Entry::default() },
+        };
+        if site.is_empty() || entry.urls.contains(&site) == never {
+            return Ok(());
+        }
+        if never {
+            if entry.urls.len() >= NEVER_MOST {
+                return Err("The list of websites is full.".into());
+            }
+            entry.urls.push(site);
+            entry.urls.sort();
+        } else {
+            entry.urls.retain(|had| *had != site);
+        }
+        entry.updated_at = now();
+        self.put(NEVER_ID, entry)
     }
 
     pub fn password(&mut self, id: &str) -> Result<Zeroizing<String>, String> {
@@ -1171,6 +1486,11 @@ impl Vault {
         let existing = file.records.iter().find(|r| r.id == id);
         let revision = existing.map_or(1, |r| r.revision + 1);
         let base_revision = existing.and_then(|r| r.base_revision);
+        let base = existing.and_then(|r| match (r.dirty, r.deleted) {
+            (true, _) => r.base.clone(),
+            (false, true) => None,
+            (false, false) => Some(r.ciphertext.clone()),
+        });
         let plain = Zeroizing::new(serde_json::to_vec(&entry).map_err(|e| e.to_string())?);
         let ciphertext = crypto::seal(&unlocked.key, &entry_aad(id, revision), &plain)?;
         let record = Record {
@@ -1181,20 +1501,53 @@ impl Vault {
             ciphertext,
             dirty: true,
             base_revision,
+            base,
         };
         match file.records.iter_mut().find(|r| r.id == id) {
             Some(existing) => *existing = record,
             None => file.records.push(record),
         }
-        unlocked
-            .entries
-            .insert(id.to_string(), Zeroizing::new(entry));
+        // Back in use, if it was among the deleted.
+        file.trash.retain(|t| t.id != id);
+        unlocked.set(id, Some(entry));
         Ok(())
     }
 
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        self.bury(&[id.to_string()])?;
-        self.write()
+        self.delete_many(&[id.to_string()]).map(drop)
+    }
+
+    /// Deletes these. Returns how many there were.
+    pub fn delete_many(&mut self, ids: &[String]) -> Result<usize, String> {
+        let count = self.bury(ids)?;
+        self.write()?;
+        Ok(count)
+    }
+
+    /// Puts these in `folder`, or in none for an empty name. Returns how many moved.
+    pub fn move_to_folder(&mut self, ids: &[String], folder: &str) -> Result<usize, String> {
+        let folder = folder.trim();
+        let unlocked = self.unlocked()?;
+        let moving: Vec<(String, Entry)> = unlocked
+            .entries
+            .iter()
+            .filter(|(id, entry)| ids.contains(id) && entry.folder != folder)
+            .map(|(id, entry)| (id.clone(), Entry { folder: folder.to_string(), updated_at: now(), ..(**entry).clone() }))
+            .collect();
+        let count = moving.len();
+        for (id, entry) in moving {
+            self.put_unwritten(&id, entry)?;
+        }
+        if count > 0 {
+            self.write()?;
+        }
+        Ok(count)
+    }
+
+    /// Every login's password, by its id, for the leak check (`leaks`).
+    pub fn passwords(&mut self) -> Result<Vec<(String, Zeroizing<String>)>, String> {
+        let entries = self.unlocked()?.entries.iter();
+        Ok(entries.map(|(id, entry)| (id.clone(), Zeroizing::new(entry.password.clone()))).collect())
     }
 
     /// "Delete all passwords". Entries with passkeys stay, with their
@@ -1236,110 +1589,144 @@ impl Vault {
     fn bury(&mut self, ids: &[String]) -> Result<usize, String> {
         let unlocked = self.unlocked.as_mut().ok_or("The vault is locked.")?;
         let file = self.file.as_mut().ok_or("There is no vault yet.")?;
-        let mut count = 0;
+        let (mut count, at) = (0, now());
         for id in ids {
-            unlocked.entries.remove(id);
-            if let Some(record) = file.records.iter_mut().find(|r| &r.id == id) {
+            if unlocked.entries.contains_key(id)
+                && let Some(record) = file.records.iter_mut().find(|r| &r.id == id)
+            {
+                // Sealed: proof for the other PCs that the deletion is real.
+                let proof = seal_tombstone(&unlocked.key, id, record.revision + 1, at)?;
+                let (was, sealed) = (record.revision, std::mem::replace(&mut record.ciphertext, proof));
                 record.revision += 1;
                 record.deleted = true;
-                // Sealed: proof for the other PCs that the deletion is real.
-                record.ciphertext =
-                    crypto::seal(&unlocked.key, &tombstone_aad(id, record.revision), TOMBSTONE)?;
-                record.updated_at = now();
+                record.updated_at = at;
                 record.dirty = true;
+                record.base = None;
+                file.keep_deleted(id, was, sealed, at);
                 count += 1;
             }
+            unlocked.set(id, None);
+        }
+        file.drop_old_deleted();
+        Ok(count)
+    }
+
+    /// What was deleted lately and can be brought back, the latest first.
+    pub fn deleted(&mut self) -> Result<Vec<DeletedInfo>, String> {
+        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
+        let file = self.file.as_ref().ok_or("There is no vault yet.")?;
+        let since = now().saturating_sub(KEEP_DELETED);
+        let mut all: Vec<DeletedInfo> = file
+            .trash
+            .iter()
+            .filter(|t| t.deleted_at >= since && t.id != NEVER_ID)
+            .filter_map(|t| {
+                let entry = Zeroizing::new(open_entry(&unlocked.key, &t.id, t.revision, &t.ciphertext)?);
+                Some(DeletedInfo {
+                    id: t.id.clone(),
+                    title: entry.title.clone(),
+                    username: entry.username.clone(),
+                    urls: entry.urls.clone(),
+                    deleted_at: t.deleted_at,
+                    gone_at: t.deleted_at + KEEP_DELETED,
+                })
+            })
+            .collect();
+        all.sort_by_key(|t| std::cmp::Reverse(t.deleted_at));
+        Ok(all)
+    }
+
+    /// Brings deleted entries back, here and on every device. Returns how many.
+    pub fn restore_deleted(&mut self, ids: &[String]) -> Result<usize, String> {
+        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
+        let file = self.file.as_ref().ok_or("There is no vault yet.")?;
+        let back: Vec<(String, Entry)> = file
+            .trash
+            .iter()
+            .filter(|t| ids.contains(&t.id))
+            .filter_map(|t| Some((t.id.clone(), open_entry(&unlocked.key, &t.id, t.revision, &t.ciphertext)?)))
+            .collect();
+        let count = back.len();
+        for (id, mut entry) in back {
+            entry.updated_at = now();
+            self.put_unwritten(&id, entry)?;
+        }
+        if count > 0 {
+            self.write()?;
         }
         Ok(count)
     }
 
-    /// Adds entries (an import). Returns how many.
-    /// Adds imported entries and returns how many. One the vault already has
-    /// (the same name, user name, password and sites) is left out, so a file
-    /// imported twice, or a backup put back into its own vault, makes no
-    /// copies.
-    pub fn add_all(&mut self, entries: Vec<Entry>) -> Result<usize, String> {
+    /// Deletes these for good before their time (all of them, for `None`).
+    pub fn forget_deleted(&mut self, ids: Option<&[String]>) -> Result<usize, String> {
+        self.unlocked()?;
+        let file = self.file.as_mut().ok_or("There is no vault yet.")?;
+        let before = file.trash.len();
+        file.trash.retain(|t| ids.is_some_and(|ids| !ids.contains(&t.id)));
+        let gone = before - file.trash.len();
+        if gone > 0 {
+            self.write()?;
+            // They are in the copies too.
+            self.copies_start_over();
+        }
+        Ok(gone)
+    }
+
+    /// Adds imported entries. A login the vault has already is not added
+    /// again: it gets what the file has and it lacks, so an import can be
+    /// repeated, and a backup put back into its own vault makes no copies.
+    pub fn add_all(&mut self, entries: Vec<Entry>) -> Result<Added, String> {
         let unlocked = self.unlocked()?;
-        let same = |a: &Entry, b: &Entry| {
-            a.title.trim() == b.title.trim()
-                && a.username.trim().eq_ignore_ascii_case(b.username.trim())
-                && a.password == b.password
-                && a.urls == b.urls
-        };
-        // An entry kept for its passkey (no password) takes the imported
-        // password back, instead of a second entry for the same login.
-        let mut merges: Vec<(String, Entry)> = Vec::new();
+        let mut done = Added::default();
+        let mut completed: BTreeMap<String, Entry> = BTreeMap::new();
         let mut new: Vec<Entry> = Vec::new();
         for entry in entries {
-            if unlocked.entries.values().any(|had| same(had, &entry)) || new.iter().any(|had| same(had, &entry)) {
-                continue;
-            }
-            let home = unlocked
-                .entries
-                .iter()
-                .filter(|(id, had)| had.password.is_empty() && !merges.iter().any(|(m, _)| m == *id))
-                .find(|(_, had)| same_login(had, &entry))
-                .map(|(id, had)| (id.clone(), (**had).clone()));
-            match home {
-                Some((id, mut had)) => {
-                    had.password = entry.password.clone();
-                    for url in &entry.urls {
-                        if !had.urls.contains(url) {
-                            had.urls.push(url.clone());
-                        }
-                    }
-                    if had.username.trim().is_empty() {
-                        had.username = entry.username.clone();
-                    }
-                    if had.notes.trim().is_empty() {
-                        had.notes = entry.notes.clone();
-                    }
-                    if had.totp.is_empty() {
-                        had.totp = entry.totp.clone();
-                    }
-                    if !entry.passkeys.is_empty() {
-                        for key in &entry.passkeys {
-                            if !had.passkeys.iter().any(|k| k.credential_id == key.credential_id) {
-                                had.passkeys.push(key.clone());
-                            }
-                        }
-                    }
-                    merges.push((id, had));
+            let known = |wanted: &dyn Fn(&Entry) -> bool| {
+                let current = unlocked.entries.iter().map(|(id, had)| (id, completed.get(id).unwrap_or(had)));
+                current.into_iter().find(|(_, had)| wanted(had)).map(|(id, had)| (id.clone(), had.clone()))
+            };
+            // An entry kept for its passkey (no password) takes the imported
+            // password back, instead of a second one for the same login.
+            let home = known(&|had| same_entry(had, &entry))
+                .or_else(|| known(&|had| had.password.is_empty() && same_login(had, &entry)));
+            if let Some((id, mut had)) = home {
+                if complete(&mut had, &entry) {
+                    completed.insert(id, had);
+                } else {
+                    done.same += 1;
                 }
-                None => new.push(entry),
+            } else if let Some(had) = new.iter_mut().find(|had| same_entry(had, &entry)) {
+                complete(had, &entry);
+                done.same += 1;
+            } else {
+                new.push(entry);
             }
         }
-        let count = new.len() + merges.len();
-        if count == 0 {
-            return Ok(0);
+        (done.added, done.completed) = (new.len(), completed.len());
+        if done.added + done.completed == 0 {
+            return Ok(done);
         }
-        for (id, mut entry) in merges {
-            entry.updated_at = now();
+        let now = now();
+        for (id, mut entry) in completed {
+            entry.updated_at = now;
             self.put_unwritten(&id, entry)?;
         }
         for mut entry in new {
-            let now = now();
-            entry.created_at = if entry.created_at == 0 {
-                now
-            } else {
-                entry.created_at
-            };
+            entry.urls = clean_list(&entry.urls);
+            if entry.created_at == 0 {
+                entry.created_at = now;
+            }
             entry.updated_at = now;
             self.put_unwritten(&uuid::Uuid::new_v4().to_string(), entry)?;
         }
         // One write for the whole import, not one per entry.
         self.write()?;
-        Ok(count)
+        Ok(done)
     }
 
     /// Every entry, decrypted, for an export.
-    pub fn all_entries(&mut self) -> Result<Vec<Entry>, String> {
-        Ok(self
-            .unlocked()?
-            .entries
-            .values()
-            .map(|e| (**e).clone())
-            .collect())
+    pub fn all_entries(&mut self) -> Result<Zeroizing<Vec<Entry>>, String> {
+        Ok(Zeroizing::new(self.unlocked()?.entries.values().map(|e| (**e).clone()).collect()))
     }
 
     // -------------------------------------------------------------------
@@ -1352,7 +1739,6 @@ impl Vault {
         Some((file.header(), file.header_dirty))
     }
 
-    /// The account now holds this device's header.
     /// The account now holds `sent`. A master password changed (or the vault
     /// recovered) while it was on its way is still to be sent: marking that
     /// newer header as sent would let the next pass take the account's older
@@ -1363,17 +1749,47 @@ impl Vault {
             return Ok(());
         }
         file.header_dirty = false;
+        file.only_code_dirty = false;
         file.pending_header = None;
         self.write()
+    }
+
+    /// This device's changed header is about to replace `remote` in the
+    /// account. What another device changed there meanwhile goes into it
+    /// first: a recovery code made later, or a new master password when only
+    /// the recovery code changed here.
+    pub fn join_header(&mut self, remote: &RemoteHeader) -> Result<(), String> {
+        let (Some(file), Some(unlocked)) = (self.file.as_mut(), self.unlocked.as_ref()) else {
+            return Ok(());
+        };
+        let key = &unlocked.key;
+        let Some(theirs) = read_seal(key, remote) else { return Ok(()) };
+        crypto::check_kdf(&remote.kdf)?;
+        let ours = file.seal_state(key).unwrap_or_default();
+        let their_code = theirs.recovery > ours.recovery;
+        let their_master = file.only_code_dirty && theirs.epoch >= ours.epoch && !file.same_master(remote);
+        if their_code {
+            file.recovery_wrapped_key = remote.recovery_wrapped_key.clone();
+        }
+        if their_master {
+            file.kdf = remote.kdf.clone();
+            file.wrapped_key = remote.wrapped_key.clone();
+        }
+        if their_code || their_master {
+            let epoch = ours.epoch.max(theirs.epoch) + 1;
+            file.seal(key, HeaderSeal { epoch, recovery: ours.recovery.max(theirs.recovery) })?;
+            self.write()?;
+        }
+        Ok(())
     }
 
     /// The account's header, when this device has no change of its own to
     /// send. Nothing in it is trusted:
     ///
-    /// - Open, a header with another master password is taken in only if its
-    ///   seal opens with the vault key and it is not older than this one's
-    ///   (the master password was changed on another device). Any other is
-    ///   held, and this device's stays in use.
+    /// - Open, a header with another master password or recovery code is
+    ///   taken in only if its seal opens with the vault key and it is not
+    ///   older than this one's (it was changed on another device). Any other
+    ///   master password is held, and this device's stays in use.
     /// - Locked, a different header is only held, never taken: it is checked
     ///   when the vault is next opened (`settle_header`).
     /// - A held header is also taken in when the master password typed here
@@ -1381,6 +1797,7 @@ impl Vault {
     ///   without seals arrives.
     ///
     /// The vault key itself is the same, so an unlocked vault stays unlocked.
+    /// This device may have something to send back afterwards (`sync_header`).
     pub fn take_header(&mut self, header: RemoteHeader) -> Result<HeaderStep, String> {
         // Checked before anything is held: out-of-range settings from the
         // account would otherwise leave this PC's vault impossible to open.
@@ -1389,20 +1806,22 @@ impl Vault {
         if header.vault_id != file.vault_id {
             return Err("The account holds another vault.".into());
         }
-        if file.same_master(&header) {
+        let same_code = header.recovery_wrapped_key == file.recovery_wrapped_key;
+        if file.same_master(&header) && same_code {
             let mut changed = file.pending_header.take().is_some();
             let mut step = HeaderStep::Nothing;
-            // Only the seals can differ; a different recovery wrap is never
-            // taken in, and nothing is sent over it.
+            // Only the seals can differ.
             if let Some(unlocked) = &self.unlocked
-                && header.recovery_wrapped_key == file.recovery_wrapped_key
                 && header.header_seal != file.header_seal
             {
                 let key = &unlocked.key;
-                let ours = file.epoch(key);
-                match seal_epoch(key, &header) {
+                let ours = file.seal_state(key);
+                match read_seal(key, &header) {
                     // Another device sealed the same header: keep its seal.
-                    Some(theirs) if theirs >= ours.unwrap_or(0) => {
+                    Some(theirs)
+                        if theirs.epoch >= ours.unwrap_or_default().epoch
+                            && theirs.recovery >= ours.unwrap_or_default().recovery =>
+                    {
                         file.header_seal = header.header_seal;
                         changed = true;
                     }
@@ -1417,35 +1836,39 @@ impl Vault {
             }
             return Ok(step);
         }
-        let Some(unlocked) = &self.unlocked else {
-            if file.pending_header.as_ref() != Some(&header) {
-                file.pending_header = Some(header);
-                self.write()?;
-            }
-            return Ok(HeaderStep::Held);
-        };
-        let key = &unlocked.key;
-        match seal_epoch(key, &header) {
-            Some(theirs) if theirs >= file.epoch(key).unwrap_or(0) => {
-                file.take_master(key, &header, theirs)?;
-                self.write()?;
-                Ok(HeaderStep::Taken)
-            }
-            _ => {
-                if file.pending_header.as_ref() != Some(&header) {
-                    file.pending_header = Some(header);
+        if let Some(unlocked) = &self.unlocked {
+            let key = &unlocked.key;
+            let theirs = read_seal(key, &header);
+            match theirs {
+                Some(seal) if seal.epoch >= file.seal_state(key).unwrap_or_default().epoch => {
+                    let before = file.header();
+                    file.take(key, &header, theirs, seal.epoch)?;
+                    let taken = file.header() != before;
                     self.write()?;
+                    return Ok(if taken { HeaderStep::Taken } else { HeaderStep::Nothing });
                 }
-                Ok(HeaderStep::Held)
+                // A recovery code nobody with the vault key made.
+                _ if file.same_master(&header) => {
+                    if file.pending_header.take().is_some() {
+                        self.write()?;
+                    }
+                    return Ok(HeaderStep::Nothing);
+                }
+                _ => {}
             }
         }
+        if file.pending_header.as_ref() != Some(&header) {
+            file.pending_header = Some(header);
+            self.write()?;
+        }
+        Ok(HeaderStep::Held)
     }
 
     /// Entries that are not deleted.
     pub fn live_count(&self) -> usize {
         self.file
             .as_ref()
-            .map_or(0, |f| f.records.iter().filter(|r| !r.deleted).count())
+            .map_or(0, |f| f.records.iter().filter(|r| !r.deleted && r.id != NEVER_ID).count())
     }
 
     /// This PC takes the account's vault as it is (a second PC, or the
@@ -1469,8 +1892,13 @@ impl Vault {
             header_dirty: false,
             header_seal: header.header_seal,
             pending_header: None,
+            only_code_dirty: false,
+            trash: Vec::new(),
         });
-        self.write()
+        self.write()?;
+        self.mishap = None;
+        self.copies_start_over();
+        Ok(())
     }
 
     /// Takes in the account's entries and returns the ones to send.
@@ -1480,8 +1908,7 @@ impl Vault {
     /// open (locked, this PC just sends its own changes). One that does not
     /// open (damaged, or made without the key) is left out and counted, and
     /// this PC's own version is sent over it. An entry changed both here and
-    /// elsewhere since the last sync is merged: the newer change wins, and a
-    /// password it replaced goes into the entry's history.
+    /// elsewhere since the last sync is merged field by field (`merge`).
     pub fn merge(&mut self, remote: Vec<RemoteItem>) -> Result<Merged, String> {
         let file = self.file.as_mut().ok_or("There is no vault yet.")?;
         let Some(unlocked) = self.unlocked.as_mut() else {
@@ -1503,9 +1930,9 @@ impl Vault {
             let Some(index) = indices.get(&item.id).copied() else {
                 // New from elsewhere.
                 match theirs {
-                    Ok(entry) => {
+                    Ok(side) => {
                         changed = true;
-                        apply(unlocked, &item.id, entry);
+                        unlocked.set(&item.id, side.entry);
                         indices.insert(item.id.clone(), file.records.len());
                         file.records.push(item.into_record());
                     }
@@ -1519,14 +1946,18 @@ impl Vault {
                 if their_revision > local.revision {
                     changed = true;
                     match theirs {
-                        Ok(entry) => {
-                            apply(unlocked, &item.id, entry);
+                        Ok(side) => {
+                            if side.entry.is_none() && !local.deleted {
+                                let (was, sealed) = (local.revision, local.ciphertext.clone());
+                                file.keep_deleted(&item.id, was, sealed, side.at);
+                            }
+                            unlocked.set(&item.id, side.entry);
                             file.records[index] = item.into_record();
                         }
                         // Not a real change: put this PC's version back over it.
                         Err(()) => {
                             rejected += 1;
-                            let ours = unlocked.entries.get(&item.id).map(|e| (**e).clone());
+                            let ours = unlocked.get(&item.id).map(|e| (**e).clone());
                             // Damaged here as well: nothing to send; leave it be.
                             if ours.is_none() && !local.deleted {
                                 continue;
@@ -1545,21 +1976,36 @@ impl Vault {
             }
             // Changed in both places.
             changed = true;
-            let ours = unlocked.entries.get(&item.id).map(|e| (**e).clone());
-            let local_updated = local.updated_at;
+            let key = &unlocked.key;
+            let ours = Side { entry: unlocked.get(&item.id).map(|e| (**e).clone()), at: local.updated_at };
+            // Sealed as it was in the account: the revision this PC last synced.
+            let base = local.base.as_deref().zip(local.base_revision);
+            let base = base.and_then(|(sealed, revision)| open_entry(key, &item.id, revision, sealed)).map(Zeroizing::new);
+            let genuine = theirs.is_ok();
             let winner = match theirs {
-                Ok(theirs) => resolve(ours, local_updated, theirs, item.updated_at),
+                Ok(theirs) => resolve(base.as_deref(), ours, theirs),
                 Err(()) => {
                     rejected += 1;
-                    ours
+                    ours.entry
                 }
             };
+            // Deleted on one side after an edit on the other: the edit can
+            // still be brought back.
+            if winner.is_none() {
+                let edit = if local.deleted { (&item.ciphertext, item.revision, item.deleted) } else { (&local.ciphertext, local.revision, false) };
+                if let (sealed, revision, false) = edit {
+                    let sealed = sealed.clone();
+                    file.keep_deleted(&item.id, revision, sealed, now());
+                }
+            }
             let updated = winner
                 .as_ref()
                 .map_or_else(now, |entry| entry.updated_at.max(item.updated_at));
-            file.records[index] =
-                sealed(&unlocked.key, &item.id, winner.as_ref(), updated, their_revision)?;
-            apply(unlocked, &item.id, winner);
+            let mut record = sealed(key, &item.id, winner.as_ref(), updated, their_revision)?;
+            // What both sides have from here on is the account's version.
+            record.base = (genuine && !item.deleted).then(|| item.ciphertext.clone());
+            file.records[index] = record;
+            unlocked.set(&item.id, winner);
         }
         let outgoing = file.records.iter().filter(|r| r.dirty).cloned().collect();
         if changed {
@@ -1568,23 +2014,21 @@ impl Vault {
         Ok(Merged { outgoing, rejected })
     }
 
-    /// The account now has `revision` of `id`.
-    pub fn mark_pushed(&mut self, id: &str, revision: u64) -> Result<(), String> {
-        self.mark_pushed_many(&[(id, revision)])
-    }
-
-    /// Persists a batch of successful uploads in one replacement of the file.
-    pub fn mark_pushed_many(&mut self, pushed: &[(&str, u64)]) -> Result<(), String> {
+    /// The account now has these, as they were sent. One write for all.
+    pub fn mark_pushed_many(&mut self, pushed: &[&Record]) -> Result<(), String> {
         if pushed.is_empty() {
             return Ok(());
         }
         let file = self.file.as_mut().ok_or("There is no vault yet.")?;
-        for &(id, revision) in pushed {
-            if let Some(record) = file.records.iter_mut().find(|r| r.id == id) {
-                record.base_revision = Some(revision);
-                // An edit made while it was sending stays to be sent.
-                if record.revision == revision {
+        for sent in pushed {
+            if let Some(record) = file.records.iter_mut().find(|r| r.id == sent.id) {
+                record.base_revision = Some(sent.revision);
+                if record.revision == sent.revision {
                     record.dirty = false;
+                    record.base = None;
+                } else {
+                    // An edit made while it was sending stays to be sent.
+                    record.base = (!sent.deleted).then(|| sent.ciphertext.clone());
                 }
             }
         }
@@ -1593,16 +2037,32 @@ impl Vault {
 
     fn write(&self) -> Result<(), String> {
         let file = self.file.as_ref().ok_or("There is no vault yet.")?;
-        write_atomic(
+        store::write(
             &self.path,
             // Compact: the file is read by MYLE only, and a large vault is written on every save.
             &serde_json::to_vec(file).map_err(|e| e.to_string())?,
+            now(),
         )
     }
 }
 
+/// A login's strength, worked out the first time it is asked for.
+fn rated(strengths: &mut HashMap<String, Strength>, id: &str, entry: &Entry) -> Strength {
+    if let Some(known) = strengths.get(id) {
+        return *known;
+    }
+    // Its own names are what a guesser tries first.
+    let sites: Vec<String> = entry.urls.iter().filter_map(|url| site_of(url)).collect();
+    let mut near = vec![entry.title.as_str(), entry.username.as_str()];
+    near.extend(entry.username.split(['@', '.', '_', '-']));
+    near.extend(sites.iter().filter_map(|site| site.split('.').next()));
+    let strength = strength_near(&entry.password, &near);
+    strengths.insert(id.to_string(), strength);
+    strength
+}
+
 /// What the page and the browsers see of a login: everything but its secrets.
-fn summary_of(id: &str, e: &Entry, reused: bool) -> Summary {
+fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary {
     Summary {
         id: id.to_string(),
         title: e.title.clone(),
@@ -1614,9 +2074,10 @@ fn summary_of(id: &str, e: &Entry, reused: bool) -> Summary {
         folder: e.folder.clone(),
         updated_at: e.updated_at,
         has_password: !e.password.is_empty(),
-        strength: super::generator::strength(&e.password),
+        strength,
         reused,
         history_count: e.history.len(),
+        password_since: e.history.first().map_or(e.created_at, |old| old.changed_at),
         has_totp: !e.totp.is_empty(),
         passkeys: e.passkeys.iter().map(super::passkeys::Passkey::info).collect(),
     }
@@ -1668,6 +2129,7 @@ impl RemoteItem {
             ciphertext: self.ciphertext,
             dirty: false,
             base_revision: Some(self.revision),
+            base: None,
         }
     }
 
@@ -1694,27 +2156,21 @@ fn open_entry(key: &Key, id: &str, revision: u64, ciphertext: &str) -> Option<En
     serde_json::from_slice(&plain).ok()
 }
 
-/// What an entry from the account holds, if it opens with the vault key:
-/// the entry, or `None` for a (sealed) deletion.
-fn open_remote(key: &Key, item: &RemoteItem) -> Result<Option<Entry>, ()> {
-    if item.deleted {
-        crypto::open(key, &tombstone_aad(&item.id, item.revision), &item.ciphertext)
-            .map(|_| None)
-            .map_err(|_| ())
-    } else {
-        open_entry(key, &item.id, item.revision, &item.ciphertext).map(Some).ok_or(())
-    }
+/// One side of a change: the entry, or that it was deleted, and when.
+struct Side {
+    entry: Option<Entry>,
+    at: u64,
 }
 
-/// Shows or removes an entry in the open vault.
-fn apply(unlocked: &mut Unlocked, id: &str, entry: Option<Entry>) {
-    match entry {
-        Some(entry) => {
-            unlocked.entries.insert(id.to_string(), Zeroizing::new(entry));
-        }
-        None => {
-            unlocked.entries.remove(id);
-        }
+/// What an entry from the account holds, if it opens with the vault key.
+fn open_remote(key: &Key, item: &RemoteItem) -> Result<Side, ()> {
+    if item.deleted {
+        let at = open_tombstone(key, &item.id, item.revision, &item.ciphertext, item.updated_at).ok_or(())?;
+        Ok(Side { entry: None, at })
+    } else {
+        let entry = open_entry(key, &item.id, item.revision, &item.ciphertext).ok_or(())?;
+        // The time sealed inside, not the row's plain one: the server cannot choose which edit is the later.
+        Ok(Side { at: entry.updated_at, entry: Some(entry) })
     }
 }
 
@@ -1733,7 +2189,7 @@ fn sealed(
             let plain = Zeroizing::new(serde_json::to_vec(entry).map_err(|e| e.to_string())?);
             (false, crypto::seal(key, &entry_aad(id, revision), &plain)?)
         }
-        None => (true, crypto::seal(key, &tombstone_aad(id, revision), TOMBSTONE)?),
+        None => (true, seal_tombstone(key, id, revision, updated_at)?),
     };
     Ok(Record {
         id: id.to_string(),
@@ -1743,39 +2199,21 @@ fn sealed(
         ciphertext,
         dirty: true,
         base_revision: Some(their_revision),
+        base: None,
     })
 }
 
-/// An entry changed on two PCs since they last synced: the newer change
-/// wins. When both kept it and the passwords differ, the losing password
-/// goes into the history, so no password is ever lost. A deletion wins
-/// only when it is newer than the edit.
-fn resolve(ours: Option<Entry>, ours_at: u64, theirs: Option<Entry>, theirs_at: u64) -> Option<Entry> {
-    match (ours, theirs) {
-        (Some(ours), Some(theirs)) => {
-            // The times sealed inside the entries, not the rows' plain ones:
-            // the server cannot choose which edit wins.
-            let (mut win, lose) =
-                if ours.updated_at >= theirs.updated_at { (ours, theirs) } else { (theirs, ours) };
-            if !lose.password.is_empty() && lose.password != win.password {
-                win.history.insert(
-                    0,
-                    OldPassword {
-                        password: lose.password.clone(),
-                        changed_at: now(),
-                    },
-                );
-                win.history.iter_mut().skip(HISTORY).for_each(Zeroize::zeroize);
-                win.history.truncate(HISTORY);
-            }
-            Some(win)
-        }
-        (Some(ours), None) => (ours_at >= theirs_at).then_some(ours),
-        (None, Some(theirs)) => (theirs_at > ours_at).then_some(theirs),
+/// An entry changed on two PCs since they last synced (`base`: what both had
+/// then, when it is known). Two edits are merged; between an edit and a
+/// deletion, the later one stands.
+fn resolve(base: Option<&Entry>, ours: Side, theirs: Side) -> Option<Entry> {
+    match (ours.entry, theirs.entry) {
+        (Some(ours), Some(theirs)) => Some(merge::entries(base, ours, theirs)),
+        (Some(ours), None) => (ours.updated_at >= theirs.at).then_some(ours),
+        (None, Some(theirs)) => (theirs.updated_at > ours.at).then_some(theirs),
         (None, None) => None,
     }
 }
-
 
 /// Trimmed, without empty values, each value once (first one kept). The same
 /// website twice crashed the page that lists them, which keys rows by value.
@@ -1788,23 +2226,59 @@ fn clean_list(values: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&temp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
-        e.to_string()
-    })
-}
-
 /// The site of an address or passkey relying party, as its registrable
 /// domain: `https://accounts.google.com/x` and `google.com` are one site.
 fn site_of(text: &str) -> Option<String> {
     let host = super::import::host_of(text)?;
     Some(psl::domain_str(&host).unwrap_or(&host).to_string())
+}
+
+/// The same login, whatever each program calls it: the same user name and
+/// password on the same website, or under the same name without one.
+fn same_entry(a: &Entry, b: &Entry) -> bool {
+    let hosts = |entry: &Entry| entry.urls.iter().filter_map(|url| super::import::host_of(url)).collect::<Vec<_>>();
+    let (ours, theirs) = (hosts(a), hosts(b));
+    a.username.trim().eq_ignore_ascii_case(b.username.trim())
+        && a.password == b.password
+        && (ours.iter().any(|host| theirs.contains(host))
+            || a.title.trim() == b.title.trim() && (a.urls == b.urls || ours.is_empty() || theirs.is_empty()))
+}
+
+/// Gives `had` what only `from` has. Whether there was anything.
+fn complete(had: &mut Entry, from: &Entry) -> bool {
+    let mut changed = false;
+    let mut fill = |ours: &mut String, theirs: &String| {
+        if ours.trim().is_empty() && !theirs.trim().is_empty() {
+            ours.clone_from(theirs);
+            changed = true;
+        }
+    };
+    fill(&mut had.password, &from.password);
+    fill(&mut had.username, &from.username);
+    fill(&mut had.notes, &from.notes);
+    fill(&mut had.totp, &from.totp);
+    fill(&mut had.folder, &from.folder);
+    for url in &from.urls {
+        let host = super::import::host_of(url);
+        if !had.urls.iter().any(|known| super::import::host_of(known) == host) {
+            had.urls.push(url.clone());
+            changed = true;
+        }
+    }
+    for key in &from.passkeys {
+        if !had.passkeys.iter().any(|k| super::passkeys::same_credential(&k.credential_id, &key.credential_id)) {
+            had.passkeys.push(key.clone());
+            changed = true;
+        }
+    }
+    for old in &from.history {
+        if had.history.len() < HISTORY && old.password != had.password && !had.history.iter().any(|h| h.password == old.password) {
+            had.history.push(old.clone());
+            changed = true;
+        }
+    }
+    had.history.sort_by_key(|old| std::cmp::Reverse(old.changed_at));
+    changed
 }
 
 /// The same account on the same site: a kept passkey entry and an imported
@@ -1902,7 +2376,7 @@ mod tests {
         TwoDevices { path_a, a, path_b, b, code, first, id }
     }
 
-    fn on_disk(path: &Path) -> VaultFile {
+    fn on_disk(path: &std::path::Path) -> VaultFile {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     }
 
@@ -1921,7 +2395,7 @@ mod tests {
         let stale_seal = RemoteHeader { kdf, wrapped_key: their_wrap, ..header.clone() };
         let no_seal = RemoteHeader { header_seal: None, ..stale_seal.clone() };
         let mut their_seal = stale_seal.clone();
-        their_seal.header_seal = Some(seal_header(&stranger, &their_seal, 99).unwrap());
+        their_seal.header_seal = Some(seal_header(&stranger, &their_seal, HeaderSeal { epoch: 99, recovery: 9 }).unwrap());
         let garbage = RemoteHeader {
             wrapped_key: "garbage".into(),
             recovery_wrapped_key: "garbage".into(),
@@ -2151,7 +2625,7 @@ mod tests {
         vault.save(&big).unwrap();
         // The estimate never undercounts what the account is sent.
         let sealed = vault.file.as_ref().unwrap().records.iter().map(|r| r.ciphertext.len()).max().unwrap();
-        let entry = vault.all_entries().unwrap().into_iter().find(|e| e.title == "Notes").unwrap();
+        let entry = vault.all_entries().unwrap().iter().find(|e| e.title == "Notes").unwrap().clone();
         assert!(sealed_length(&entry).unwrap() >= sealed);
         let _ = std::fs::remove_file(path);
     }
@@ -2163,7 +2637,7 @@ mod tests {
         let mut twice = input("GitHub", "p1");
         twice.urls = vec![" github.com ".into(), "".into(), "github.com".into(), "gist.github.com".into()];
         vault.save(&twice).unwrap();
-        let saved = vault.all_entries().unwrap().into_iter().find(|e| e.title == "GitHub").unwrap();
+        let saved = vault.all_entries().unwrap().iter().find(|e| e.title == "GitHub").unwrap().clone();
         assert_eq!(saved.urls, ["github.com", "gist.github.com"]);
         let _ = std::fs::remove_file(path);
     }
@@ -2202,7 +2676,7 @@ mod tests {
             urls: vec!["https://www.google.com/".into()],
             ..Default::default()
         };
-        assert_eq!(vault.add_all(vec![imported]).unwrap(), 1);
+        assert_eq!(vault.add_all(vec![imported]).unwrap(), Added { completed: 1, ..Added::default() });
         let list = vault.all_entries().unwrap();
         assert_eq!(list.len(), 1, "no duplicate");
         assert_eq!(list[0].password, "g2");
@@ -2286,12 +2760,25 @@ mod tests {
     fn the_sealed_time_decides_a_conflict_not_the_rows_plain_one() {
         let older = Entry { password: "older".into(), updated_at: 100, ..Entry::default() };
         let newer = Entry { password: "newer".into(), updated_at: 200, ..Entry::default() };
-        // The account's row claims a far later time for its older edit.
-        let won = resolve(Some(newer.clone()), 200, Some(older.clone()), u64::MAX).unwrap();
-        assert_eq!(won.password, "newer");
-        assert_eq!(won.history[0].password, "older", "the losing password is kept in the history");
-        let won = resolve(Some(older), u64::MAX, Some(newer), 0).unwrap();
-        assert_eq!(won.password, "newer");
+        let side = |entry: &Entry| Side { at: entry.updated_at, entry: Some(entry.clone()) };
+        for won in [resolve(None, side(&newer), side(&older)), resolve(None, side(&older), side(&newer))] {
+            let won = won.unwrap();
+            assert_eq!(won.password, "newer");
+            assert_eq!(won.history[0].password, "older", "the losing password is kept in the history");
+        }
+        // The account's row claims a far later time for an older edit, or a deletion: the sealed one counts.
+        let key = Key::random();
+        let sealed_edit = sealed(&key, "id", Some(&older), 100, 1).unwrap();
+        let edit = RemoteItem { updated_at: u64::MAX, ..RemoteItem::from_record(&sealed_edit) };
+        assert_eq!(open_remote(&key, &edit).ok().unwrap().at, 100);
+        let deletion = RemoteItem { updated_at: u64::MAX, ..RemoteItem::from_record(&sealed(&key, "id", None, 100, 1).unwrap()) };
+        assert_eq!(open_remote(&key, &deletion).ok().unwrap().at, 100);
+        assert!(resolve(None, side(&newer), open_remote(&key, &deletion).ok().unwrap()).is_some());
+        // One by an older MYLE sealed no time: the row's, but none still to come.
+        let bare = crypto::seal(&key, &tombstone_aad("id", 2), b"deleted").unwrap();
+        let from_older = RemoteItem { ciphertext: bare, ..deletion };
+        assert!(open_remote(&key, &from_older).ok().unwrap().at <= now());
+        assert_eq!(open_remote(&key, &RemoteItem { updated_at: 7, ..from_older }).ok().unwrap().at, 7);
     }
 
     #[test]
@@ -2464,10 +2951,10 @@ mod tests {
         };
         // The same login again, twice in the file, and one really new.
         let file = vec![imported("Mail", "p1"), imported("Bank", "p2"), imported("Bank", "p2")];
-        assert_eq!(vault.add_all(file).unwrap(), 1);
+        assert_eq!(vault.add_all(file).unwrap(), Added { added: 1, completed: 0, same: 2 });
         assert_eq!(vault.summaries().unwrap().len(), 2);
         // A changed password is a different login: it is added.
-        assert_eq!(vault.add_all(vec![imported("Mail", "p3")]).unwrap(), 1);
+        assert_eq!(vault.add_all(vec![imported("Mail", "p3")]).unwrap().added, 1);
         let _ = std::fs::remove_file(path);
     }
 
@@ -2478,6 +2965,9 @@ mod tests {
         let a = vault.save(&input("A", "same")).unwrap();
         vault.save(&input("B", "same")).unwrap();
         assert!(vault.summaries().unwrap().iter().all(|s| s.reused));
+        vault.save(&input("C", "other")).unwrap();
+        let shared = vault.shared_passwords().unwrap();
+        assert_eq!((shared.len(), shared[0].len()), (1, 2));
         vault.delete(&a).unwrap();
         let record = vault
             .file
@@ -2488,7 +2978,8 @@ mod tests {
             .find(|r| r.id == a)
             .unwrap();
         assert!(record.deleted && !record.ciphertext.is_empty() && record.revision == 2, "a sealed deletion");
-        assert_eq!(vault.summaries().unwrap().len(), 1);
+        assert_eq!(vault.summaries().unwrap().len(), 2);
+        assert!(vault.shared_passwords().unwrap().is_empty());
         let _ = std::fs::remove_file(path);
     }
 
@@ -2517,19 +3008,377 @@ mod tests {
         (header, items)
     }
 
+    /// An edit of the entry `id`.
+    fn changed(id: &str, title: &str, password: &str) -> EntryInput {
+        let mut edit = input(title, password);
+        edit.id = Some(id.into());
+        edit
+    }
+
+    /// The account takes everything `vault` has to send.
     fn send_all(vault: &mut Vault) {
-        let dirty: Vec<(String, u64)> = vault
-            .file
-            .as_ref()
-            .unwrap()
-            .records
-            .iter()
-            .filter(|r| r.dirty)
-            .map(|r| (r.id.clone(), r.revision))
-            .collect();
-        for (id, revision) in dirty {
-            vault.mark_pushed(&id, revision).unwrap();
+        let sent: Vec<Record> = vault.file.as_ref().unwrap().records.iter().filter(|r| r.dirty).cloned().collect();
+        vault.mark_pushed_many(&sent.iter().collect::<Vec<_>>()).unwrap();
+    }
+
+    fn record(vault: &Vault, id: &str) -> Record {
+        vault.file.as_ref().unwrap().records.iter().find(|r| r.id == id).unwrap().clone()
+    }
+
+    #[test]
+    fn a_passkey_added_here_and_a_password_changed_there_both_stay() {
+        let TwoDevices { path_a, mut a, path_b, mut b, id, .. } = two_devices("shared master");
+        assert!(record(&a, &id).base.is_none(), "nothing to tell apart while both have the same");
+        let key = crate::passkeys::Passkey { credential_id: "Y3JlZA".into(), rp_id: "example.com".into(), ..Default::default() };
+        a.add_passkey(Some(&id), key, "Mail", "https://example.com").unwrap();
+        let bare = super::super::totp::Totp::parse("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP").unwrap();
+        a.set_totp(&id, &bare).unwrap();
+        assert!(record(&a, &id).base.is_some());
+        // Later, and sent first: a new password, and the website taken out.
+        let mut on_b = input("Mail", "from-b");
+        on_b.id = Some(id.clone());
+        on_b.urls = Vec::new();
+        b.save(&on_b).unwrap();
+        b.unlocked.as_mut().unwrap().entries.get_mut(&id).unwrap().updated_at += 60;
+        let later = (*b.unlocked.as_ref().unwrap().entries[&id]).clone();
+        b.put(&id, later).unwrap();
+        send_all(&mut b);
+        let (_, items) = account_copy(&b);
+
+        let out = a.merge(items).unwrap().outgoing;
+        assert_eq!(a.password(&id).unwrap().as_str(), "from-b");
+        let summary = a.summary(&id).unwrap().unwrap();
+        assert!(summary.has_totp && summary.passkeys.len() == 1, "what was added here is still there");
+        assert!(summary.urls.is_empty(), "what was removed there stays removed");
+        assert_eq!(a.history(&id).unwrap()[0].password, "p1");
+        // B gets the joined entry back as it is.
+        b.merge(out.iter().map(RemoteItem::from_record).collect()).unwrap();
+        assert_eq!(b.summary(&id).unwrap().unwrap().passkeys.len(), 1);
+        send_all(&mut a);
+        assert!(record(&a, &id).base.is_none());
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    #[test]
+    fn an_edit_made_while_the_one_before_it_was_sent_is_compared_with_that_one() {
+        let TwoDevices { path_a, mut a, path_b, id, .. } = two_devices("shared master");
+        let change = |password: &str| changed(&id, "Mail", password);
+        a.save(&change("p2")).unwrap();
+        let sent = record(&a, &id);
+        a.save(&change("p3")).unwrap();
+        a.mark_pushed_many(&[&sent]).unwrap();
+        let waiting = record(&a, &id);
+        assert!(waiting.dirty);
+        assert_eq!((waiting.base_revision, waiting.base.as_ref()), (Some(sent.revision), Some(&sent.ciphertext)));
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    #[test]
+    fn a_deleted_login_can_be_brought_back_on_the_device_that_had_it() {
+        let TwoDevices { path_a, mut a, path_b, mut b, id, .. } = two_devices("shared master");
+        a.delete(&id).unwrap();
+        let listed = a.deleted().unwrap();
+        assert_eq!((listed.len(), listed[0].title.as_str(), listed[0].id.as_str()), (1, "Mail", id.as_str()));
+        assert!(!std::fs::read_to_string(&path_a).unwrap().contains("Mail"), "still sealed");
+        send_all(&mut a);
+        // The other device deletes it too, and keeps it for a while as well.
+        let (_, items) = account_copy(&a);
+        b.merge(items).unwrap();
+        assert!(b.password(&id).is_err());
+        assert_eq!(b.deleted().unwrap().len(), 1);
+
+        assert_eq!(b.restore_deleted(std::slice::from_ref(&id)).unwrap(), 1);
+        assert_eq!(b.password(&id).unwrap().as_str(), "p1");
+        assert!(b.deleted().unwrap().is_empty());
+        let (_, items) = account_copy(&b);
+        send_all(&mut b);
+        a.merge(items).unwrap();
+        assert_eq!(a.password(&id).unwrap().as_str(), "p1", "back everywhere");
+
+        // After its time it is gone, and before it when the user says so.
+        a.delete(&id).unwrap();
+        a.file.as_mut().unwrap().trash[0].deleted_at -= KEEP_DELETED + 1;
+        assert!(a.deleted().unwrap().is_empty());
+        a.lock();
+        a.unlock("shared master").unwrap();
+        assert!(a.file.as_ref().unwrap().trash.is_empty());
+        b.delete(&id).unwrap();
+        assert_eq!(b.forget_deleted(None).unwrap(), 1);
+        assert!(b.deleted().unwrap().is_empty() && b.restore_deleted(&[id]).unwrap() == 0);
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    #[test]
+    fn an_edit_that_loses_to_a_later_deletion_is_kept_with_the_deleted() {
+        let TwoDevices { path_a, mut a, path_b, mut b, id, .. } = two_devices("shared master");
+        a.save(&changed(&id, "Mail", "edited here")).unwrap();
+        a.unlocked.as_mut().unwrap().entries.get_mut(&id).unwrap().updated_at -= 100;
+        b.delete(&id).unwrap();
+        send_all(&mut b);
+        let (_, items) = account_copy(&b);
+        a.merge(items).unwrap();
+        assert!(a.password(&id).is_err(), "the later deletion stands");
+        a.restore_deleted(std::slice::from_ref(&id)).unwrap();
+        assert_eq!(a.password(&id).unwrap().as_str(), "edited here");
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    #[test]
+    fn a_new_recovery_code_replaces_the_old_one_everywhere() {
+        let TwoDevices { path_a, mut a, path_b, mut b, code: old, .. } = two_devices("shared master");
+        assert!(a.new_recovery_code("guess").is_err());
+        let first = a.new_recovery_code("shared master").unwrap();
+        let before = a.sync_header().unwrap();
+        // Shown and not taken: nothing changes, and the one shown last counts.
+        let new = a.new_recovery_code("shared master").unwrap();
+        assert_eq!(a.sync_header().unwrap(), before);
+        a.use_new_recovery_code().unwrap();
+        assert!(a.use_new_recovery_code().is_err(), "once");
+        let (sent, dirty) = a.sync_header().unwrap();
+        assert!(dirty);
+        a.header_synced(&sent).unwrap();
+
+        assert_eq!(b.take_header(sent.clone()).unwrap(), HeaderStep::Taken);
+        assert_eq!(b.sync_header().unwrap(), (sent.clone(), false));
+        for vault in [&mut a, &mut b] {
+            vault.lock();
+            for wrong in [&old, &first] {
+                assert!(vault.recover(wrong, "another master", KdfParams::cheap_for_tests()).is_err());
+            }
+            vault.retry_at = None;
         }
+        b.recover(&new, "third master", KdfParams::cheap_for_tests()).unwrap();
+        // The account hands the earlier header back: neither its password nor its code returns.
+        assert_eq!(b.take_header(before.0).unwrap(), HeaderStep::Held);
+        b.lock();
+        assert!(b.recover(&old, "another master", KdfParams::cheap_for_tests()).is_err());
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    #[test]
+    fn an_older_myle_that_changes_the_master_password_does_not_bring_the_old_code_back() {
+        let TwoDevices { path_a, mut a, path_b, mut b, code: old, first, id } = two_devices("shared master");
+        let new = a.new_recovery_code("shared master").unwrap();
+        a.use_new_recovery_code().unwrap();
+        let sent = a.sync_header().unwrap().0;
+        a.header_synced(&sent).unwrap();
+
+        // B runs an older MYLE. It keeps the recovery wrap it has, and seals no count of codes. Its new master password goes up.
+        let key = b.key_copy().unwrap();
+        let kdf = KdfParams::cheap_for_tests();
+        let wrapped_key = crypto::wrap(&crypto::derive("second master", &kdf).unwrap(), MASTER_AAD, &key).unwrap();
+        let mut older = RemoteHeader { kdf, wrapped_key, ..first.clone() };
+        older.header_seal = Some(crypto::seal(&key, &header_aad(&older), br#"{"epoch":2}"#).unwrap());
+
+        // A takes the password, keeps its code, and has the account corrected.
+        assert_eq!(a.take_header(older.clone()).unwrap(), HeaderStep::Taken);
+        let (corrected, to_send) = a.sync_header().unwrap();
+        assert!(to_send);
+        assert_eq!((&corrected.wrapped_key, &corrected.recovery_wrapped_key), (&older.wrapped_key, &sent.recovery_wrapped_key));
+        a.header_synced(&corrected).unwrap();
+        a.lock();
+        a.unlock("second master").unwrap();
+
+        // The older MYLE leaves the corrected header as it is, so nothing goes back and forth; a device new to the account gets both.
+        assert_eq!(a.take_header(corrected.clone()).unwrap(), HeaderStep::Nothing);
+        assert!(!a.sync_header().unwrap().1);
+        let (path_c, mut c) = temp_vault();
+        c.adopt(corrected, account_copy(&a).1).unwrap();
+        assert!(c.recover(&old, "third master", KdfParams::cheap_for_tests()).is_err());
+        c.recover(&new, "third master", KdfParams::cheap_for_tests()).unwrap();
+        assert_eq!(c.password(&id).unwrap().as_str(), "p1");
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b), std::fs::remove_file(path_c));
+    }
+
+    #[test]
+    fn a_locked_device_takes_a_new_recovery_code_when_next_opened() {
+        let TwoDevices { path_a, mut a, path_b, mut b, .. } = two_devices("shared master");
+        a.new_recovery_code("shared master").unwrap();
+        a.use_new_recovery_code().unwrap();
+        let sent = a.sync_header().unwrap().0;
+        b.lock();
+        assert_eq!(b.take_header(sent.clone()).unwrap(), HeaderStep::Held);
+        b.unlock("shared master").unwrap();
+        assert_eq!(b.sync_header().unwrap(), (sent.clone(), false));
+        // One made without the vault key is dropped then, not used.
+        b.lock();
+        let forged = RemoteHeader { recovery_wrapped_key: "garbage".into(), ..sent.clone() };
+        assert_eq!(b.take_header(forged.clone()).unwrap(), HeaderStep::Held);
+        b.unlock("shared master").unwrap();
+        assert_eq!(b.sync_header().unwrap().0, sent);
+        assert_eq!(b.take_header(forged).unwrap(), HeaderStep::Nothing);
+        assert_eq!(on_disk(&path_b).pending_header, None);
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    #[test]
+    fn a_new_code_here_and_a_new_master_password_there_are_joined_before_sending() {
+        let TwoDevices { path_a, mut a, path_b, mut b, id, .. } = two_devices("first master");
+        b.change_master("first master", "second master", KdfParams::cheap_for_tests()).unwrap();
+        let in_account = b.sync_header().unwrap().0;
+        let code = a.new_recovery_code("first master").unwrap();
+        a.use_new_recovery_code().unwrap();
+        a.join_header(&in_account).unwrap();
+        let joined = a.sync_header().unwrap().0;
+        assert_eq!(joined.wrapped_key, in_account.wrapped_key);
+        assert_ne!(joined.recovery_wrapped_key, in_account.recovery_wrapped_key);
+        b.header_synced(&in_account).unwrap();
+        assert_eq!(b.take_header(joined).unwrap(), HeaderStep::Taken);
+        for vault in [&mut a, &mut b] {
+            vault.lock();
+            assert!(vault.unlock("first master").is_err());
+            vault.unlock("second master").unwrap();
+            vault.lock();
+            vault.recover(&code, "third master", KdfParams::cheap_for_tests()).unwrap();
+            assert_eq!(vault.password(&id).unwrap().as_str(), "p1");
+        }
+        // A master password changed here is this device's to send, whatever the account got meanwhile.
+        let before = a.sync_header().unwrap().0.wrapped_key;
+        a.join_header(&in_account).unwrap();
+        assert_eq!(a.sync_header().unwrap().0.wrapped_key, before);
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    /// A vault in a folder of its own, so its copies can be told apart.
+    fn vault_in_a_folder() -> (PathBuf, PathBuf, Vault) {
+        let dir = std::env::temp_dir().join(format!("myle-vault-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("passwords.vault");
+        let vault = Vault::open(path.clone()).unwrap();
+        (dir, path, vault)
+    }
+
+    #[test]
+    fn a_damaged_vault_file_opens_from_its_last_copy() {
+        let (dir, path, mut vault) = vault_in_a_folder();
+        vault.create("master one", KdfParams::cheap_for_tests()).unwrap();
+        let id = vault.save(&input("Mail", "p1")).unwrap();
+        vault.save(&changed(&id, "Mail", "p2")).unwrap();
+        drop(vault);
+        std::fs::write(&path, vec![0u8; 512]).unwrap();
+        let mut vault = Vault::open(path.clone()).unwrap();
+        assert_eq!(vault.status(), Status::Locked);
+        assert!(matches!(vault.status_info().mishap, Some(Mishap::Restored(at)) if at > 0));
+        vault.unlock("master one").unwrap();
+        assert_eq!(vault.password(&id).unwrap().as_str(), "p1", "as it was before the last change");
+        assert!(Vault::open(path.clone()).unwrap().status_info().mishap.is_none(), "put right on disk");
+
+        // A file from a newer MYLE is not damaged: it is left alone.
+        std::fs::write(&path, br#"{"version":99,"something":"else"}"#).unwrap();
+        assert!(Vault::open(path.clone()).err().unwrap().contains("newer version"));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("99"));
+
+        // Nothing to go back to: it says so, keeps the file, and a vault can come from the account.
+        store::forget_copies(&path);
+        std::fs::write(&path, b"garbage").unwrap();
+        let vault = Vault::open(path.clone()).unwrap();
+        assert_eq!((vault.status(), vault.status_info().mishap), (Status::New, Some(Mishap::Lost)));
+        assert!(store::copies(&path).iter().any(|copy| std::fs::read(copy).is_ok_and(|bytes| bytes == b"garbage")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn earlier_copies_do_not_open_with_a_master_password_that_was_changed() {
+        let (dir, path, mut vault) = vault_in_a_folder();
+        vault.create("first master", KdfParams::cheap_for_tests()).unwrap();
+        vault.save(&input("Mail", "p1")).unwrap();
+        vault.save(&input("Bank", "p2")).unwrap();
+        vault.change_master("first master", "second master", KdfParams::cheap_for_tests()).unwrap();
+        let kept: Vec<_> = store::copies(&path).into_iter().filter(|copy| copy.exists()).collect();
+        assert_eq!(kept.len(), 1, "one to go back to");
+        std::fs::remove_file(&path).unwrap();
+        let mut back = Vault::open(path.clone()).unwrap();
+        assert!(back.unlock("first master").is_err());
+        back.unlock("second master").unwrap();
+        assert_eq!(back.summaries().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_import_gives_a_login_the_vault_has_only_what_it_lacks() {
+        let (path, mut vault) = temp_vault();
+        vault.create("m", KdfParams::cheap_for_tests()).unwrap();
+        let mut mine = input("My mail", "p1");
+        mine.notes = "mine".into();
+        let id = vault.save(&mine).unwrap();
+        // The same login under the name another program gave it.
+        let from_file = Entry {
+            title: "example.com".into(),
+            username: "ME@example.com".into(),
+            password: "p1".into(),
+            urls: vec!["https://www.example.com/login?next=%2F".into()],
+            notes: "theirs".into(),
+            totp: "otpauth://totp/x?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ".into(),
+            history: vec![OldPassword { password: "p0".into(), changed_at: 5 }],
+            ..Entry::default()
+        };
+        assert_eq!(vault.add_all(vec![from_file.clone()]).unwrap(), Added { added: 0, completed: 1, same: 0 });
+        let entry = (*vault.unlocked().unwrap().entries[&id]).clone();
+        assert_eq!((entry.title.as_str(), entry.notes.as_str(), entry.urls.len()), ("My mail", "mine", 1));
+        assert!(!entry.totp.is_empty() && entry.history[0].password == "p0");
+        assert_eq!(vault.add_all(vec![from_file]).unwrap(), Added { added: 0, completed: 0, same: 1 }, "again changes nothing");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_login_not_saved_yet_outlives_a_lock_and_only_this_vault_reads_it() {
+        let (dir, path, mut vault) = vault_in_a_folder();
+        vault.create("master one", KdfParams::cheap_for_tests()).unwrap();
+        assert!(vault.draft().unwrap().is_none());
+        vault.keep_draft(Some(r#"{"password":"half typed"}"#)).unwrap();
+        vault.lock();
+        assert!(vault.draft().is_err() && vault.keep_draft(None).is_err());
+        assert!(!std::fs::read_to_string(vault.draft_path()).unwrap().contains("half typed"));
+        let mut vault = Vault::open(path).unwrap();
+        vault.unlock("master one").unwrap();
+        assert_eq!(vault.draft().unwrap().unwrap().as_str(), r#"{"password":"half typed"}"#);
+        vault.unlocked.as_mut().unwrap().key = Key::random();
+        assert!(vault.draft().unwrap().is_none(), "another vault's");
+        vault.keep_draft(None).unwrap();
+        assert!(!vault.draft_path().exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn many_logins_move_or_go_together() {
+        let (path, mut vault) = temp_vault();
+        vault.create("m", KdfParams::cheap_for_tests()).unwrap();
+        let ids: Vec<String> = ["A", "B", "C"].iter().map(|title| vault.save(&input(title, "p")).unwrap()).collect();
+        assert_eq!(vault.move_to_folder(&ids[..2], " Work ").unwrap(), 2);
+        assert_eq!(vault.move_to_folder(&ids, "Work").unwrap(), 1, "two are there already");
+        assert!(vault.summaries().unwrap().iter().all(|s| s.folder == "Work"));
+        assert_eq!(vault.move_to_folder(&ids[..1], "").unwrap(), 1);
+        assert_eq!(vault.delete_many(&ids[1..]).unwrap(), 2);
+        assert_eq!(vault.summaries().unwrap().len(), 1);
+        assert_eq!(vault.deleted().unwrap().len(), 2);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_password_is_as_old_as_its_last_change() {
+        let (path, mut vault) = temp_vault();
+        vault.create("m", KdfParams::cheap_for_tests()).unwrap();
+        let id = vault.save(&input("Mail", "p1")).unwrap();
+        let entry = vault.unlocked.as_mut().unwrap().entries.get_mut(&id).unwrap();
+        entry.created_at = 100;
+        assert_eq!(vault.summary(&id).unwrap().unwrap().password_since, 100);
+        vault.save(&changed(&id, "Mail, renamed", "p1")).unwrap();
+        assert_eq!(vault.summary(&id).unwrap().unwrap().password_since, 100, "a new name is not a new password");
+        vault.save(&changed(&id, "Mail", "p2")).unwrap();
+        assert!(vault.summary(&id).unwrap().unwrap().password_since > 100);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn each_password_is_rated_once_until_it_changes() {
+        let (path, mut vault) = temp_vault();
+        vault.create("m", KdfParams::cheap_for_tests()).unwrap();
+        let id = vault.save(&input("Mail", "kX9$vQ2#mL7p")).unwrap();
+        assert_eq!(vault.summaries().unwrap()[0].strength, Strength::Strong);
+        assert_eq!(vault.unlocked().unwrap().strengths.len(), 1);
+        vault.save(&changed(&id, "Mail", "example2024")).unwrap();
+        assert!(vault.unlocked().unwrap().strengths.is_empty());
+        assert_eq!(vault.summaries().unwrap()[0].strength, Strength::Weak, "made of its own site's name");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -2543,7 +3392,7 @@ mod tests {
             let mut record = sealed(&key, &id, Some(&entry), 1, 0).unwrap();
             record.dirty = false;
             record.base_revision = Some(1);
-            apply(vault.unlocked.as_mut().unwrap(), &id, Some(entry.clone()));
+            vault.unlocked.as_mut().unwrap().set(&id, Some(entry.clone()));
             vault.file.as_mut().unwrap().records.push(record);
         }
         // Preserve the old first-match behavior even for a duplicate local ID.
@@ -2760,6 +3609,43 @@ mod tests {
         assert_eq!(vault.password(&good).unwrap().as_str(), "1");
         assert!(vault.password(&bad).is_err());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_websites_never_asked_about_are_kept_apart_from_the_logins_and_joined_across_devices() {
+        let (path, mut a) = temp_vault();
+        a.create("m", KdfParams::cheap_for_tests()).unwrap();
+        a.save(&input("Site", "p")).unwrap();
+        a.set_never("Shop.example", true).unwrap();
+        a.set_never("shop.example", true).unwrap();
+        assert_eq!(a.never_sites().unwrap(), ["shop.example"]);
+        assert_eq!((a.summaries().unwrap().len(), a.live_count(), a.all_entries().unwrap().len()), (1, 1, 1));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("shop.example"), "sealed like everything else");
+
+        // A second device takes the account's vault; then each adds one of its own.
+        let (header, _) = a.sync_header().unwrap();
+        let items: Vec<RemoteItem> = a.merge(Vec::new()).unwrap().outgoing.iter().map(RemoteItem::from_record).collect();
+        let sent = a.merge(Vec::new()).unwrap().outgoing;
+        a.mark_pushed_many(&sent.iter().collect::<Vec<_>>()).unwrap();
+        let (other, mut b) = temp_vault();
+        b.adopt(header, items).unwrap();
+        b.unlock("m").unwrap();
+        assert_eq!(b.never_sites().unwrap(), ["shop.example"]);
+        a.set_never("news.example", true).unwrap();
+        b.set_never("forum.example", true).unwrap();
+        let from_a: Vec<RemoteItem> = a.merge(Vec::new()).unwrap().outgoing.iter().map(RemoteItem::from_record).collect();
+        b.merge(from_a).unwrap();
+        let mut both = b.never_sites().unwrap();
+        both.sort();
+        assert_eq!(both, ["forum.example", "news.example", "shop.example"]);
+
+        // It outlives "Delete all passwords", and is never among the deleted.
+        a.delete_all(true).unwrap();
+        assert_eq!(a.never_sites().unwrap().len(), 2);
+        assert_eq!(a.deleted().unwrap().len(), 1);
+        for file in [path, other] {
+            let _ = std::fs::remove_file(file);
+        }
     }
 
     #[test]

@@ -147,11 +147,18 @@ fn page_state(settings: &Settings) -> PageState {
         gbr_import: settings.gbr_import.clone().filter(|i| !i.dismissed),
     }
 }
+/// Brings the keys here and in the account together. The page does not wait
+/// long for it: without internet it goes on by itself.
+async fn settle_keys(app: &AppHandle) {
+    let app = app.clone();
+    let settling = tauri::async_runtime::spawn(async move { crate::account::settle_ai_keys(&app).await });
+    let _ = tokio::time::timeout(Duration::from_millis(1500), settling).await;
+}
 /// The page's data. The first time, Github-Build-Release's last project and
 /// DeepSeek key are brought over.
 #[tauri::command]
 pub async fn github_releases_get_state(app: AppHandle) -> Result<PageState, String> {
-    crate::account::pull_ai_keys_from_cloud(&app).await;
+    settle_keys(&app).await;
     blocking(|| {
         let settings = store::edit(|settings| {
             if settings.gbr_import.is_none() {
@@ -411,7 +418,7 @@ fn found(settings: &Settings, paths: Vec<PathBuf>) -> Vec<FoundRepo> {
                 known: settings
                     .repos
                     .iter()
-                    .any(|r| store::same_path(Path::new(&r.path), &path)),
+                    .any(|r| crate::paths::same(Path::new(&r.path), &path)),
                 apps: if subs.len() > 1 { subs } else { Vec::new() },
                 path: path.display().to_string(),
             }
@@ -2117,7 +2124,7 @@ pub async fn github_releases_install_tool(tool: String) -> Result<(), String> {
 /// Loads the shared AI settings without loading repositories or GitHub credentials.
 #[tauri::command]
 pub async fn github_releases_ai_get_settings(app: AppHandle) -> Result<AiView, String> {
-    crate::account::pull_ai_keys_from_cloud(&app).await;
+    settle_keys(&app).await;
     blocking(|| store::load().map(|settings| ai_view(&settings))).await?
 }
 
@@ -2134,11 +2141,7 @@ pub async fn github_releases_ai_set_key(
     let key = zeroize::Zeroizing::new(secrets::check_secret(&key, "key")?);
     let settings = blocking(store::load).await??;
     ai::check_key(&settings.ai, provider, Some(&key)).await?;
-    secrets::save_ai_key(provider, &key)?;
-    if let Err(err) = crate::account::set_ai_key_in_cloud(&app, provider, Some(&key)).await {
-        eprintln!("Warning: Failed to save AI key to Supabase: {err}");
-        return Err(format!("Key is valid, but failed to save to Supabase: {err}"));
-    }
+    crate::account::set_ai_key(&app, provider, Some(&key))?;
     Ok(ai_view(&settings))
 }
 #[tauri::command]
@@ -2146,10 +2149,7 @@ pub async fn github_releases_ai_remove_key(
     app: AppHandle,
     provider: ProviderId,
 ) -> Result<AiView, String> {
-    secrets::remove_ai_key(provider);
-    if let Err(err) = crate::account::set_ai_key_in_cloud(&app, provider, None).await {
-        eprintln!("Warning: Failed to remove AI key from Supabase: {err}");
-    }
+    crate::account::set_ai_key(&app, provider, None)?;
     let settings = blocking(store::load).await??;
     Ok(ai_view(&settings))
 }

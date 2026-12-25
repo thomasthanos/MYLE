@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use windows::Win32::Foundation::{E_ABORT, E_ACCESSDENIED};
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx, CoUninitialize, IBindCtx,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, IBindCtx,
 };
 use windows::Win32::UI::Shell::{
     COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, COPYENGINE_E_RECYCLE_FORCE_NUKE,
@@ -32,23 +32,6 @@ pub enum Mode {
 /// The shell reports estimated work points: total first, completed second.
 pub type OnProgress = Arc<dyn Fn(u32, u32) + Send + Sync>;
 type BeforeDelete = Arc<dyn Fn() -> bool + Send + Sync>;
-/// COM for this thread, apartment-threaded, as the shell wants.
-pub struct Com(bool);
-impl Com {
-    pub fn init() -> Self {
-        // SAFETY: paired with CoUninitialize in Drop when it succeeded.
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-        Self(hr.is_ok())
-    }
-}
-impl Drop for Com {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: this thread's own successful CoInitializeEx.
-            unsafe { CoUninitialize() };
-        }
-    }
-}
 #[derive(Default)]
 struct Watch {
     /// The shell wanted to delete something for good.
@@ -212,8 +195,8 @@ pub fn recheck(path: &Path, was_dir: bool, root_path: &Path, guard: &Guard) -> R
         Verdict::Allowed | Verdict::Caution(_) => Ok(()),
     }
 }
-/// Moves one item to the Recycle Bin. COM must be initialised on this thread
-/// (`Com::init`). An item the bin cannot take stays where it is.
+/// Moves one item to the Recycle Bin, and waits for it: call it from a
+/// blocking thread. An item the bin cannot take stays where it is.
 pub fn recycle(path: &Path, progress: Option<OnProgress>) -> Result<(), String> {
     remove(path, Mode::Recycle, progress, None)
 }
@@ -226,6 +209,11 @@ pub fn permanently_delete(path: &Path, progress: Option<OnProgress>) -> Result<(
     remove(path, Mode::Permanent, progress, None)
 }
 fn remove(path: &Path, mode: Mode, progress: Option<OnProgress>, check: Option<BeforeDelete>) -> Result<(), String> {
+    let path = path.to_path_buf();
+    crate::com::on_shell_thread(move || remove_here(&path, mode, progress, check))?
+}
+/// On the shell's own thread (`com::on_shell_thread`), and nowhere else.
+fn remove_here(path: &Path, mode: Mode, progress: Option<OnProgress>, check: Option<BeforeDelete>) -> Result<(), String> {
     let checked = check.is_some();
     let shown = display_path(path);
     // The shell takes the usual form; `\\?\` only past MAX_PATH.
@@ -350,7 +338,6 @@ mod tests {
         let folder = temp.0.join("cache");
         std::fs::create_dir_all(folder.join("inner")).unwrap();
         std::fs::write(folder.join("inner").join("a.bin"), b"123").unwrap();
-        let _com = Com::init();
         for (path, is_dir) in [(&file, false), (&folder, true)] {
             recheck(path, is_dir, &temp.0, &guard(&temp.0)).unwrap();
             match recycle(path, None) {
@@ -368,7 +355,6 @@ mod tests {
     /// Steam writes its own folder as `c:/program files (x86)/steam`.
     #[test]
     fn a_path_written_with_forward_slashes_goes_to_the_recycle_bin() {
-        let _com = Com::init();
         let temp = Temp::new("slashes");
         let game = temp.0.join("game");
         std::fs::create_dir_all(&game).unwrap();
@@ -389,7 +375,6 @@ mod tests {
         let temp = Temp::new("checked");
         let file = temp.0.join("selected.dat");
         std::fs::write(&file, b"fixture").unwrap();
-        let _com = Com::init();
         let checked = Arc::new(AtomicBool::new(false));
         let called = checked.clone();
         let veto = recycle_checked(&file, Arc::new(move || {
@@ -428,7 +413,6 @@ mod tests {
             eprintln!("skipped: subst failed");
             return;
         }
-        let _com = Com::init();
         let result = recycle(&PathBuf::from(format!(r"{drive}\keep.me")), None);
         let _ = std::process::Command::new(&subst).arg(&drive).arg("/D").status();
         eprintln!("recycling from {drive}: {result:?}");
@@ -533,7 +517,6 @@ mod tests {
         std::fs::write(&file, b"temporary test data").unwrap();
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("child.txt"), b"temporary test data").unwrap();
-        let _com = Com::init();
         let guard = guard(&temp.0);
         for (item, is_dir) in [(&file, false), (&folder, true)] {
             recheck(item, is_dir, &temp.0, &guard).unwrap();

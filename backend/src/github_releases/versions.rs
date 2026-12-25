@@ -506,22 +506,69 @@ pub(crate) fn plan(dir: &Path, versions: &Versions, new: &str) -> Result<Vec<Edi
 /// Writes `edits`; on a failure the files already written are put back.
 pub(crate) fn apply(edits: &[Edit]) -> Result<(), String> {
     for (index, edit) in edits.iter().enumerate() {
-        if let Err(error) = std::fs::write(&edit.path, &edit.after) {
+        if let Err(error) = crate::game_saves::atomic::write(&edit.path, &edit.after) {
             undo(&edits[..index]);
             return Err(format!("Can't write {}: {error}", edit.rel));
         }
     }
     Ok(())
 }
-/// Puts the files of `edits` back as they were.
-pub(crate) fn undo(edits: &[Edit]) {
+/// Puts the files of `edits` back as they were. What was changed in one of them
+/// meanwhile (a build takes minutes) stays: only the lines the release wrote go
+/// back. Answers the files that had to be left as they are.
+pub(crate) fn undo(edits: &[Edit]) -> Vec<String> {
+    let mut left = Vec::new();
     for edit in edits {
-        if edit.created {
-            let _ = std::fs::remove_file(&edit.path);
+        let Ok(now) = std::fs::read(&edit.path) else {
+            // Removed meanwhile: it is not brought back, and a file of the release's own is gone as it should be.
+            if !edit.created {
+                left.push(edit.rel.clone());
+            }
+            continue;
+        };
+        let done = if edit.created {
+            now == edit.after && std::fs::remove_file(&edit.path).is_ok()
+        } else if now == edit.before {
+            true
         } else {
-            let _ = std::fs::write(&edit.path, &edit.before);
+            let back = if now == edit.after { Some(edit.before.clone()) } else { taken_back(&now, &edit.before, &edit.after) };
+            back.is_some_and(|back| crate::game_saves::atomic::write(&edit.path, &back).is_ok())
+        };
+        if !done {
+            left.push(edit.rel.clone());
         }
     }
+    left
+}
+/// `now` without the change that turned `before` into `after`. Each changed
+/// place is found by as many lines around it as it takes to mean only one;
+/// `None` when one is not there any more as it was written.
+fn taken_back(now: &[u8], before: &[u8], after: &[u8]) -> Option<Vec<u8>> {
+    const AROUND: usize = 6;
+    fn lines(text: &[u8]) -> Option<Vec<&str>> {
+        Some(std::str::from_utf8(text).ok()?.split_inclusive('\n').collect())
+    }
+    let (mut now, before, after) = (lines(now)?, lines(before)?, lines(after)?);
+    let diff = similar::TextDiff::from_slices(&before, &after);
+    // From the end, so the places before stay where they are.
+    for change in diff.ops().iter().rev().filter(|op| op.tag() != similar::DiffTag::Equal) {
+        let (old, new) = (change.old_range(), change.new_range());
+        let place = (0..=AROUND).find_map(|around| {
+            let above = around.min(new.start);
+            let wanted = &after[new.start - above..(new.end + around).min(after.len())];
+            if wanted.is_empty() {
+                return None;
+            }
+            let mut found = now.windows(wanted.len()).enumerate().filter(|(_, lines)| *lines == wanted);
+            match (found.next(), found.next()) {
+                (Some((at, _)), None) => Some(Some(at + above)),
+                (None, _) => Some(None),
+                _ => None,
+            }
+        })??;
+        now.splice(place..place + new.len(), before[old].iter().copied());
+    }
+    Some(now.concat().into_bytes())
 }
 #[cfg(test)]
 mod tests {
@@ -702,8 +749,45 @@ mod tests {
         let edits = vec![Edit { path: notes.clone(), rel: "docs/9.0.0.md".into(), before: Vec::new(), after: b"notes\n".to_vec(), created: true }];
         apply(&edits).unwrap();
         assert!(notes.exists());
-        undo(&edits);
+        assert!(undo(&edits).is_empty());
         assert!(!notes.exists(), "no empty notes file is left to be committed by the next release");
+        // Written in by the user meanwhile: theirs now.
+        apply(&edits).unwrap();
+        std::fs::write(&notes, "notes\nand more\n").unwrap();
+        assert_eq!(undo(&edits), ["docs/9.0.0.md"]);
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "notes\nand more\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn undoing_keeps_what_was_changed_during_the_build() {
+        let dir = temp("undo-merge");
+        let package = "{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\",\n  \"scripts\": {}\n}\n";
+        let lock = "[[package]]\nname = \"dep\"\nversion = \"1.0.0\"\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\n";
+        let edit = |name: &str, before: &str, after: String| Edit { path: dir.join(name), rel: name.into(), before: before.into(), after: after.into(), created: false };
+        let edits = vec![
+            edit("package.json", package, package.replace("1.0.0", "1.1.0")),
+            edit("Cargo.lock", lock, lock.replace("name = \"app\"\nversion = \"1.0.0\"", "name = \"app\"\nversion = \"1.1.0\"")),
+            edit("plain.txt", "1.0.0\n", "1.1.0\n".into()),
+        ];
+        for edit in &edits {
+            std::fs::write(&edit.path, &edit.before).unwrap();
+        }
+        apply(&edits).unwrap();
+        let text = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        // A script and a dependency are added while it builds, and the last file is rewritten.
+        std::fs::write(dir.join("package.json"), text("package.json").replace("\"scripts\": {}", "\"scripts\": { \"test\": \"x\" }")).unwrap();
+        std::fs::write(dir.join("Cargo.lock"), format!("{}\n[[package]]\nname = \"more\"\nversion = \"1.1.0\"\n", text("Cargo.lock"))).unwrap();
+        std::fs::write(dir.join("plain.txt"), "something else\n").unwrap();
+        assert_eq!(undo(&edits), ["plain.txt"]);
+        assert_eq!(text("package.json"), package.replace("{}", "{ \"test\": \"x\" }"));
+        assert_eq!(text("Cargo.lock"), format!("{lock}\n[[package]]\nname = \"more\"\nversion = \"1.1.0\"\n"));
+        assert_eq!(text("plain.txt"), "something else\n");
+        // Nothing touched them: back as they were, byte for byte.
+        for edit in &edits {
+            std::fs::write(&edit.path, &edit.after).unwrap();
+        }
+        assert!(undo(&edits).is_empty() && undo(&edits).is_empty());
+        assert_eq!((text("package.json"), text("Cargo.lock"), text("plain.txt")), (package.into(), lock.into(), "1.0.0\n".into()));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

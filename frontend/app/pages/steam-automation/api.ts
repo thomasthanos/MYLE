@@ -50,7 +50,7 @@ export interface LibraryGame {
   shared: boolean;
 }
 
-export interface LibraryAnswer {
+interface LibraryAnswer {
   games: LibraryGame[];
   savedAt: number;
   problem: string | null;
@@ -74,13 +74,13 @@ export interface InventoryItem {
   amount: number;
 }
 
-export interface ListRequest {
+interface ListRequest {
   assetId: string;
   hashName: string;
   buyerCents: number | null;
 }
 
-export interface ListOutcome {
+interface ListOutcome {
   listed: boolean;
   buyerCents: number;
   waitingConfirmation: boolean;
@@ -117,7 +117,7 @@ export interface GameAchievements {
   described: boolean;
 }
 
-export interface SetOutcome {
+interface SetOutcome {
   changed: string[];
   refused: string[];
 }

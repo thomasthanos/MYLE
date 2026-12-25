@@ -14,12 +14,12 @@ export interface CreativeApp {
   sizeHint: number | null;
   /** False while the entry has no download link yet. */
   configured: boolean;
-  /** "Download & Setup", or "Download & Extract" for plain packages. */
+  /** "Download and set up", or "Download and unpack" for plain packages. */
   actionLabel: string;
   /** Explains why an entry is temporarily unavailable, if disabled. */
   disabledReason?: string | null;
 }
-export interface Job {
+interface Job {
   phase: Stage;
   progress: number | null;
   note?: string;
@@ -31,7 +31,7 @@ export interface Job {
   speed?: number;
 }
 
-export interface GithubToolStatus {
+interface GithubToolStatus {
   installed: boolean;
   installedVersion: string | null;
   latestVersion: string | null;
@@ -39,7 +39,7 @@ export interface GithubToolStatus {
 }
 
 /** Whether Clip Studio is installed, and whether a revert is possible. */
-export interface ClipStudioStatus {
+interface ClipStudioStatus {
   installed: boolean;
   restoreAvailable: boolean;
   restoreFolder: string | null;

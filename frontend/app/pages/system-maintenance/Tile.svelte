@@ -20,7 +20,7 @@
   const described = $derived(huge.current || (spacious.current && !maintenanceState.shown));
 </script>
 
-<article class="tile {tone}" class:row class:roomy={roomy.current}>
+<article class="tile surface {tone}" class:row class:roomy={roomy.current}>
   <div class="identity" title={described ? undefined : description}>
     <span class="icon">{@render icon()}</span>
     <div class="text">
@@ -33,62 +33,67 @@
 </article>
 
 <style>
-  .tile { --icon: 34px; display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; padding: 11px 12px; border: 1px solid rgb(255 255 255 / 0.075); border-radius: var(--radius-lg); background: var(--bare-card); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.085); transition: border-color var(--dur-fast); }
-  .tile:hover { border-color: rgb(255 255 255 / 0.13); }
-  .tile.working { border-color: color-mix(in srgb, var(--section-tone) 45%, transparent); }
+  .tile { --icon: 34px; display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; padding: 10px 12px; transition: border-color var(--dur-fast); }
 
-  .identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .icon { display: grid; place-items: center; flex: none; width: var(--icon); height: var(--icon); border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--section-tone); }
+  .tile:hover { border-color: rgb(255 255 255 / 0.12); }
+
+  .tile.working { border-color: rgb(var(--accent-rgb) / 0.4); }
+
+  .identity { display: flex; align-items: center; gap: 11px; min-width: 0; }
+
+  .icon { display: grid; flex: none; place-items: center; width: var(--icon); height: var(--icon); border-radius: var(--radius-sm); background: var(--tile-fill); box-shadow: var(--tile-shadow); }
+
   .text { min-width: 0; }
-  h3, .summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  h3 { font-size: 13.5px; line-height: 1.35; }
-  .summary { color: var(--text-3); font-size: 11.5px; line-height: 1.4; }
-  .working .summary { color: var(--section-tone); }
-  .ok .summary { color: var(--good, #6fe0ac); }
-  .warn .summary { color: var(--notice, #eec27d); }
-  .error .summary { color: var(--bad, #ffaaa6); }
-  .description { color: var(--text-2); font-size: 13px; line-height: 1.5; text-wrap: pretty; }
 
-  .actions { display: flex; gap: 6px; }
-  .actions :global(.btn) { height: 30px; padding: 0 11px; font-size: 12.5px; }
+  h3,
+  .summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  h3 { font-size: var(--fs-md); line-height: 1.35; }
+
+  .summary { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.4; }
+
+  .working .summary { color: var(--text-1); }
+
+  .ok .summary { color: var(--ok); }
+
+  .warn .summary { color: var(--warn); }
+
+  .error .summary { color: var(--danger); }
+
+  .description { color: var(--text-2); font-size: var(--fs-md); line-height: 1.45; text-wrap: pretty; }
+
+  .actions { display: flex; gap: 8px; }
+
   .tile:not(.row, .roomy) .actions > :global(*) { flex: 1; }
 
   .row { flex-direction: row; align-items: center; }
+
   .row .identity { flex: 1; }
+
   .row .actions { flex: none; }
 
-  .roomy { --icon: 44px; gap: 14px; padding: 18px 20px; }
+  .tile:not(.roomy) .actions :global(.btn) { height: var(--btn-h-small); padding: 0 11px; font-size: var(--fs-sm); }
+
+  .roomy { --icon: 42px; gap: 12px; padding: 14px 18px; }
+
+  .roomy .icon { border-radius: var(--tile-radius); }
+
   .roomy .identity { gap: 14px; }
-  .roomy .icon { border-radius: 12px; }
-  .roomy .icon :global(svg) { width: 22px; height: 22px; }
-  .roomy h3 { font-size: 15.5px; }
-  .roomy .summary { font-size: 12.5px; }
-  .roomy .actions { gap: 8px; }
-  .roomy .actions :global(.btn) { min-width: 96px; height: 34px; padding: 0 15px; font-size: 13px; }
+
+  .roomy h3 { font-size: var(--fs-lg); }
+
+  .roomy .actions :global(.btn) { min-width: 92px; }
+
   .roomy:not(.row) { justify-content: flex-start; }
+
   .roomy:not(.row) .actions { margin-top: auto; }
 
   /* Its description goes under the title, clear of the icon, with the buttons beside both. */
-  .roomy.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 8px 24px; }
+  .roomy.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 5px 24px; }
+
   .roomy.row:has(.description) { grid-template-rows: auto auto; }
+
   .roomy.row .description { grid-column: 1; max-width: 74ch; padding-left: calc(var(--icon) + 14px); }
+
   .roomy.row .actions { grid-row: 1 / -1; grid-column: 2; align-self: center; }
-
-  @media (max-height: 1040px) {
-    .roomy { gap: 12px; padding: 13px 18px; }
-    .roomy.row { row-gap: 5px; }
-    .description { line-height: 1.45; }
-  }
-
-  @media (min-width: 2200px) and (min-height: 1200px) {
-    .roomy { --icon: 54px; gap: 18px; padding: 24px 26px; }
-    .roomy .icon { border-radius: 14px; }
-    .roomy .icon :global(svg) { width: 27px; height: 27px; }
-    .roomy h3 { font-size: 18px; }
-    .roomy .summary { font-size: 14px; }
-    .description { font-size: 15px; }
-    .roomy .actions :global(.btn) { min-width: 116px; height: 40px; padding: 0 19px; font-size: 14.5px; }
-  }
-
-  :global(:root.solid) .tile { box-shadow: none; }
 </style>

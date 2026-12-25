@@ -10,6 +10,8 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Notify;
 use crate::download::err;
+use crate::github_releases::ai::ProviderId;
+use crate::github_releases::{secrets, store};
 pub use myle_vault::account::{Cloud, Profile, Provider};
 use myle_vault::account::{SUPABASE_ANON_KEY, SUPABASE_URL, Session, now, renew};
 /// Allowed as a redirect URL in the Supabase project (used by the old app).
@@ -306,6 +308,8 @@ pub async fn account_sign_out(app: AppHandle, state: State<'_, AccountState>) ->
         // Revokes this PC's session only (`global` signed the phone out too);
         // the local sign-out happens regardless.
         myle_vault::account::logout_local(&client()?, &session).await;
+        // The next account may have keys of its own.
+        note_ai_keys(|ai| ai.keys_leaving.clear());
     }
     state.store(&app, None)
 }
@@ -318,7 +322,11 @@ pub async fn account_pull(
     let session = fresh_session(&app, &state).await?;
     let row = read_row(&session).await?;
     if let Some(ref data) = row {
-        sync_ai_keys_from_cloud_data(data);
+        take_ai_keys(&app, data);
+        if has_readable_ai_keys(data) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { settle_ai_keys(&app).await });
+        }
     }
     crate::subtitle_translator::watched::account_pulled(&app, row.as_ref());
     Ok(row.and_then(settings_sync::read))
@@ -419,65 +427,177 @@ pub(crate) async fn change_section(
     })
     .await
 }
-/// Saves or removes an AI provider key in the cloud (Supabase `user_settings`),
-/// storing it under `data.githubReleases.aiKeys.<provider>`.
-pub(crate) async fn set_ai_key_in_cloud(
-    app: &AppHandle,
-    provider: crate::github_releases::ai::ProviderId,
-    key: Option<&str>,
-) -> Result<(), String> {
+/// The AI keys in the user's row (`data.githubReleases.aiKeys.<provider>`),
+/// each sealed with the password vault's key (`{ vault, sealed }`): the
+/// account, or anyone who reaches it, sees that there is one and no more.
+/// Without an open vault a key stays on this PC.
+type AiKeys = serde_json::Map<String, Value>;
+fn ai_key_name(provider: ProviderId) -> String {
+    format!("ai-key|{}", provider.as_str())
+}
+fn sealed_ai_key(app: &AppHandle, provider: ProviderId, key: &str) -> Option<Value> {
+    let passwords = app.state::<crate::passwords::PasswordsState>();
+    let (vault, sealed) = passwords.seal_secret(&ai_key_name(provider), key.as_bytes())?;
+    Some(serde_json::json!({ "vault": vault, "sealed": sealed }))
+}
+fn ai_keys_of(data: &Value) -> Option<&AiKeys> {
+    data.pointer("/githubReleases/aiKeys").and_then(Value::as_object)
+}
+/// Whether the account has keys as they were kept before: readable.
+fn has_readable_ai_keys(data: &Value) -> bool {
+    ai_keys_of(data).is_some_and(|keys| keys.values().any(Value::is_string))
+}
+/// `row` with its AI keys changed. Readable ones never stay.
+fn with_ai_keys(row: Option<Value>, change: impl Fn(&mut AiKeys)) -> Value {
+    let mut data = row.and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let part = |parent: &AiKeys, name: &str| parent.get(name).and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut releases = part(&data, "githubReleases");
+    let mut keys = part(&releases, "aiKeys");
+    keys.retain(|_, key| !key.is_string());
+    change(&mut keys);
+    releases.insert("aiKeys".into(), Value::Object(keys));
+    releases.insert("updatedAt".into(), serde_json::json!(iso8601(now())));
+    data.insert("githubReleases".into(), Value::Object(releases));
+    Value::Object(data)
+}
+async fn change_ai_keys(app: &AppHandle, change: impl Fn(&mut AiKeys)) -> Result<(), String> {
     let state = app.state::<AccountState>();
     if state.session(app).is_none() {
         return Ok(());
     }
     let session = fresh_session(app, &state).await?;
-    change_row(&session, "AI keys", |row| {
-        let mut data = row.and_then(|value| value.as_object().cloned()).unwrap_or_default();
-        let part = |parent: &serde_json::Map<String, Value>, name: &str| {
-            parent.get(name).and_then(Value::as_object).cloned().unwrap_or_default()
-        };
-        let mut releases = part(&data, "githubReleases");
-        let mut ai_keys = part(&releases, "aiKeys");
-        match key {
-            Some(key) => ai_keys.insert(provider.as_str().to_string(), serde_json::json!(key)),
-            None => ai_keys.remove(provider.as_str()),
-        };
-        releases.insert("aiKeys".into(), Value::Object(ai_keys));
-        releases.insert("updatedAt".into(), serde_json::json!(iso8601(now())));
-        data.insert("githubReleases".into(), Value::Object(releases));
-        Ok(Value::Object(data))
-    })
-    .await
+    change_row(&session, "AI keys", |row| Ok(with_ai_keys(row, &change))).await
 }
-/// Pulls and restores any AI keys from cloud `user_settings` data into local DPAPI
-/// if they are not already set locally.
-pub(crate) fn sync_ai_keys_from_cloud_data(data: &Value) {
-    use crate::github_releases::{ai::ProviderId, secrets};
-    let Some(ai_keys) = data.pointer("/githubReleases/aiKeys").and_then(Value::as_object) else {
-        return;
-    };
-    for (provider_name, key_val) in ai_keys {
-        if let Some(key_str) = key_val.as_str()
-            && let Some(provider) = ProviderId::from_str(provider_name)
-            && secrets::ai_key(provider).is_none()
-            // Only something shaped like a key, as when it is typed in.
-            && let Ok(key) = secrets::check_secret(key_str, "key")
-        {
+/// The keys on this PC and what is noted about them change together.
+static AI_KEYS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn ai_keys_lock() -> std::sync::MutexGuard<'static, ()> {
+    AI_KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+/// Saves an AI provider's key on this PC, or removes it. The account follows
+/// by itself, or later if it cannot be reached now.
+pub(crate) fn set_ai_key(app: &AppHandle, provider: ProviderId, key: Option<&str>) -> Result<(), String> {
+    {
+        let _changing = ai_keys_lock();
+        match key {
+            Some(key) => secrets::save_ai_key(provider, key)?,
+            None => secrets::remove_ai_key(provider),
+        }
+        // Removed with nobody signed in: there is no account it should leave.
+        let tell = key.is_some() || app.state::<AccountState>().session(app).is_some();
+        note_ai_keys(|ai| if tell { ai.note_key(provider, key.is_some()) } else { ai.key_settled(provider) });
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { settle_ai_keys(&app).await });
+    Ok(())
+}
+fn note_ai_keys(change: impl FnOnce(&mut store::AiSettings)) {
+    let noted = store::edit(|settings| {
+        change(&mut settings.ai);
+        Ok(())
+    });
+    if let Err(error) = noted {
+        eprintln!("The AI keys waiting for the account could not be noted: {error}");
+    }
+}
+/// Takes in the keys of the user's row that this PC does not have, and did not
+/// have removed. A sealed one needs the vault it was sealed with, open.
+fn take_ai_keys(app: &AppHandle, data: &Value) {
+    let _taking = ai_keys_lock();
+    let passwords = app.state::<crate::passwords::PasswordsState>();
+    let removed = store::load().map(|settings| settings.ai.keys_leaving).unwrap_or_default();
+    for (name, value) in ai_keys_of(data).into_iter().flatten() {
+        let Some(provider) = ProviderId::from_str(name)
+            .filter(|provider| !removed.contains(provider) && secrets::ai_key(*provider).is_none())
+        else {
+            continue;
+        };
+        if let Some(key) = opened_ai_key(&passwords, provider, value) {
             let _ = secrets::save_ai_key(provider, &key);
         }
     }
 }
-/// Pulls AI keys from the cloud if a session exists and restores any missing locally.
-pub(crate) async fn pull_ai_keys_from_cloud(app: &AppHandle) {
+/// The key itself, out of what the account has for `provider`.
+fn opened_ai_key(
+    passwords: &crate::passwords::PasswordsState,
+    provider: ProviderId,
+    value: &Value,
+) -> Option<zeroize::Zeroizing<String>> {
+    let text = |field: &str| value.get(field).and_then(Value::as_str);
+    let key = match (value.as_str(), text("vault").zip(text("sealed"))) {
+        (Some(readable), _) => zeroize::Zeroizing::new(readable.to_string()),
+        (None, Some((vault, sealed))) => {
+            let key = passwords.open_secret(&ai_key_name(provider), vault, sealed)?;
+            zeroize::Zeroizing::new(std::str::from_utf8(&key).ok()?.to_string())
+        }
+        (None, None) => return None,
+    };
+    // Only something shaped like a key, as when it is typed in.
+    secrets::check_secret(&key, "key").ok().map(zeroize::Zeroizing::new)
+}
+/// The providers whose keys the account should get, sealed: those that are
+/// waiting to go up, and those it still has readable.
+fn ai_keys_going_up(
+    data: &Value,
+    waiting: &[ProviderId],
+) -> Vec<ProviderId> {
+    let mut going_up = waiting.to_vec();
+    for (name, key) in ai_keys_of(data).into_iter().flatten() {
+        if let Some(provider) = ProviderId::from_str(name)
+            && key.is_string()
+            && !going_up.contains(&provider)
+        {
+            going_up.push(provider);
+        }
+    }
+    going_up
+}
+/// Brings this PC and the account together: keys missing here come from
+/// there, those waiting to go up or kept readable before go up sealed, and
+/// those removed here leave it. Readable ones leave the account whether the
+/// vault is open or not. Also when the vault opens.
+pub(crate) async fn settle_ai_keys(app: &AppHandle) {
     let state = app.state::<AccountState>();
     if state.session(app).is_none() {
         return;
     }
-    if let Ok(session) = fresh_session(app, &state).await
-        && let Ok(Some(data)) = read_row(&session).await
-    {
-        sync_ai_keys_from_cloud_data(&data);
+    let Ok(session) = fresh_session(app, &state).await else { return };
+    let Ok(data) = read_row(&session).await.map(Option::unwrap_or_default) else { return };
+    take_ai_keys(app, &data);
+    let readable = has_readable_ai_keys(&data);
+    let (going_up, removed, keys) = {
+        let _reading = ai_keys_lock();
+        let noted = store::load().map(|settings| settings.ai).unwrap_or_default();
+        let going_up = ai_keys_going_up(&data, &noted.keys_going_up);
+        let keys: Vec<_> = going_up.iter().filter_map(|provider| Some((*provider, secrets::ai_key(*provider)?))).collect();
+        (going_up, noted.keys_leaving, keys)
+    };
+    let sealed: Vec<_> = keys.iter().filter_map(|(provider, key)| Some((*provider, key, sealed_ai_key(app, *provider, key)?))).collect();
+    if sealed.is_empty() && !readable && removed.is_empty() {
+        return;
     }
+    let sent = change_ai_keys(app, |keys| {
+        for provider in &removed {
+            keys.remove(provider.as_str());
+        }
+        for (provider, _, sealed) in &sealed {
+            keys.insert(provider.as_str().to_string(), sealed.clone());
+        }
+    })
+    .await;
+    if sent.is_err() {
+        return;
+    }
+    let _noting = ai_keys_lock();
+    note_ai_keys(|ai| {
+        for provider in going_up {
+            // Not sent, or changed meanwhile: it still has to go. Also one the account had readable, which has left it.
+            let as_sent = sealed.iter().any(|(sent, key, _)| *sent == provider && secrets::ai_key(provider).as_ref() == Some(*key));
+            if as_sent { ai.key_settled(provider) } else if secrets::ai_key(provider).is_some() { ai.note_key(provider, true) }
+        }
+        for provider in removed.iter().filter(|provider| secrets::ai_key(**provider).is_none()) {
+            ai.key_settled(*provider);
+        }
+    });
 }
 // --------------------------------------------------------------------------- Sign-in
 fn verify_picture_account(
@@ -620,6 +740,55 @@ fn iso8601(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_readable_ai_key_never_stays_in_the_account() {
+        let row = serde_json::json!({
+            "gameSaves": { "backupPath": "D:/Saves" },
+            "githubReleases": {
+                "repos": ["one"],
+                "aiKeys": { "groq": "gsk_readable", "gemini": { "vault": "v", "sealed": "x" } }
+            }
+        });
+        assert!(has_readable_ai_keys(&row));
+        let after = with_ai_keys(Some(row), |_| {});
+        assert!(!has_readable_ai_keys(&after) && !after.to_string().contains("gsk_readable"));
+        assert_eq!(after["githubReleases"]["aiKeys"], serde_json::json!({ "gemini": { "vault": "v", "sealed": "x" } }));
+        assert_eq!(after["githubReleases"]["repos"], serde_json::json!(["one"]), "the rest is not touched");
+        assert_eq!(after["gameSaves"]["backupPath"], "D:/Saves");
+        // No row yet, or one of another shape.
+        for row in [None, Some(serde_json::json!("text")), Some(serde_json::json!({ "githubReleases": 3 }))] {
+            let made = with_ai_keys(row, |keys| { keys.insert("groq".into(), serde_json::json!({ "vault": "v", "sealed": "y" })); });
+            assert_eq!(made["githubReleases"]["aiKeys"]["groq"]["sealed"], "y");
+        }
+    }
+
+    #[test]
+    fn an_ai_key_opens_only_with_the_vault_that_sealed_it() {
+        let folder = crate::test_dirs::temp_dir("ai-key");
+        let passwords = crate::passwords::PasswordsState::for_tests(&folder);
+        let (vault, sealed) = passwords.seal_secret(&ai_key_name(ProviderId::Groq), b"gsk_0123456789").unwrap();
+        let kept = serde_json::json!({ "vault": vault, "sealed": sealed });
+        assert_eq!(opened_ai_key(&passwords, ProviderId::Groq, &kept).unwrap().as_str(), "gsk_0123456789");
+        assert!(opened_ai_key(&passwords, ProviderId::Gemini, &kept).is_none(), "sealed for another provider");
+        let elsewhere = serde_json::json!({ "vault": "another", "sealed": sealed });
+        assert!(opened_ai_key(&passwords, ProviderId::Groq, &elsewhere).is_none());
+        // As the account kept them before: taken in once more, if it is a key.
+        assert_eq!(opened_ai_key(&passwords, ProviderId::Groq, &serde_json::json!("gsk_readable")).unwrap().as_str(), "gsk_readable");
+        for odd in [serde_json::json!("short"), serde_json::json!("two words here"), serde_json::json!({ "vault": "v" }), serde_json::json!(4)] {
+            assert!(opened_ai_key(&passwords, ProviderId::Groq, &odd).is_none(), "{odd}");
+        }
+    }
+
+    #[test]
+    fn keys_saved_behind_a_locked_vault_and_readable_ones_go_up() {
+        let row = serde_json::json!({ "githubReleases": { "aiKeys": {
+            "groq": "gsk_readable", "gemini": { "vault": "v", "sealed": "x" }, "unknown": "key-of-another-app"
+        } } });
+        assert_eq!(ai_keys_going_up(&row, &[]), [ProviderId::Groq]);
+        assert_eq!(ai_keys_going_up(&row, &[ProviderId::DeepSeek, ProviderId::Groq]), [ProviderId::DeepSeek, ProviderId::Groq]);
+        assert!(ai_keys_going_up(&serde_json::json!({}), &[]).is_empty());
+    }
+
     #[test]
     fn picture_refresh_only_updates_the_active_account() {
         let original = Profile {

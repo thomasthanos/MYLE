@@ -11,9 +11,9 @@
   import Radar from "@lucide/svelte/icons/radar";
   import Recycle from "@lucide/svelte/icons/recycle";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import Zap from "@lucide/svelte/icons/zap";
+  import Badge from "../../../lib/components/Badge.svelte";
   import { formatSize, type CleanerCategory } from "./api";
   import { DOWNLOADS } from "./downloads";
   import { cleanerState } from "./state.svelte";
@@ -60,12 +60,12 @@
   const canTick = $derived(!disabledReason);
 </script>
 
-<article class="card" class:blocked={!canTick} class:on={checked} class:done class:admin={requiresAdmin} class:scanning={pending} class:working={cleanerState.phase === "cleaning" && checked} style:--scan-delay="{index * 90}ms" data-tip-override={disabledReason}>
+<article class="card surface" class:blocked={!canTick} class:on={checked} class:done class:admin={requiresAdmin} class:scanning={pending} class:working={cleanerState.phase === "cleaning" && checked} style:--scan-delay="{index * 90}ms" data-tip-override={disabledReason}>
   <!-- The whole head ticks the box: a big target, and the cursor shows when it cannot. -->
   <label class="head">
     <span class="icon"><Icon size={18} strokeWidth={1.7} /></span>
     <span class="titles">
-      <span class="name">{category.title}{#if category.adminOnly}<span class="admin-tag"><ShieldCheck size={10} /> Admin</span>{/if}</span>
+      <span class="name">{category.title} {#if category.adminOnly}<Badge tone="warn">Administrator</Badge>{/if}</span>
       <span class="desc">{category.description}</span>
     </span>
     {#if pending}
@@ -107,8 +107,8 @@
 </article>
 
 <style>
-  .card { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px; border: 1px solid var(--glass-border); border-radius: 12px; background: var(--surface-fill); box-shadow: var(--surface-depth); transition: border-color var(--dur-fast); }
-  .card:where(:not(.blocked)):hover { border-color: rgb(255 255 255 / 0.14); background: rgb(255 255 255 / 0.04); }
+  .card { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; transition: border-color var(--dur-fast); }
+  .card:where(:not(.blocked)):hover { border-color: rgb(255 255 255 / 0.14); }
   .card.blocked, .card.blocked .head { cursor: not-allowed; }
   .card.on:not(.blocked) { border-color: rgb(var(--accent-rgb) / 0.44); background: linear-gradient(120deg, rgb(var(--accent-rgb) / 0.075), transparent 65%), var(--surface-fill); }
   .card.on:not(.blocked):hover { border-color: rgb(var(--accent-rgb) / 0.62); }
@@ -116,7 +116,7 @@
   .card.working { border-color: rgb(var(--accent-rgb) / 0.55); }
   .card.scanning { border-color: rgb(var(--accent-rgb) / 0.42); overflow: hidden; }
   .card.scanning::before { content: ""; position: absolute; z-index: -1; inset: 0; opacity: 0; pointer-events: none; background: linear-gradient(110deg, transparent 31%, rgb(var(--accent-rgb) / 0.16) 50%, transparent 68%); animation: scan-sweep 1.7s linear var(--scan-delay) infinite; }
-  .scan-state { display: inline-flex; align-items: center; gap: 5px; flex: none; color: rgb(var(--accent-soft-rgb)); font-size: var(--fluid-xs); font-weight: 600; }
+  .scan-state { display: inline-flex; align-items: center; gap: 5px; flex: none; color: rgb(var(--accent-soft-rgb)); font-size: var(--fs-sm); font-weight: 600; }
   .scan-state :global(svg) { animation: scan-radar 1.7s linear infinite; }
   .size.measured { animation: scan-result 420ms var(--ease-out) both; }
   .size.unread { color: var(--text-3); }
@@ -131,14 +131,13 @@
   /* System folders without administrator approval stay fainter until an enabled card is hovered or a control receives focus. */
   .card.admin:where(:not(.scanning)) { opacity: 0.58; transition: border-color var(--dur-fast), opacity var(--dur-med) var(--ease-out); }
   .card.admin:where(:not(.blocked)):hover, .card.admin:where(:not(.scanning)):focus-within { opacity: 0.92; }
-  .admin-tag { display: inline-flex; align-items: center; gap: 3px; margin-left: 7px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); font-size: 10px; font-weight: 600; line-height: 1.4; vertical-align: 1px; white-space: nowrap; }
   .head { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
   .head .check { margin-top: 1px; }
-  .icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 9px; background: var(--tile-fill); color: var(--tile-ink); box-shadow: var(--tile-shadow); }
+  .icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: var(--radius-sm); background: var(--tile-fill); color: var(--tile-ink); box-shadow: var(--tile-shadow); }
   .titles { flex: 1; min-width: 0; }
-  .name { display: block; overflow-wrap: anywhere; font-size: var(--fluid-sm); font-weight: 600; line-height: 1.25; }
-  .desc { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fluid-xs); line-height: 1.3; }
-  .size { flex: none; font-size: var(--fluid-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .foot { display: flex; align-items: center; margin-top: auto; padding-top: var(--fluid-gap-2); border-top: 1px solid rgb(255 255 255 / 0.05); }
-  .hint { display: flex; align-items: center; gap: 4px; color: var(--text-2); font-size: var(--fluid-xs); flex-wrap: wrap; }
+  .name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; overflow-wrap: anywhere; font-size: var(--fs-md); font-weight: 600; line-height: 1.25; }
+  .desc { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.3; }
+  .size { flex: none; font-size: var(--fs-md); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .foot { display: flex; align-items: center; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
+  .hint { display: flex; align-items: center; gap: 4px; color: var(--text-2); font-size: var(--fs-sm); flex-wrap: wrap; }
 </style>

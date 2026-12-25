@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import Copy from "@lucide/svelte/icons/copy";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import { readJson, writeJson } from "../../../lib/storage";
+  import Slider from "../../../lib/components/Slider.svelte";
+  import { errorMessage } from "../../../lib/errors";
+  import { readJson } from "../../../lib/storage";
   import { passwordsApi as api, type GeneratorOptions, type Strength } from "./api";
+  import SecretText from "./SecretText.svelte";
   import { passwords as p } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
 
   /** `onuse` puts the password in the entry being edited. */
   let { onuse }: { onuse?: (password: string) => void } = $props();
 
+  /** Where the settings were kept before MYLE shared them with the browser extension. */
   const KEY = "myle.passwords.generator";
   const DEFAULTS: Required<GeneratorOptions> = {
     kind: "password",
@@ -32,8 +36,11 @@
   });
   let value = $state("");
   let strength = $state<Strength>("none");
+  let failed = $state<string | null>(null);
   /** Only the latest request's answer is shown (a slider asks many times). */
   let asked = 0;
+  /** The settings as they were when this opened. */
+  let before = "";
 
   async function next() {
     const ticket = ++asked;
@@ -43,16 +50,25 @@
       if (ticket !== asked) return;
       value = made;
       strength = rated;
-      writeJson(KEY, options);
+      failed = null;
     } catch (error) {
       if (ticket !== asked) return;
       value = "";
       strength = "none";
-      p.error = error instanceof Error ? error.message : String(error);
+      failed = errorMessage(error);
     }
   }
 
-  onMount(() => void next());
+  onMount(async () => {
+    const kept = await api.generatorOptions().catch(() => null);
+    if (kept) options = { ...DEFAULTS, ...kept };
+    before = JSON.stringify(options);
+    await next();
+  });
+  // Kept as they were left: the extension's own generator, and "Use a strong password" in a page, make them the same way.
+  onDestroy(() => {
+    if (before && JSON.stringify(options) !== before) void api.keepGenerator($state.snapshot(options)).catch(() => {});
+  });
 
   const kinds = [
     ["lower", "a-z"],
@@ -121,19 +137,17 @@
   </div>
 
   <div class="result">
-    <span class="value selectable" data-sensitive>{value || "—"}</span>
+    <span class="value selectable" data-sensitive aria-live="polite">{#if value}<SecretText text={value} />{:else}—{/if}</span>
     <button type="button" class="icon-btn" title="New one" aria-label="Make a new one" onclick={next}><RefreshCw size={15} /></button>
   </div>
+  {#if failed}<p class="failed" role="alert">{failed}</p>{/if}
   <div class="rating">
     <StrengthMeter {strength} />
     {#if bits}<span class="bits" title="About how many guesses it would take, as a power of 2">≈ {Math.round(bits)} bits</span>{/if}
   </div>
 
   {#if options.kind === "password"}
-    <label class="length">
-      <span>Length <strong>{options.length}</strong></span>
-      <input type="range" min="8" max="64" bind:value={options.length} oninput={next} />
-    </label>
+    <Slider label="Length" min={8} max={64} show={(length) => `${length} characters`} bind:value={options.length} oninput={next} />
 
     <div class="kinds">
       {#each kinds as [key, label] (key)}
@@ -157,10 +171,7 @@
       >
     </div>
   {:else}
-    <label class="length">
-      <span>Words <strong>{options.words}</strong></span>
-      <input type="range" min="3" max="12" bind:value={options.words} oninput={next} />
-    </label>
+    <Slider label="Length" min={3} max={12} show={(words) => `${words} words`} bind:value={options.words} oninput={next} />
 
     <div class="kinds" role="group" aria-label="Between the words">
       <span class="kinds-label">Between</span>
@@ -208,33 +219,29 @@
 
   :global(html.mobile) .generator { width: 100%; min-width: 0; }
 
-  .mode { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 10px; background: rgb(0 0 0 / 0.22); }
+  .mode { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.22); }
 
-  .mode button { height: 28px; border-radius: 7px; color: var(--text-2); font-size: 12px; font-weight: 600; transition: background var(--dur-fast), color var(--dur-fast); }
+  .mode button { height: 28px; border-radius: var(--radius-xs); color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; transition: background var(--dur-fast), color var(--dur-fast); }
 
   .mode button:hover { color: var(--text-1); }
 
   .mode button.active { background: rgb(var(--accent-rgb) / 0.2); color: var(--text-1); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.35); }
 
-  .result { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 6px 8px 12px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 10px; background: rgb(0 0 0 / 0.25); }
+  .result { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 6px 8px 12px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.25); }
 
-  .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 13.5px; line-height: 1.4; }
+  .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-md); line-height: 1.4; }
 
   .rating { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
-  .bits { color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .bits { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 
-  .length { display: grid; gap: 6px; color: var(--text-2); font-size: 12px; }
-
-  .length strong { color: var(--text-1); }
-
-  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .failed { color: var(--danger); font-size: var(--fs-sm); }
 
   .kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
-  .kinds-label { margin-right: 2px; color: var(--text-3); font-size: 11.5px; }
+  .kinds-label { margin-right: 2px; color: var(--text-3); font-size: var(--fs-sm); }
 
-  .kinds .chip { height: 26px; padding: 0 10px; font-size: 11.5px; }
+  .kinds .chip { height: 26px; padding: 0 10px; font-size: var(--fs-sm); }
 
   .kinds .chip:disabled { cursor: not-allowed; }
 

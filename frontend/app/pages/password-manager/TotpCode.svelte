@@ -49,7 +49,7 @@
     <svg viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="8" /><circle class="left" cx="10" cy="10" r="8" style:stroke-dashoffset={50.27 * (1 - fraction)} /></svg>
     <small>{Math.max(0, left)}</small>
   </span>
-  <button class="icon-btn" class:done={p.copied === `${id}:totp`} title="Copy" aria-label="Copy 2FA code" disabled={!current} onclick={() => p.copy(id, "totp")}>
+  <button class="icon-btn last" class:done={p.copied === `${id}:totp`} title="Copy" aria-label="Copy 2FA code" disabled={!current} onclick={() => p.copy(id, "totp")}>
     {#if p.copied === `${id}:totp`}<Check size={14} />{:else}<Copy size={14} />{/if}
   </button>
 </div>
@@ -58,9 +58,13 @@
   .icon-btn.done { color: var(--ok); }
 
   /* Lays out like the entry's other rows (EntryView's .row). */
-  .row { display: grid; grid-template-columns: var(--entry-label-width, 96px) minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: var(--entry-row, 42px); padding: 4px 4px 4px 12px; border-radius: 10px; }
+  .row { display: grid; grid-template-columns: var(--entry-label-width, 96px) minmax(0, 1fr) repeat(3, auto); align-items: center; gap: 4px; min-height: var(--entry-row, 42px); padding: 4px 4px 4px 12px; border-radius: var(--radius-sm); }
 
   .row:hover { background: rgb(255 255 255 / 0.035); }
+
+  .row > .last { grid-column: -2; }
+
+  .ring { margin-right: 6px; }
 
   dt { color: var(--text-3); font-size: var(--entry-label, 12px); }
 
@@ -68,12 +72,12 @@
 
   .code { color: rgb(var(--accent-soft-rgb)); font-family: var(--font-mono); font-size: calc(var(--entry-value, 13px) + 4px); font-variant-numeric: tabular-nums; letter-spacing: 0.08em; transition: color var(--dur-med); }
 
-  .code.soon { color: var(--notice, #ffcf8f); }
+  .code.soon { color: var(--warn); }
 
   .icon-btn { width: var(--entry-action, 30px); height: var(--entry-action, 30px); }
   .icon-btn :global(svg) { width: 18px; height: 18px; }
 
-  .failed { color: var(--text-3); font-family: var(--font-sans); font-size: 12px; letter-spacing: 0; }
+  .failed { color: var(--text-3); font-family: var(--font-sans); font-size: var(--fs-sm); letter-spacing: 0; }
 
   .ring { position: relative; display: grid; place-items: center; width: 26px; height: 26px; }
 
@@ -85,14 +89,14 @@
 
   .left { stroke: rgb(var(--accent-rgb)); stroke-dasharray: 50.27; stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke var(--dur-med); }
 
-  .ring.soon .left { stroke: var(--notice, #ffb35c); }
+  .ring.soon .left { stroke: var(--warn); }
 
-  .ring small { color: var(--text-3); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+  .ring small { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 
   /* A narrow panel: the label above the code, as in the other rows. */
   @container entry (max-width: 420px) {
     .row {
-      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-columns: minmax(0, 1fr) repeat(3, auto);
       padding-top: 6px;
       padding-bottom: 6px;
     }

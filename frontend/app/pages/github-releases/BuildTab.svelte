@@ -4,15 +4,16 @@
   import Circle from "@lucide/svelte/icons/circle";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import CircleX from "@lucide/svelte/icons/circle-x";
-  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import Copy from "@lucide/svelte/icons/copy";
   import Download from "@lucide/svelte/icons/download";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import Package from "@lucide/svelte/icons/package";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Play from "@lucide/svelte/icons/play";
   import Square from "@lucide/svelte/icons/square";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import EmptyState from "../../../lib/components/EmptyState.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
   import Select from "../../../lib/components/Select.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import {
@@ -23,7 +24,8 @@
     type EntryStatus,
   } from "./api";
   import BuildLog from "./BuildLog.svelte";
-  import { duration, formatBytes, formatRelative, githubReleases as gr, stepReached, type ListItem } from "./state.svelte";
+  import { formatBytes, ago, formatDuration } from "../../../lib/format";
+  import { githubReleases as gr, stepReached, type ListItem } from "./state.svelte";
 
   let { item, entry }: { item: ListItem; entry: EntryStatus } = $props();
 
@@ -111,7 +113,7 @@
         s.selected = result.selected;
         s.startedAt = result.startedAt;
       }
-      if (result.outcome.ok) toast.success(install ? "Dependencies installed." : `Build finished in ${duration(result.outcome.durationMs)}.`);
+      if (result.outcome.ok) toast.success(install ? "Dependencies installed." : `Build finished in ${formatDuration(result.outcome.durationMs / 1000)}.`);
       else if (!result.outcome.cancelled) problemsOpen = true;
     } catch (e) {
       s.running = false;
@@ -149,9 +151,9 @@
 
 <div class="build">
   {#if error}
-    <p class="error">{error}</p>
+    <Banner tone="bad">{error}</Banner>
   {:else if !info}
-    <div class="quiet"><LoaderCircle size={16} class="spin" /></div>
+    <Skeleton shape="text" label="Looking at how it is built" />
   {:else}
     <div class="bar">
       {#if customOpen}
@@ -189,27 +191,25 @@
           {@const state = stepState(i)}
           <li class="p-{state}" title={step.command ?? step.title}>
             {#if state === "done"}<CircleCheck size={13} />{:else if state === "running"}<LoaderCircle size={13} class="spin" />{:else if state === "failed"}<CircleX size={13} />{:else}<Circle size={13} />{/if}
-            <span class="n">{i + 1}</span>
-            <span>{step.title}</span>
+            {step.title}
           </li>
         {/each}
       </ol>
     {/if}
     {#if partial && fullOption && !session.running}
-      <div class="partial">
-        <TriangleAlert size={13} />
-        <span>This runs only part of the project's build{option?.id === "tauri" && option.label.includes("only") ? " (the app, no installer)" : ""}. Its full build is <code>{fullOption.command}</code>{fullOption.steps.length > 1 ? ` (${fullOption.steps.map((s) => s.title).join(" → ")})` : ""}.</span>
-        <button class="btn small" onclick={() => void choose(fullOption!.id)}>Use the full build</button>
-      </div>
+      <Banner tone="warn">
+        This runs only a part of the project's build{option?.id === "tauri" && option.label.includes("only") ? ": the app, without its installer" : ""}. All of it is <code>{fullOption.command}</code>.
+        {#snippet actions()}<button class="btn small" onclick={() => void choose(fullOption!.id)}>Use the full build</button>{/snippet}
+      </Banner>
     {/if}
     {#if info.lastBuild && !session.running && !session.outcome}
-      <span class="last">Last build {formatRelative(info.lastBuild.at)} · {duration(info.lastBuild.durationMs)} · {info.lastBuild.lines.toLocaleString()} lines</span>
+      <span class="last">Last build {ago(info.lastBuild.at)} · {formatDuration(info.lastBuild.durationMs / 1000)} · {info.lastBuild.lines.toLocaleString()} lines</span>
     {/if}
 
     {#if session.running || session.outcome || session.lines.length}
       <BuildLog {session} entryId={entry.id} bind:problemsOpen />
     {:else}
-      <div class="quiet"><Play size={20} /> Build the project to see its output here.</div>
+      <EmptyState icon={Play} title="Not built yet">Its output shows here, with every problem as a link into the editor.</EmptyState>
     {/if}
 
     {#if session.outcome?.ok && !session.install && !session.artifacts.length && session.command === command}
@@ -217,7 +217,7 @@
     {/if}
     {#if session.artifacts.length}
       <div class="artifacts">
-        <div class="art-head"><Package size={14} /> Files the build made <span>{session.artifacts.length}</span></div>
+        <h3 class="section-title">Files the build made <span class="count">{session.artifacts.length}</span></h3>
         {#each session.artifacts as artifact (artifact.path)}
           <div class="artifact">
             <div class="art-text">
@@ -236,72 +236,48 @@
 </div>
 
 <style>
-  .build { display: flex; flex: 1; flex-direction: column; gap: 9px; min-height: 0; padding: 14px 16px 16px; overflow-y: auto; }
+  .build { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 18px 18px; overflow-y: auto; }
 
-  .bar,
-  .cmd,
-  .last,
-  .artifacts { flex: none; }
+  .build > :global(*) { flex: none; }
+
+  .build > :global(.empty) { flex: 1; }
 
   .bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
   .bar :global(.select) { flex: 1; min-width: 0; }
 
-  .bar .input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; }
+  .bar .input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); }
 
-  .none { flex: 1; color: var(--text-3); font-size: 12.5px; }
+  .none { flex: 1; color: var(--text-3); font-size: var(--fs-md); }
 
-  .cmd { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .cmd { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 
-  .last { color: var(--text-3); font-size: 11.5px; }
+  code { font-family: var(--font-mono); font-size: var(--fs-sm); }
 
-  .pipeline { display: flex; flex: none; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+  .last,
+  .none-made { color: var(--text-3); font-size: var(--fs-sm); }
 
-  .pipeline li { display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 6px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 99px; background: rgb(255 255 255 / 0.03); color: var(--text-2); font-size: 11.8px; }
+  .pipeline { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; color: var(--text-3); font-size: var(--fs-sm); list-style: none; }
 
-  .pipeline .n { color: var(--text-3); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .pipeline li { display: flex; align-items: center; gap: 6px; }
 
-  .pipeline li :global(svg) { color: var(--text-3); }
+  .p-done :global(svg) { color: var(--ok); }
 
-  .pipeline .p-done :global(svg) { color: var(--good, #7ee2a8); }
+  .p-running { color: var(--text-1); }
 
-  .pipeline .p-running { border-color: rgb(var(--accent-rgb) / 0.4); background: rgb(var(--accent-rgb) / 0.12); color: var(--text-1); }
+  .p-failed { color: var(--danger); }
 
-  .pipeline .p-running :global(svg) { color: rgb(var(--accent-rgb)); }
+  .artifacts { display: grid; gap: 2px; padding: 10px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); }
 
-  .pipeline .p-failed { border-color: rgb(var(--bad-rgb, 255 120 120) / 0.35); color: var(--bad, #ffb3b3); }
+  .artifacts .section-title { margin: 2px 8px 6px; }
 
-  .pipeline .p-failed :global(svg) { color: var(--bad, #ff9d9d); }
-
-  .partial { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid rgb(var(--notice-rgb, 255 196 92) / 0.25); border-radius: 10px; background: rgb(var(--notice-rgb, 255 196 92) / 0.07); color: var(--text-2); font-size: 12px; }
-
-  .partial > :global(svg) { flex: none; color: var(--notice, #ffd08a); }
-
-  .partial span { flex: 1; min-width: 0; }
-
-  .partial code { font-family: var(--font-mono); font-size: 11.5px; }
-
-  .none-made { flex: none; margin: 0; color: var(--text-3); font-size: 12px; }
-
-  .quiet { display: grid; place-items: center; align-content: center; gap: 8px; flex: 1; min-height: 160px; color: var(--text-3); font-size: 12.5px; }
-
-  .artifacts { display: grid; gap: 3px; padding: 8px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 10px; background: rgb(255 255 255 / 0.03); }
-
-  .art-head { display: flex; align-items: center; gap: 7px; padding: 2px 6px 6px; color: var(--text-2); font-size: 12px; }
-
-  .art-head span { color: var(--text-3); }
-
-  .artifact { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 7px; }
+  .artifact { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: var(--radius-sm); }
 
   .artifact:hover { background: var(--hover); }
 
-  .art-text { display: grid; flex: 1; min-width: 0; gap: 1px; }
+  .art-text { display: grid; flex: 1; min-width: 0; }
 
-  .art-text strong { overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .art-text strong { overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 
-  .art-text small { overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-
-  .artifact .icon-btn { width: 28px; height: 28px; }
-
-  .error { color: var(--bad, #ff9d9d); font-size: 12.5px; }
+  .art-text small { overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 </style>

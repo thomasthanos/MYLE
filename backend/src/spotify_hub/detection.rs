@@ -158,7 +158,7 @@ pub async fn detect() -> Result<Detection, String> {
     let unknown_desktop_registration = registry_present
         && !desktop_present
         && registered_location.is_some_and(|location| {
-            !same_path(&location, &paths.desktop_dir()) && location.join("Spotify.exe").is_file()
+            !crate::paths::same(&location, &paths.desktop_dir()) && location.join("Spotify.exe").is_file()
         });
     let store_folder = paths.store_data.is_dir();
     let store_version = store_version();
@@ -304,11 +304,6 @@ fn env_path(name: &str) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
-fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
-    a.as_os_str()
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,12 +329,5 @@ mod tests {
             None
         );
         assert!(version_key("1.10.0.0") > version_key("1.9.9.0"));
-    }
-    #[test]
-    fn windows_path_comparison_is_case_insensitive() {
-        assert!(same_path(
-            std::path::Path::new(r"C:\Users\Me\Spotify"),
-            std::path::Path::new(r"c:\users\me\spotify")
-        ));
     }
 }

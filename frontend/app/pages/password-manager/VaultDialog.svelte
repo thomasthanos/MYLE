@@ -4,210 +4,260 @@
   export type DialogKind =
     | { kind: "import"; preview: ImportPreview }
     | { kind: "export" }
+    | { kind: "csv" }
     | { kind: "master" }
+    | { kind: "recovery" }
     | { kind: "deleteAll" }
     | { kind: "apple" };
 </script>
 
 <script lang="ts">
-  import { fade, scale } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import type { Component } from "svelte";
+  import Archive from "@lucide/svelte/icons/archive";
+  import Download from "@lucide/svelte/icons/download";
+  import FileText from "@lucide/svelte/icons/file-text";
+  import KeyRound from "@lucide/svelte/icons/key-round";
+  import LifeBuoy from "@lucide/svelte/icons/life-buoy";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import X from "@lucide/svelte/icons/x";
-  import { portal } from "../../../lib/portal";
+  import Trash2 from "@lucide/svelte/icons/trash-2";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import Dialog from "../../../lib/components/Dialog.svelte";
+  import { errorMessage } from "../../../lib/errors";
+  import { ANDROID, DEVICE, IOS, MOBILE } from "../../../lib/platform";
   import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api } from "./api";
-  import { ANDROID, DEVICE, IOS, MOBILE } from "../../../lib/platform";
-  import { afterImport, passwords as p } from "./state.svelte";
+  import NewPassword from "./NewPassword.svelte";
+  import PasswordInput from "./PasswordInput.svelte";
+  import RecoveryCode from "./RecoveryCode.svelte";
+  import { passwords as p } from "./state.svelte";
 
   let { dialog, onclose }: { dialog: DialogKind; onclose: () => void } = $props();
 
-  let first = $state("");
-  let second = $state("");
-  /** The new master password again: one typo would lock the vault. */
-  let again = $state("");
-  /** The master password again, before every password leaves in a backup. */
+  /** The master password, asked again before anything that opens or replaces it. */
   let master = $state("");
+  /** A new password: the master password's, or a backup's. */
+  let fresh = $state("");
+  let freshReady = $state(false);
+  /** The password of the backup being imported. */
+  let backupPassword = $state("");
+  /** The new recovery code, once made, and whether the user has it. */
+  let code = $state<string | null>(null);
+  let codeSaved = $state(false);
+  /** The readable file just written. */
+  let exported = $state<string | null>(null);
   let working = $state(false);
-  /** "Delete all": the word typed, and whether passkeys go too (not advised). */
+  let error = $state<string | null>(null);
+  /** "Delete all": the word typed, and whether passkeys go too. */
   let typed = $state("");
   let withPasskeys = $state(false);
-  let error = $state<string | null>(null);
 
-  const titles = {
-    import: "Import passwords",
-    export: "Export an encrypted backup",
-    master: "Change master password",
-    deleteAll: "Delete all passwords",
-    apple: "Export for Apple Passwords",
+  const looks: Record<DialogKind["kind"], { title: string; icon: Component<{ size?: number | string; strokeWidth?: number | string }>; action: string }> = {
+    import: { title: "Import passwords", icon: Download, action: "Import" },
+    export: { title: "Save an encrypted backup", icon: Archive, action: "Save backup…" },
+    csv: { title: "Export as CSV", icon: FileText, action: "Export…" },
+    master: { title: "Change master password", icon: KeyRound, action: "Change" },
+    recovery: { title: "New recovery code", icon: LifeBuoy, action: "Make a new code" },
+    deleteAll: { title: "Delete all passwords", icon: Trash2, action: "Delete all" },
+    apple: { title: "Export for Apple Passwords", icon: FileText, action: "Export" },
   };
-  const passkeyCount = $derived(p.entries.reduce((n, e) => n + e.passkeys.length, 0));
-  const ready = $derived(
-    dialog.kind === "deleteAll" ? typed === "DELETE" && !!master
-    : dialog.kind === "apple" ? !!master
-    : dialog.kind === "import" ? !(dialog.preview.backup && !first)
-    : dialog.kind === "export" ? !!first && !!second && !!master
-    : !!first && !!second && !!again,
+  const look = $derived(looks[dialog.kind]);
+  const ready = $derived.by(() => {
+    switch (dialog.kind) {
+      case "import": return !dialog.preview.backup ? dialog.preview.count > 0 : !!backupPassword;
+      case "export":
+      case "master": return !!master && freshReady;
+      case "recovery": return code === null ? !!master : codeSaved;
+      case "deleteAll": return typed.trim().toUpperCase() === "DELETE" && !!master;
+      default: return !!master;
+    }
+  });
+  const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  /** What comes along with the logins, for the preview. */
+  const brings = $derived(
+    dialog.kind === "import"
+      ? new Intl.ListFormat("en").format([
+          dialog.preview.withTotp && plural(dialog.preview.withTotp, "2FA key"),
+          dialog.preview.withPasskeys && `passkeys for ${plural(dialog.preview.withPasskeys, "login")}`,
+          dialog.preview.withHistory && `earlier passwords of ${plural(dialog.preview.withHistory, "login")}`,
+        ].filter((part): part is string => !!part))
+      : "",
   );
 
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    if (working) return;
+  async function submit() {
+    if (working || !ready) return;
     working = true;
     error = null;
     try {
       if (dialog.kind === "import") {
-        const count = await api.importFile(dialog.preview.path, dialog.preview.backup ? first : undefined);
+        const done = await api.importFile(dialog.preview.path, dialog.preview.backup ? backupPassword : undefined);
         await p.refresh();
-        afterImport();
-        if (count) toast.success(`Imported ${count} ${count === 1 ? "entry" : "entries"}.`);
-        else toast.info("Everything in the file is already in your vault.");
+        void p.syncNow();
+        const parts = [
+          done.added && `${plural(done.added, "login")} added`,
+          done.completed && `${done.completed} completed with what they lacked`,
+          done.same && `${done.same} already there`,
+        ].filter((part): part is string => !!part);
+        const title = parts.length ? `${parts.join(", ")}.` : "The file had no logins.";
+        if (done.added || done.completed) toast.success({ title: "Import done", detail: title });
+        else toast.info(title);
+        void p.show({ kind: "none" });
         onclose();
-      } else if (dialog.kind === "deleteAll") {
-        const r = await p.deleteAll(master, withPasskeys);
-        if (r) onclose();
-        else error = p.error;
-      } else if (dialog.kind === "apple") {
-        if (await api.exportApple(master)) {
-          toast.success("Exported. Import it in Passwords, then delete the file from Files.");
-          onclose();
-        }
       } else if (dialog.kind === "export") {
-        if (first !== second) throw new Error("The two passwords are not the same.");
-        const path = await api.exportBackup(first, master);
+        const path = await api.exportBackup(fresh, master);
         if (path) {
-          toast.success("Backup saved. Keep its password: it is not your master password.");
+          p.backedUp();
+          toast.success({ title: "Backup saved, and checked that it opens", detail: "Keep its password: it is not your master password." });
           onclose();
         }
-      } else {
-        if (second.length < 10) throw new Error("Use at least 10 characters for the new master password.");
-        if (second !== again) throw new Error("The two new passwords are not the same.");
-        if (await p.changeMaster(first, second)) onclose();
+      } else if (dialog.kind === "csv") {
+        exported = await api.exportCsv(master);
+        master = "";
+      } else if (dialog.kind === "master") {
+        if (await p.changeMaster(master, fresh)) onclose();
         else error = p.error;
+      } else if (dialog.kind === "recovery") {
+        if (code === null) {
+          code = await api.recoveryNew(master);
+          master = "";
+        } else {
+          await api.recoveryUse();
+          void p.syncNow();
+          toast.success({ title: "The new recovery code is in use", detail: "The old one no longer opens your vault." });
+          onclose();
+        }
+      } else if (dialog.kind === "deleteAll") {
+        if (await p.deleteAll(master, withPasskeys)) onclose();
+        else error = p.error;
+      } else if (await api.exportApple(master)) {
+        toast.success("Exported. Import it in Passwords, then delete the file from Files.");
+        onclose();
       }
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+    } catch (failure) {
+      error = errorMessage(failure);
     } finally {
       working = false;
     }
   }
+
+  async function deleteExported() {
+    try {
+      await api.exportCsvDelete();
+      toast.success("The file is deleted.");
+      onclose();
+    } catch (failure) {
+      error = errorMessage(failure);
+    }
+  }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && !working && onclose()} />
-
-<div class="backdrop" role="presentation" transition:fade={{ duration: 140 }} {@attach portal}>
-  <div
-    class="dialog glass glass--3"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="vault-dialog-title"
-    transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}
-  >
-  <form onsubmit={submit}>
-    <header>
-      <h2 id="vault-dialog-title">{titles[dialog.kind]}</h2>
-      <button type="button" class="icon-btn" aria-label="Close" onclick={onclose}><X size={16} /></button>
-    </header>
-
-    {#if dialog.kind === "import"}
-      <p class="path selectable">{dialog.preview.path}</p>
-      {#if dialog.preview.backup}
-        <p>This is a MYLE backup. Enter the password it was saved with.</p>
-        <input class="input" type="password" bind:value={first} placeholder="Backup password" />
-      {:else}
-        <p>
-          <strong>{dialog.preview.count}</strong> {dialog.preview.count === 1 ? "login" : "logins"} found. They are added next
-          to what you have; nothing is replaced.
-        </p>
-        {#if dialog.preview.sample.length}
-          <ul class="sample">
-            {#each dialog.preview.sample as [title, user], i (i)}<li><span>{title}</span><small>{user}</small></li>{/each}
-          </ul>
-        {/if}
-        <p class="hint">Delete the exported file afterwards: it holds your passwords in plain text.</p>
-      {/if}
-    {:else if dialog.kind === "export"}
-      <p>Every entry, encrypted with a password you choose now. Import it here on any PC to get them back.</p>
-      <input class="input" type="password" autocomplete="current-password" bind:value={master} placeholder="Your master password" />
-      <input class="input" type="password" autocomplete="new-password" bind:value={first} placeholder="Backup password (10+ characters)" />
-      <input class="input" type="password" autocomplete="new-password" bind:value={second} placeholder="Type it again" />
-    {:else if dialog.kind === "deleteAll"}
+<Dialog title={look.title} icon={look.icon} busy={working} {onclose} onsubmit={submit}>
+  {#if dialog.kind === "import"}
+    <p class="path selectable">{dialog.preview.path}</p>
+    {#if dialog.preview.backup}
+      <p>A MYLE backup. Type the password it was saved with.</p>
+      <PasswordInput label="Backup password" data-autofocus bind:value={backupPassword} />
+    {:else if dialog.preview.count}
       <p>
-        Removes every password from this {DEVICE}, your account and every device that syncs with it.
-        {#if withPasskeys}Passkeys are deleted too.{:else}Logins with a passkey stay, with the passkey and without the password; import your passwords again later and they join those logins.{/if}
+        <strong>{plural(dialog.preview.count, "login")}</strong>{brings && `, with ${brings}`}. Those you have already are not added twice; they only get what they lack.
       </p>
-      {#if !MOBILE}
-        <div class="row"><button type="button" class="btn secondary" onclick={() => (dialog = { kind: "export" })}>Export an encrypted backup first</button></div>
-      {:else if IOS}
-        <div class="row"><button type="button" class="btn secondary" onclick={() => (dialog = { kind: "apple" })}>Export for Apple Passwords first</button></div>
+      <ul class="sample">
+        {#each dialog.preview.sample as [title, user], i (i)}<li><span>{title}</span><small>{user}</small></li>{/each}
+        {#if dialog.preview.count > dialog.preview.sample.length}<li class="rest"><span>and {dialog.preview.count - dialog.preview.sample.length} more</span></li>{/if}
+      </ul>
+      {#if dialog.preview.leftOut.length}
+        <Banner tone="info" title="Left out">{dialog.preview.leftOut.join(", ")}: the vault has no place for them.</Banner>
       {/if}
-      {#if !ANDROID}
-      <div class="option">
-        <label class="opt-line">
-          <input type="checkbox" class="check" bind:checked={withPasskeys} />
-          <span>Also delete passkeys ({passkeyCount})</span>
-        </label>
-        <small class="warn">Not recommended{#if withPasskeys}: passkeys cannot be exported or imported again, so sites where you sign in with one may lock you out until you set up a new one there{/if}.</small>
-      </div>
-      {/if}
-      <input class="input" type="password" autocomplete="current-password" bind:value={master} placeholder="Your master password" />
-      <input class="input" bind:value={typed} placeholder="Type DELETE to confirm" autocapitalize="characters" autocomplete="off" />
-    {:else if dialog.kind === "apple"}
-      <p>Makes a CSV in the layout Apple Passwords imports and opens the share sheet. Choose <strong>Save to Files</strong>, then in the Passwords app: <strong>⋯ › Import Passwords</strong> (or Settings › Apps › Passwords › Import) and pick the file.</p>
-      <p class="hint">The file holds every password in plain text. Delete it from Files right after the import. Passkeys are not included: iOS only moves passkeys between password managers itself.</p>
-      <input class="input" type="password" autocomplete="current-password" bind:value={master} placeholder="Your master password" />
     {:else}
-      <p>Your entries stay as they are; only the key that opens them is re-sealed.</p>
-      <input class="input" type="password" autocomplete="current-password" bind:value={first} placeholder="Current master password" />
-      <input class="input" type="password" autocomplete="new-password" bind:value={second} placeholder="New master password (10+ characters)" />
-      <input class="input" type="password" autocomplete="new-password" bind:value={again} placeholder="Type the new one again" />
+      <Banner tone="warn" title="There are no logins in this file">{dialog.preview.leftOut.join(", ")}</Banner>
     {/if}
+  {:else if dialog.kind === "export"}
+    <p>Every login in one file, encrypted with a password you choose now. Import it in MYLE on any PC to get them back.</p>
+    <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
+    <NewPassword label="Password for this backup" hint="Different from your master password, and one you will still find in a few years." bind:value={fresh} bind:ready={freshReady} />
+  {:else if dialog.kind === "csv"}
+    {#if exported}
+      <Banner tone="warn" title="Delete it as soon as you have imported it">Anyone who opens this file can read every password.</Banner>
+      <p class="path selectable">{exported}</p>
+    {:else}
+      <p>For moving to another password manager: nearly all of them import it. Passkeys are not in it.</p>
+      <Banner tone="warn" title="The file is not encrypted">Anyone who opens it can read every password. To keep a copy of your vault, save an encrypted backup instead.</Banner>
+      <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
+    {/if}
+  {:else if dialog.kind === "master"}
+    <p>Your logins stay as they are, and every device of yours takes the new password with its next sync.</p>
+    <PasswordInput label="Current master password" autocomplete="current-password" data-autofocus bind:value={master} />
+    <NewPassword label="New master password" bind:value={fresh} bind:ready={freshReady} />
+  {:else if dialog.kind === "recovery"}
+    {#if code === null}
+      <p>The recovery code opens your vault if you forget your master password. If yours is lost, or someone may have seen it, make a new one here.</p>
+      <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
+    {:else}
+      <p>Write it down, save it or print it. It is shown only now. The old code works until you press “Use this code”.</p>
+      <RecoveryCode {code} bind:saved={codeSaved} />
+    {/if}
+  {:else if dialog.kind === "deleteAll"}
+    <p>
+      Removes every password from this {DEVICE}, your account and every device that syncs with it. They stay in Recently deleted for 30 days.
+      {#if !withPasskeys && p.counts.passkeys}Logins with a passkey stay, with the passkey; their password goes for good.{/if}
+    </p>
+    {#if !MOBILE}
+      <button type="button" class="btn first" onclick={() => (dialog = { kind: "export" })}><Archive size={14} /> Save an encrypted backup first…</button>
+    {:else if IOS}
+      <button type="button" class="btn first" onclick={() => (dialog = { kind: "apple" })}><FileText size={14} /> Export for Apple Passwords first…</button>
+    {/if}
+    {#if !ANDROID && p.counts.passkeys}
+      <label class="option">
+        <input type="checkbox" class="check" bind:checked={withPasskeys} />
+        <span>Delete the {plural(p.counts.passkeys, "passkey")} too<small>Not recommended: a website where you sign in with one may lock you out until you make a new one there. An encrypted backup keeps them.</small></span>
+      </label>
+    {/if}
+    <PasswordInput label="Your master password" autocomplete="current-password" bind:value={master} />
+    <label class="typed">Type DELETE to confirm<input class="input" bind:value={typed} autocapitalize="characters" autocomplete="off" spellcheck="false" /></label>
+  {:else}
+    <p>Makes a CSV in the layout Apple Passwords imports and opens the share sheet. Choose <strong>Save to Files</strong>, then in the Passwords app: <strong>⋯ › Import Passwords</strong> (or Settings › Apps › Passwords › Import) and pick the file.</p>
+    <Banner tone="warn" title="The file is not encrypted">Delete it from Files right after the import. Passkeys are not included: iOS only moves passkeys between password managers itself.</Banner>
+    <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
+  {/if}
 
-    {#if error}<p class="error">{error}</p>{/if}
+  {#if error}<Banner tone="bad">{error}</Banner>{/if}
 
-    <footer>
-      <button type="button" class="btn ghost" onclick={onclose} disabled={working}>Cancel</button>
-      <button type="submit" class="btn primary" class:danger={dialog.kind === "deleteAll"} disabled={working || !ready}>
+  {#snippet actions()}
+    {#if exported}
+      <button type="button" class="btn" onclick={onclose}>I will delete it later</button>
+      <button type="button" class="btn primary" onclick={deleteExported}><Trash2 size={14} /> Delete it now</button>
+    {:else}
+      <button type="button" class="btn" onclick={onclose} disabled={working}>Cancel</button>
+      <button type="submit" class="btn" class:primary={dialog.kind !== "deleteAll"} class:danger={dialog.kind === "deleteAll"} disabled={working || !ready}>
         {#if working}<LoaderCircle size={14} class="spin" />{/if}
-        {({ import: "Import", export: "Save backup", master: "Change", deleteAll: "Delete all", apple: "Export" })[dialog.kind]}
+        {dialog.kind === "recovery" && code !== null ? "Use this code" : dialog.kind === "import" && !dialog.preview.backup ? `Import ${plural(dialog.preview.count, "login")}` : look.action}
       </button>
-    </footer>
-  </form>
-  </div>
-</div>
+    {/if}
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: 91; display: grid; place-items: center; padding: 24px; background: var(--scrim); }
+  p { color: var(--text-2); font-size: var(--fs-md); line-height: 1.5; }
 
-  .dialog { width: min(440px, 100%); border-radius: var(--radius-xl); }
+  .path { overflow: hidden; color: var(--text-3); font: var(--fs-xs) / 1.5 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 
-  form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 20px; }
+  .sample { display: grid; gap: 1px; margin: 0; padding: 4px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); list-style: none; }
 
-  header { display: flex; align-items: center; justify-content: space-between; }
+  .sample li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; font-size: var(--fs-md); }
 
-  h2 { font-size: 17px; }
+  .sample li > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  p { color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
+  .sample small,
+  .rest { color: var(--text-3); font-size: var(--fs-sm); }
 
-  .path { min-width: 0; overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+  .first { justify-self: start; }
 
-  .sample { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+  .option { display: flex; align-items: flex-start; gap: 11px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: var(--fs-md); }
 
-  .sample li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 8px; background: rgb(0 0 0 / 0.18); font-size: 12px; }
+  .option small { display: block; margin-top: 2px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.45; }
 
-  .sample small { color: var(--text-3); }
+  .typed { display: grid; gap: 5px; font-size: var(--fs-sm); font-weight: 600; }
 
-  .hint { color: var(--notice, #ffd08a); font-size: 11.5px; }
+  .input { height: var(--field-h); }
 
-  .error { color: var(--bad, #ff9d9d); }
-  .row { display: flex; }
-  .btn.secondary { border: 1px solid var(--glass-border); background: var(--surface-fill); color: var(--text-1); }
-  .option { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--glass-border); border-radius: 10px; background: rgb(0 0 0 / 0.12); }
-  .opt-line { display: flex; align-items: center; gap: 9px; width: 100%; color: var(--text-1); font-size: 12.5px; cursor: pointer; }
-  .opt-line span { flex: 1; min-width: 0; }
-  .opt-line :global(.check) { flex: none; }
-  .warn { padding-left: 25px; color: var(--bad, #ff8f8f); font-size: 11px; line-height: 1.45; }
-  .btn.danger { background: var(--stop, #c9383e); border-color: var(--bad, #c9383e); color: #fff; }
-
-  footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  :global(html.mobile) .input { height: 50px; font-size: 16px; }
 </style>

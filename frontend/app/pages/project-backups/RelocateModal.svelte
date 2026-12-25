@@ -1,20 +1,20 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { fade, scale } from "svelte/transition";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import Check from "@lucide/svelte/icons/check";
-  import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
-  import HardDrive from "@lucide/svelte/icons/hard-drive";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import Sparkles from "@lucide/svelte/icons/sparkles";
-  import X from "@lucide/svelte/icons/x";
-  import { portal } from "../../../lib/portal";
-  import { dialogFocus } from "../../../lib/dialog-focus";
+  import FolderCheck from "@lucide/svelte/icons/folder-check";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import Dialog from "../../../lib/components/Dialog.svelte";
+  import Disclosure from "../../../lib/components/Disclosure.svelte";
+  import EmptyState from "../../../lib/components/EmptyState.svelte";
+  import Select from "../../../lib/components/Select.svelte";
+  import { formatBytes } from "../../../lib/format";
   import { projectBackupsApi as api, type CandidateFolder, type DriveInfo, type Project, type ProjectRelocation } from "./api";
   import { projectBackupsState as pb } from "./state.svelte";
+  import { errorMessage } from "../../../lib/errors";
 
   interface ProjectRowState {
     project: Project;
@@ -119,8 +119,8 @@
 
       // Keep previous manual path if user typed/browsed one
       const prev = rows.find((r) => r.project.id === project.id);
-      let newPath = prev?.isManual ? prev.newPath : best ? best.path : "";
-      let selected = prev?.isManual ? prev.selected : !!best;
+      const newPath = prev?.isManual ? prev.newPath : best ? best.path : "";
+      const selected = prev?.isManual ? prev.selected : !!best;
 
       newRows.push({
         project,
@@ -142,7 +142,7 @@
       allCandidates = await api.scanCandidates(root, 3);
       updateCandidateMatches();
     } catch (err) {
-      scanError = err instanceof Error ? err.message : String(err);
+      scanError = errorMessage(err);
       allCandidates = [];
     } finally {
       scanning = false;
@@ -158,10 +158,7 @@
       const old = row.project.sourcePath;
       if (old.toLowerCase().startsWith(from)) {
         const rest = old.slice(from.length).replace(/^[\\/]+/, "");
-        const combined = to.replace(/[\\/]+$/, "") + "\\" + rest;
-        row.newPath = combined;
-        row.selected = true;
-        row.isManual = true;
+        setPath(row, to.replace(/[\\/]+$/, "") + "\\" + rest);
       }
     }
   }
@@ -175,11 +172,7 @@
 
   async function pickProjectFolder(row: ProjectRowState) {
     const folder = await pb.pickFolder(`Choose folder for ${row.project.name}`);
-    if (folder) {
-      row.newPath = folder;
-      row.selected = true;
-      row.isManual = true;
-    }
+    if (folder) setPath(row, folder);
   }
 
   function toggleAll(checked: boolean) {
@@ -204,11 +197,19 @@
     await pb.relocateProjects(replacements);
   }
 
-  function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      pb.closeRelocateModal();
-    }
+  const withPath = $derived(rows.filter((row) => row.newPath.trim()).length);
+
+  /** What was found for a project, and what was chosen by hand. */
+  function choices(row: ProjectRowState) {
+    const found = row.candidates.map((folder) => ({ value: folder.path, label: folder.path }));
+    if (row.newPath && !found.some((folder) => folder.value === row.newPath)) found.unshift({ value: row.newPath, label: row.newPath });
+    return found;
+  }
+
+  function setPath(row: ProjectRowState, path: string) {
+    row.newPath = path;
+    row.selected = !!path.trim();
+    row.isManual = true;
   }
 
   onMount(() => {
@@ -229,487 +230,91 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<Dialog title="Find projects that moved" icon={FolderSearch} width={860} busy={pb.busy === "relocate"} onclose={() => pb.closeRelocateModal()}>
+  <p>After a format, or when a drive got another letter: MYLE looks for the folders and points their backups to them.</p>
 
-<div class="backdrop" transition:fade={{ duration: 140 }} role="presentation" {@attach portal}>
-  <div class="dialog surface" {@attach dialogFocus} transition:scale={{ duration: 160, start: 0.96 }} role="dialog" aria-modal="true" aria-labelledby="relocate-title" tabindex="-1">
-    <header>
-      <div class="title-area">
-        <span class="header-icon"><FolderSearch size={20} /></span>
-        <div>
-          <h2 id="relocate-title">Relocate Projects</h2>
-          <p>Scan drives to reconnect missing project folders after a format or drive letter change.</p>
-        </div>
-      </div>
-      <button class="icon-btn" title="Close" aria-label="Close dialog" onclick={() => pb.closeRelocateModal()}><X size={15} /></button>
-    </header>
-
-    <div class="modal-body">
-      <!-- Drive selector and scanner -->
-      <section class="section scan-section">
-        <div class="section-title">
-          <HardDrive size={14} />
-          <strong>Scan Drive / Folder</strong>
-          {#if scanning}<LoaderCircle size={13} class="spin" /> Scanning…{/if}
-        </div>
-        <div class="drives-row">
-          {#each drives as drive (drive.letter)}
-            {@const active = selectedRoot.toLowerCase() === drive.root.toLowerCase()}
-            <button
-              class="chip drive-chip"
-              class:active
-              disabled={scanning || !!pb.busy}
-              onclick={() => scanRoot(drive.root)}
-              title={`${drive.label || "Drive"} (${drive.root}) · ${Math.round(drive.free / 1024 / 1024 / 1024)} GB free`}
-            >
-              <HardDrive size={12} />
-              <strong>{drive.letter}</strong>
-              <small>{drive.label || drive.root}</small>
-            </button>
-          {/each}
-          <button class="chip" disabled={scanning || !!pb.busy} onclick={pickCustomRoot}>
-            <FolderOpen size={12} /> Browse folder…
-          </button>
-          <button class="icon-btn refresh-btn" title="Rescan current drive" disabled={scanning || !!pb.busy} onclick={() => scanRoot(selectedRoot)}>
-            <RefreshCw size={13} class={scanning ? "spin" : ""} />
-          </button>
-        </div>
-        {#if scanError}
-          <p class="error-msg"><CircleAlert size={13} /> {scanError}</p>
-        {:else if !scanning && allCandidates.length > 0}
-          <p class="scan-status"><Sparkles size={12} /> Found {allCandidates.length} candidate project {allCandidates.length === 1 ? "folder" : "folders"} on {selectedRoot}</p>
-        {/if}
-      </section>
-
-      <!-- Quick path prefix replacement -->
-      <section class="section prefix-section">
-        <div class="section-title">
-          <ArrowRight size={14} />
-          <strong>Quick Path Prefix Replace</strong>
-          <small class="hint-text">Replace old drive letter or base folder</small>
-        </div>
-        <div class="prefix-inputs">
-          <div class="prefix-col">
-            <span class="label">Replace:</span>
-            <input class="input mono small" bind:value={prefixFrom} placeholder="H:\Projects\ThomasThanos\" />
-          </div>
-          <span class="arrow-icon"><ArrowRight size={14} /></span>
-          <div class="prefix-col">
-            <span class="label">With:</span>
-            <input class="input mono small" bind:value={prefixTo} placeholder="A:\" />
-          </div>
-          <button class="btn small" disabled={!prefixFrom.trim() || !prefixTo.trim() || !!pb.busy} onclick={applyPrefix}>
-            Apply Prefix
-          </button>
-        </div>
-      </section>
-
-      <!-- Projects list table -->
-      <section class="section table-section">
-        <div class="table-head-row">
-          <label class="check-label">
-            <input
-              type="checkbox"
-              checked={rows.length > 0 && rows.every((r) => r.selected || !r.newPath.trim())}
-              onchange={(e) => toggleAll(e.currentTarget.checked)}
-            />
-            <strong>Projects to Relocate ({rows.length})</strong>
-          </label>
-          <label class="toggle-missing">
-            <input type="checkbox" bind:checked={filterMissingOnly} onchange={updateCandidateMatches} />
-            <span>Missing folders only</span>
-          </label>
-        </div>
-
-        {#if rows.length === 0}
-          <div class="empty-state">
-            <Check size={20} />
-            <p>No missing projects found! All project folders are currently accessible.</p>
-          </div>
-        {:else}
-          <div class="projects-table-scroll">
-            <table class="projects-table">
-              <thead>
-                <tr>
-                  <th style="width: 36px"></th>
-                  <th style="width: 26%">Project</th>
-                  <th style="width: 34%">Current / Missing Path</th>
-                  <th style="width: 40%">New Path (Replacement)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each rows as row (row.project.id)}
-                  {@const hasPath = !!row.newPath.trim()}
-                  <tr class:selected={row.selected && hasPath}>
-                    <td class="check-cell">
-                      <input type="checkbox" bind:checked={row.selected} disabled={!hasPath} />
-                    </td>
-                    <td class="name-cell">
-                      <strong class="proj-name">{row.project.name}</strong>
-                      <span class="tag-small">{row.project.appName}</span>
-                    </td>
-                    <td class="old-cell">
-                      <span class="path-text old" title={row.project.sourcePath}>
-                        {row.project.sourcePath || "No folder"}
-                      </span>
-                    </td>
-                    <td class="new-cell">
-                      <div class="new-path-control">
-                        {#if row.candidates.length > 1}
-                          <select
-                            class="input small mono path-select"
-                            value={row.newPath}
-                            onchange={(e) => {
-                              row.newPath = e.currentTarget.value;
-                              row.selected = true;
-                              row.isManual = true;
-                            }}
-                          >
-                            <option value="">Select candidate…</option>
-                            {#each row.candidates as c (c.path)}
-                              <option value={c.path}>{c.name} · {c.path}</option>
-                            {/each}
-                          </select>
-                        {:else}
-                          <input
-                            class="input small mono path-input"
-                            bind:value={row.newPath}
-                            placeholder="Enter new folder path"
-                            oninput={() => {
-                              row.selected = !!row.newPath.trim();
-                              row.isManual = true;
-                            }}
-                          />
-                        {/if}
-                        <button class="icon-btn small" title="Browse for this project" onclick={() => pickProjectFolder(row)}>
-                          <FolderOpen size={13} />
-                        </button>
-                      </div>
-                      {#if hasPath}
-                        <span class="match-badge ok"><Check size={11} /> Ready to replace</span>
-                      {:else}
-                        <span class="match-badge none"><CircleAlert size={11} /> Not found yet</span>
-                      {/if}
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {/if}
-      </section>
-    </div>
-
-    <footer>
-      <div class="footer-left">
-        {#if selectedCount > 0}
-          <span class="ready-badge"><Check size={13} /> {selectedCount} {selectedCount === 1 ? "project" : "projects"} selected for replacement</span>
-        {:else}
-          <span class="hint-text">Select at least one project path to replace.</span>
-        {/if}
-      </div>
-      <button type="button" class="btn" disabled={pb.busy === "relocate"} onclick={() => pb.closeRelocateModal()}>
-        Cancel
-      </button>
-      <button class="btn primary" disabled={selectedCount === 0 || pb.busy === "relocate"} onclick={applyReplacements}>
-        {#if pb.busy === "relocate"}<LoaderCircle size={14} class="spin" /> Replacing…{:else}Replace Paths ({selectedCount}){/if}
-      </button>
-    </footer>
+  <div class="drives" role="group" aria-label="Where to look">
+    {#each drives as drive (drive.letter)}
+      <button class="chip" class:active={selectedRoot.toLowerCase() === drive.root.toLowerCase()} disabled={scanning || !!pb.busy} title="{drive.root}, {formatBytes(drive.free)} free" onclick={() => scanRoot(drive.root)}>{drive.label ? `${drive.label} (${drive.letter})` : drive.root}</button>
+    {/each}
+    <button class="btn small" disabled={scanning || !!pb.busy} onclick={pickCustomRoot}><FolderOpen size={13} /> Another folder</button>
+    <span class="found" role="status">
+      {#if scanning}<LoaderCircle size={13} class="spin" /> Looking in {selectedRoot}{:else if !scanError && drives.length}{allCandidates.length} project {allCandidates.length === 1 ? "folder" : "folders"} in {selectedRoot}{/if}
+    </span>
+    <button class="icon-btn" title="Look again" aria-label="Look again" disabled={scanning || !!pb.busy} onclick={() => scanRoot(selectedRoot)}><RefreshCw size={14} class={scanning ? "spin" : ""} /></button>
   </div>
-</div>
+  {#if scanError}<Banner tone="bad">{scanError}</Banner>{/if}
+
+  <Disclosure title="Or change how every path begins">
+    <div class="prefix">
+      <input class="input mono" bind:value={prefixFrom} placeholder="H:\Projects\" aria-label="How the paths begin now" />
+      <ArrowRight size={15} />
+      <input class="input mono" bind:value={prefixTo} placeholder="A:\" aria-label="How they should begin" />
+      <button class="btn" disabled={!prefixFrom.trim() || !prefixTo.trim() || !!pb.busy} onclick={applyPrefix}>Change</button>
+    </div>
+  </Disclosure>
+
+  <div class="head">
+    <label><input type="checkbox" class="check" checked={withPath > 0 && selectedCount === withPath} indeterminate={selectedCount > 0 && selectedCount < withPath} disabled={!withPath} aria-label="Pick every project with a folder" onchange={(event) => toggleAll(event.currentTarget.checked)} /> {rows.length} {rows.length === 1 ? "project" : "projects"}</label>
+    <label><input type="checkbox" class="check" bind:checked={filterMissingOnly} onchange={updateCandidateMatches} /> Only those whose folder is missing</label>
+  </div>
+
+  {#if rows.length === 0}
+    <EmptyState icon={FolderCheck} title="No project is missing">Every project's folder is where it should be.</EmptyState>
+  {:else}
+    <ul>
+      {#each rows as row (row.project.id)}
+        <li>
+          <input type="checkbox" class="check" aria-label="Move {row.project.name}" bind:checked={row.selected} disabled={!row.newPath.trim()} />
+          <span class="project">
+            <strong title={row.project.name}>{row.project.name}</strong>
+            <code title={row.project.sourcePath}>{row.project.sourcePath || "No folder"}</code>
+          </span>
+          <ArrowRight size={15} />
+          {#if row.candidates.length > 1}
+            <Select value={row.newPath} options={choices(row)} fullWidth ariaLabel="New folder of {row.project.name}" onchange={(path) => setPath(row, path)} />
+          {:else}
+            <input class="input mono" value={row.newPath} placeholder="Not found yet" aria-label="New folder of {row.project.name}" oninput={(event) => setPath(row, event.currentTarget.value)} />
+          {/if}
+          <button class="icon-btn" title="Choose its folder" aria-label="Choose the folder of {row.project.name}" onclick={() => pickProjectFolder(row)}><FolderOpen size={15} /></button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#snippet actions()}
+    <button type="button" class="btn" disabled={pb.busy === "relocate"} onclick={() => pb.closeRelocateModal()}>Cancel</button>
+    <button class="btn primary" disabled={selectedCount === 0 || pb.busy === "relocate"} onclick={applyReplacements}>
+      {#if pb.busy === "relocate"}<LoaderCircle size={14} class="spin" /> Changing…{:else}Use the new {selectedCount === 1 ? "folder" : "folders"}{selectedCount ? ` (${selectedCount})` : ""}{/if}
+    </button>
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 95;
-    display: grid;
-    place-items: center;
-    padding: 20px;
-    background: var(--scrim);
-  }
-  .dialog {
-    display: flex;
-    flex-direction: column;
-    width: min(840px, 98vw);
-    max-height: calc(var(--modal-viewport-height) - 40px);
-    border-radius: var(--radius-xl);
-    overflow: hidden;
-    background: var(--bg-solid-panel);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
-    border: 1px solid var(--glass-border);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--glass-border);
-    background: var(--bar-fill);
-  }
-  .title-area {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .header-icon {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 9px;
-    background: var(--tile-fill); box-shadow: var(--tile-shadow);
-    color: rgb(var(--accent-soft-rgb));
-  }
-  h2 {
-    font-size: 16px;
-    font-weight: 600;
-    margin: 0;
-  }
-  header p {
-    margin: 2px 0 0 0;
-    font-size: 12px;
-    color: var(--text-3);
-  }
-  .modal-body {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 16px 20px;
-    overflow-y: auto;
-    min-height: 0;
-  }
-  .section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 12px 14px;
-    border-radius: var(--radius-md);
-    background: rgb(255 255 255 / 0.02);
-    border: 1px solid var(--glass-border);
-  }
-  .section-title {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12.5px;
-    color: var(--text-2);
-  }
-  .hint-text {
-    font-size: 11px;
-    color: var(--text-3);
-    margin-left: 6px;
-  }
-  .drives-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .drive-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  .drive-chip strong {
-    color: var(--text-1);
-    font-size: 12px;
-  }
-  .drive-chip small {
-    color: var(--text-3);
-    font-size: 10px;
-  }
-  .drive-chip.active {
-    background: var(--selected);
-    border-color: var(--accent);
-    color: var(--text-1);
-  }
-  .refresh-btn {
-    margin-left: auto;
-  }
-  .scan-status {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    color: rgb(var(--good-rgb, 52 211 153));
-    margin: 2px 0 0 0;
-  }
-  .error-msg {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    color: rgb(var(--bad-rgb, 248 113 113));
-    margin: 2px 0 0 0;
-  }
-  .prefix-inputs {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .prefix-col {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex: 1;
-    min-width: 180px;
-  }
-  .prefix-col .label {
-    font-size: 11.5px;
-    color: var(--text-3);
-    white-space: nowrap;
-  }
-  .prefix-col input {
-    flex: 1;
-  }
-  .arrow-icon {
-    color: var(--text-3);
-  }
-  .mono {
-    font-family: var(--font-mono);
-    font-size: 11px;
-  }
-  .table-head-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-bottom: 4px;
-  }
-  .check-label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12.5px;
-    cursor: pointer;
-  }
-  .toggle-missing {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    color: var(--text-3);
-    cursor: pointer;
-  }
-  .projects-table-scroll {
-    max-height: 280px;
-    overflow-y: auto;
-    border: 1px solid var(--glass-border);
-    border-radius: 8px;
-  }
-  .projects-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
-  }
-  .projects-table th {
-    position: sticky;
-    top: 0;
-    background: var(--bar-fill);
-    text-align: left;
-    padding: 7px 10px;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-3);
-    border-bottom: 1px solid var(--glass-border);
-    z-index: 1;
-  }
-  .projects-table td {
-    padding: 7px 10px;
-    border-bottom: 1px solid rgb(255 255 255 / 0.04);
-    vertical-align: middle;
-  }
-  .projects-table tr.selected {
-    background: rgb(var(--accent-rgb) / 0.06);
-  }
-  .check-cell {
-    text-align: center;
-  }
-  .name-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .proj-name {
-    font-size: 12px;
-    color: var(--text-1);
-    word-break: break-all;
-  }
-  .tag-small {
-    font-size: 10px;
-    color: var(--text-3);
-  }
-  .old-cell {
-    color: var(--text-3);
-    font-size: 11px;
-  }
-  .path-text {
-    display: block;
-    max-width: 240px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: var(--font-mono);
-  }
-  .path-text.old {
-    text-decoration: line-through;
-    opacity: 0.75;
-  }
-  .new-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .new-path-control {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .path-select,
-  .path-input {
-    flex: 1;
-    min-width: 0;
-  }
-  .match-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 10px;
-    font-weight: 500;
-  }
-  .match-badge.ok {
-    color: rgb(var(--good-rgb, 52 211 153));
-  }
-  .match-badge.none {
-    color: var(--text-3);
-  }
-  .empty-state {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 32px;
-    color: var(--text-3);
-  }
-  footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 20px;
-    border-top: 1px solid var(--glass-border);
-    background: var(--bar-fill);
-  }
-  .ready-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: rgb(var(--good-rgb, 52 211 153));
-    font-weight: 500;
-  }
+  .drives { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+  .found { display: flex; align-items: center; gap: 7px; margin-left: auto; color: var(--text-3); font-size: var(--fs-sm); }
+
+  .prefix { display: flex; align-items: center; gap: 9px; color: var(--text-3); }
+
+  .prefix .input { flex: 1; min-width: 0; }
+
+  .mono,
+  code { font-family: var(--font-mono); font-size: var(--fs-sm); }
+
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; padding: 0 14px; font-size: var(--fs-md); }
+
+  .head label { display: flex; align-items: center; gap: 11px; cursor: pointer; }
+
+  ul { display: grid; margin: 0; padding: 0 8px 0 14px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); list-style: none; }
+
+  li { display: grid; grid-template-columns: auto minmax(0, 0.8fr) auto minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 9px 0; color: var(--text-3); }
+
+  li + li { border-top: 1px solid var(--line); }
+
+  .project { display: grid; min-width: 0; }
+
+  .project > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  strong { color: var(--text-1); font-size: var(--fs-md); }
 </style>

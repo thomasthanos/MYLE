@@ -84,6 +84,7 @@ fn parse(text: &str) -> Result<Vec<Category>, String> {
                         admin: false,
                         program: keep(&rule.program),
                         running,
+                        fresh_stays: false,
                     });
                 }
             }
@@ -201,7 +202,7 @@ mod tests {
     fn this_pc() {
         for category in categories() {
             for target in category.targets() {
-                let measured = super::super::targets::measure(target);
+                let measured = super::super::targets::measure(target, &|| false);
                 if measured.files > 0 {
                     eprintln!("{} | {} | {} | {} MB | {} files", category.id, target.program, target.dir, measured.bytes >> 20, measured.files);
                 }

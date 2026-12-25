@@ -17,27 +17,28 @@ const executable = transpile(compileModule(transpile(source) + "\nglobalThis.vau
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const retryAfter = 5 * 60_000;
 function harness(icons) {
-  let now = 1_000_000, nextTimer = 0, calls = 0;
+  let now = 1_000_000, nextTimer = 0, calls = 0, answer = () => true;
+  const asked = [], said = [];
   const timers = new Map();
   const api = {
     list: async () => [{ id: "fixture", title: "Example", urls: ["https://www.example.com/login"] }],
     icons: async (skip) => { calls++; return icons(skip); },
-    lock: async () => {}, setWebsiteIcons: async () => {},
+    lock: async () => {}, setWebsiteIcons: async () => {}, draft: async () => null, touch: async () => {}, sync: async () => ({ state: "nothing" }),
   };
   const context = vm.createContext({
     message: (error) => (error instanceof Error ? error.message : String(error)),
     require: createRequire(import.meta.url), exports: {}, URL,
     Date: class extends Date { static now() { return now; } },
     readJson: (_key, fallback) => fallback, readFlag: () => false,
-    DEVICE: "PC", MOBILE: false, QUICK_UNLOCK: "Windows Hello", api,
-    toast: { error() {}, success() {}, info() {} },
+    DEVICE: "PC", MOBILE: false, ANDROID: false, QUICK_UNLOCK: "Windows Hello", api, confirm: async (question) => { asked.push(question); return answer(); },
+    toast: { error() {}, success: (content, action) => said.push({ content, action }), info: (content) => said.push({ content }) },
     setTimeout: (fn, delay) => { const id = ++nextTimer; timers.set(id, { fn, at: now + delay }); return id; },
     clearTimeout: (id) => timers.delete(id),
   });
   vm.runInContext(executable, context);
   const state = context.vault;
   state.status = "unlocked";
-  return { state, api, timers, get calls() { return calls; }, async advance(ms) {
+  return { state, api, timers, asked, said, answering: (value) => { answer = () => value; }, get calls() { return calls; }, async advance(ms) {
     now += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
     await settle();
@@ -167,9 +168,9 @@ test("a save received after locking leaves the panel closed and does not reload 
 });
 
 function deferredLoad(h) {
-  const registrations = []; const calls = { locked: 0, synced: 0, icon: 0, changed: 0, status: 0 };
+  const registrations = []; const calls = { locked: 0, synced: 0, icon: 0, changed: 0, locking: 0, status: 0 };
   h.api.onLocked = () => { calls.locked++; return new Promise(resolve => { registrations.push(resolve); }); };
-  for (const [method, key] of [["onSynced", "synced"], ["onIcon", "icon"], ["onChanged", "changed"]]) {
+  for (const [method, key] of [["onSynced", "synced"], ["onIcon", "icon"], ["onChanged", "changed"], ["onLocking", "locking"]]) {
     h.api[method] = async () => { calls[key]++; return () => {}; };
   }
   h.api.helloStatus = async () => ({ available: false, enabled: false });
@@ -182,7 +183,7 @@ test("overlapping page loads share native listener registration and vault reads"
   const h = harness(() => ({})); const setup = deferredLoad(h);
   const first = h.state.load(); const second = h.state.load();
   setup.register(); await Promise.all([first, second]);
-  assert.deepEqual(setup.calls, { locked: 1, synced: 1, icon: 1, changed: 1, status: 1 });
+  assert.deepEqual(setup.calls, { locked: 1, synced: 1, icon: 1, changed: 1, locking: 1, status: 1 });
 });
 
 test("a page opened after local reset rechecks its account once an earlier load finishes", async () => {
@@ -221,4 +222,112 @@ test("an invalidated unlock's completion cannot clear a newer unlock's busy stat
   rejectCurrent(new Error("fixture unlock declined")); await current;
   assert.equal(stillBusy, true, "the current unlock still owns the busy indicator");
   assert.equal(h.state.busy, false);
+});
+
+const written = (id, more = {}) => ({ id, title: "Example", username: "me", password: "just generated", urls: [], apps: [], notes: "", folder: "", favorite: false, totp: "", totpRemoved: false, ...more });
+const login = (id, more = {}) => ({ id, title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
+
+test("a login being written is kept a moment after the last key, and asked about before something takes its place", async () => {
+  const h = harness(() => ({}));
+  const kept = [];
+  h.api.draftKeep = async (draft) => { kept.push(draft && JSON.parse(draft)); };
+  h.state.panel = { kind: "edit", id: null };
+  h.state.keepDraft(written(null, { password: "ha" }));
+  h.state.keepDraft(written(null));
+  assert.equal(kept.length, 0);
+  await h.advance(1000);
+  assert.deepEqual(kept.map((draft) => draft.password), ["just generated"], "once, with the last of it");
+  h.answering(false);
+  assert.equal(await h.state.show({ kind: "view", id: "other" }), false);
+  assert.equal(h.state.panel.kind, "edit");
+  assert.equal(h.state.draftOf(null).password, "just generated");
+  h.answering(true);
+  assert.equal(await h.state.show({ kind: "view", id: "other" }), true);
+  assert.equal(h.state.panel.id, "other");
+  assert.equal(kept.at(-1), null, "thrown away in the app too");
+  assert.equal(h.asked.length, 2);
+  await h.state.show({ kind: "none" });
+  assert.equal(h.asked.length, 2, "nothing unsaved, nothing to ask");
+});
+
+test("a login being written when the vault locks is there again when it opens", async () => {
+  const h = harness(() => ({}));
+  let kept = null;
+  h.api.draftKeep = async (draft) => { kept = draft; };
+  h.api.draft = async () => kept;
+  h.api.unlock = async () => {};
+  h.api.list = async () => [login("fixture")];
+  await h.state.refresh();
+  h.state.panel = { kind: "edit", id: "fixture" };
+  h.state.keepDraft(written("fixture"));
+  await h.advance(1000);
+  await h.state.lock();
+  assert.equal(h.state.panel.kind, "none");
+  assert.equal(h.state.draftOf("fixture"), null, "nothing of it stays in the page while locked");
+  await h.state.unlock("master");
+  assert.equal(h.state.panel.kind, "edit");
+  assert.equal(h.state.panel.id, "fixture");
+  assert.equal(h.state.draftOf("fixture").password, "just generated");
+  // Deleted on another device meanwhile: it becomes a new login.
+  await h.state.lock();
+  h.api.list = async () => [];
+  await h.state.unlock("master");
+  assert.equal(h.state.panel.id, null);
+  assert.equal(h.state.draftOf(null).title, "Example");
+});
+
+test("deleting can be undone from its message", async () => {
+  const h = harness(() => ({}));
+  let vault = [login("a"), login("b"), login("c")], gone = [];
+  h.api.list = async () => vault;
+  h.api.removeMany = async (ids) => { gone = vault.filter((e) => ids.includes(e.id)); vault = vault.filter((e) => !ids.includes(e.id)); return gone.length; };
+  h.api.deletedRestore = async (ids) => { vault = [...vault, ...gone.filter((e) => ids.includes(e.id))]; return ids.length; };
+  await h.state.refresh();
+  h.state.panel = { kind: "view", id: "a" };
+  h.state.toggleSelected("a");
+  h.state.toggleSelected("b");
+  await h.state.remove(h.state.selected);
+  assert.deepEqual([...h.state.entries].map((e) => e.id), ["c"]);
+  assert.equal(h.state.panel.kind, "none");
+  assert.equal(h.state.selecting, false);
+  assert.equal(h.said.at(-1).content.title, "Deleted 2 logins");
+  assert.equal(h.said.at(-1).action.label, "Undo");
+  h.said.at(-1).action.run();
+  await settle();
+  assert.equal(h.state.entries.length, 3);
+});
+
+test("a leaked password stops being one when it is changed", async () => {
+  const h = harness(() => ({}));
+  let since = 10;
+  h.api.list = async () => [login("a", { passwordSince: since }), login("b", { strength: "weak", urls: ["http://shop.example/login"] })];
+  h.api.onLeaksProgress = async () => () => {};
+  h.api.checkLeaks = async () => ({ a: 4 });
+  await h.state.refresh();
+  assert.equal(h.state.findings.leaked.length, 0, "not asked, not said");
+  await h.state.checkLeaks();
+  assert.equal(h.state.leakOf(h.state.entry("a")), 4);
+  assert.equal(h.state.findings.urgent, 2);
+  assert.deepEqual([...h.state.findings.insecure].map((e) => e.id), ["b"]);
+  since = 20;
+  await h.state.refresh();
+  assert.equal(h.state.findings.leaked.length, 0);
+  await h.state.lock();
+  assert.equal(h.state.leaksCheckedAt, null, "forgotten with the vault");
+});
+
+test("only the user's own hand keeps the vault open, and not on every move", async () => {
+  const h = harness(() => ({}));
+  let touched = 0;
+  h.api.touch = async () => { touched++; };
+  h.state.lockingAt = 5;
+  h.state.used({ isTrusted: false });
+  assert.equal(touched, 0);
+  h.state.used({ isTrusted: true });
+  h.state.used({ isTrusted: true });
+  assert.equal(touched, 1);
+  assert.equal(h.state.lockingAt, null);
+  await h.advance(6000);
+  h.state.used({ isTrusted: true });
+  assert.equal(touched, 2);
 });

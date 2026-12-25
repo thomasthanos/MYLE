@@ -4,18 +4,22 @@
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
-  import CircleCheckBig from "@lucide/svelte/icons/circle-check-big";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import GitCommitHorizontal from "@lucide/svelte/icons/git-commit-horizontal";
   import Hammer from "@lucide/svelte/icons/hammer";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Rocket from "@lucide/svelte/icons/rocket";
   import Tag from "@lucide/svelte/icons/tag";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { toast } from "../../../lib/toast.svelte";
   import { githubReleasesApi as api, messageOf, type RecentCommits } from "./api";
   import GithubMark from "./GithubMark.svelte";
-  import { formatRelative, githubReleases as gr, syncText, type ListItem } from "./state.svelte";
+  import { githubReleases as gr, syncText, type ListItem } from "./state.svelte";
+  import { ago } from "../../../lib/format";
 
   let { item, hidden = 0, onShowHidden }: { item: ListItem; hidden?: number; onShowHidden?: () => void } = $props();
 
@@ -65,93 +69,87 @@
 
 <div class="clean">
   <div class="hero">
-    <span class="hero-icon"><CircleCheckBig size={22} /></span>
-    <div class="hero-text">
+    <span class="tile" aria-hidden="true"><CircleCheck size={20} /></span>
+    <div>
       <strong>Nothing to commit</strong>
-      <span>
+      <p>
         {#if hidden}
           {hidden} changed {hidden === 1 ? "file is" : "files are"} in other apps of this repository.
           {#if onShowHidden}<button class="link" onclick={onShowHidden}>Show them</button>{/if}
-        {:else if status}
-          The working tree matches the last commit · {syncText(status)}.
         {:else}
-          The working tree matches the last commit.
+          Your files match the last commit{status ? `. ${syncText(status)}` : ""}.
         {/if}
-      </span>
+      </p>
     </div>
   </div>
 
   <div class="actions" role="group" aria-label="Next steps">
     {#if behind > 0}
-      <button class="action accent" disabled={!!busy} onclick={() => void gr.pull(repoId)}>
-        {#if busy === "pull"}<LoaderCircle size={16} class="spin" />{:else}<ArrowDown size={16} />{/if}
+      <button class="action next" disabled={!!busy} onclick={() => void gr.pull(repoId)}>
+        {#if busy === "pull"}<LoaderCircle size={17} class="spin" />{:else}<ArrowDown size={17} />{/if}
         <span><strong>Pull {behind}</strong><small>Newer commits on GitHub</small></span>
       </button>
     {:else if ahead > 0}
-      <button class="action accent" disabled={!!busy} onclick={() => void gr.push(repoId)}>
-        {#if busy === "push"}<LoaderCircle size={16} class="spin" />{:else}<ArrowUp size={16} />{/if}
+      <button class="action next" disabled={!!busy} onclick={() => void gr.push(repoId)}>
+        {#if busy === "push"}<LoaderCircle size={17} class="spin" />{:else}<ArrowUp size={17} />{/if}
         <span><strong>Push {ahead}</strong><small>{ahead === 1 ? "A commit" : "Commits"} not on GitHub yet</small></span>
       </button>
     {/if}
     {#if entry}
-      <button class="action" onclick={() => gr.setTab("build")} title="Build tab (Alt+2)">
-        <Hammer size={16} />
-        <span><strong>Build</strong><small>Run the build with a live log</small></span>
+      <button class="action" onclick={() => gr.setTab("build")} title="Build (Alt+2)">
+        <Hammer size={17} />
+        <span><strong>Build</strong><small>Run it and follow the log</small></span>
       </button>
-      <button class="action" class:accent={!ahead && !behind && !!recent?.unreleased} onclick={() => gr.setTab("release")} title="Release tab (Alt+3)">
-        <Rocket size={16} />
+      <button class="action" class:next={!ahead && !behind && !!recent?.unreleased} onclick={() => gr.setTab("release")} title="Release (Alt+3)">
+        <Rocket size={17} />
         <span><strong>{releaseLabel}</strong><small>{recent?.lastTag ? `Since ${recent.lastTag}` : "First release"}</small></span>
       </button>
       <button class="action" onclick={() => void reveal()}>
-        <FolderOpen size={16} />
+        <FolderOpen size={17} />
         <span><strong>Open folder</strong><small>In File Explorer</small></span>
       </button>
     {/if}
     {#if github}
       <button class="action" onclick={() => void openUrl(github)}>
-        <GithubMark size={16} />
+        <GithubMark size={17} />
         <span><strong>Open on GitHub</strong><small>{status?.remote?.owner}/{status?.remote?.repo}</small></span>
       </button>
     {/if}
   </div>
 
   {#if entry}
-    <section class="commits" aria-label="Recent commits">
-      <header>
-        <h3>
-          {#if recent?.unreleased}
-            {recent.unreleased} {recent.unreleased === 1 ? "commit" : "commits"} since {recent.lastTag ?? "the start"}
-          {:else}
-            Recent commits
-          {/if}
-        </h3>
-        {#if recent && recent.lastTag && !recent.unreleased}<span class="released">Everything is released in {recent.lastTag}</span>{/if}
-      </header>
+    <section aria-label="Recent commits">
+      <h3 class="section-title">
+        {#if recent?.unreleased}
+          {recent.unreleased} {recent.unreleased === 1 ? "commit" : "commits"} since {recent.lastTag ?? "the start"}
+        {:else}
+          Recent commits
+          {#if recent?.lastTag}<small>Everything is released in {recent.lastTag}</small>{/if}
+        {/if}
+      </h3>
       {#if recentError}
-        <p class="error">{recentError}</p>
+        <Banner tone="bad">{recentError}{#snippet actions()}<button class="btn small" onclick={() => void load()}>Try again</button>{/snippet}</Banner>
       {:else if !recent}
-        <div class="quiet"><LoaderCircle size={15} class="spin" /></div>
+        <Skeleton shape="text" count={5} label="Reading the commits" />
       {:else}
         <ol>
           {#each recent.commits as commit, i (commit.sha)}
             {#if recent.lastTag && recent.unreleased > 0 && i === recent.unreleased}
-              <li class="divider" aria-label="Released in {recent.lastTag}"><Tag size={11} /> {recent.lastTag}</li>
+              <li class="divider" aria-label="Released in {recent.lastTag}"><Tag size={12} /> {recent.lastTag}</li>
             {/if}
             <li class:unreleased={i < recent.unreleased}>
-              <span class="dot" aria-hidden="true"><GitCommitHorizontal size={14} /></span>
+              <GitCommitHorizontal size={15} />
               <span class="subject" title={commit.subject}>{commit.subject}</span>
-              {#if i < ahead}<span class="pill">not pushed</span>{/if}
-              <span class="meta">{commit.author} · {formatRelative(commit.date)}</span>
+              {#if i < ahead}<Badge tone="warn">Not pushed</Badge>{/if}
+              <span class="meta">{commit.author} · {ago(commit.date)}</span>
               {#if github}
-                <button class="sha" title="Open this commit on GitHub" onclick={() => void openUrl(`${github}/commit/${commit.sha}`)}>
-                  {commit.sha.slice(0, 7)} <ArrowUpRight size={11} />
-                </button>
+                <button class="sha" title="Open this commit on GitHub" onclick={() => void openUrl(`${github}/commit/${commit.sha}`)}>{commit.sha.slice(0, 7)} <ArrowUpRight size={12} /></button>
               {:else}
                 <code class="sha">{commit.sha.slice(0, 7)}</code>
               {/if}
             </li>
           {:else}
-            <li class="none">No commits yet.</li>
+            <li>No commits yet.</li>
           {/each}
         </ol>
       {/if}
@@ -159,105 +157,72 @@
   {/if}
 
   <p class="keys" aria-label="Keyboard shortcuts">
-    <span><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>4</kbd> tabs</span>
-    <span><kbd>Alt</kbd>+<kbd>R</kbd> refresh</span>
-    <span><kbd>/</kbd> search projects</span>
+    <span><kbd>Alt</kbd> <kbd>1</kbd> to <kbd>4</kbd> tabs</span>
+    <span><kbd>Alt</kbd> <kbd>R</kbd> refresh</span>
   </p>
 </div>
 
 <style>
-  .clean { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; }
+  .clean { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; }
 
-  .hero,
-  .actions,
-  .commits,
-  .keys { flex: none; }
+  .clean > * { flex: none; }
 
-  .hero { display: flex; align-items: center; gap: 12px; padding: 4px 2px 0; }
+  .hero { display: flex; align-items: center; gap: 13px; }
 
-  .hero-icon { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: rgb(var(--good-rgb, 62 207 142) / 0.12); color: var(--good, #6fdba5); }
+  .hero strong { font-size: var(--fs-lg); }
 
-  .hero-text { display: grid; gap: 2px; min-width: 0; }
+  .hero p { color: var(--text-3); font-size: var(--fs-sm); }
 
-  .hero-text strong { font-size: 14px; }
+  .tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: var(--tile-radius); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--ok); }
 
-  .hero-text span { color: var(--text-3); font-size: 12px; }
+  .actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 
-  .link { padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .action { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 52px; padding: 8px 14px; border: 1px solid var(--btn-border); border-radius: var(--tile-radius); background: var(--btn-fill); box-shadow: var(--btn-sheen); text-align: left; transition: background var(--dur-fast), box-shadow var(--dur-fast); }
 
-  .actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+  .action:hover:not(:disabled) { background: var(--btn-fill-hover); box-shadow: var(--btn-sheen-hover); }
 
-  .action { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 11px 13px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 11px; background: rgb(255 255 255 / 0.03); color: var(--text-2); text-align: left; transition: background var(--dur-fast), border-color var(--dur-fast); }
+  .action :global(svg) { flex: none; }
 
-  .action:hover:not(:disabled) { border-color: rgb(255 255 255 / 0.13); background: var(--hover); color: var(--text-1); }
+  .action > span { display: grid; min-width: 0; }
 
-  .action.accent { border-color: rgb(var(--accent-rgb) / 0.35); background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); }
+  .action strong { font-size: var(--fs-md); }
 
-  .action > span { display: grid; gap: 1px; min-width: 0; }
+  .action small { overflow: hidden; color: var(--text-3); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 
-  .action strong { color: var(--text-1); font-size: 12.8px; font-weight: 600; }
+  .next { background: var(--btn-primary); color: var(--btn-primary-text); }
 
-  .action small { overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+  .next:hover:not(:disabled) { background: var(--btn-primary-hover); }
 
-  .commits { display: flex; flex-direction: column; min-height: 0; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 12px; background: rgb(0 0 0 / 0.14); }
+  .next small { color: inherit; opacity: 0.75; }
 
-  .commits header { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-bottom: 1px solid rgb(255 255 255 / 0.06); }
+  ol { display: grid; gap: 1px; margin: 0; padding: 6px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); list-style: none; }
 
-  h3 { margin: 0; font-size: 12.8px; font-weight: 620; }
+  li { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 32px; padding: 3px 6px 3px 10px; border-radius: var(--radius-sm); color: var(--text-3); font-size: var(--fs-md); }
 
-  .released { color: var(--good, #7fe0b0); font-size: 11.5px; }
+  li:not(.divider):hover { background: var(--hover); }
 
-  ol { margin: 0; padding: 4px; list-style: none; }
+  li > :global(svg) { flex: none; }
 
-  li { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 6px 10px; border-radius: 8px; font-size: 12.3px; }
+  li.unreleased > :global(svg) { color: var(--text-1); }
 
-  li:hover { background: var(--hover); }
+  .subject { flex: 1; min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 
-  .dot { display: inline-flex; flex: none; color: var(--text-3); }
+  .unreleased .subject { color: var(--text-1); }
 
-  li.unreleased .dot { color: var(--accent); }
+  .meta { flex: none; font-size: var(--fs-sm); }
 
-  .subject { flex: 1; min-width: 0; overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
+  .sha { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 3px 7px; border-radius: var(--radius-xs); color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); }
 
-  .pill { flex: none; padding: 0 7px; border-radius: 999px; background: rgb(var(--notice-rgb, 255 196 92) / 0.14); color: var(--notice, #ffd08a); font-size: 10.5px; line-height: 17px; }
+  button.sha:hover { background: var(--hover); color: var(--text-1); }
 
-  .meta { flex: none; color: var(--text-3); font-size: 11px; }
+  .divider { gap: 8px; min-height: 26px; font-family: var(--font-mono); font-size: var(--fs-xs); }
 
-  .sha { display: inline-flex; flex: none; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 6px; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; }
+  .divider::after { flex: 1; height: 1px; background: var(--line); content: ""; }
 
-  button.sha:hover { background: rgb(255 255 255 / 0.06); color: var(--text-1); }
-
-  .none { color: var(--text-3); }
-
-  li.divider { gap: 6px; padding: 4px 10px; color: var(--text-3); font-family: var(--font-mono); font-size: 10.5px; }
-
-  li.divider::after { flex: 1; height: 1px; background: rgb(255 255 255 / 0.07); content: ""; }
-
-  li.divider:hover { background: none; }
-
-  li.unreleased .subject { font-weight: 500; }
-
-  .quiet { display: grid; place-items: center; min-height: 80px; color: var(--text-3); }
-
-  .error { margin: 10px 14px; color: var(--bad, #ff9d9d); font-size: 12px; }
-
-  .keys { display: flex; flex-wrap: wrap; gap: 14px; margin: auto 0 0; padding-top: 4px; color: var(--text-3); font-size: 11px; }
-
-  kbd { padding: 0 5px; border: 1px solid rgb(255 255 255 / 0.12); border-bottom-width: 2px; border-radius: 5px; background: rgb(255 255 255 / 0.04); color: var(--text-2); font-family: var(--font-mono); font-size: 10.5px; }
-
-  @container changes (max-width: 620px) {
-    .action {
-      padding: 9px 11px;
-    }
-
-    .action small {
-      display: none;
-    }
-  }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: auto; color: var(--text-3); font-size: var(--fs-sm); }
 
   @container changes (max-width: 560px) {
-    .meta {
-      display: none;
-    }
+    .action small,
+    .meta { display: none; }
   }
 </style>

@@ -19,9 +19,11 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkc
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 psl = "2"
+# How hard a password is to guess, without the crate's ways to build it into other things.
+zxcvbn = { version = "3", default-features = false }
 rqrr = { version = "0.11", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["net", "time", "sync"] }
+tokio = { version = "1", features = ["macros", "net", "time", "sync"] }
 # TLS comes from the app: Windows' own (native-tls) in the Windows app, and
 # rustls on phones (below).
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
@@ -36,5 +38,4 @@ webpki-root-certs = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "time"] }
-png = "0.18"
 qrcode = { version = "0.14.1", default-features = false }

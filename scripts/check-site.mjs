@@ -21,7 +21,8 @@ const required = [
   "assets/vendor/marked-LICENSE",
   "assets/vendor/dompurify-3.4.18.js",
   "assets/vendor/dompurify-LICENSE",
-  "assets/app-icon.svg",
+  "assets/app-icon.png",
+  "assets/app-icon-small.png",
 ];
 const htmlFiles = required.filter((file) => file.endsWith(".html"));
 const checkedTextFiles = [

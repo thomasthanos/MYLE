@@ -23,6 +23,7 @@ use super::settings;
 use super::safety;
 use super::state::{GameSavesState, OperationHandle};
 use super::undo;
+use super::watch;
 /// Must stay in sync with `GAME_SAVES_TASK` in installer/src/product.rs: the
 /// uninstaller deletes this task.
 const TASK_NAME: &str = "MakeYourLifeEasier Game Saves Backup";
@@ -84,12 +85,14 @@ pub async fn game_saves_get_state(
         || settings::initialize(&app),
         || scan_cache::load(&cache_root),
     ).await?;
-    let undo_restore = undo::load_valid(&settings::safety_root(&app)?);
+    let safety_root = settings::safety_root(&app)?;
+    let (undo_restore, cloud_folders) =
+        off_runtime(move || (undo::load_valid(&safety_root), detection::detect_cloud_folders())).await?;
     Ok(GameSavesPageState {
         database_games: settings.database_games,
         database_updated_at: settings.database_updated_at,
         settings,
-        cloud_folders: detection::detect_cloud_folders(),
+        cloud_folders,
         engine_available: engine.is_some(),
         engine_version: version,
         // The scheduled backup runs in a process of its own: the page waits for it like for one of its own operations, instead of failing.
@@ -231,7 +234,7 @@ pub async fn game_saves_add_root(
     }
     edit_settings(&app, |value| {
         if let Some(backup) = &value.backup_folder
-            && settings::overlaps(&path, Path::new(backup))
+            && crate::paths::overlap(&path, Path::new(backup))
         {
             return Err("A game installation folder cannot overlap the backup folder.".into());
         }
@@ -386,7 +389,7 @@ pub fn game_saves_upsert_custom_game(
     let mut value = settings::initialize(&app)?;
     if let Some(backup) = value.backup_folder.as_deref() {
         for path in &game.paths {
-            if settings::overlaps(Path::new(path), Path::new(backup)) {
+            if crate::paths::overlap(Path::new(path), Path::new(backup)) {
                 return Err("A custom save folder cannot overlap the backup folder.".into());
             }
         }
@@ -419,6 +422,7 @@ pub fn game_saves_upsert_custom_game(
         return Err("A custom game with this name already exists.".into());
     }
     if let Some(index) = existing {
+        game.elsewhere = std::mem::take(&mut value.custom_games[index].elsewhere);
         value.custom_games[index] = game;
     } else {
         value.custom_games.push(game);
@@ -508,6 +512,7 @@ pub async fn game_saves_scan(
     app: AppHandle,
     state: State<'_, GameSavesState>,
     mode: Option<ScanMode>,
+    background: Option<bool>,
     on_event: Channel<GameSavesEvent>,
 ) -> Result<GameSavesScan, String> {
     let root = settings::config_root(&app)?;
@@ -531,7 +536,7 @@ pub async fn game_saves_scan(
             Ok(())
         })?;
     }
-    let engine = Engine::for_app(&app)?;
+    let engine = Engine::for_app(&app)?.quietly(background.unwrap_or(false));
     engine.prepare(&value)?;
     // A quick refresh needs a list of games to re-check; without a saved scan there is none, and the full scan is the only way to find them.
     let cached = scan_cache::load(&root);
@@ -541,6 +546,8 @@ pub async fn game_saves_scan(
         }
         _ => None,
     };
+    let known = cached.as_ref().map(|cached| cached.scan.clone());
+    let before = off_runtime(move || known.as_ref().map(watch::look).unwrap_or_default()).await?;
     send_stage(&on_event, OperationStage::Scanning);
     let (mut scan, metadata) =
         scan_with_engine(&engine, &value, &operation, titles.as_deref()).await?;
@@ -569,8 +576,10 @@ pub async fn game_saves_scan(
     };
     let cached = {
         let root = root.clone();
+        let scheduled = value.last_scheduled_attempt;
         off_runtime(move || {
             scan_cache::save(&root, &cached);
+            watch::remember(&before, &cached.scan, scheduled);
             cached
         })
         .await?
@@ -681,16 +690,18 @@ pub(crate) async fn backup_titles(
     on_stage: &(dyn Fn(OperationStage) + Sync),
 ) -> Result<GameSavesOperationResult, String> {
     // A game whose backup list is damaged is not backed up: the engine would start a new list and delete every older snapshot of it.
-    let (titles, protected): (Vec<String>, Vec<GameFailure>) = titles.iter().fold(
-        (Vec::new(), Vec::new()),
-        |(mut ok, mut protected), title| {
-            match safety::history_damage(Path::new(backup), title) {
-                Some(reason) => protected.push(GameFailure { game: title.clone(), reason, file: None }),
-                None => ok.push(title.clone()),
+    let (folder, all) = (PathBuf::from(backup), titles.to_vec());
+    let (titles, protected) = off_runtime(move || {
+        let (mut ok, mut protected) = (Vec::new(), Vec::new());
+        for title in all {
+            match safety::history_damage(&folder, &title) {
+                Some(reason) => protected.push(GameFailure { game: title, reason, file: None }),
+                None => ok.push(title),
             }
-            (ok, protected)
-        },
-    );
+        }
+        (ok, protected)
+    })
+    .await?;
     let mut result = backup_known_good(engine, backup, &titles, operation, on_stage).await?;
     result.failed_games.extend(protected.iter().map(|failure| failure.game.clone()));
     result.failures.extend(protected);
@@ -1185,12 +1196,13 @@ pub fn game_saves_sync_export(app: AppHandle) -> Result<SyncedGameSaves, String>
         schedule_time: value.schedule_time,
         schedule_weekday: value.schedule_weekday,
         auto_backup_excluded_game_ids: value.auto_backup_excluded_game_ids,
-        custom_games: value.custom_games,
+        custom_games: games_for_the_account(value.custom_games),
     })
 }
-/// Applies settings synced from another PC. Custom games keep only the save
-/// folders that exist here (profile names and drives differ between PCs);
-/// a game with none left is skipped. Local folders are never touched.
+/// Applies settings synced from another PC. Custom games use only the save
+/// folders that exist here (profile names and drives differ between PCs); the
+/// others stay with them for the PCs that have those. Local folders are never
+/// touched.
 #[tauri::command]
 pub async fn game_saves_sync_import(
     app: AppHandle,
@@ -1220,7 +1232,7 @@ pub async fn game_saves_sync_import(
                 !game
                     .paths
                     .iter()
-                    .any(|path| settings::overlaps(Path::new(path), Path::new(backup)))
+                    .any(|path| crate::paths::overlap(Path::new(path), Path::new(backup)))
             });
         }
         if schedule_changed {
@@ -1236,21 +1248,36 @@ pub async fn game_saves_sync_import(
 }
 fn merge_synced_custom_games(local: &mut Vec<CustomGame>, synced: Vec<CustomGame>) {
     for mut game in synced {
-        game.paths.retain(|path| Path::new(path).is_dir());
-        if game
-            .install_path
-            .as_deref()
-            .is_some_and(|path| !Path::new(path).is_dir())
-        {
-            game.install_path = None;
-        }
-        if game.paths.is_empty() || game.name.trim().is_empty() {
+        if game.name.trim().is_empty() {
             continue;
         }
-        // The same game (by id, or by name from an older copy) is replaced.
-        local.retain(|known| known.id != game.id && !same_title(&known.name, &game.name));
-        local.push(game);
+        let known = local.iter().position(|known| known.id == game.id || same_title(&known.name, &game.name)).map(|at| local.remove(at));
+        // Folders that are here are used; the others are kept for the PCs that have them.
+        let (mut here, elsewhere): (Vec<String>, Vec<String>) = game.paths.drain(..).partition(|path| Path::new(path).is_dir());
+        if let Some(known) = known {
+            for path in known.paths {
+                if !here.iter().chain(&elsewhere).any(|other| other.eq_ignore_ascii_case(&path)) {
+                    here.push(path);
+                }
+            }
+            game.install_path = game.install_path.filter(|path| Path::new(path).is_dir()).or(known.install_path);
+        }
+        if game.install_path.as_deref().is_some_and(|path| !Path::new(path).is_dir()) {
+            game.install_path = None;
+        }
+        (game.paths, game.elsewhere) = (here, elsewhere);
+        if !(game.paths.is_empty() && game.elsewhere.is_empty()) {
+            local.push(game);
+        }
     }
+}
+/// The games as the account keeps them: with every PC's folders.
+fn games_for_the_account(games: Vec<CustomGame>) -> Vec<CustomGame> {
+    let whole = |mut game: CustomGame| {
+        game.paths.append(&mut game.elsewhere);
+        game
+    };
+    games.into_iter().map(whole).collect()
 }
 #[tauri::command(async)]
 pub fn game_saves_cancel(state: State<'_, GameSavesState>) {
@@ -2082,6 +2109,7 @@ mod tests {
             paths,
             install_path: Some(r"Q:\Nowhere\Game".into()),
             auto_backup: true,
+            elsewhere: Vec::new(),
         };
         let mut local = vec![
             game(
@@ -2107,15 +2135,25 @@ mod tests {
                         r"Q:\Users\Other\Saves".into(),
                     ],
                 ),
-                // Nothing of it exists on this PC: skipped.
+                // Nothing of it exists on this PC: nothing here looks for it.
                 game("custom-b", "Beta", vec![r"Q:\Users\Other\Beta".into()]),
             ],
         );
-        let names: Vec<_> = local.iter().map(|g| g.name.as_str()).collect();
-        assert_eq!(names, vec!["Kept", "Alpha"]);
+        let names: Vec<_> = local.iter().map(|g| (g.name.as_str(), g.is_here())).collect();
+        assert_eq!(names, vec![("Kept", true), ("Alpha", true), ("Beta", false)]);
         let alpha = local.iter().find(|g| g.name == "Alpha").unwrap();
         assert_eq!(alpha.paths.len(), 1);
         assert_eq!(alpha.install_path, None);
+        // The account gets every folder back, this PC's sync takes none away.
+        let account = games_for_the_account(local.clone());
+        let paths = |name: &str| account.iter().find(|g| g.name == name).unwrap().paths.clone();
+        assert_eq!(paths("Alpha"), [here.to_string_lossy().into_owned(), r"Q:\Users\Other\Saves".into()]);
+        assert_eq!(paths("Beta"), [r"Q:\Users\Other\Beta"]);
+        assert!(account.iter().all(|g| g.elsewhere.is_empty()));
+        // The other PC drops a folder: it goes here too, and this PC's own one stays.
+        merge_synced_custom_games(&mut local, vec![game("custom-a", "Alpha", vec![r"Q:\New".into()])]);
+        let alpha = local.iter().find(|g| g.name == "Alpha").unwrap();
+        assert_eq!((alpha.paths.len(), alpha.elsewhere.as_slice()), (1, [r"Q:\New".to_string()].as_slice()));
     }
     #[test]
     fn scheduled_weekdays_use_scheduled_tasks_enum_names() {

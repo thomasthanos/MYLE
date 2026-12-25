@@ -5,7 +5,6 @@ import { confirm } from "../../../lib/confirm.svelte";
 import { nav } from "../../../lib/nav.svelte";
 import { readJson, writeJson } from "../../../lib/storage";
 import { projectBackupsApi as api, CHANGES_EVENT, SOURCE_ID, type BackupEntry, type BackupProvider, type PageState, type Project, type ProjectBackupsEvent, type ProjectResult, type Stage, type ProjectRelocation } from "./api";
-import { formatRelative } from "../game-saves/state.svelte";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import type { ProjectChanges } from "./api";
@@ -16,7 +15,6 @@ const FRESH_DAYS = 7;
 /** The full change check and reminder, independently of live folder watching. */
 const CHANGE_CHECK_EVERY = 3 * 24 * 60 * 60 * 1000;
 const LAST_CHANGE_CHECK_KEY = "myle.projectBackups.lastChangeCheck";
-export { formatBytes, formatDate, formatRelative } from "../../../lib/format";
 export const stageLabels: Record<Stage, string> = {
   preparing: "Preparing", startingCloud: "Starting the cloud app", closingApp: "Closing the app", scanning: "Reading the project",
   zipping: "Zipping", verifying: "Checking the zip", checkingCompleteness: "Checking nothing is missing", copying: "Copying to the cloud folder",
@@ -41,12 +39,12 @@ interface OperationView {
   startedAt: number; index: number; total: number; projectName: string; stage: Stage;
   doneBytes: number; totalBytes: number; doneFiles: number; totalFiles: number; note: string | null;
 }
-export interface EditorView {
+interface EditorView {
   /** null: a new project; `fixMissing`: the folder was not found, save then back up. */
   project: Project | null;
   fixMissing: boolean;
 }
-export interface CompareView { projectId: string; firstId: string; secondId: string }
+interface CompareView { projectId: string; firstId: string; secondId: string }
 /** How a project is doing, for the card's badge and for the groups. */
 export type Health = "missing" | "failed" | "never" | "stale" | "due" | "ok" | "cancelled" | "unknown" | "backedUp";
 /** What the page summary counts. */
@@ -89,7 +87,7 @@ class ProjectBackupsState {
   /** Filters the project list (name, backup name or folder); `filter` picks a group. */
   query = $state("");
   filter = $state<"all" | Group["key"]>("all");
-  /** Ticks every 30 s so "5 minutes ago" stays true. */
+  /** Ticks every 30 s, for what goes by the days since a backup. */
   clock = $state(Date.now());
   /* Each project's folder against its newest backup; `checking`: the projects being checked now (once per check asked for). */
   changes = $state<Record<string, ProjectChanges>>({});
@@ -302,11 +300,7 @@ class ProjectBackupsState {
     if (!query) return this.projects;
     return this.projects.filter((project) => [project.name, project.appName, project.sourcePath].some((text) => text.toLowerCase().includes(query)));
   }
-  /** "5 minutes ago", kept fresh by `clock`; days since the last good backup. */
-  ago(value: number) {
-    void this.clock;
-    return formatRelative(value);
-  }
+  /** Days since the last good backup. */
   daysSinceBackup(project: Project) {
     if (!project.lastBackup) return null;
     return Math.floor((this.clock - project.lastBackup.createdAt) / 86_400_000);
@@ -537,7 +531,7 @@ class ProjectBackupsState {
     }
   }
   /* Backs up `projectIds`; `incremental`: only what changed where an increment fits (the app makes a full backup otherwise). */
-  async backup(projectIds: string[], incremental = false) {
+  async backup(projectIds: string[], incremental = false, closeByForce = false) {
     if (this.locked || !projectIds.length) return;
     if (!this.provider) {
       toast.info("Choose Google Drive or Dropbox first.");
@@ -548,7 +542,8 @@ class ProjectBackupsState {
     this.failures = [];
     this.operation = { startedAt: Date.now(), index: 0, total: projectIds.length, projectName: "", stage: "preparing", doneBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0, note: null };
     try {
-      const run = await api.backup(projectIds, (event) => this.onEvent(event), incremental);
+      this.#lastIncremental = incremental;
+      const run = await api.backup(projectIds, (event) => this.onEvent(event), incremental, closeByForce);
       this.page = { ...this.page, settings: run.settings };
       const done = run.results.filter((result) => result.ok);
       const failed = run.results.filter((result) => !result.ok && result.code !== "CANCELLED");
@@ -633,8 +628,10 @@ class ProjectBackupsState {
     this.failures = [];
   }
   /** Backs up the projects of the failure list again. */
-  async retryFailures(projectIds: string[] = this.failures.map((failure) => failure.projectId)) {
-    await this.backup(projectIds);
+  #lastIncremental = false;
+  /** Again, and of the same kind. */
+  async retryFailures(projectIds: string[] = this.failures.map((failure) => failure.projectId), closeByForce = false) {
+    await this.backup(projectIds, this.#lastIncremental, closeByForce);
   }
   /** Starts Google Drive or Dropbox for a backup that could not reach it. */
   async startCloud(provider: BackupProvider) {

@@ -182,7 +182,7 @@ fn read_args(file: &Path) -> Result<Vec<String>, String> {
 
 /// Runs `program` in a console of its own and waits for it. A setup that
 /// Windows will not let start without administrator rights is offered its
-/// prompt, as Download & Setup does for the installer itself.
+/// prompt, as "Download and set up" does for the installer itself.
 fn wait_for_exit(program: &Path, args: &[String]) -> Result<i32, String> {
     use std::os::windows::process::CommandExt;
     let spawn = std::process::Command::new(program)
@@ -251,7 +251,7 @@ fn wait_for_process(name: &str, grace: Duration, must: bool) -> Result<(), Strin
     let seen = Instant::now();
     let mut started = false;
     loop {
-        if process_running(name) {
+        if crate::processes::runs(name) {
             started = true;
         } else if started {
             return Ok(());
@@ -268,34 +268,6 @@ fn wait_for_process(name: &str, grace: Duration, must: bool) -> Result<(), Strin
             return Err(format!("{name} was still running after fifteen minutes."));
         }
         std::thread::sleep(Duration::from_millis(400));
-    }
-}
-
-fn process_running(name: &str) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
-    // SAFETY: the snapshot is closed below; `entry` is a live local the API fills.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = false;
-        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-        while more {
-            let end = entry.szExeFile.iter().position(|&unit| unit == 0).unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(name) {
-                found = true;
-                break;
-            }
-            more = Process32NextW(snapshot, &mut entry) != 0;
-        }
-        CloseHandle(snapshot);
-        found
     }
 }
 
@@ -541,13 +513,5 @@ mod tests {
         assert_eq!(wide.last(), Some(&0));
         assert_eq!(wide.iter().filter(|&&unit| unit == 0).count(), 1);
         assert_eq!(wide.len(), "Ελληνικά".chars().count() + 1);
-    }
-
-    #[test]
-    fn this_program_is_found_as_a_running_process() {
-        let me = std::env::current_exe().unwrap();
-        let name = me.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(process_running(&name), "{name}");
-        assert!(!process_running("myle-no-such-helper.exe"));
     }
 }

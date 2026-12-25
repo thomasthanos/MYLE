@@ -274,14 +274,24 @@ pub async fn disk_analyzer_scan(
     if fast.unwrap_or(false)
         && let Some(letter) = fast_drive(&root)
     {
-        let phase = |phase| {
+        let events = on_event.clone();
+        let phase = move |phase| {
             let name = match phase {
                 elevated::Phase::Approval => "approval",
                 elevated::Phase::Table => "table",
             };
-            let _ = on_event.send(ScanEvent::progress(&scan::Progress::default(), Some(name)));
+            let _ = events.send(ScanEvent::progress(&scan::Progress::default(), Some(name)));
         };
-        match elevated::read(letter, phase).await {
+        // On its own: stopped here, the helper still ends what it is doing, and serves the next scan.
+        let reading = tauri::async_runtime::spawn(elevated::read(letter, phase));
+        let read = tokio::select! {
+            read = reading => read.map_err(|e| e.to_string())?,
+            _ = stopped(&cancel) => {
+                let _ = on_event.send(ScanEvent::Cancelled);
+                return Ok(None);
+            }
+        };
+        match read {
             Ok((bytes, read_ms)) => {
                 return blocking(move || {
                     let started = Instant::now();
@@ -309,6 +319,12 @@ pub async fn disk_analyzer_scan(
         finish_scan(&state, &cancel, &on_event, walked, "walk", fallback, elapsed_ms)
     })
     .await
+}
+/// Over once `cancel` is set.
+async fn stopped(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 /// Keeps a finished scan's tree and tells the page, unless it was cancelled
 /// or a newer scan started.
@@ -555,8 +571,6 @@ pub struct FileView {
     node: NodeView,
     path: String,
     parent: u32,
-    /// Its extension's colour, as in the treemap.
-    rank: u8,
 }
 #[tauri::command]
 pub async fn disk_analyzer_top_files(
@@ -571,14 +585,12 @@ pub async fn disk_analyzer_top_files(
         state.with(scan_id, |tree, guard| {
             let limit = (limit as usize).clamp(1, MAX_TOP_FILES);
             let ids = tree.top_files(size_mode, limit, filter.as_deref());
-            let ranks = tree.ranks(size_mode).to_vec();
             Ok(ids
                 .into_iter()
                 .map(|id| FileView {
                     node: view(tree, guard, id),
                     path: tree.path(id).display().to_string(),
                     parent: tree.node(id).parent,
-                    rank: ranks[tree.node(id).ext as usize],
                 })
                 .collect())
         })
@@ -753,7 +765,6 @@ async fn remove_items(
         })?;
         // A fresh look at this PC's protected places.
         let guard = Guard::for_this_pc(&root);
-        let _com = delete::Com::init();
         let total = targets.len();
         let mut recycled = Vec::new();
         let mut skipped = Vec::new();

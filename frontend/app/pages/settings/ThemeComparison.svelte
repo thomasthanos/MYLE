@@ -125,7 +125,7 @@
       <input type="radio" name={group} checked={selected} onchange={() => settings.setDark(navy)} />
       <span class="swatch" aria-hidden="true"></span>
       <strong>{name}</strong>
-      {#if selected}<span class="theme-check" aria-hidden="true"><Check size={12} strokeWidth={2.5} /></span>{/if}
+      {#if selected}<span class="theme-check" aria-hidden="true"><Check size={15} strokeWidth={2.4} /></span>{/if}
     </label>
   {/each}
 </div>
@@ -166,7 +166,7 @@
     container-type: inline-size;
     min-width: 0;
     border: 1px solid var(--glass-border);
-    border-radius: 9px;
+    border-radius: var(--radius-sm);
     box-shadow: var(--elev-1);
   }
   .comparison:has(.slider:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -175,9 +175,7 @@
   .sample.charcoal { clip-path: inset(0 calc(100% - var(--split)) 0 0); }
   .sample-titlebar { display: flex; align-items: center; gap: 5px; padding: 4px 8px; border-bottom: 1px solid var(--preview-rim); background: var(--preview-chrome); font: 11px var(--font-titlebar); }
   .window-controls { display: flex; gap: 4px; margin-inline-start: auto; }
-  .window-controls i { width: 5px; height: 5px; border-radius: 50%; background: #edb64d; }
-  .window-controls i:first-child { background: #ee685f; }
-  .window-controls i:last-child { background: #54c578; }
+  .window-controls i { width: 4px; height: 4px; border-radius: 50%; background: var(--preview-muted); opacity: 0.7; }
   .sample-body { display: grid; grid-template-columns: minmax(64px, 28%) minmax(0, 1fr); gap: 7px; padding: 7px; }
   .sample-sidebar, .sample-content { min-width: 0; border: 1px solid var(--preview-rim); border-radius: 5px; }
   .sample-sidebar { display: flex; flex-direction: column; gap: 3px; padding: 5px; background: linear-gradient(var(--preview-sidebar), var(--preview-chrome)); }
@@ -275,28 +273,9 @@
   .slider::-webkit-slider-thumb { appearance: none; width: 1px; height: 100%; }
 
   .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
-  .theme {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    padding: 6px 8px;
-    border: 1px solid var(--glass-border);
-    border-radius: 9px;
-    background: linear-gradient(180deg, var(--bar-fill), var(--input-fill));
-    box-shadow: var(--panel-edge);
-    color: var(--text-2);
-    font-size: 12px;
-    cursor: pointer;
-    transition: border-color var(--dur-fast), background var(--dur-fast);
-  }
-  .theme:hover { border-color: color-mix(in srgb, var(--preview-accent) 45%, var(--glass-border)); }
-  .theme.chosen {
-    border-color: color-mix(in srgb, var(--preview-accent) 65%, var(--glass-border));
-    background: linear-gradient(180deg, color-mix(in srgb, var(--preview-accent) 12%, var(--bar-fill)), var(--bar-fill));
-    color: var(--text-1);
-  }
+  .theme { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border: 1px solid var(--btn-border); border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-md); cursor: pointer; transition: background var(--dur-fast); }
+  .theme:hover { background: var(--hover); }
+  .theme.chosen { border-color: transparent; background: var(--btn-fill); box-shadow: var(--btn-sheen), 0 0 0 1.5px var(--accent); color: var(--text-1); }
   .theme:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .theme input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
 
@@ -330,16 +309,5 @@
     background: var(--preview-accent);
     box-shadow: 9px 0 var(--preview-muted), 9px 4px var(--preview-rim);
   }
-  .theme-check {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 19px;
-    height: 19px;
-    margin-inline-start: auto;
-    border: 1px solid color-mix(in srgb, var(--preview-accent) 55%, transparent);
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--preview-accent) 18%, transparent);
-    color: color-mix(in srgb, var(--preview-accent) 70%, var(--text-1));
-  }
+  .theme-check { display: grid; margin-inline-start: auto; }
 </style>

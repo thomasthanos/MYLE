@@ -1,10 +1,21 @@
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 const source = new URL("../extension/", import.meta.url);
 const firefox = new URL("../extension/firefox/", import.meta.url);
-const sharedFiles = ["psl.js", "background.js", "content.js", "passkeys.js", "popup.html", "popup.css", "popup.js", "icons/16.png", "icons/32.png", "icons/48.png", "icons/128.png"];
-await mkdir(new URL("icons/", firefox), { recursive: true });
-for (const file of sharedFiles) await copyFile(new URL(file, source), new URL(file, firefox));
+// Everything but the manifests, which are each browser's own.
+const sharedFiles = [
+  "psl.js", "background.js", "background/sites.js", "background/native.js", "background/offers.js", "background/passkeys.js",
+  "content/core.js", "content/fields.js", "content/layer.js", "content/menu.js", "content/save.js", "content/passkeys.js", "content/codes.js", "passkeys.js",
+  "popup.html", "popup.css", "popup/ui.js", "popup/logins.js", "popup/generator.js", "popup/codes.js", "popup/settings.js", "popup/main.js",
+  "fonts/comic-neue-400.woff2", "fonts/comic-neue-700.woff2",
+  "icons/16.png", "icons/32.png", "icons/48.png", "icons/128.png", "icons/mark.png",
+];
+// The copy for Firefox is made afresh: nothing an earlier version had stays in it.
+for (const left of await readdir(firefox)) if (left !== "manifest.json") await rm(new URL(left, firefox), { recursive: true, force: true });
+for (const file of sharedFiles) {
+  await mkdir(new URL("./", new URL(file, firefox)), { recursive: true });
+  await copyFile(new URL(file, source), new URL(file, firefox));
+}
 function buildZip(entries) {
   const localParts = [], centralParts = [];
   let offset = 0;
@@ -68,11 +79,16 @@ for (const key of ["version", "permissions", "content_scripts", "action", "comma
     throw new Error(`extension/manifest.json and extension/firefox/manifest.json differ in "${key}"`);
   }
 }
-const ALLOWED_PERMISSIONS = ["nativeMessaging", "activeTab", "storage"];
+const ALLOWED_PERMISSIONS = ["nativeMessaging", "activeTab", "storage", "alarms"];
 for (const permission of chromeSource.permissions ?? []) {
   if (!ALLOWED_PERMISSIONS.includes(permission)) {
     throw new Error(`the extension asks for "${permission}": only ${ALLOWED_PERMISSIONS.join(", ")} are needed`);
   }
+}
+// The manifests load nothing that is not among the files.
+for (const manifest of [chromeSource, firefoxSource]) {
+  const loaded = [...manifest.content_scripts.flatMap((part) => part.js), ...(manifest.background.scripts ?? [manifest.background.service_worker]), manifest.action.default_popup];
+  for (const file of loaded) if (!sharedFiles.includes(file)) throw new Error(`a manifest loads ${file}, which is not one of the extension's files`);
 }
 // Every shared file ships with the app too (the folder copy MYLE offers).
 const bundled = Object.keys(JSON.parse(await readFile(new URL("../backend/tauri.conf.json", import.meta.url), "utf8")).bundle.resources);

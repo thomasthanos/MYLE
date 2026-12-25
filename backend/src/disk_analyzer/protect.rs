@@ -162,27 +162,8 @@ use crate::storage::known_folder;
 /// The program files of the processes running now that can be asked (most
 /// of the user's own and many of the system's).
 fn running_programs() -> Vec<PathBuf> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
-    let mut pids = Vec::new();
-    // SAFETY: plain calls; the snapshot handle is closed below.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot.is_null() || snapshot as isize == -1 {
-            return Vec::new();
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-        while more {
-            pids.push(entry.th32ProcessID);
-            more = Process32NextW(snapshot, &mut entry) != 0;
-        }
-        CloseHandle(snapshot);
-    }
-    let mut paths: Vec<PathBuf> = pids.into_iter().filter(|&pid| pid > 4).filter_map(crate::elevated_pipe::process_path).collect();
+    let all = crate::processes::all().unwrap_or_default();
+    let mut paths: Vec<PathBuf> = all.iter().filter(|process| process.id > 4).filter_map(|process| crate::processes::program_of(process.id)).collect();
     paths.sort();
     paths.dedup();
     paths

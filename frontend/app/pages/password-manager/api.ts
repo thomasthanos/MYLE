@@ -3,16 +3,36 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 export type VaultStatus = "new" | "locked" | "unlocked";
 export type Strength = "none" | "weak" | "fair" | "strong";
-export interface StatusInfo {
+interface StatusInfo {
   status: VaultStatus;
   autoLockMinutes: number;
   /** Entries that did not open with the vault key (damaged or changed). */
   damaged: number;
   /** The list shows each website's icon. */
   websiteIcons: boolean;
+  /** A copied password leaves the clipboard after this long. */
+  clipboardSeconds: number;
+  /** Days after the last backup when a new one is suggested; 0 never. */
+  backupReminderDays: number;
+  /** Seconds since 1970; 0 when no backup was ever saved. */
+  lastBackupAt: number;
+  /** What happened to a vault file that could not be read. */
+  mishap: Mishap | null;
+}
+/** `restored`: an earlier copy, saved `at`, took its place. `lost`: there was none, and this device has no vault. */
+export type Mishap = { kind: "restored"; at: number } | { kind: "lost" };
+/** A deleted login that can still be brought back. */
+export interface DeletedEntry {
+  id: string;
+  title: string;
+  username: string;
+  urls: string[];
+  deletedAt: number;
+  /** When it goes for good. */
+  goneAt: number;
 }
 /** A website's icon, fetched in the background. */
-export interface WebsiteIcon {
+interface WebsiteIcon {
   host: string;
   /** A `data:` URL. */
   icon: string;
@@ -36,13 +56,15 @@ export interface Summary {
   strength: Strength;
   reused: boolean;
   historyCount: number;
+  /** Since when it has this password (seconds since 1970). */
+  passwordSince: number;
   /** It has a 2FA key: its codes can be shown. */
   hasTotp: boolean;
   /** Its passkeys (never their keys). */
   passkeys: PasskeyInfo[];
 }
 /** A passkey a login holds, as the page sees it. */
-export interface PasskeyInfo {
+interface PasskeyInfo {
   credentialId: string;
   /** The site it signs in to. */
   rpId: string;
@@ -122,14 +144,14 @@ export type SyncResult =
   /** The account holds another vault than this PC. */
   | { state: "otherVault" };
 /** Windows Hello on this PC. */
-export interface HelloStatus {
+interface HelloStatus {
   /** A PIN, fingerprint or face is set up in Windows. */
   available: boolean;
   /** It opens this vault here. */
   enabled: boolean;
 }
 /** A browser's request through the extension (no address, only which browser). */
-export interface BrowserContact {
+interface BrowserContact {
   browser: string;
   /** Seconds since 1970. */
   at: number;
@@ -142,6 +164,8 @@ export interface InstalledBrowser {
   name: string;
   family: "chromium" | "firefox";
   extensionInstalled: boolean;
+  /** When its extension last asked for something; null: never. */
+  contact: BrowserContact | null;
 }
 export interface BrowserSetup {
   enabled: boolean;
@@ -157,11 +181,6 @@ export interface BrowserSetup {
   /** Seconds since 1970, as the app counts them. */
   now: number;
   bundledVersion: string | null;
-  /** MYLE's own "Load unpacked" folder, once made, and its version. */
-  localDir: string | null;
-  localVersion: string | null;
-  /** The side-loaded copy is older than the one this app carries. */
-  localUpdate: boolean;
   /* MYLE's end of the bridge waits for the browsers; what went wrong last; when a browser was last answered (Unix ms). */
   serverListening?: boolean;
   serverError?: string | null;
@@ -189,8 +208,21 @@ export interface ImportPreview {
   backup: boolean;
   count: number;
   sample: [string, string][];
+  /** Logins that bring a 2FA key, passkeys or earlier passwords along. */
+  withTotp: number;
+  withPasskeys: number;
+  withHistory: number;
+  /** What the vault has no place for: "3 cards". */
+  leftOut: string[];
 }
-export interface DeleteAllResult {
+interface ImportResult {
+  added: number;
+  /** Logins that were there and got something from the file. */
+  completed: number;
+  /** Logins that were there already, whole. */
+  same: number;
+}
+interface DeleteAllResult {
   deleted: number;
   stripped: number;
   keptWithPasskeys: number;
@@ -203,7 +235,19 @@ export interface PasswordsApi {
   recover(code: string, master: string): Promise<void>;
   changeMaster(current: string, master: string): Promise<void>;
   lock(): Promise<void>;
+  /** The user is at the vault's page: it stays open longer. */
+  touch(): Promise<void>;
   setAutoLock(minutes: number): Promise<void>;
+  setClipboardSeconds(seconds: number): Promise<void>;
+  setBackupReminder(days: number): Promise<void>;
+  /** A new recovery code, to show. The old one stays in use until `recoveryUse`. */
+  recoveryNew(master: string): Promise<string>;
+  recoveryUse(): Promise<void>;
+  /** Saves the code in a file the user picks (a phone: shares it). True once saved. */
+  recoverySave(code: string): Promise<boolean>;
+  /** The login being written, kept sealed until it is saved or thrown away (null). */
+  draftKeep(draft: string | null): Promise<void>;
+  draft(): Promise<string | null>;
   /** The icons known for the vault's websites, but those in `skip`, by host. */
   icons(skip: string[]): Promise<Record<string, string>>;
   setWebsiteIcons(on: boolean): Promise<void>;
@@ -227,13 +271,32 @@ export interface PasswordsApi {
   onVerifyCancelled(handler: (id: number) => void): Promise<() => void>;
   copyText(text: string): Promise<void>;
   save(entry: EntryInput): Promise<string>;
-  remove(id: string): Promise<void>;
+  /** Deletes these; how many. They can be brought back for 30 days. */
+  removeMany(ids: string[]): Promise<number>;
+  /** Puts these in a folder; "" for none. */
+  move(ids: string[], folder: string): Promise<number>;
+  deleted(): Promise<DeletedEntry[]>;
+  deletedRestore(ids: string[]): Promise<number>;
+  /** Deletes these for good; null: all of them. */
+  deletedForget(ids: string[] | null): Promise<number>;
+  /** The logins that share a password, one list for each such password. */
+  shared(): Promise<string[][]>;
+  /** Which logins' passwords are in known leaks, and how often each was seen. */
+  checkLeaks(): Promise<Record<string, number>>;
+  onLeaksProgress(handler: (done: number, total: number) => void): Promise<() => void>;
   generate(options: GeneratorOptions): Promise<string>;
+  /** How the user likes new passwords made, here and in the browser; null: never said. */
+  generatorOptions(): Promise<GeneratorOptions | null>;
+  keepGenerator(options: GeneratorOptions): Promise<void>;
   strength(password: string): Promise<Strength>;
   importPick(): Promise<ImportPreview | null>;
-  importFile(path: string, backupPassword?: string): Promise<number>;
+  importFile(path: string, backupPassword?: string): Promise<ImportResult>;
   /** Every entry, encrypted with `password`; the master password again first. */
   exportBackup(password: string, master: string): Promise<string | null>;
+  /** Every login in a CSV anyone can read; its path. The master password first. */
+  exportCsv(master: string): Promise<string | null>;
+  /** Deletes the CSV just exported. */
+  exportCsvDelete(): Promise<void>;
   /** "Delete all passwords" (the master password again); passkeys stay unless asked. */
   deleteAll(master: string, withPasskeys: boolean): Promise<DeleteAllResult>;
   /** iPhone: a CSV for Apple Passwords through the share sheet. True when shared. */
@@ -249,7 +312,11 @@ export interface PasswordsApi {
   browserRepair(): Promise<void>;
   openExtensionDir(): Promise<void>;
   /** Copies the bundled extension into the folder copy; its path. */
-  syncExtension(): Promise<string>;
+  /** The extension's page in `browser`'s own store, opened in that browser. */
+  browserOpenStore(browser: string, url: string): Promise<void>;
+  /** The websites the extension never offers to save logins on. */
+  never(): Promise<string[]>;
+  neverRemove(site: string): Promise<void>;
   onBrowserContact(handler: (contact: BrowserContact) => void): Promise<() => void>;
   /** The hotkey for filling Windows programs ("Ctrl+Shift+L"), or null when taken. */
   windowsHotkey(): Promise<string | null>;
@@ -262,6 +329,8 @@ export interface PasswordsApi {
   onChanged(handler: () => void): Promise<() => void>;
   useAccountVault(): Promise<void>;
   onLocked(handler: () => void): Promise<() => void>;
+  /** The vault locks itself in this many seconds; 0: not any more. */
+  onLocking(handler: (seconds: number) => void): Promise<() => void>;
   onSynced(handler: (result: SyncResult) => void): Promise<() => void>;
   /* Phones: the app went out of sight, or came back; true when the vault was locked on the way back (away a while). */
   appHidden(hidden: boolean): Promise<boolean>;
@@ -281,6 +350,14 @@ const tauriApi: PasswordsApi = {
   recover: (code, master) => invoke("passwords_recover", { code, master }),
   changeMaster: (current, master) => invoke("passwords_change_master", { current, master }),
   lock: () => invoke("passwords_lock"),
+  touch: () => invoke("passwords_touch"),
+  setClipboardSeconds: (seconds) => invoke("passwords_set_clipboard_seconds", { seconds }),
+  setBackupReminder: (days) => invoke("passwords_set_backup_reminder", { days }),
+  recoveryNew: (master) => invoke("passwords_recovery_new", { master }),
+  recoveryUse: () => invoke("passwords_recovery_use"),
+  recoverySave: (code) => invoke("passwords_recovery_save", { code }),
+  draftKeep: (draft) => invoke("passwords_draft_keep", { draft }),
+  draft: () => invoke("passwords_draft"),
   setAutoLock: (minutes) => invoke("passwords_set_auto_lock", { minutes }),
   icons: (skip) => invoke("passwords_icons", { skip }),
   setWebsiteIcons: (on) => invoke("passwords_set_website_icons", { on }),
@@ -300,12 +377,21 @@ const tauriApi: PasswordsApi = {
   onVerifyCancelled: (handler) => listen<number>("passwords-verify-cancelled", (event) => handler(event.payload)),
   copyText: (text) => invoke("passwords_copy_text", { text }),
   save: (entry) => invoke("passwords_save", { entry }),
-  remove: (id) => invoke("passwords_delete", { id }),
+  removeMany: (ids) => invoke("passwords_delete_many", { ids }),
+  move: (ids, folder) => invoke("passwords_move", { ids, folder }),
+  deleted: () => invoke("passwords_deleted"),
+  deletedRestore: (ids) => invoke("passwords_deleted_restore", { ids }),
+  deletedForget: (ids) => invoke("passwords_deleted_forget", { ids }),
+  shared: () => invoke("passwords_shared"),
+  checkLeaks: () => invoke("passwords_check_leaks"),
+  onLeaksProgress: (handler) => listen<[number, number]>("passwords-leaks", (event) => handler(...event.payload)),
   generate: (options) => invoke("passwords_generate", { options }),
   strength: (password) => invoke("passwords_strength", { password }),
   importPick: () => invoke("passwords_import_pick"),
   importFile: (path, backupPassword) => invoke("passwords_import", { path, backupPassword }),
   exportBackup: (password, master) => invoke("passwords_export", { password, master }),
+  exportCsv: (master) => invoke("passwords_export_csv", { master }),
+  exportCsvDelete: () => invoke("passwords_export_csv_delete"),
   deleteAll: (master, withPasskeys) => invoke("passwords_delete_all", { master, withPasskeys }),
   exportApple: (master) => invoke("passwords_export_apple", { master }),
   sync: () => invoke("passwords_sync"),
@@ -317,7 +403,11 @@ const tauriApi: PasswordsApi = {
   browserSet: (enabled) => invoke("passwords_browser_set", { enabled }),
   browserRepair: () => invoke("passwords_browser_repair"),
   openExtensionDir: () => invoke("passwords_open_extension_dir"),
-  syncExtension: () => invoke("passwords_extension_sync"),
+  browserOpenStore: (browser, url) => invoke("passwords_browser_open_store", { browser, url }),
+  never: () => invoke("passwords_never"),
+  neverRemove: (site) => invoke("passwords_never_remove", { site }),
+  generatorOptions: () => invoke("passwords_generator"),
+  keepGenerator: (options) => invoke("passwords_generator_keep", { options }),
   onBrowserContact: (handler) =>
     listen<BrowserContact>("passwords-browser-contact", (event) => handler(event.payload)),
   windowsHotkey: () => invoke("passwords_windows_hotkey_status"),
@@ -328,6 +418,7 @@ const tauriApi: PasswordsApi = {
   onChanged: (handler) => listen("passwords-changed", handler),
   useAccountVault: () => invoke("passwords_use_account_vault"),
   onLocked: (handler) => listen("passwords-locked", handler),
+  onLocking: (handler) => listen<number>("passwords-locking", (event) => handler(event.payload)),
   onSynced: (handler) => listen<SyncResult>("passwords-synced", (event) => handler(event.payload)),
   appHidden: (hidden) => invoke("passwords_app_hidden", { hidden }),
   updateCheck: () => invoke("mobile_update_check"),
@@ -335,283 +426,6 @@ const tauriApi: PasswordsApi = {
   updateInstall: (path) => invoke("mobile_update_install", { path }),
   onUpdateProgress: (handler) => listen<UpdateProgress>("mobile://update-progress", (event) => handler(event.payload)),
 };
-/** In a plain browser (`npx vite`): a vault in memory, to work on the page. */
-function previewApi(): PasswordsApi {
-  let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
-  let websiteIcons = true;
-  let browserFilling = true;
-  // Stand-ins for fetched icons: a coloured mark per site.
-  const mark = (color: string, text: string) =>
-    `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${color}"/><text x="16" y="22" font-family="Segoe UI,sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">${text}</text></svg>`)}`;
-  const previewIcons: Record<string, string> = {
-    "github.com": mark("#1f2328", "Gh"),
-    "account.riotgames.com": mark("#eb0029", "R"),
-    "store.steampowered.com": mark("#1b2838", "S"),
-    "netflix.com": mark("#e50914", "N"),
-    "discord.com": mark("#5865f2", "D"),
-    "accounts.google.com": mark("#4285f4", "G"),
-    "spotify.com": mark("#1db954", "S"),
-  };
-  const now = Math.floor(Date.now() / 1000);
-  const passwords = new Map<string, string>([
-    ["1", "k8#Vq2!zLp9wRt"],
-    ["2", "hunter2"],
-    ["3", "hunter2"],
-    ["4", "Correct-Horse-Battery-Staple-42"],
-    ["5", "Netflix-and-2024"],
-    ["6", "q7!Lm2#Vx9@Rt4$w"],
-    ["7", "Gz8#nQ2!pW5&kR9m"],
-    ["8", "spotify-music-1"],
-    ["9", "admin"],
-    ["10", "hunter2"],
-  ]);
-  let items: Summary[] = [
-    { id: "1", title: "GitHub", username: "thomas@example.com", urls: ["https://github.com/login"], apps: [], notes: "", favorite: true, folder: "Work", updatedAt: now - 3600, hasPassword: true, strength: "strong", reused: false, historyCount: 2, hasTotp: true, passkeys: [{ credentialId: "pk1", rpId: "github.com", userName: "thomas", userDisplayName: "Thomas", createdAt: now - 86400 * 4 }] },
-    { id: "2", title: "Old forum", username: "tommy", urls: ["https://forum.example.org"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 40, hasPassword: true, strength: "weak", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
-    { id: "3", title: "Riot Games", username: "tommy_gg", urls: ["https://account.riotgames.com"], apps: [{ exe: "riotclientux.exe", name: "Riot Client" }], notes: "", favorite: true, folder: "Games", updatedAt: now - 86400 * 3, hasPassword: true, strength: "weak", reused: true, historyCount: 1, hasTotp: false, passkeys: [] },
-    { id: "4", title: "Steam", username: "thomas_steam", urls: ["https://store.steampowered.com"], apps: [{ exe: "steam.exe", name: "Steam" }], notes: "Steam Guard on phone", favorite: false, folder: "Games", updatedAt: now - 86400 * 10, hasPassword: true, strength: "strong", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
-    { id: "5", title: "netflix.com", username: "family@example.com", urls: ["https://www.netflix.com/login"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 2, hasPassword: true, strength: "fair", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
-    { id: "6", title: "Discord", username: "thomas#0001", urls: ["https://discord.com/login"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 5, hasPassword: true, strength: "strong", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
-    { id: "7", title: "Google", username: "thomas@gmail.example", urls: ["https://accounts.google.com"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 8, hasPassword: true, strength: "strong", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
-    { id: "8", title: "Spotify", username: "thomas", urls: ["https://spotify.com"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 20, hasPassword: true, strength: "fair", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
-    { id: "9", title: "192.168.1.1", username: "admin", urls: ["http://192.168.1.1"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 60, hasPassword: true, strength: "weak", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
-    { id: "10", title: "account.cosmote.gr", username: "6900000000", urls: ["https://account.cosmote.gr"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 12, hasPassword: true, strength: "fair", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
-  ];
-  const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
-  const rate = (p: string): Strength => (!p ? "none" : p.length < 10 ? "weak" : p.length < 16 ? "fair" : "strong");
-  return {
-    async status() {
-      return { status, autoLockMinutes: 5, damaged: 0, websiteIcons };
-    },
-    async create() {
-      await wait(600);
-      status = "unlocked";
-      return "7Q2M-9KXA-4TZB-EH3R-W8NP-6DFC-JY1V-5SGK-0MQT-2BXW-HR7E-9PZC-4A";
-    },
-    async unlock(master) {
-      await wait(500);
-      if (master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
-      status = "unlocked";
-    },
-    async recover() {
-      await wait(500);
-      status = "unlocked";
-    },
-    async changeMaster() {
-      await wait(500);
-    },
-    async lock() {
-      status = "locked";
-    },
-    async setAutoLock() {},
-    async icons(skip) {
-      await wait(300);
-      return websiteIcons ? Object.fromEntries(Object.entries(previewIcons).filter(([host]) => !skip.includes(host))) : {};
-    },
-    async setWebsiteIcons(on) {
-      websiteIcons = on;
-    },
-    async onIcon() {
-      return () => {};
-    },
-    async list() {
-      return items.map((i) => ({ ...i }));
-    },
-    async reveal(id) {
-      return passwords.get(id) ?? "";
-    },
-    async history(id) {
-      return id === "1" ? [{ password: "old-github-pass", changedAt: now - 86400 * 90 }] : [];
-    },
-    async copy() {},
-    async totp() {
-      // A stand-in that changes like a real one.
-      const now = Math.floor(Date.now() / 1000);
-      const step = Math.floor(now / 30);
-      return { code: String((step * 7919) % 1_000_000).padStart(6, "0"), period: 30, remaining: 30 - (now % 30) };
-    },
-    async totpCheck(text) {
-      if (!/^otpauth:\/\/totp\//i.test(text.trim()) && !/^[a-z2-7\s=-]{16,}$/i.test(text.trim())) {
-        throw new Error("That is not a 2FA key: use the key the site shows (letters A–Z and digits 2–7) or its otpauth:// link.");
-      }
-      return { issuer: "", account: "", digits: 6, period: 30, algorithm: "SHA1" };
-    },
-    async totpScanClipboard() {
-      await wait(300);
-      return "otpauth://totp/GitHub:thomas?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=GitHub";
-    },
-    async totpScanFile() {
-      return null;
-    },
-    async passkeyDelete(id, credentialId) {
-      items = items.map((i) => (i.id === id ? { ...i, passkeys: i.passkeys.filter((k) => k.credentialId !== credentialId) } : i));
-    },
-    async verifyPending() {
-      return new URLSearchParams(location.search).has("verify") ? { id: 1, site: "github.com" } : null;
-    },
-    async verifyAnswer(_id, master) {
-      await wait(300);
-      if (master !== null && master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
-    },
-    async onVerify() {
-      return () => {};
-    },
-    async onVerifyCancelled() {
-      return () => {};
-    },
-    async copyText() {},
-    async save(entry) {
-      const id = entry.id ?? String(Date.now());
-      if (entry.password !== undefined) passwords.set(id, entry.password);
-      const password = passwords.get(id) ?? "";
-      const { totp, ...fields } = entry;
-      const before = items.find((i) => i.id === id);
-      const summary: Summary = {
-        ...fields,
-        id,
-        updatedAt: Math.floor(Date.now() / 1000),
-        hasPassword: !!password,
-        strength: rate(password),
-        reused: false,
-        historyCount: 0,
-        hasTotp: totp === undefined ? !!before?.hasTotp : !!totp,
-        passkeys: before?.passkeys ?? [],
-      };
-      items = entry.id ? items.map((i) => (i.id === id ? summary : i)) : [...items, summary];
-      return id;
-    },
-    async remove(id) {
-      items = items.filter((i) => i.id !== id);
-    },
-    async generate(o) {
-      if (o.kind === "passphrase") {
-        const sample = ["river", "copper", "lantern", "orbit", "maple", "quartz", "harbor", "velvet", "summit", "pebble", "meadow", "falcon"];
-        const pick = () => sample[crypto.getRandomValues(new Uint32Array(1))[0] % sample.length];
-        const count = Math.min(12, Math.max(3, o.words ?? 5));
-        const digitAt = o.number ? crypto.getRandomValues(new Uint32Array(1))[0] % count : -1;
-        return Array.from({ length: count }, (_, i) => {
-          const word = pick();
-          const shown = o.capitalize ? word[0].toUpperCase() + word.slice(1) : word;
-          return i === digitAt ? `${shown}${crypto.getRandomValues(new Uint32Array(1))[0] % 10}` : shown;
-        }).join(o.separator ?? "-");
-      }
-      const sets = [o.lower && "abcdefghjkmnpqrstuvwxyz", o.upper && "ABCDEFGHJKLMNPQRSTUVWXYZ", o.digits && "23456789", o.symbols && "!@#$%^&*-_=+?"].filter(Boolean).join("");
-      return Array.from(crypto.getRandomValues(new Uint32Array(o.length)), (n) => sets[n % sets.length]).join("");
-    },
-    async strength(password) {
-      return rate(password);
-    },
-    async importPick() {
-      return { path: "C:\\Users\\You\\Downloads\\Chrome Passwords.csv", backup: false, count: 42, sample: [["reddit.com", "me"], ["Netflix", "me@example.com"]] };
-    },
-    async importFile() {
-      await wait(400);
-      return 42;
-    },
-    async deleteAll(_master, withPasskeys) {
-      const keep = withPasskeys ? [] : items.filter((i) => i.passkeys.length);
-      const deleted = items.length - keep.length;
-      items = keep.map((i) => ({ ...i, hasPassword: false }));
-      return { deleted, stripped: keep.length, keptWithPasskeys: keep.length, damaged: 0 };
-    },
-    async exportApple() {
-      return true;
-    },
-    async exportBackup() {
-      await wait(400);
-      return "C:\\Users\\You\\Documents\\passwords.myle-vault";
-    },
-    async sync() {
-      await wait(300);
-      return { state: "signedOut" };
-    },
-    async useAccountVault() {},
-    async helloStatus() {
-      return { available: true, enabled: status === "locked" };
-    },
-    async helloEnable() {
-      await wait(500);
-    },
-    async helloDisable() {},
-    async helloUnlock() {
-      await wait(700);
-      status = "unlocked";
-    },
-    async browserGet() {
-      const seconds = Math.floor(Date.now() / 1000);
-      const connected = new URLSearchParams(location.search).has("browser-connected");
-      return {
-        enabled: browserFilling,
-        extensionDir: "C:\\Users\\You\\AppData\\Local\\ThomasThanos\\MakeYourLifeEasier\\extension",
-        registrationError: null,
-        lastContact: connected
-          ? { browser: "Edge", at: seconds - 95, copy: new URLSearchParams(location.search).has("folder-copy") ? "folder" : "store" }
-          : null,
-        installedBrowsers: [{ name: "Edge", family: "chromium", extensionInstalled: connected }],
-        lastRefusal: null,
-        vault: status,
-        now: seconds,
-        bundledVersion: "1.5.1",
-        localDir: null,
-        localVersion: null,
-        localUpdate: new URLSearchParams(location.search).has("old-folder"),
-        serverListening: !new URLSearchParams(location.search).has("not-listening"),
-        serverError: new URLSearchParams(location.search).has("not-listening") ? "Access is denied. (os error 5)" : null,
-        lastServedAt: connected ? Date.now() - 95_000 : null,
-        elevated: new URLSearchParams(location.search).has("elevated"),
-      };
-    },
-    async browserSet(enabled) {
-      browserFilling = enabled;
-    },
-    async browserRepair() {
-      await wait(400);
-    },
-    async openExtensionDir() {},
-    async syncExtension() {
-      return "C:\\Users\\You\\AppData\\Local\\ThomasThanos\\MakeYourLifeEasier\\extension";
-    },
-    async onBrowserContact() {
-      return () => {};
-    },
-    async windowsHotkey() {
-      return "Ctrl+Shift+L";
-    },
-    async windowsFill() {
-      await wait(300);
-    },
-    async windowsMatches() {
-      return new URLSearchParams(location.search).has("windows-linked") ? [{ id: "3", exact: true }, { id: "4", exact: false }] : [];
-    },
-    async windowsLink() {},
-    async pickProgram() {
-      return "C:\\Riot Games\\Riot Client\\RiotClientServices.exe";
-    },
-    async onChanged() {
-      return () => {};
-    },
-    async onLocked() {
-      return () => {};
-    },
-    async onSynced() {
-      return () => {};
-    },
-    async appHidden() {
-      return false;
-    },
-    async updateCheck() {
-      return new URLSearchParams(location.search).has("update")
-        ? { version: "1.1.0", notes: "https://github.com/thomasthanos/MYLE/releases", url: "https://downloads.thomast.uk/MYLE-Passwords.apk" }
-        : null;
-    },
-    async updateDownload() {
-      await wait(900);
-      return "/cache/updates/MYLE-Passwords-9.9.9.apk";
-    },
-    async updateInstall() {},
-    async onUpdateProgress() {
-      return () => {};
-    },
-  };
-}
-export const passwordsApi: PasswordsApi = isTauri() ? tauriApi : previewApi();
+/* A plain browser (`npx vite`) gets a vault in memory with made-up logins, to work on the page. It never ships. */
+export const passwordsApi: PasswordsApi =
+  import.meta.env.DEV && (!isTauri() || "myleSampleVault" in window) ? (await import("./preview-api")).previewApi() : tauriApi;

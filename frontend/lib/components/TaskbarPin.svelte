@@ -5,6 +5,7 @@
   import Pin from "@lucide/svelte/icons/pin";
   import X from "@lucide/svelte/icons/x";
   import { toast } from "../toast.svelte";
+  import { errorMessage } from "../errors";
 
   type Offer = { pending: boolean; supported: boolean; requestAfterSetup: boolean };
   type PinResult = { status: "pinned" | "notPinned" } | { status: "notAllowed"; reason: "featureUnavailable" | "pinConsentNotificationsDisabled" | "unknown" };
@@ -58,21 +59,21 @@
         toast.info("Windows did not pin MYLE. You can retry or dismiss this suggestion.");
       }
     } catch (error) {
-      toast.error(String(error));
+      toast.error(errorMessage(error));
     } finally { busy = false; }
   }
 
   async function openNotificationSettings() {
     try {
       await invoke("taskbar_open_notification_settings");
-    } catch (error) { toast.error(String(error)); }
+    } catch (error) { toast.error(errorMessage(error)); }
   }
 
   async function dismiss() {
     try {
       await invoke("taskbar_pin_dismiss");
       offer = null;
-    } catch (error) { toast.error(String(error)); }
+    } catch (error) { toast.error(errorMessage(error)); }
   }
 </script>
 
@@ -106,8 +107,8 @@
 <style>
   .pin-offer { position: fixed; right: 24px; bottom: 24px; z-index: 30; display: flex; align-items: flex-start; gap: 12px; width: min(380px, calc(100vw - 48px)); padding: 16px; border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--float-bg); box-shadow: var(--elev-2); color: var(--text-2); }
   .pin-offer > :global(svg) { flex: none; margin-top: 2px; color: var(--accent); }
-  strong { color: var(--text-1); font-size: 13px; }
-  p { margin: 5px 0 10px; font-size: 12px; line-height: 1.5; }
+  strong { color: var(--text-1); font-size: var(--fs-md); }
+  p { margin: 5px 0 10px; font-size: var(--fs-sm); line-height: 1.5; }
   .dismiss { flex: none; margin-left: auto; color: var(--text-3); }
   .dismiss:hover { color: var(--text-1); }
 </style>

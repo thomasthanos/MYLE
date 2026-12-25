@@ -205,15 +205,19 @@ impl Drop for StopFile {
     }
 }
 /// Installs with the hash check off, watching `stop`; the setting is turned
-/// back off however winget ends, stopped or failed.
+/// back off however winget ends, stopped or failed. As administrator, so it
+/// runs the winget in Windows' protected folder: the one on the PATH is an
+/// alias in a folder any program of the user can write to.
 fn hash_override_script(verb: &str, id: &str, stop: &std::path::Path) -> String {
     let stop = super::process::ps_quote(&stop.to_string_lossy());
     format!(
         "$ErrorActionPreference = 'SilentlyContinue'\n\
          $code = 1\n\
-         winget settings --enable InstallerHashOverride | Out-Null\n\
+         $winget = Get-AppxPackage -Name Microsoft.DesktopAppInstaller | ForEach-Object {{ Join-Path $_.InstallLocation 'winget.exe' }} | Where-Object {{ Test-Path -LiteralPath $_ }} | Select-Object -First 1\n\
+         if (-not $winget) {{ exit $code }}\n\
+         & $winget settings --enable InstallerHashOverride | Out-Null\n\
          try {{\n\
-           $p = Start-Process -FilePath 'winget' -NoNewWindow -PassThru -ArgumentList \
+           $p = Start-Process -FilePath $winget -NoNewWindow -PassThru -ArgumentList \
          '{verb} --id {id} --exact --source winget --ignore-security-hash --silent \
          --accept-package-agreements --accept-source-agreements --disable-interactivity'\n\
            if (-not $p) {{ exit $code }}\n\
@@ -225,7 +229,7 @@ fn hash_override_script(verb: &str, id: &str, stop: &std::path::Path) -> String 
            $p.WaitForExit()\n\
            $code = $p.ExitCode\n\
          }} finally {{\n\
-           winget settings --disable InstallerHashOverride | Out-Null\n\
+           & $winget settings --disable InstallerHashOverride | Out-Null\n\
          }}\n\
          exit $code\n"
     )

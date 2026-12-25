@@ -565,8 +565,10 @@ pub(crate) fn latest(settings: &Settings) -> Vec<ProjectChanges> {
 // ─── Detecting in the background ────────────────────────────────────────────
 /// Event name: the answers of a background check (`ProjectChanges[]`).
 pub const RESULTS_EVENT: &str = "project-backups-changes";
-/// Every project is checked this often, events or not.
-const CHECK_ALL_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Every project is checked this often, events or not: its backups may have changed on the other side…
+const CHECK_ALL_EVERY: Duration = Duration::from_secs(30 * 60);
+/// …and this often the ones whose folder cannot be watched (a USB stick, a network drive, a folder that is not there now).
+const CHECK_UNWATCHED_EVERY: Duration = Duration::from_secs(5 * 60);
 /// A project is checked this long after its last write…
 const QUIET_FOR: Duration = Duration::from_secs(10);
 /// …but no later than this after the first one (a log written every few
@@ -716,7 +718,8 @@ fn watchable(path: &Path) -> bool {
 fn watchable(_path: &Path) -> bool {
     true
 }
-fn watcher_for(roots: &[Root], sender: Sender<Signal>) -> Option<notify::RecommendedWatcher> {
+/// Watches the folders it can, and says of which projects.
+fn watcher_for(roots: &[Root], sender: Sender<Signal>) -> Option<(notify::RecommendedWatcher, Vec<String>)> {
     use notify::{RecursiveMode, Watcher};
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         let _ = match event {
@@ -725,30 +728,40 @@ fn watcher_for(roots: &[Root], sender: Sender<Signal>) -> Option<notify::Recomme
         };
     })
     .ok()?;
-    for root in roots.iter().filter(|root| watchable(&root.path)) {
-        let _ = watcher.watch(&root.path, RecursiveMode::Recursive);
-    }
-    Some(watcher)
+    let watched = roots
+        .iter()
+        .filter(|root| watchable(&root.path) && watcher.watch(&root.path, RecursiveMode::Recursive).is_ok())
+        .map(|root| root.id.clone())
+        .collect();
+    Some((watcher, watched))
 }
 fn detect(app: tauri::AppHandle, sender: Sender<Signal>, receiver: Receiver<Signal>) {
     use tauri::Manager;
     let busy = || app.state::<super::state::ProjectBackupsState>().is_running();
     let mut roots = Vec::new();
     let mut watcher: Option<notify::RecommendedWatcher> = None;
+    let mut unwatched: Vec<String> = Vec::new();
     let mut debouncer = Debouncer::default();
     // The first check of every project waits for the app to have started.
     let mut check_all_at = Instant::now() + STARTUP_DELAY;
+    let mut check_unwatched_at = Instant::now() + CHECK_UNWATCHED_EVERY;
     let mut rewatch = true;
     loop {
         if rewatch {
             rewatch = false;
             // The old watch is closed before the new one opens.
             watcher.take();
-            roots = store::load().map(|settings| watch_roots(&settings)).unwrap_or_default();
-            watcher = watcher_for(&roots, sender.clone());
+            let settings = store::load().ok();
+            roots = settings.as_ref().map(watch_roots).unwrap_or_default();
+            let (new, watched) = watcher_for(&roots, sender.clone()).map_or((None, Vec::new()), |(new, watched)| (Some(new), watched));
+            watcher = new;
+            unwatched = settings.iter().flat_map(|settings| &settings.projects).map(|project| project.id.clone()).filter(|id| !watched.contains(id)).collect();
         }
         let now = Instant::now();
         let mut wait = check_all_at.saturating_duration_since(now);
+        if !unwatched.is_empty() {
+            wait = wait.min(check_unwatched_at.saturating_duration_since(now));
+        }
         if let Some(at) = debouncer.due_at() {
             wait = wait.min(at.saturating_duration_since(now));
         }
@@ -787,8 +800,14 @@ fn detect(app: tauri::AppHandle, sender: Sender<Signal>, receiver: Receiver<Sign
         let now = Instant::now();
         let ids = if now >= check_all_at {
             check_all_at = now + CHECK_ALL_EVERY;
+            check_unwatched_at = now + CHECK_UNWATCHED_EVERY;
             debouncer.take();
             None
+        } else if !unwatched.is_empty() && now >= check_unwatched_at {
+            check_unwatched_at = now + CHECK_UNWATCHED_EVERY;
+            // One that came back (its drive was plugged in) is watched from now on.
+            rewatch = store::load().is_ok_and(|settings| watch_roots(&settings).iter().any(|root| unwatched.contains(&root.id) && watchable(&root.path)));
+            Some(unwatched.clone())
         } else if debouncer.due(now) {
             Some(debouncer.take())
         } else {

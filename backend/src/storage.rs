@@ -96,6 +96,14 @@ fn contains_data(dir: &Path, excluded: &[&str]) -> bool {
 pub fn local_dir() -> Result<PathBuf, String> {
     dirs().map(|dirs| dirs.local.clone())
 }
+/// `local_dir` before `prepare`: where it is this moment. The choice for this run stays open.
+pub(crate) fn local_dir_for_now() -> Result<PathBuf, String> {
+    #[cfg(not(test))]
+    if DIRS.get().is_none() {
+        return Ok(current(&local_target()?, &legacy_in(&base("LOCALAPPDATA")?)));
+    }
+    local_dir()
+}
 pub fn webview_dir() -> Result<PathBuf, String> {
     local_dir()
 }
@@ -120,8 +128,21 @@ pub fn prepare() -> Result<(), String> {
     let _ = DIRS.set(Dirs { roaming, local });
     Ok(())
 }
+/// Tests never see this PC's own data: one empty place for the whole run.
+#[cfg(test)]
+fn dirs() -> Result<&'static Dirs, String> {
+    Ok(DIRS.get_or_init(|| {
+        let root = crate::test_dirs::temp_dir("app-data");
+        let dirs = Dirs { roaming: root.join("roaming"), local: root.join("local") };
+        for dir in [&dirs.roaming, &dirs.local] {
+            std::fs::create_dir_all(dir).expect("a data folder for the tests");
+        }
+        dirs
+    }))
+}
 /// Without `prepare` (the scheduled Game Saves backup, the helpers): nothing
 /// moves, the data is read wherever it is now.
+#[cfg(not(test))]
 fn dirs() -> Result<&'static Dirs, String> {
     if let Some(dirs) = DIRS.get() {
         return Ok(dirs);
@@ -226,6 +247,24 @@ fn item_in(root: &Path, name: &str) -> PathBuf {
         Some((_, folder, new_name)) if !old.exists() || root.join(folder).join(new_name).exists() => root.join(folder).join(new_name),
         _ => old,
     }
+}
+/// What one of MYLE's own JSON files holds; `None` while there is none. One
+/// that makes no sense is put aside under another name, so the next save does
+/// not write over it; one that cannot be read right now is an error.
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{name} could not be read, so nothing was changed: {error}")),
+    };
+    if let Ok(value) = serde_json::from_slice(&bytes) {
+        return Ok(Some(value));
+    }
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
+    let aside = path.with_file_name(format!("{name}.damaged-{at}"));
+    std::fs::rename(path, &aside).map_err(|error| format!("{name} is damaged and could not be put aside: {error}"))?;
+    Ok(None)
 }
 /// Where the data is right now, without moving anything.
 fn current(target: &Path, legacy: &[PathBuf]) -> PathBuf {

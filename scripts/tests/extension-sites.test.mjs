@@ -1,9 +1,33 @@
 // The extension's idea of one site (background.js), run in a stand-in for the browser: `node --test scripts/tests/`.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-const extension = new URL("../../extension/", import.meta.url);
+import { content, loadBackground, textOf } from "./extension-files.mjs";
+/* The browser's way to MYLE: `reply` answers each message, whether it comes on a line that stays open (connectNative) or on its own (sendNativeMessage). `asked` gets every message, `lines` every line opened. */
+function nativeHost(asked, reply, lines = []) {
+  const answer = (message) => {
+    asked.push(JSON.stringify(message));
+    return typeof reply === "function" ? reply(message) : reply;
+  };
+  return {
+    sendNativeMessage: async (_host, message) => answer(message),
+    connectNative() {
+      const line = { heard: [], gone: [], open: true };
+      lines.push(line);
+      return {
+        onMessage: { addListener: (fn) => line.heard.push(fn) },
+        onDisconnect: { addListener: (fn) => line.gone.push(fn) },
+        postMessage(message) {
+          void (async () => answer(message))().then(
+            (value) => line.open && line.heard.forEach((fn) => fn(value)),
+            (error) => line.open && line.gone.forEach((fn) => fn({ error })),
+          );
+        },
+        disconnect: () => (line.open = false),
+      };
+    },
+  };
+}
 async function background() {
   const listener = { addListener() {} };
   const context = vm.createContext({
@@ -17,9 +41,7 @@ async function background() {
     clearTimeout,
   });
   context.globalThis = context;
-  for (const file of ["psl.js", "background.js"]) {
-    vm.runInContext(await readFile(new URL(file, extension), "utf8"), context, { filename: file });
-  }
+  loadBackground(context);
   return context;
 }
 test("hosts of one owner are one site", async () => {
@@ -57,8 +79,9 @@ test("why the browser could not reach MYLE is told apart", async () => {
   assert.equal(hostProblem("Something new"), "noHost");
 });
 /* background.js with a tab of two frames, recording what reaches MYLE. Our script in each frame answers the popup's census with a message of its own, as content.js does; `frames` says what each one sees. */
-async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames = defaultFrames(), storage = undefined) {
+async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames = defaultFrames(), storage = emptyStorage(), alarms = undefined) {
   const asked = [];
+  const lines = [];
   const applied = [];
   const ports = [];
   const listener = { addListener() {} };
@@ -71,12 +94,10 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
         onMessage: listener,
         onConnect: { addListener: (connect) => ports.push(connect) },
         id: "test",
-        sendNativeMessage: async (_host, message) => {
-          asked.push(JSON.stringify(message));
-          return typeof reply === "function" ? reply(message) : reply;
-        },
+        ...nativeHost(asked, reply, lines),
       },
       storage,
+      alarms,
       tabs: {
         onRemoved: listener,
         get: async () => tab,
@@ -106,9 +127,7 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
     ...scheduling,
   });
   context.globalThis = context;
-  for (const file of ["psl.js", "background.js"]) {
-    vm.runInContext(await readFile(new URL(file, extension), "utf8"), context, { filename: file });
-  }
+  loadBackground(context);
   /** A passkey port from `sender`, as content.js opens one. */
   const connect = (sender) => {
     const port = {
@@ -125,7 +144,17 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
     ports.forEach((onConnect) => onConnect(port));
     return port;
   };
-  return { context, asked, applied, connect, tab };
+  return { context, asked, applied, connect, tab, lines };
+}
+/** The browser's storage: what is kept on disk, and what only until it closes. */
+function emptyStorage(local = {}, session = {}) {
+  const area = (kept) => ({
+    kept,
+    get: async (keys) => (keys === null ? { ...kept } : Object.fromEntries([keys].flat().filter((key) => key in kept).map((key) => [key, structuredClone(kept[key])]))),
+    set: async (values) => void Object.assign(kept, structuredClone(values)),
+    remove: async (keys) => [keys].flat().forEach((key) => delete kept[key]),
+  });
+  return { local: area(local), session: area(session) };
 }
 function defaultFrames() {
   return [
@@ -190,7 +219,7 @@ test("browser filling off in MYLE is said, not waited out", async () => {
 const terminalStatusScheduling = {
   Date: class extends Date { static now() { return 1_000; } },
   setTimeout(callback, milliseconds, ...args) {
-    assert.notEqual(milliseconds, 1500, "a terminal status must never poll again");
+    assert.notEqual(milliseconds, 1000, "a terminal status must never poll again");
     return setTimeout(callback, milliseconds, ...args);
   },
 };
@@ -220,16 +249,10 @@ test("withdrawing an unlock wait while its status is in flight prevents resuming
   assert.equal((await waiting).unlocked, false);
 });
 async function pendingOffer(reply) {
-  const { context, asked } = await backgroundWithTab(reply);
   const pending = {
     "pending:7": { nonce: "offer", url: page.url, username: "me", password: "secret", at: Date.now(), shownAt: Date.now() },
   };
-  context.chrome.storage = {
-    session: {
-      get: async (key) => ({ [key]: pending[key] }),
-      remove: async (keys) => { for (const key of Array.isArray(keys) ? keys : [keys]) delete pending[key]; },
-    },
-  };
+  const { context, asked } = await backgroundWithTab(reply, {}, defaultFrames(), emptyStorage({}, pending));
   return { context, asked, pending };
 }
 test("dismissing a locked Save prevents the deferred save after unlock", async () => {
@@ -292,11 +315,12 @@ test("native replies release their deadline timer, including transport failures"
   for (const reply of [() => ({ ok: true }), () => { throw new Error("host exited"); }]) {
     const pending = new Set();
     const { context } = await backgroundWithTab(reply, {
-      setTimeout(callback) { const token = { callback }; pending.add(token); return token; },
+      setTimeout(callback, milliseconds) { const token = { callback, milliseconds }; pending.add(token); return token; },
       clearTimeout(token) { pending.delete(token); },
     });
     await context.ask({ type: "save" });
-    assert.equal(pending.size, 0);
+    // What is left, if anything, is the line's own minute of quiet.
+    assert.deepEqual([...pending].filter(({ milliseconds }) => milliseconds !== 60_000), []);
   }
 });
 test("a native call that never answers still times out and releases its deadline", async () => {
@@ -369,74 +393,68 @@ test("a replacement document cannot cancel the previous document's passkey opera
   release({ ok: false, error: "cancelled" });
   await waiting;
 });
-test("closing a passkey prompt propagates cancellation for its request", async () => {
-  const content = (await readFile(new URL("content.js", extension), "utf8")).replace(/\r\n/g, "\n");
-  const start = content.indexOf("  function closePrompt() {");
-  const end = content.indexOf("\n  }", start) + 4;
+test("closing a passkey question propagates cancellation for its request", () => {
   const sent = [];
-  const close = vm.runInNewContext(`(${content.slice(start, end).trim()})`, {
-    prompted: "request", bar: {}, hide() {}, send: (message) => sent.push(message),
-    displacedOffer: null, offerAfterPrompt: false, offerSave() {},
+  const start = content.indexOf("  my.questionClosed = (id) => {");
+  const closed = vm.runInNewContext(`const my = {}; ${content.slice(start, content.indexOf("\n  };\n", start) + 5)} my.questionClosed`, {
+    isPasskeyRequest: (id) => !id.startsWith("totp-"), send: (message) => sent.push(message),
   });
-  close();
+  closed("totp-1");
+  assert.equal(sent.some((message) => message.type === "passkeyCancel"), false, "a 2FA key's question is not a passkey's");
+  closed("request");
   assert.equal(sent.some((message) => message.type === "passkeyCancel" && message.requestId === "request"), true);
 });
-test("a save offer the passkey prompt covered comes back when the prompt closes", async () => {
-  const content = (await readFile(new URL("content.js", extension), "utf8")).replace(/\r\n/g, "\n");
-  const start = content.indexOf("  function closePrompt() {");
-  const end = content.indexOf("\n  }", start) + 4;
+test("a save offer a passkey question covered comes back when the question closes", () => {
   let shown = 0;
+  const closed = [];
   const context = vm.createContext({
-    prompted: "request", bar: {}, hide() {}, send() {},
-    displacedOffer: () => shown++, offerAfterPrompt: false, offerSave: () => assert.fail("not asked again"),
+    question: "request", hideCard() {}, setAside: () => shown++,
+    my: { questionClosed: (id) => closed.push(id), cardFree: () => assert.fail("not asked again") },
   });
-  vm.runInContext(`(${content.slice(start, end).trim()})()`, context);
-  assert.equal(shown, 1);
-  assert.equal(context.displacedOffer, null);
+  vm.runInContext(`(${textOf("closeQuestion")})()`, context);
+  assert.deepEqual([shown, closed], [1, ["request"]]);
+  assert.equal(context.setAside, null);
 });
 test("a page abort of a conditional request also cancels native verification", async () => {
-  const content = (await readFile(new URL("content.js", extension), "utf8")).replace(/\r\n/g, "\n");
-  const start = content.indexOf('    addEventListener("message", (event) => {', content.indexOf("  if (window === window.top)"));
+  const start = content.indexOf('    addEventListener("message", (event) => {');
   const end = content.indexOf("\n    });", start) + 8;
   const sent = [];
   let listener;
   const window = {};
   vm.runInNewContext(content.slice(start, end), {
     window, FROM_PAGE: "myle-passkeys/page", heard: new Set(),
-    waitingPasskey: { id: "request" }, prompted: null,
+    waitingPasskey: { id: "request" }, question: () => null,
     addEventListener: (_kind, handler) => { listener = handler; },
-    send: (message) => sent.push(message), closePrompt() {},
+    send: (message) => sent.push(message), closeQuestion() {},
   });
   listener({ source: window, data: { source: "myle-passkeys/page", id: "request", kind: "abort" } });
   assert.equal(sent[0].type, "passkeyCancel");
   assert.equal(sent[0].requestId, "request");
 });
 test("a question from the page is acknowledged, so the page knows MYLE heard it", async () => {
-  const content = (await readFile(new URL("content.js", extension), "utf8")).replace(/\r\n/g, "\n");
-  const start = content.indexOf('    addEventListener("message", (event) => {', content.indexOf("  if (window === window.top)"));
+  const start = content.indexOf('    addEventListener("message", (event) => {');
   const end = content.indexOf("\n    });", start) + 8;
   const posted = [];
   let listener;
   const window = { postMessage: (data) => posted.push(data) };
   vm.runInNewContext(content.slice(start, end), {
     window, location: { origin: "https://example.com" }, FROM_PAGE: "myle-passkeys/page", TO_PAGE: "myle-passkeys/extension",
-    heard: new Set(), waitingPasskey: null, prompted: null, debug() {},
+    heard: new Set(), waitingPasskey: null, question: () => null, debug() {},
     addEventListener: (_kind, handler) => { listener = handler; },
-    send() {}, closePrompt() {}, answerPage() {},
+    send() {}, closeQuestion() {}, answerPage() {},
   });
   listener({ source: window, data: { source: "myle-passkeys/page", id: "q1", kind: "conditional", options: {} } });
   assert.equal(JSON.stringify(posted), JSON.stringify([{ source: "myle-passkeys/extension", kind: "ack", id: "q1" }]));
 });
 async function pagehide() {
-  const content = (await readFile(new URL("content.js", extension), "utf8")).replace(/\r\n/g, "\n");
   const start = content.indexOf('  addEventListener("pagehide", (event) => {');
   assert.ok(start >= 0);
   const end = content.indexOf("\n  });", start) + 7;
   const sent = [];
   let leaving;
   const context = vm.createContext({
-    prompted: "prompt", waitingPasskey: { id: "conditional" }, bar: {},
-    hidePanel() {}, hide() {}, send: (message) => sent.push(message),
+    asked: "prompt", question: () => context.asked, claim: (id) => (context.asked = id), waitingPasskey: { id: "conditional" },
+    my: { hideCard() {} }, send: (message) => sent.push(message),
     addEventListener: (_kind, handler) => { leaving = handler; },
   });
   vm.runInContext(content.slice(start, end), context);
@@ -446,7 +464,7 @@ test("the actual pagehide handler cancels prompted and conditional passkey reque
   const { context, sent, leaving } = await pagehide();
   leaving({ persisted: false });
   assert.deepEqual(sent.filter((message) => message.type === "passkeyCancel").map((message) => message.requestId).sort(), ["conditional", "prompt"]);
-  assert.equal(context.prompted, null);
+  assert.equal(context.asked, null);
   assert.equal(context.waitingPasskey, null);
 });
 test("a page kept in the back/forward cache keeps its waiting sign-in form", async () => {
@@ -637,7 +655,7 @@ test("passkey sites made at the same time share one salt", async () => {
     },
   };
   const { context } = await backgroundWithTab({ ok: true }, {}, defaultFrames(), storage);
-  const [a, b] = await Promise.all([context.passkeySiteKey("example.com"), context.passkeySiteKey("example.com")]);
+  const [a, b] = await Promise.all([context.fingerprint("example.com"), context.fingerprint("example.com")]);
   assert.equal(a, b);
   assert.equal(saltWrites, 1);
 });
@@ -646,6 +664,154 @@ test("asking to open MYLE twice within two seconds says nothing new happened", a
   assert.equal((await context.handle({ type: "open" }, popup)).throttled, undefined);
   assert.equal((await context.handle({ type: "open" }, popup)).throttled, true);
   assert.equal(asked.length, 1);
+});
+// --- One program for the quick requests ----------------------------------------------------
+test("requests in a row share one MYLE.exe, which goes after a quiet minute", async () => {
+  const timers = new Map();
+  let next = 1;
+  const { context, asked, lines } = await backgroundWithTab({ ok: true, enabled: true, state: "unlocked" }, {
+    setTimeout(callback, milliseconds) { timers.set(next, { callback, milliseconds }); return next++; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  const answers = await Promise.all([context.ask({ type: "status" }), context.ask({ type: "logins", url: page.url })]);
+  await context.ask({ type: "known" });
+  assert.ok(answers.every((answer) => answer.ok));
+  assert.equal(asked.length, 3);
+  assert.equal(lines.length, 1);
+  const quiet = [...timers.values()].filter(({ milliseconds }) => milliseconds === 60_000);
+  assert.equal(quiet.length, 1);
+  quiet[0].callback();
+  assert.equal(lines[0].open, false);
+  await context.ask({ type: "status" });
+  assert.equal(lines.length, 2, "the next request starts another");
+});
+test("an answer goes to the request it is for, also when an earlier one was slow", async () => {
+  const { context } = await backgroundWithTab(async (message) => ({ ok: true, for: message.type }));
+  const answers = await Promise.all(["status", "logins", "totp", "fill"].map((type) => context.ask({ type })));
+  assert.deepEqual(answers.map((answer) => answer.for), ["status", "logins", "totp", "fill"]);
+});
+test("opening MYLE and passkeys, which wait for the user, never hold the line up", async () => {
+  const { context, lines } = await backgroundWithTab((message) => (message.type === "open" ? new Promise(() => {}) : { ok: true }));
+  void context.openApp();
+  assert.equal((await context.ask({ type: "status" })).ok, true);
+  assert.equal(lines.length, 1);
+});
+// --- Offering to save -------------------------------------------------------------------------
+const sent = (extra = {}) => ({ type: "submitted", username: "ana@example.com", password: "new one", ...extra });
+const vaultSays = (known) => (message) => (message.type === "known" ? known : { ok: true, enabled: true, state: "unlocked", logins: [], sites: [] });
+test("a two-step sign-in is offered with the user name of its first step", async () => {
+  const { context, asked } = await backgroundWithTab(vaultSays({ ok: true, known: false, logins: [] }));
+  await context.handle({ type: "step", username: "ana@gmail.com" }, page);
+  await context.handle(sent({ username: "" }), page);
+  assert.equal(JSON.parse(asked.find((message) => JSON.parse(message).type === "known")).username, "ana@gmail.com");
+  assert.equal((await context.handle({ type: "pending" }, page)).username, "ana@gmail.com");
+  // Neither another tab nor another website hears of it.
+  const other = { ...page, tab: { id: 8, active: true } };
+  await context.handle(sent({ username: "" }), other);
+  assert.equal((await context.handle({ type: "pending" }, other)).username, "");
+});
+test("with MYLE closed a new login is still offered, and saving opens MYLE first", async () => {
+  let open = false;
+  const { context, asked } = await backgroundWithTab((message) => {
+    if (message.type === "open") return ((open = true), { ok: true });
+    if (!open) return { ok: false, error: "notRunning" };
+    if (message.type === "status") return { ok: true, enabled: true, state: "unlocked" };
+    if (message.type === "known") return { ok: true, known: false, into: null };
+    return { ok: true, updated: false };
+  });
+  await context.handle(sent(), page);
+  const pending = await context.handle({ type: "pending" }, page);
+  assert.deepEqual([pending.locked, pending.closed], [true, true]);
+  const answer = await context.handle({ type: "save", nonce: pending.nonce, username: "ana@example.com" }, page);
+  assert.equal(answer.ok, true);
+  const saves = asked.map((message) => JSON.parse(message)).filter((message) => message.type === "save");
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].password, "new one");
+});
+test("with MYLE closed an account it is known to have is not offered again", async () => {
+  let open = true;
+  const { context } = await backgroundWithTab((message) => {
+    if (!open) return { ok: false, error: "notRunning" };
+    return message.type === "logins" ? { ok: true, logins: [{ id: "a", username: "ana@example.com" }] } : { ok: true, sites: [] };
+  });
+  await context.handle({ type: "logins" }, page);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  open = false;
+  await context.handle(sent(), page);
+  assert.equal(await context.handle({ type: "pending" }, page), null);
+  await context.handle(sent({ username: "ben@example.com" }), page);
+  assert.equal((await context.handle({ type: "pending" }, page)).username, "ben@example.com");
+  const kept = JSON.stringify(context.chrome.storage.local.kept);
+  assert.ok(!/ana|google/.test(kept), "remembered without names");
+});
+test("a changed password goes into the login the user picks, on a website with several", async () => {
+  const logins = [{ id: "a", title: "Ana" }, { id: "b", title: "Ben" }];
+  const { context, asked } = await backgroundWithTab(vaultSays({ ok: true, known: false, into: null, logins }));
+  // The one filled in this tab a moment ago is the likeliest.
+  await context.handle({ type: "fill", id: "b" }, page);
+  await context.handle(sent({ username: "" }), page);
+  const pending = await context.handle({ type: "pending" }, page);
+  assert.deepEqual(pending.logins.map((login) => login.id), ["a", "b"]);
+  assert.equal(pending.into, "b");
+  assert.equal(JSON.stringify(pending).includes("new one"), false, "the page never gets the password back");
+  await context.handle({ type: "save", nonce: pending.nonce, id: "a", username: "" }, page);
+  const save = asked.map((message) => JSON.parse(message)).find((message) => message.type === "save");
+  assert.deepEqual([save.id, save.password, save.fresh], ["a", "new one", false]);
+});
+test("a password typed wrong is not offered once the right one went through", async () => {
+  const { context } = await backgroundWithTab((message) =>
+    message.type === "known" ? { ok: true, known: message.password === "right", logins: [] } : { ok: true, sites: [] });
+  await context.handle(sent({ password: "wrogn" }), page);
+  await context.handle(sent({ password: "right" }), page);
+  assert.equal(await context.handle({ type: "pending" }, page), null);
+});
+test("the sent password leaves the browser's memory on time, with no page asking for it", async () => {
+  const alarms = new Map();
+  let ring;
+  const storage = emptyStorage();
+  const { context } = await backgroundWithTab(vaultSays({ ok: true, known: false, logins: [] }), {}, defaultFrames(), storage, {
+    create: (name, { when }) => alarms.set(name, when), clear: async (name) => alarms.delete(name), onAlarm: { addListener: (fn) => (ring = fn) },
+  });
+  await context.handle(sent(), page);
+  assert.ok(storage.session.kept["pending:7"]);
+  const when = alarms.get("pending:7");
+  assert.ok(when > Date.now() + 55_000 && when < Date.now() + 65_000, "a minute without a page");
+  storage.session.kept["pending:7"].at -= 61_000;
+  ring({ name: "pending:7" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(storage.session.kept["pending:7"], undefined);
+});
+test("“Never here” goes to the vault, and holds while MYLE is closed", async () => {
+  let open = true;
+  const { context, asked } = await backgroundWithTab((message) => {
+    if (!open) return { ok: false, error: "notRunning" };
+    return message.type === "known" ? { ok: true, known: false, logins: [] } : { ok: true };
+  });
+  await context.handle(sent(), page);
+  const { nonce } = await context.handle({ type: "pending" }, page);
+  await context.handle({ type: "never", nonce }, page);
+  assert.equal(asked.map((message) => JSON.parse(message)).find((message) => message.type === "never").url, page.url);
+  assert.equal(await context.handle({ type: "pending" }, page), null);
+  open = false;
+  await context.handle(sent(), { ...page, url: "https://myaccount.google.com/" });
+  assert.equal(await context.handle({ type: "pending" }, { ...page, url: "https://myaccount.google.com/" }), null, "all of the site");
+});
+test("a copy loaded from MYLE's folder loads itself again once for each newer version there", async () => {
+  let reloads = 0;
+  const storage = emptyStorage();
+  const { context } = await backgroundWithTab({ ok: true }, {}, defaultFrames(), storage);
+  Object.assign(context.chrome.runtime, { reload: () => reloads++ });
+  vm.runInContext('about.extVersion = "12.0.0"', context);
+  context.chrome.management = { getSelf: async () => ({ installType: "development" }) };
+  await context.learn({ ok: true, theme: "navy", extension: "12.0.0" });
+  assert.equal(reloads, 0);
+  assert.equal(storage.local.kept.theme, "navy", "its own pages follow MYLE's theme");
+  await context.learn({ ok: true, extension: "12.1.0" });
+  await context.learn({ ok: true, extension: "12.1.0" });
+  assert.equal(reloads, 1);
+  context.chrome.management = { getSelf: async () => ({ installType: "normal" }) };
+  await context.learn({ ok: true, extension: "13.0.0" });
+  assert.equal(reloads, 1, "the store's copy updates itself");
 });
 // --- 2FA right after signing in --------------------------------------------------------
 test("a password filled or sent makes the site's next page watch for its 2FA field, for five minutes", async () => {

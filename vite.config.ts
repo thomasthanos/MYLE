@@ -1,4 +1,4 @@
-import { defineConfig, type UserConfig } from "vite";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -12,6 +12,22 @@ const target = resolve(project, "backend/target");
 const myleConfig = JSON.parse(readFileSync(resolve(project, "package.json"), "utf8")).myle ?? {};
 const extensionUrl: string = myleConfig.extensionUrl ?? "";
 const firefoxExtensionUrl: string = myleConfig.firefoxExtensionUrl ?? "";
+
+/**
+ * The start-up window's icon goes into its HTML. As a file of its own it would
+ * be asked for just while the main window is being made, which holds every
+ * answer up, and the first frames would have no icon.
+ */
+const splashIcon: Plugin = {
+  name: "splash-icon",
+  transformIndexHtml: {
+    order: "pre",
+    handler: (html) => html.replace('src="/lib/assets/logo.png"', () => {
+      const picture = readFileSync(resolve(frontend, "lib/assets/logo.png"));
+      return `src="data:image/png;base64,${picture.toString("base64")}"`;
+    }),
+  },
+};
 
 // https://v2.tauri.app/start/frontend/vite/
 //
@@ -30,7 +46,7 @@ export default defineConfig(({ mode }): UserConfig => {
   return {
     root: frontend,
     envDir: project,
-    plugins: [svelte()],
+    plugins: [svelte(), splashIcon],
     define: {
       "import.meta.env.VITE_EXTENSION_URL": JSON.stringify(extensionUrl),
       "import.meta.env.VITE_FIREFOX_EXTENSION_URL": JSON.stringify(firefoxExtensionUrl),

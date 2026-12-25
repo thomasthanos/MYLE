@@ -87,11 +87,11 @@
 
   .warn {
     display: grid;
-    color: var(--notice, #ffb454);
+    color: var(--warn);
   }
 
   h2 {
-    font-size: 17px;
+    font-size: var(--fs-xl);
     overflow-wrap: anywhere;
   }
 

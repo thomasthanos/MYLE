@@ -11,5 +11,5 @@
 </script>
 
 <button class="btn" class:primary={!started} type="button" disabled={disabled && !started} title={disabled && !started ? hint : undefined} onclick={() => void page.setStarted(feature, !started)}>
-  {#if started}<Square size={13} />Stop{:else}<Play size={13} />Start{/if}
+  {#if started}<Square size={13} /> Stop{:else}<Play size={13} /> Start{/if}
 </button>

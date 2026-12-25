@@ -12,7 +12,7 @@
     <span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
     <span class="art-key"><KeyRound size={21} /></span>
     <span class="art-fingerprint"><Fingerprint size={24} /></span>
-    <div class="vault-mark"><Logo size={98} /></div>
+    <div class="vault-mark"><Logo size={112} /></div>
     <span class="art-lock"><LockKeyhole size={17} /></span>
   </div>
   <div class="intro">
@@ -35,22 +35,22 @@
   .vault-art { position: relative; display: grid; place-items: center; flex: none; width: 200px; height: 156px; }
   .orbit { position: absolute; width: 178px; height: 120px; border: 1px solid rgb(var(--accent-rgb) / .18); border-radius: 50%; transform: rotate(-27deg); }
   .orbit-two { width: 146px; height: 146px; border-color: rgb(255 255 255 / .05); transform: rotate(20deg); }
-  .vault-mark { display: grid; place-items: center; width: 108px; height: 112px; border: 1px solid rgb(255 255 255 / .12); border-radius: 27px; background: var(--bg-solid-panel); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 18px 36px -16px #000; transform: rotate(-7deg); }
-  .art-key, .art-fingerprint, .art-lock { position: absolute; z-index: 1; display: grid; place-items: center; border: 1px solid rgb(255 255 255 / .14); border-radius: 13px; background: var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / .09), 0 8px 20px -10px #000; color: var(--icon-neutral); }
+  .vault-mark { filter: drop-shadow(0 14px 18px rgb(0 0 0 / .55)); transform: rotate(-7deg); }
+  .art-key, .art-fingerprint, .art-lock { position: absolute; z-index: 1; display: grid; place-items: center; border: 1px solid rgb(255 255 255 / .14); border-radius: var(--radius-md); background: var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / .09), 0 8px 20px -10px #000; color: var(--icon-neutral); }
   .art-key { top: 14px; left: 9px; width: 42px; height: 42px; transform: rotate(-12deg); }
   .art-fingerprint { right: 0; bottom: 20px; width: 48px; height: 48px; transform: rotate(10deg); }
-  .art-lock { right: 51px; bottom: 12px; width: 31px; height: 31px; border-radius: 10px; color: rgb(var(--accent-soft-rgb)); }
+  .art-lock { right: 51px; bottom: 12px; width: 31px; height: 31px; border-radius: var(--radius-sm); color: rgb(var(--accent-soft-rgb)); }
   .intro { width: 100%; text-align: center; }
   h1 { margin: 0 0 12px; font-family: var(--font-handwritten); font-size: clamp(29px, 8vw, 36px); font-weight: 700; line-height: 1.15; letter-spacing: -.6px; }
-  .intro p { max-width: 340px; margin: auto; color: var(--text-2); font-size: 15px; line-height: 1.5; }
-  .connect { width: 100%; min-width: 0; padding: 20px 18px 18px; border-radius: 24px; background: linear-gradient(160deg, rgb(255 255 255 / .055), transparent 55%), var(--bg-solid-panel); box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), 0 18px 40px -24px #000; }
+  .intro p { max-width: 340px; margin: auto; color: var(--text-2); font-size: var(--fs-lg); line-height: 1.5; }
+  .connect { width: 100%; min-width: 0; padding: 20px 18px 18px; border-radius: var(--radius-lg); background: linear-gradient(160deg, rgb(255 255 255 / .055), transparent 55%), var(--bg-solid-panel); box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), 0 18px 40px -24px #000; }
   .connect-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; text-align: left; }
-  .device-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border: 1px solid rgb(var(--accent-rgb) / .22); border-radius: 13px; background: rgb(var(--accent-rgb) / .1); color: var(--accent); }
+  .device-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border: 1px solid rgb(var(--accent-rgb) / .22); border-radius: var(--radius-md); background: rgb(var(--accent-rgb) / .1); color: var(--accent); }
   .connect-heading > div { min-width: 0; overflow-wrap: anywhere; }
-  h2 { margin: 0 0 4px; font-family: var(--font-sans); font-size: 17px; font-weight: 650; line-height: 1.3; }
-  .connect-heading p { color: var(--text-3); font-size: 13px; line-height: 1.4; }
-  .account-note { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--glass-border); color: var(--text-3); font-size: 12.5px; text-align: center; line-height: 1.5; }
-  .privacy { display: flex; align-items: flex-start; justify-content: center; gap: 9px; color: var(--text-3); font-size: 12px; line-height: 1.5; text-align: left; }
+  h2 { margin: 0 0 4px; font-family: var(--font-sans); font-size: var(--fs-xl); font-weight: 650; line-height: 1.3; }
+  .connect-heading p { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.4; }
+  .account-note { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--glass-border); color: var(--text-3); font-size: var(--fs-sm); text-align: center; line-height: 1.5; }
+  .privacy { display: flex; align-items: flex-start; justify-content: center; gap: 9px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; text-align: left; }
   .privacy :global(svg) { flex: none; margin-top: 2px; }
   /* Short screens stay compact; all content remains reachable by scrolling. */
   @media (max-height: 800px) { .welcome { gap: 18px; padding-top: 12px; } }

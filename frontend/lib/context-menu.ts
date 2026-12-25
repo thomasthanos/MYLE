@@ -9,7 +9,7 @@ export interface PageAction {
   run: () => void | Promise<void>;
 }
 /** What a page offers for a right-click at (x, y) on `target`. */
-export type ActionSource = (target: HTMLElement, x: number, y: number) => PageAction[];
+type ActionSource = (target: HTMLElement, x: number, y: number) => PageAction[];
 const sources = new Map<Element, ActionSource>();
 /* An attachment (`{@attach contextActions(...)}`): right-clicks inside the element list its actions first in the shared menu. */
 export function contextActions(source: ActionSource) {
@@ -28,7 +28,7 @@ export function actionsAt(target: HTMLElement, x: number, y: number): PageAction
   }
   return [];
 }
-export interface TextContext {
+interface TextContext {
   editable: boolean;
   disabled: boolean;
   readOnly: boolean;

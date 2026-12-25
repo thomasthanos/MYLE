@@ -45,6 +45,14 @@ impl ProjectBackupsState {
     pub(crate) fn is_running(&self) -> bool {
         self.lock().is_some()
     }
+    /// What runs and must not be cut short, for the question before MYLE closes.
+    pub(crate) fn work(&self) -> Option<String> {
+        match self.lock().as_ref()?.1 {
+            Job::Backup => Some("A project backup".into()),
+            Job::Restore => Some("Restoring a project".into()),
+            Job::Compare => None,
+        }
+    }
     /// Cancels the running job if it is `job` (any job: `None`).
     pub(crate) fn cancel(&self, job: Option<Job>) -> bool {
         match self.lock().as_ref() {

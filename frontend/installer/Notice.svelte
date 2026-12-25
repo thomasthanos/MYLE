@@ -51,8 +51,8 @@
     </div>
   </header>
 
-  <main class="content">
-    <div class="icon-badge" aria-hidden="true">
+  <main>
+    <span class="icon" aria-hidden="true">
       {#if kind === "error"}
         <CircleAlert size={22} strokeWidth={2.2} />
       {:else if kind === "info"}
@@ -60,173 +60,42 @@
       {:else}
         <TriangleAlert size={22} strokeWidth={2.2} />
       {/if}
-    </div>
+    </span>
 
-    <div class="text-body">
+    <div class="words">
       <h2>{title}</h2>
-      <p class="message selectable">{message}</p>
+      <p class="selectable">{message}</p>
     </div>
   </main>
 
-  <footer class="footer">
+  <footer>
     <button type="button" class="btn" onclick={close}>Close</button>
     <button type="button" class="btn primary" onclick={handleAction}>{actionLabel}</button>
   </footer>
 </div>
 
 <style>
-  .notice-window {
-    width: 100%;
-    height: 100dvh;
-    display: flex;
-    flex-direction: column;
-    background: radial-gradient(ellipse at 50% 0%, #232325 0%, #131315 65%, #0b0b0d 100%);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 12px;
-    box-shadow:
-      0 18px 45px rgba(0, 0, 0, 0.75),
-      inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    color: #f5f5f7;
-    font-family: var(--font-sans, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif);
-    overflow: hidden;
-    user-select: none;
-  }
+  .notice-window { --tone: var(--warn); display: flex; flex-direction: column; width: 100%; height: 100dvh; overflow: hidden; border: 1px solid var(--frame-line); border-radius: var(--radius-md); background: var(--shell-fill); user-select: none; }
 
-  .titlebar {
-    position: relative;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: 38px;
-    padding: 0 8px 0 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent);
-  }
+  .error { --tone: var(--danger); }
 
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--font-titlebar);
-    font-size: 14.5px;
-    font-weight: 400;
-    pointer-events: none;
-  }
+  .info { --tone: var(--info); }
 
-  .name {
-    font-weight: 500;
-    letter-spacing: 0.01em;
-    background: linear-gradient(180deg, #ffffff 30%, #aaaaac 130%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
+  .titlebar { display: flex; flex: none; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--frame-line); }
 
-  .badge {
-    padding: 1px 7px;
-    border-radius: 999px;
-    font-family: var(--font-brand);
-    font-size: 10.5px;
-    font-weight: 600;
-    color: #dadadc;
-    background: rgba(107, 133, 255, 0.14);
-    box-shadow: inset 0 0 0 1px rgba(107, 133, 255, 0.25);
-  }
+  .brand { display: flex; align-items: center; gap: 9px; font-family: var(--font-titlebar); font-size: 15px; font-weight: 400; font-synthesis: none; pointer-events: none; }
 
-  .controls {
-    display: flex;
-    align-items: center;
-  }
+  .badge { padding: 2px 8px; border-radius: var(--radius-xs); background: rgb(255 255 255 / 0.08); color: var(--text-2); font-family: var(--font-sans); font-size: var(--fs-xs); font-weight: 600; }
 
-  .content {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    align-items: flex-start;
-    gap: 16px;
-    padding: 18px 20px 10px;
-  }
+  main { display: flex; flex: 1; align-items: flex-start; gap: 16px; min-height: 0; padding: 20px 20px 10px; }
 
-  .icon-badge {
-    flex: none;
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    display: grid;
-    place-items: center;
-    margin-top: 2px;
-  }
+  .icon { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: var(--tile-radius); background: color-mix(in srgb, var(--tone) 14%, var(--well)); box-shadow: var(--sunk); color: var(--tone); }
 
-  /* Warning / Already running */
-  .warning .icon-badge {
-    background: radial-gradient(circle at 35% 35%, rgba(245, 158, 11, 0.28), rgba(245, 158, 11, 0.08));
-    border: 1px solid rgba(245, 158, 11, 0.4);
-    color: #fbbf24;
-    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.22);
-  }
+  .words { flex: 1; min-width: 0; }
 
-  /* Error */
-  .error .icon-badge {
-    background: radial-gradient(circle at 35% 35%, rgba(239, 68, 68, 0.28), rgba(239, 68, 68, 0.08));
-    border: 1px solid rgba(239, 68, 68, 0.4);
-    color: #f87171;
-    box-shadow: 0 4px 14px rgba(239, 68, 68, 0.22);
-  }
+  h2 { font-size: var(--fs-xl); line-height: 1.3; }
 
-  /* Info */
-  .info .icon-badge {
-    background: radial-gradient(circle at 35% 35%, rgba(59, 130, 246, 0.28), rgba(59, 130, 246, 0.08));
-    border: 1px solid rgba(59, 130, 246, 0.4);
-    color: #60a5fa;
-    box-shadow: 0 4px 14px rgba(59, 130, 246, 0.22);
-  }
+  p { margin-top: 5px; color: var(--text-2); font-size: var(--fs-md); line-height: 1.5; overflow-wrap: anywhere; }
 
-  .text-body {
-    flex: 1;
-    min-width: 0;
-  }
-
-  h2 {
-    font-size: 16px;
-    font-weight: 650;
-    line-height: 1.3;
-    color: #ffffff;
-    margin: 0 0 6px;
-    letter-spacing: -0.01em;
-  }
-
-  .message {
-    font-size: 13px;
-    line-height: 1.5;
-    color: #b9b9bb;
-    margin: 0;
-    word-break: break-word;
-  }
-
-  .footer {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    padding: 12px 18px 16px;
-  }
-
-  .btn {
-    height: 32px;
-    padding: 0 14px;
-    border-radius: 8px;
-    font-size: 12.5px;
-    font-weight: 550;
-    cursor: pointer;
-    transition: filter 140ms, transform 100ms;
-  }
-
-  .btn:hover {
-    filter: brightness(1.1);
-  }
-
-  .btn:active {
-    transform: translateY(0.5px);
-  }
+  footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; }
 </style>

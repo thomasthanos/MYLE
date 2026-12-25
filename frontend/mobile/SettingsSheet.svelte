@@ -46,7 +46,7 @@
 
   .sheet-heading { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -10px -2px 0; padding: 10px 2px 6px; background: var(--bg-1); }
 
-  .sheet-heading h2 { margin: 0; font-family: var(--font-display); font-size: 18px; }
+  .sheet-heading h2 { margin: 0; font-family: var(--font-sans); font-size: var(--fs-xl); }
 
   .sheet-heading .icon-btn { width: 48px; height: 48px; flex: none; }
 </style>

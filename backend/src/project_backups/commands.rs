@@ -222,7 +222,7 @@ pub async fn project_backups_set_provider(
                 .iter()
                 .find(|cloud| {
                     cloud.provider == provider
-                        && super::walk::same_path(Path::new(&cloud.path), &wanted)
+                        && crate::paths::same(Path::new(&cloud.path), &wanted)
                 })
                 .map(|cloud| PathBuf::from(&cloud.path))
                 .ok_or("That folder is not one of the cloud folders found on this PC.")?
@@ -565,7 +565,7 @@ fn bring_online(path: &Path, sink: &ChannelSink) -> Result<bool, Failure> {
     let started = onedrive::start_onedrive(&[path.to_path_buf()]).is_some()
         || detection::detect_folders().iter().any(|folder| {
             folder.provider == CloudProvider::Dropbox
-                && store::inside(path, &folder.path)
+                && crate::paths::inside(path, &folder.path)
                 && matches!(
                     launch::start_dropbox(),
                     Ok(Started::Launched | Started::AlreadyRunning)
@@ -573,7 +573,7 @@ fn bring_online(path: &Path, sink: &ChannelSink) -> Result<bool, Failure> {
         })
         || detection::detect_folders().iter().any(|folder| {
             folder.provider == CloudProvider::GoogleDrive
-                && store::inside(path, &folder.path)
+                && crate::paths::inside(path, &folder.path)
                 && matches!(
                     launch::start_google_drive(),
                     Ok(Started::Launched | Started::AlreadyRunning)
@@ -585,10 +585,13 @@ fn bring_online(path: &Path, sink: &ChannelSink) -> Result<bool, Failure> {
     sink.message("Starting the cloud app that keeps the project's online-only files…");
     wait_until(OFFLINE_WAIT, sink, || onedrive::readable(path))
 }
-/// Closes `exe` (asking first, then forcing), never MYLE itself.
-async fn close_program(exe: &str) {
-    if store::is_own_program(exe) || !launch::process_running(exe) {
-        return;
+/// How long a program gets to close by itself: it may have a lot to save.
+const CLOSE_WAIT: Duration = Duration::from_secs(12);
+/// Asks `exe` to close and waits for it; never MYLE itself. One that stays (it
+/// may be asking whether to save) is only ended by force when the user said so.
+async fn close_program(exe: &str, by_force: bool, cancelled: impl Fn() -> bool) -> Result<(), Failure> {
+    if store::is_own_program(exe) || !crate::processes::runs_here(exe) {
+        return Ok(());
     }
     let own = format!("PID ne {}", std::process::id());
     let run = |force: bool| {
@@ -603,15 +606,26 @@ async fn close_program(exe: &str) {
             .stderr(Stdio::null());
         command
     };
-    let _ = run(false).status().await;
-    for _ in 0..6 {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        if !launch::process_running(exe) {
-            return;
+    for force in [false, true] {
+        if force && !by_force {
+            break;
+        }
+        let _ = run(force).status().await;
+        let until = std::time::Instant::now() + if force || by_force { Duration::from_secs(3) } else { CLOSE_WAIT };
+        while std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if !crate::processes::runs_here(exe) {
+                return Ok(());
+            }
+            if cancelled() {
+                return Err(Failure::Cancelled);
+            }
         }
     }
-    let _ = run(true).status().await;
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    Err(Failure::Coded(
+        "APP_STILL_OPEN",
+        format!("{exe} is still open. It may be asking whether to save: answer it and try again, or let MYLE close it by force."),
+    ))
 }
 /// The result code the page acts on for a failure.
 fn code_of(failure: &Failure) -> Option<&'static str> {
@@ -633,8 +647,10 @@ pub async fn project_backups_backup(
     project_ids: Vec<String>,
     on_event: Channel<ProjectBackupsEvent>,
     incremental: Option<bool>,
+    close_by_force: Option<bool>,
 ) -> Result<BackupRun, String> {
     let incremental = incremental.unwrap_or(false);
+    let by_force = close_by_force.unwrap_or(false);
     let running = state.begin(Job::Backup)?;
     let version = app.package_info().version.to_string();
     let settings = blocking(store::load).await??;
@@ -658,7 +674,7 @@ pub async fn project_backups_backup(
             project_id: project.id.clone(),
             name: project.name.clone(),
         });
-        let result = backup_one(&project, &version, &on_event, &running, incremental).await;
+        let result = backup_one(&project, &version, &on_event, &running, incremental, by_force).await;
         let (ok, code, error, outcome) = match result {
             Ok(outcome) => (true, None, None, Some(outcome)),
             Err(failure) => (
@@ -747,6 +763,7 @@ async fn backup_one(
     channel: &Channel<ProjectBackupsEvent>,
     running: &std::sync::Arc<Running>,
     incremental: bool,
+    by_force: bool,
 ) -> Result<BackupOutcome, Failure> {
     if project.source_path.trim().is_empty() || !Path::new(&project.source_path).is_dir() {
         return Err(Failure::SourceMissing);
@@ -763,7 +780,7 @@ async fn backup_one(
         let _ = channel.send(ProjectBackupsEvent::Message {
             text: format!("Closing {exe}…"),
         });
-        close_program(exe).await;
+        close_program(exe, by_force, || running.cancelled()).await?;
     }
     let (job, version, channel, running) = (
         project.clone(),
@@ -830,7 +847,7 @@ pub async fn project_backups_restore(
             return Err("Choose the folder to restore into.".to_string());
         }
         let source = Path::new(&project.source_path);
-        if !project.source_path.trim().is_empty() && (store::inside(&target, source) || super::walk::same_path(&target, source)) {
+        if !project.source_path.trim().is_empty() && (crate::paths::inside(&target, source) || crate::paths::same(&target, source)) {
             return Err("Choose a folder outside the project folder: the next backup would take the restored copy too.".into());
         }
         super::incremental::restore(&dir, &project.app_name, &target, &|| running.cancelled())

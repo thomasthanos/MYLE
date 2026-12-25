@@ -73,12 +73,13 @@ pub(crate) async fn bootstrap_app(window: tauri::WebviewWindow) -> Result<Bootst
     if window.label() != "main" {
         return Err("Bootstrap is available only in the main window.".into());
     }
+    crate::opening::reached(window.app_handle(), crate::opening::Stage::Data);
     let (page, first_boot) = {
         let mut launch = LAUNCH.lock().unwrap_or_else(|error| error.into_inner());
         let first = !launch.connected;
         let page = launch.pending.take().or_else(|| {
             if first {
-                crate::page_asked(&std::env::args().collect::<Vec<_>>())
+                crate::page_asked(&crate::arguments().collect::<Vec<_>>())
             } else {
                 None
             }

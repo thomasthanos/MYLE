@@ -38,13 +38,6 @@ export function nextEpisode(episodes: readonly Watch[]): number | null {
   return next < 0 ? null : next;
 }
 
-export function clock(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
-  const hours = Math.floor(seconds / 3600);
-  const minute = String(Math.floor(seconds / 60) % 60);
-  return (hours ? hours + ":" + minute.padStart(2, "0") : minute) + ":" + String(seconds % 60).padStart(2, "0");
-}
-
 type Earlier = { positions?: Record<string, number>; progress?: Record<string, number> };
 
 /** Progress used to be kept in this page's own storage. */

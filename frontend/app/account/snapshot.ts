@@ -5,7 +5,8 @@ import { settings } from "../../lib/settings.svelte";
 import { notifyStorageRestored } from "../../lib/storage";
 import type { GameSavesSettings } from "../pages/game-saves/api";
 import type { PageState, SyncedProjects } from "../pages/github-releases/api";
-export const SYNCED_KEYS = [
+import { errorMessage } from "../../lib/errors";
+const SYNCED_KEYS = [
   "myle.dark",
   "myle.sidebar.collapsed",
   "myle.apps.filter",
@@ -15,18 +16,19 @@ export const SYNCED_KEYS = [
   "myle.gameSaves.tab",
   "myle.gameSaves.filter",
   "cleaner.selected",
+  "cleaner.unticked",
   // View choices only: scan results and paths never leave this PC.
   "myle.diskAnalyzer.sizeMode",
   "myle.diskAnalyzer.view",
 ] as const;
 /** Announced by the Game Saves page (see `notifyChange`), not a storage key. */
-export const GAME_SAVES_CHANGE = "gameSaves";
+const GAME_SAVES_CHANGE = "gameSaves";
 export const GITHUB_PROJECTS_CHANGE = "githubReleases.projects";
 export const PROJECTS_UPDATED_AT_KEY = "myle.githubReleases.projectsUpdatedAt";
 export function isSynced(key: string): boolean {
   return key === GAME_SAVES_CHANGE || key === GITHUB_PROJECTS_CHANGE || (SYNCED_KEYS as readonly string[]).includes(key);
 }
-export interface SyncedGameSaves {
+interface SyncedGameSaves {
   backupFolder?: string | null;
   schedule: string;
   scheduleTime: string;
@@ -101,6 +103,6 @@ export async function apply(snapshot: Snapshot, includeGithubProjects = false): 
     await gameSavesState.applySyncedSettings(updated);
     return null;
   } catch (error) {
-    return `Game Saves settings were not applied: ${error instanceof Error ? error.message : String(error)}`;
+    return `Game Saves settings were not applied: ${errorMessage(error)}`;
   }
 }

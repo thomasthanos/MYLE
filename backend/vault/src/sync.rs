@@ -254,15 +254,21 @@ pub async fn run(cloud: Option<Cloud>, state: &VaultCell) -> Result<SyncResult, 
                 state.with_quiet(|vault| vault.adopt(remote, items))?;
                 return Ok(SyncResult::Adopted);
             }
-            if dirty {
-                put_header(&cloud, &local, true).await?;
-                state.with_quiet(|vault| vault.header_synced(&local))?;
-            } else if state.with_quiet(|vault| vault.take_header(remote))? == HeaderStep::SendSeal
-                && let Some((ours, _)) = state.with_quiet(|vault| Ok(vault.sync_header()))?
-            {
-                // Taken in only if sealed with the vault key (take_header);
-                // a header from before seals gets this device's seal.
-                put_seal(&cloud, &ours).await?;
+            let step = if dirty {
+                state.with_quiet(|vault| vault.join_header(&remote))?;
+                HeaderStep::Nothing
+            } else {
+                // Taken in only if sealed with the vault key (take_header).
+                state.with_quiet(|vault| vault.take_header(remote))?
+            };
+            if let Some((ours, to_send)) = state.with_quiet(|vault| Ok(vault.sync_header()))? {
+                if to_send {
+                    put_header(&cloud, &ours, true).await?;
+                    state.with_quiet(|vault| vault.header_synced(&ours))?;
+                } else if step == HeaderStep::SendSeal {
+                    // A header from before seals gets this device's seal.
+                    put_seal(&cloud, &ours).await?;
+                }
             }
         }
     }
@@ -284,11 +290,11 @@ where
 {
     let mut sent = 0;
     let mut pending = 0;
-    let mut acknowledged = Vec::with_capacity(ACK_BATCH);
+    let mut acknowledged: Vec<&Record> = Vec::with_capacity(ACK_BATCH);
     for record in outgoing {
         match push(record).await {
             Ok(true) => {
-                acknowledged.push((record.id.as_str(), record.revision));
+                acknowledged.push(record);
                 sent += 1;
                 if acknowledged.len() == ACK_BATCH {
                     state.with_quiet(|vault| vault.mark_pushed_many(&acknowledged))?;

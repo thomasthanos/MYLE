@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "MYLE Passwords",
   "short_name": "MYLE Passwords",
-  "version": "11.1.1",
+  "version": "12.0.0",
   "description": "Fills in your saved logins from your MYLE password vault, and offers to save new ones.",
   "icons": {
     "16": "icons/16.png",
@@ -19,14 +19,21 @@
     }
   },
   "background": {
-    "scripts": ["psl.js", "background.js"]
+    "scripts": ["psl.js", "background/sites.js", "background/native.js", "background/offers.js", "background/passkeys.js", "background.js"]
   },
   "commands": {
     "_execute_action": {
       "description": "Show the logins for this page"
+    },
+    "open-menu": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "Open MYLE's menu in the page's sign-in field"
     }
   },
-  "permissions": ["nativeMessaging", "activeTab", "storage"],
+  "permissions": ["nativeMessaging", "activeTab", "storage", "alarms"],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
@@ -39,7 +46,7 @@
     },
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
-      "js": ["content.js"],
+      "js": ["content/core.js", "content/fields.js", "content/layer.js", "content/menu.js", "content/save.js", "content/passkeys.js", "content/codes.js"],
       "run_at": "document_idle",
       "all_frames": true
     }

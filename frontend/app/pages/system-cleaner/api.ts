@@ -39,12 +39,12 @@ export type CleanEvent =
         closeFirst?: string[];
       };
     };
-export interface ScanSummary {
+interface ScanSummary {
   bytes: number;
   /** Categories that need administrator rights to be measured fully. */
   locked: string[];
 }
-export interface CleanSummary {
+interface CleanSummary {
   freed: number;
   files: number;
   skipped: number;
@@ -63,6 +63,8 @@ export const cleanerApi = {
   isElevated: () => invoke<boolean>("cleaner_is_elevated"),
   scan: (onEvent: (e: ScanEvent) => void, ids?: string[]) =>
     invoke<ScanSummary>("cleaner_scan", { ids, onEvent: channel(onEvent) }),
+  /** Stops the scan that runs, the one of the system folders as well. */
+  cancelScan: () => invoke<void>("cleaner_cancel_scan"),
   /** The app or its administrator helper can access system folders. */
   adminReady: () => invoke<boolean>("cleaner_admin_ready"),
   /** Reports the system folders only, to be added to the user scan. */

@@ -39,6 +39,7 @@ const TEN_GB = 10 * 1024 ** 3;
 const MANY_FILES = 1000;
 /** The most warnings the Recycle Bin question lists one by one. */
 const CAUTIONS_SHOWN = 4;
+const KEPT_AFTER_LEAVING_MS = 30 * 60 * 1000;
 const isSizeMode = (v: unknown) => v === "size" || v === "alloc";
 const isView = (v: unknown) => v === "folders" || v === "files" || v === "types";
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -342,9 +343,20 @@ class DiskAnalyzerState {
     this.#anchor = id;
     this.focused = id;
   }
-  clearSelection() {
-    this.selection.clear();
-    this.#anchor = null;
+  #left: ReturnType<typeof setTimeout> | undefined;
+  /** The page is on screen again. */
+  opened() {
+    clearTimeout(this.#left);
+  }
+  /** A result is some 100 MB in memory: half an hour after leaving the page it is let go. */
+  leave() {
+    clearTimeout(this.#left);
+    this.#left = setTimeout(() => {
+      if (this.phase !== "ready") return;
+      this.#reset();
+      this.phase = "idle";
+      void diskApi.clear().catch(() => {});
+    }, KEPT_AFTER_LEAVING_MS);
   }
   /** Opens the list down to an item and brings it into view. */
   async showInTree(id: number) {

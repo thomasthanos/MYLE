@@ -3,10 +3,27 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::Duration;
 
-use crate::vault::Vault;
+use crate::vault::{Status, Vault};
 
 type PathFn = dyn Fn() -> Result<PathBuf, String> + Send + Sync;
+
+/// How long before the vault locks itself the user is told.
+const WARN_BEFORE: Duration = Duration::from_secs(30);
+/// The longest wait before looking again: the time to lock may be changed.
+const LOOK_AGAIN: Duration = Duration::from_secs(10);
+
+/// What the idle clock says now (`VaultCell::idle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Idle {
+    /// Nothing to do; look again after this long.
+    Wait(Duration),
+    /// It locks after this long, unless the user does something with it.
+    Soon(Duration),
+    /// It was open, and locked itself now.
+    Locked,
+}
 
 #[derive(Clone)]
 pub struct VaultCell {
@@ -59,9 +76,41 @@ impl VaultCell {
         })
     }
 
+    /// The user is at the vault's page: it stays open longer, if it is open.
+    pub fn touch(&self) {
+        if let Some(vault) = self.lock().as_mut()
+            && vault.status() == Status::Unlocked
+        {
+            vault.touch();
+        }
+    }
+
+    /// Locks the vault if it has not been used for as long as the user chose,
+    /// or `now` whatever the time. Never waits for one that is busy (an
+    /// unlock, a save): that is looked at again.
+    pub fn idle(&self, now: bool) -> Idle {
+        let Some(mut slot) = self.try_lock() else { return Idle::Wait(Duration::from_secs(1)) };
+        let Some(vault) = slot.as_mut().filter(|vault| vault.status() == Status::Unlocked) else {
+            return Idle::Wait(LOOK_AGAIN);
+        };
+        let limit = Duration::from_secs(u64::from(vault.prefs().auto_lock_minutes) * 60);
+        let left = limit.saturating_sub(vault.idle_for());
+        if now || (!limit.is_zero() && left.is_zero()) {
+            vault.lock();
+            return Idle::Locked;
+        }
+        if limit.is_zero() {
+            return Idle::Wait(LOOK_AGAIN);
+        }
+        if left <= WARN_BEFORE {
+            return Idle::Soon(left);
+        }
+        Idle::Wait((left - WARN_BEFORE).min(LOOK_AGAIN))
+    }
+
     /// Whether this device has a vault (made here or taken from the account).
     pub fn has_vault(&self) -> bool {
-        self.with_quiet(|vault| Ok(vault.status() != crate::vault::Status::New))
+        self.with_quiet(|vault| Ok(vault.status() != Status::New))
             .unwrap_or(false)
     }
 
@@ -73,8 +122,11 @@ impl VaultCell {
         let path = (self.path)()?;
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let icons = path.with_file_name(format!("{stem}-icons.bin"));
+        let draft = path.with_file_name(format!("{stem}-draft.bin"));
         let mut failure = None;
-        for file in [path.with_extension("tmp"), icons.with_extension("tmp"), icons, path] {
+        let mut files = crate::store::copies(&path);
+        files.extend([path.with_extension("tmp"), icons.with_extension("tmp"), icons, draft.with_extension("tmp"), draft, path]);
+        for file in files {
             if let Err(error) = std::fs::remove_file(&file)
                 && error.kind() != std::io::ErrorKind::NotFound
             {
@@ -89,7 +141,49 @@ impl VaultCell {
 mod tests {
     use super::*;
     use crate::crypto::KdfParams;
-    use crate::vault::Status;
+
+    #[test]
+    fn an_open_vault_warns_then_locks_and_only_the_user_puts_it_off() {
+        let path = std::env::temp_dir().join(format!("myle-idle-{}.vault", uuid::Uuid::new_v4()));
+        let cell_path = path.clone();
+        let cell = VaultCell::new(move || Ok(cell_path.clone()));
+        assert_eq!(cell.idle(true), Idle::Wait(LOOK_AGAIN), "nothing to lock, and no file opened for it");
+        assert!(cell.lock().is_none());
+        cell.with(|vault| {
+            vault.create("fixture", KdfParams::cheap_for_tests())?;
+            let mut prefs = vault.prefs();
+            prefs.auto_lock_minutes = 1;
+            vault.set_prefs(prefs)
+        })
+        .unwrap();
+        let unused_for = |seconds: u64| {
+            cell.lock().as_mut().unwrap().last_used = std::time::Instant::now() - Duration::from_secs(seconds);
+        };
+        assert_eq!(cell.idle(false), Idle::Wait(LOOK_AGAIN));
+        unused_for(25);
+        assert!(matches!(cell.idle(false), Idle::Wait(wait) if wait <= Duration::from_secs(5)), "in time for the warning");
+        unused_for(40);
+        // Reading the list, the sync, a browser: none of them is the user.
+        cell.with_quiet(Vault::summaries).unwrap();
+        assert!(matches!(cell.idle(false), Idle::Soon(left) if left <= Duration::from_secs(20)));
+        cell.touch();
+        assert_eq!(cell.idle(false), Idle::Wait(LOOK_AGAIN));
+        unused_for(60);
+        assert_eq!(cell.idle(false), Idle::Locked);
+        assert!(cell.with_quiet(Vault::summaries).is_err());
+        // Never by itself, but still at once when Windows locks.
+        cell.with(|vault| {
+            vault.unlock("fixture")?;
+            let mut prefs = vault.prefs();
+            prefs.auto_lock_minutes = 0;
+            vault.set_prefs(prefs)
+        })
+        .unwrap();
+        unused_for(3600);
+        assert_eq!(cell.idle(false), Idle::Wait(LOOK_AGAIN));
+        assert_eq!(cell.idle(true), Idle::Locked);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn clearing_a_device_removes_its_vault_cache_and_temporary_files() {
@@ -102,6 +196,8 @@ mod tests {
             vault.create("fixture", KdfParams::cheap_for_tests())?;
             let entry = serde_json::from_str(r#"{"title":"Fixture","password":"local secret"}"#).unwrap();
             vault.save(&entry)?;
+            vault.save(&entry)?;
+            vault.keep_draft(Some("{}"))?;
             vault.icons()?;
             vault.save_icons()
         }).unwrap();
@@ -112,10 +208,8 @@ mod tests {
         assert!(state.lock().is_none(), "decrypted entries and keys are dropped");
         assert!(!state.has_vault());
         assert_eq!(state.with_quiet(|vault| Ok(vault.status())).unwrap(), Status::New);
-        for name in ["passwords.vault", "passwords.tmp", "passwords-icons.bin", "passwords-icons.tmp"] {
-            assert!(!dir.join(name).exists(), "{name}");
-        }
-        assert!(dir.join("unrelated.txt").exists());
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["unrelated.txt"], "no copy, icon or draft stays");
         state.clear_local().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }

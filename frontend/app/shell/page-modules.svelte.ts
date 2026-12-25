@@ -1,4 +1,5 @@
 import type { Component } from "svelte";
+import { errorMessage } from "../../lib/errors";
 
 /** UI modules are shared by foreground navigation and background preloading. */
 export class PageModules<Props extends Record<string, unknown> = {}> {
@@ -17,7 +18,7 @@ export class PageModules<Props extends Record<string, unknown> = {}> {
         this.loaded = { ...this.loaded, [id]: component };
         this.errors = { ...this.errors, [id]: undefined };
       }, (error: unknown) => {
-        this.errors = { ...this.errors, [id]: error instanceof Error ? error.message : String(error) };
+        this.errors = { ...this.errors, [id]: errorMessage(error) };
       })
       .finally(() => this.#pending.delete(id));
     this.#pending.set(id, request);

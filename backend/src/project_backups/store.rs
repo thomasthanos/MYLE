@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use super::naming::{self, BACKUP_ROOT_NAME, CONFIG_MIRROR_FILE};
 use super::rules::{DEFAULT_PATTERNS, Pattern, RuleInput};
-use super::walk::same_path;
 use crate::cloud::CloudProvider;
+use crate::paths::inside;
 const FILE_NAME: &str = "project-backups.json";
 const MAX_PATTERNS: usize = 500;
 /// 2: names such as `target`, `out` and `release` are decided by the files
@@ -298,7 +298,7 @@ pub(crate) fn check_project(
         );
     }
     if let Some(root) = settings.backup_root()
-        && (same_path(source, &root) || inside(source, &root))
+        && (crate::paths::same(source, &root) || inside(source, &root))
     {
         return Err("The project folder is inside the backups folder.".into());
     }
@@ -338,19 +338,6 @@ pub(crate) fn check_project(
         ));
     }
     Ok(project)
-}
-/// `path` is strictly inside `folder` (Windows path rules).
-pub(crate) fn inside(path: &Path, folder: &Path) -> bool {
-    let text = |path: &Path| {
-        path.to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    let (path, folder) = (text(path), text(folder));
-    path.len() > folder.len() + 1
-        && path.starts_with(&folder)
-        && path.as_bytes()[folder.len()] == b'\\'
 }
 // ─── Import from backup_projects ──────────────────────────────────────────
 #[derive(Clone, Debug, Default, Serialize)]

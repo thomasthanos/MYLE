@@ -4,7 +4,7 @@
   import Code from "@lucide/svelte/icons/code";
   import Image from "@lucide/svelte/icons/image";
   import type { Change, DiffRow, FileDiff, SideInfo } from "./api";
-  import { formatBytes } from "./state.svelte";
+  import { formatBytes } from "../../../lib/format";
 
   let {
     change,
@@ -149,11 +149,11 @@
 {/if}
 
 <style>
-  .placeholder { display: flex; align-items: center; gap: 6px; padding: 12px 14px; color: var(--text-3); font-size: 12px; }
+  .placeholder { display: flex; align-items: center; gap: 6px; padding: 12px 14px; color: var(--text-3); font-size: var(--fs-sm); }
   .notes { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 0; }
-  .notes span { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 5px; background: rgb(255 255 255 / 0.05); color: var(--text-3); font-size: 10.5px; }
-  .notes .warn { background: rgb(var(--notice-rgb, 245 176 65) / 0.1); color: rgb(var(--notice-rgb, 245 188 95) / 0.9); }
-  .table { flex: 1; min-height: 0; overflow: auto; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; }
+  .notes span { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--radius-xs); background: rgb(255 255 255 / 0.05); color: var(--text-3); font-size: var(--fs-xs); }
+  .notes .warn { background: color-mix(in srgb, var(--warn) 10%, transparent); color: color-mix(in srgb, var(--warn) 90%, transparent); }
+  .table { flex: 1; min-height: 0; overflow: auto; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.55; }
   .line { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr); min-width: 0; }
   .uline { display: grid; grid-template-columns: 44px 44px 16px minmax(0, 1fr); min-width: 0; }
   .uline.single { grid-template-columns: 50px minmax(0, 1fr); }
@@ -161,27 +161,27 @@
   .sign { color: var(--text-3); user-select: none; text-align: center; }
   .text { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); user-select: text; }
   .text.old { border-right: 1px solid rgb(255 255 255 / 0.05); }
-  .line.removed .old, .line.changed .old, .uline.removed { background: rgb(var(--bad-rgb, 229 72 77) / 0.12); }
-  .line.removed .old, .line.changed .old, .uline.removed .text { color: rgb(var(--bad-rgb, 255 190 190)); }
-  .line.added .new, .line.changed .new, .uline.added { background: rgb(var(--good-rgb, 62 207 142) / 0.11); }
-  .line.added .new, .line.changed .new, .uline.added .text { color: rgb(var(--good-rgb, 190 240 215)); }
+  .line.removed .old, .line.changed .old, .uline.removed { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+  .line.removed .old, .line.changed .old, .uline.removed .text { color: var(--danger); }
+  .line.added .new, .line.changed .new, .uline.added { background: color-mix(in srgb, var(--ok) 11%, transparent); }
+  .line.added .new, .line.changed .new, .uline.added .text { color: var(--ok); }
   .uline.single.removed, .uline.single.added { background: none; }
   .uline.single .text { color: var(--text-2); }
-  .gap { padding: 1px 10px; background: rgb(var(--accent-rgb) / 0.05); color: var(--text-3); font-size: 10.5px; }
+  .gap { padding: 1px 10px; background: rgb(var(--accent-rgb) / 0.05); color: var(--text-3); font-size: var(--fs-xs); }
   .more { align-self: center; margin: 8px; }
   .image-bar { display: flex; gap: 6px; padding: 8px 10px 0; }
   .image-bar:empty { display: none; }
   .images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; flex: 1; min-height: 0; padding: 10px; overflow: auto; }
   .images.single { grid-template-columns: minmax(0, 1fr); }
   figure { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
-  figcaption { color: var(--text-3); font-size: 11px; }
-  .canvas { display: grid; place-items: center; flex: 1; min-height: 160px; padding: 10px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.06); color: var(--text-3); font-size: 11.5px; background: repeating-conic-gradient(rgb(255 255 255 / 0.05) 0% 25%, transparent 0% 50%) 50% / 16px 16px; }
+  figcaption { color: var(--text-3); font-size: var(--fs-xs); }
+  .canvas { display: grid; place-items: center; flex: 1; min-height: 160px; padding: 10px; border-radius: var(--radius-sm); border: 1px solid rgb(255 255 255 / 0.06); color: var(--text-3); font-size: var(--fs-sm); background: repeating-conic-gradient(rgb(255 255 255 / 0.05) 0% 25%, transparent 0% 50%) 50% / 16px 16px; }
   .canvas img { max-width: 100%; max-height: 52vh; object-fit: contain; image-rendering: auto; }
   .binary { display: grid; gap: 4px; padding: 6px 0; }
-  table { margin: 4px 10px; border-collapse: collapse; font-size: 11.5px; }
+  table { margin: 4px 10px; border-collapse: collapse; font-size: var(--fs-sm); }
   th, td { padding: 4px 8px; text-align: left; vertical-align: top; }
-  thead th { color: var(--text-3); font-size: 10.5px; font-weight: 500; }
+  thead th { color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; }
   tbody th { color: var(--text-2); font-weight: 600; }
   td { color: var(--text-2); }
-  .hash { font-family: var(--font-mono); font-size: 10.5px; overflow-wrap: anywhere; }
+  .hash { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 </style>

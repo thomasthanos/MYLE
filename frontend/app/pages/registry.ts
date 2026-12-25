@@ -5,7 +5,7 @@ import IconSpotifyHub from "../../lib/icons/IconSpotifyHub.svelte";
 import IconGameSaves from "../../lib/icons/IconGameSaves.svelte";
 import IconProjectBackups from "../../lib/icons/IconProjectBackups.svelte";
 import IconGithubReleases from "../../lib/icons/IconGithubReleases.svelte";
-import IconLanguages from "@lucide/svelte/icons/languages";
+import IconSubtitleTranslator from "../../lib/icons/IconSubtitleTranslator.svelte";
 import IconSteamHelper from "../../lib/icons/IconSteamHelper.svelte";
 import IconSteamAutomation from "../../lib/icons/IconSteamAutomation.svelte";
 import IconCreativeHub from "../../lib/icons/IconCreativeHub.svelte";
@@ -14,9 +14,10 @@ import IconSystemMaint from "../../lib/icons/IconSystemMaint.svelte";
 import IconAutoClicker from "../../lib/icons/IconAutoClicker.svelte";
 import IconPasswords from "../../lib/icons/IconPasswords.svelte";
 import IconSettings from "../../lib/icons/IconSettings.svelte";
+import type { SkeletonShape } from "../../lib/components/Skeleton.svelte";
 import type { NavGroup } from "../../lib/sidebar";
 /** A page's component, loaded the first time it is needed. */
-export type PageModule = () => Promise<{ default: Component }>;
+type PageModule = () => Promise<{ default: Component }>;
 export interface PageDef {
   id: string;
   label: string;
@@ -25,6 +26,8 @@ export interface PageDef {
   group: NavGroup;
   /** Loaded on demand, then cached. The sidebar may prefetch a page when it is hovered or focused. */
   load?: PageModule;
+  /** Its shape while it loads (lib/components/Skeleton.svelte). */
+  outline: SkeletonShape;
   /** Fills the window's height and scrolls inside itself (a list beside its details), instead of the whole page scrolling. */
   fill?: boolean;
   /** Only for the app's owner (see backend/src/account/owner.rs): hidden from everyone else, and the backend refuses its commands. */
@@ -35,46 +38,46 @@ export interface PageDef {
 // The sidebar shows them in this order, group by group: what you install, what you keep, the PC itself, then the owner's tools. Install Apps comes first: it is the page the app opens on.
 const defs = [
   { id: "install-apps", label: "Install & Update Apps", group: "apps", icon: IconInstallApps,
-    load: () => import("./install-apps/InstallApps.svelte"),
+    outline: "cards", load: () => import("./install-apps/InstallApps.svelte"),
     description: "Install, update and keep track of your apps." },
   { id: "creative-hub", label: "Creative Suite", group: "apps", icon: IconCreativeHub,
-    load: () => import("./creative-hub/CreativeHub.svelte"),
+    outline: "cards", load: () => import("./creative-hub/CreativeHub.svelte"),
     description: "Adobe, Clip Studio Paint and Office, set up in one click." },
   { id: "spotify-hub", label: "Spotify Hub", group: "apps", icon: IconSpotifyHub,
-    load: () => import("./spotify-hub/SpotifyHub.svelte"),
+    outline: "settings", load: () => import("./spotify-hub/SpotifyHub.svelte"),
     description: "Customize Spotify with Spicetify, or return it to stock." },
   { id: "auto-clicker", label: "Auto Clicker & Macros", group: "apps", icon: IconAutoClicker,
-    load: () => import("./auto-clicker/AutoClicker.svelte"),
+    outline: "panes", load: () => import("./auto-clicker/AutoClicker.svelte"),
     description: "Repeat clicks or run a sequence of points, with F6 to start and stop." },
   { id: "steam-helper", label: "Steam Game Helper", group: "apps", icon: IconSteamHelper,
-    load: () => import("./steam-helper/SteamHelper.svelte"),
+    outline: "cards", load: () => import("./steam-helper/SteamHelper.svelte"),
     description: "Free games, this week's picks and the best deals on Steam." },
   { id: "password-manager", label: "Password Manager", group: "data", icon: IconPasswords, fill: true,
-    load: () => import("./password-manager/PasswordManager.svelte"),
+    outline: "panes", load: () => import("./password-manager/PasswordManager.svelte"),
     description: "Your logins, encrypted on this PC before they are saved or synced." },
   { id: "game-saves", label: "Game Saves", group: "data", icon: IconGameSaves,
-    load: () => import("./game-saves/GameSaves.svelte"),
+    outline: "list", load: () => import("./game-saves/GameSaves.svelte"),
     description: "Back up your game progress and restore it when you need." },
   { id: "system-cleaner", label: "System Cleaner", group: "system", icon: IconSystemCleaner, fill: true,
-    load: () => import("./system-cleaner/SystemCleaner.svelte"),
+    outline: "cards", load: () => import("./system-cleaner/SystemCleaner.svelte"),
     description: "Clean temporary files, manage software leftovers and see what fills your drives." },
   { id: "system-maintenance", label: "System Maintenance", group: "system", icon: IconSystemMaint,
-    fill: true, load: () => import("./system-maintenance/SystemMaintenance.svelte"),
+    fill: true, outline: "settings", load: () => import("./system-maintenance/SystemMaintenance.svelte"),
     description: "Repair connections, check system files, restart to BIOS / UEFI, sign in automatically." },
   { id: "project-backups", label: "Project Backups", group: "owner", icon: IconProjectBackups, ownerOnly: true,
-    load: () => import("./project-backups/ProjectBackups.svelte"),
+    outline: "list", load: () => import("./project-backups/ProjectBackups.svelte"),
     description: "Zip your projects into Google Drive or Dropbox, checked before they are kept." },
   { id: "github-releases", label: "GitHub Releases", group: "owner", icon: IconGithubReleases, ownerOnly: true, fill: true,
-    load: () => import("./github-releases/GithubReleases.svelte"),
+    outline: "panes", load: () => import("./github-releases/GithubReleases.svelte"),
     description: "Commit, build and release your projects to GitHub." },
   { id: "steam-automation", label: "Steam Automation", group: "owner", icon: IconSteamAutomation, ownerOnly: true, fill: true,
-    load: () => import("./steam-automation/SteamAutomation.svelte"),
+    outline: "cards", load: () => import("./steam-automation/SteamAutomation.svelte"),
     description: "Your Steam library, card farming, idling, achievements and inventory, in one place." },
-  { id: "subtitle-translator", label: "AI Subtitle Translator", group: "owner", icon: IconLanguages, ownerOnly: true, numbered: false,
-    load: () => import("./subtitle-translator/SubtitleTranslator.svelte"),
+  { id: "subtitle-translator", label: "AI Subtitle Translator", group: "owner", icon: IconSubtitleTranslator, ownerOnly: true, numbered: false,
+    outline: "panes", load: () => import("./subtitle-translator/SubtitleTranslator.svelte"),
     description: "Translate English MKV subtitles to Greek with DeepSeek." },
   { id: "settings", label: "Settings", group: "bottom", icon: IconSettings,
-    load: () => import("./settings/Settings.svelte"),
+    outline: "settings", load: () => import("./settings/Settings.svelte"),
     description: "Your account, sync, appearance and updates." },
 ] as const satisfies readonly PageDef[];
 export type PageId = (typeof defs)[number]["id"];

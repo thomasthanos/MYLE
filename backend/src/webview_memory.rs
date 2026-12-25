@@ -1,26 +1,30 @@
-// ! How much the main window's web view keeps in memory: as much as it needs ! while it is on screen, little (trimmed caches, less GPU memory) while it ! waits in the tray or minimized.
+//! How much the main window's web view does: all it needs while it is on
+//! screen; while it waits in the tray or minimized, nothing is drawn, no
+//! animation runs and little stays in memory (trimmed caches, less GPU
+//! memory). Its timers go on, slower: the automatic backups are theirs.
 use std::sync::atomic::{AtomicBool, Ordering};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     ICoreWebView2_19,
 };
 use windows::core::Interface;
-/// Whether the web view was last asked to keep little in memory.
-static LOW: AtomicBool = AtomicBool::new(false);
+/// Whether the web view was last told that nobody sees it.
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 /// Only a change is passed on: resizing calls this all the time.
-pub(crate) fn set_low(window: &tauri::WebviewWindow, low: bool) {
-    if LOW.swap(low, Ordering::SeqCst) == low {
+pub(crate) fn set_hidden(window: &tauri::WebviewWindow, hidden: bool) {
+    if HIDDEN.swap(hidden, Ordering::SeqCst) == hidden {
         return;
     }
     let _ = window.with_webview(move |webview| {
-        let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
-        // SAFETY: Tauri runs this callback on the web view's UI thread. An older WebView2 without the setting keeps its normal memory.
-        let _ = unsafe {
-            webview
-                .controller()
+        let level = if hidden { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        let controller = webview.controller();
+        // SAFETY: Tauri runs this callback on the web view's UI thread. An older WebView2 without the memory setting keeps its normal memory.
+        unsafe {
+            let _ = controller.SetIsVisible(!hidden);
+            let _ = controller
                 .CoreWebView2()
                 .and_then(|view| view.cast::<ICoreWebView2_19>())
-                .and_then(|view| view.SetMemoryUsageTargetLevel(level))
-        };
+                .and_then(|view| view.SetMemoryUsageTargetLevel(level));
+        }
     });
 }

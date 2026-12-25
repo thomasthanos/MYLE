@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { channel } from "../../../lib/ipc";
 export type BackupProvider = "googleDrive" | "dropbox";
-export interface LastBackup {
+interface LastBackup {
   name: string;
   createdAt: number;
   fileCount: number;
@@ -12,7 +12,7 @@ export interface LastBackup {
   base?: string | null;
 }
 /** How the last backup attempt of a project ended. */
-export interface LastResult {
+interface LastResult {
   at: number;
   ok: boolean;
   cancelled: boolean;
@@ -33,7 +33,7 @@ export interface Project {
   /** Set by every backup attempt (also failed and cancelled ones). */
   lastResult?: LastResult | null;
 }
-export interface ProjectBackupsSettings {
+interface ProjectBackupsSettings {
   version: number;
   provider: BackupProvider | null;
   cloudFolder: string | null;
@@ -43,14 +43,14 @@ export interface ProjectBackupsSettings {
   followGitignore: boolean;
   imported: boolean;
 }
-export interface CloudChoice {
+interface CloudChoice {
   provider: BackupProvider;
   label: string;
   path: string;
   /** The folder is there right now (Google Drive's drive exists only while it runs). */
   available: boolean;
 }
-export interface ImportReport {
+interface ImportReport {
   added: string[];
   alreadyKnown: number;
   from: string | null;
@@ -82,11 +82,11 @@ export type ProjectBackupsEvent =
   | { event: "stage"; data: { stage: Stage } }
   | { event: "progress"; data: { doneBytes: number; totalBytes: number; doneFiles: number; totalFiles: number } }
   | { event: "message"; data: { text: string } };
-export interface SkippedItem {
+interface SkippedItem {
   path: string;
   reason: string;
 }
-export interface BackupOutcome {
+interface BackupOutcome {
   name: string;
   zipPath: string;
   monthFolder: string;
@@ -112,7 +112,7 @@ export interface Restored {
   /** The full backup and the increments on it, oldest first. */
   from: string[];
 }
-export type ResultCode =
+type ResultCode =
   | "CANCELLED"
   | "SOURCE_MISSING"
   | "NO_PROVIDER"
@@ -121,7 +121,9 @@ export type ResultCode =
   | "CLOUD_OFFLINE"
   | "DESTINATION_MISSING"
   | "NO_FILES"
-  | "NAME_TAKEN";
+  | "NAME_TAKEN"
+  /** The program the project closes first is still open. */
+  | "APP_STILL_OPEN";
 export interface ProjectResult {
   projectId: string;
   name: string;
@@ -130,7 +132,7 @@ export interface ProjectResult {
   error: string | null;
   outcome: BackupOutcome | null;
 }
-export interface BackupRun {
+interface BackupRun {
   results: ProjectResult[];
   cancelled: boolean;
   settings: ProjectBackupsSettings;
@@ -151,13 +153,7 @@ export interface BackupEntry {
 }
 /** Why something is left out: a pattern, a detected build/cache folder, .gitignore, or MYLE's own files. */
 export type RuleKind = "pattern" | "detected" | "gitignore" | "internal";
-export interface ExcludedItem {
-  path: string;
-  isDir: boolean;
-  rule: string;
-  kind: RuleKind;
-}
-export interface RuleCount {
+interface RuleCount {
   rule: string;
   kind: RuleKind;
   folders: number;
@@ -180,7 +176,6 @@ export interface PreviewNode {
 export interface Preview {
   fileCount: number;
   totalBytes: number;
-  excluded: ExcludedItem[];
   excludedTotal: number;
   byRule: RuleCount[];
   skipped: SkippedItem[];
@@ -188,7 +183,7 @@ export interface Preview {
   tree: PreviewNode[];
   treeHiddenFiles: number;
 }
-export interface PreviewRequest {
+interface PreviewRequest {
   sourcePath?: string | null;
   projectId?: string | null;
   patterns?: string[] | null;
@@ -210,7 +205,7 @@ export interface Change {
   /** A deleted file that is still in the project folder: the newer backup is missing it. */
   stillInSource: boolean;
 }
-export interface Comparison {
+interface Comparison {
   changes: Change[];
   added: number;
   modified: number;
@@ -263,13 +258,13 @@ export interface CompareProgress {
   total: number;
 }
 /** A project folder against its newest backup. */
-export interface ChangedFile {
+interface ChangedFile {
   path: string;
   status: "added" | "modified" | "deleted";
   size: number | null;
 }
 /* A shared destination outage and an unreadable project history have separate states. */
-export type ChangeState = "upToDate" | "changed" | "noBackup" | "missing" | "destinationUnavailable" | "unreachable" | "error";
+type ChangeState = "upToDate" | "changed" | "noBackup" | "missing" | "destinationUnavailable" | "unreachable" | "error";
 export interface ProjectChanges {
   projectId: string;
   state: ChangeState;
@@ -309,7 +304,7 @@ export interface DriveInfo {
   total: number;
   free: number;
 }
-export type OpenTarget = "root" | "backups" | "source";
+type OpenTarget = "root" | "backups" | "source";
 export const projectBackupsApi = {
   /** On the first start this also imports backup_projects' projects. */
   getState: (waitForDrive = false) => invoke<PageState>("project_backups_get_state", { waitForDrive }),
@@ -334,8 +329,8 @@ export const projectBackupsApi = {
   /** The latest answer of the background detection for every project. */
   latestChanges: () => invoke<ProjectChanges[]>("project_backups_latest_changes"),
   /** `incremental`: only the changed files where an increment fits (else a full backup). */
-  backup: (projectIds: string[], onEvent: (event: ProjectBackupsEvent) => void, incremental = false) =>
-    invoke<BackupRun>("project_backups_backup", { projectIds, onEvent: channel(onEvent), incremental }),
+  backup: (projectIds: string[], onEvent: (event: ProjectBackupsEvent) => void, incremental = false, closeByForce = false) =>
+    invoke<BackupRun>("project_backups_backup", { projectIds, onEvent: channel(onEvent), incremental, closeByForce }),
   /** Puts the project as last backed up into `folder` (empty), checking every file. */
   restore: (projectId: string, folder: string) => invoke<Restored>("project_backups_restore", { projectId, folder }),
   /** Cancels the running `job` (any job when null). */

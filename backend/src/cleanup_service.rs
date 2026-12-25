@@ -23,7 +23,7 @@ impl Drop for Handle {
 }
 
 pub fn run_from_args() -> Option<i32> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = crate::arguments().skip(1).collect();
     if matches!(args.as_slice(), [flag] if flag == REMOVE_FLAG) {
         return Some(match remove() {
             Ok(()) => 0,
@@ -44,7 +44,7 @@ pub fn run_from_args() -> Option<i32> {
         .then_some(1)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cleanup_service_installed() -> Result<bool, String> {
     Ok(open_service(SERVICE_QUERY_STATUS)?.is_some())
 }

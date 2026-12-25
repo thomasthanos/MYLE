@@ -6,6 +6,7 @@
   import WindowButton from "../../lib/components/WindowButton.svelte";
   import { nav } from "../../lib/nav.svelte";
   import { pages } from "../pages/registry";
+  import UpdateButton from "./UpdateButton.svelte";
 
   let { maximized = $bindable(false) }: { maximized?: boolean } = $props();
   const win = isTauri() ? getCurrentWindow() : null;
@@ -54,9 +55,10 @@
   </div>
 
   <div class="controls">
+    <UpdateButton />
     <WindowButton kind="minimize" label="Minimize" onclick={() => win?.minimize()} />
     <WindowButton
-      kind="maximize"
+      kind={maximized ? "restore" : "maximize"}
       label={maximized ? "Restore" : "Maximize"}
       onclick={() => void toggleMaximized()}
     />
@@ -65,11 +67,11 @@
 </header>
 
 <style>
-  .titlebar { position: relative; grid-area: title; display: flex; align-items: stretch; justify-content: space-between; height: var(--titlebar-h); margin-inline: calc(var(--frame-gap) * -1); padding-left: 17px; background: var(--titlebar-wash), var(--titlebar-fill); }
+  .titlebar { position: relative; grid-area: title; display: flex; align-items: stretch; justify-content: space-between; height: var(--titlebar-h); margin-inline: calc(var(--frame-gap) * -1); padding-left: 17px; }
 
-  .titlebar::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 1px; background: var(--titlebar-divider); pointer-events: none; }
+  .titlebar::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 1px; background: var(--frame-line); pointer-events: none; }
 
-  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-family: var(--font-titlebar); font-size: 16px; font-weight: 400; font-synthesis: none; line-height: 1.4; white-space: nowrap; /* Clicks fall through to the drag region. */ pointer-events: none; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-family: var(--font-titlebar); font-size: var(--fs-xl); font-weight: 400; font-synthesis: none; line-height: 1.4; white-space: nowrap; /* Clicks fall through to the drag region. */ pointer-events: none; }
 
   .name { flex: none; font-weight: 400; letter-spacing: 0.01em; background: linear-gradient(180deg, #fff 30%, rgb(var(--accent-soft-rgb)) 130%); background-clip: text; color: transparent; text-shadow: none; }
 
@@ -79,5 +81,5 @@
 
   .page { overflow: hidden; color: var(--text-2); font-weight: 400; letter-spacing: 0.01em; text-overflow: ellipsis; }
 
-  .controls { display: flex; flex: none; align-items: center; gap: 2px; height: 100%; padding-right: 12px; }
+  .controls { display: flex; flex: none; align-items: center; gap: 2px; height: 100%; padding-right: 9px; }
 </style>

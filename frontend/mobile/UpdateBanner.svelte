@@ -4,6 +4,7 @@
   import PackageCheck from "@lucide/svelte/icons/package-check";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import X from "@lucide/svelte/icons/x";
+  import UpdateProgress from "../lib/components/UpdateProgress.svelte";
   import { updater as u } from "./updater.svelte";
 
   const update = $derived(u.update);
@@ -35,7 +36,7 @@
       {:else if u.step.kind === "allow"}
         <button class="btn small primary" onclick={() => u.install()}><ShieldCheck size={14} /> Install</button>
       {:else}
-        <button class="btn small primary" onclick={() => u.start()}>Retry</button>
+        <button class="btn small primary" onclick={() => u.start()}>Try again</button>
       {/if}
 
       {#if u.step.kind !== "downloading"}
@@ -44,9 +45,7 @@
     </div>
 
     {#if u.step.kind === "downloading"}
-      <div class="track" aria-hidden="true">
-        <div class="fill" class:moving={u.step.percent === null} style:width="{u.step.percent ?? 30}%"></div>
-      </div>
+      <UpdateProgress value={u.step.percent === null ? null : u.step.percent / 100} label="Downloading {update.version}" />
     {:else if u.step.kind === "error"}
       <button class="link" onclick={() => u.inBrowser()}>Download it in the browser instead</button>
     {/if}
@@ -59,9 +58,9 @@
     flex: none;
     gap: 8px;
     padding: 8px 12px 8px 16px;
-    border-bottom: 1px solid rgb(var(--accent-rgb) / 0.2);
-    background: rgb(var(--accent-rgb) / 0.14);
-    font-size: 13.5px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-1);
+    font-size: var(--fs-md);
   }
 
   .row {
@@ -76,38 +75,11 @@
     font-weight: 500;
   }
 
-  .track {
-    height: 4px;
-    overflow: hidden;
-    border-radius: 2px;
-    background: rgb(255 255 255 / 0.12);
-  }
-
-  .fill {
-    height: 100%;
-    border-radius: 2px;
-    background: var(--accent-grad);
-    transition: width 0.15s ease-out;
-  }
-
-  .fill.moving {
-    animation: slide 1.2s ease-in-out infinite;
-  }
-
-  @keyframes slide {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(340%);
-    }
-  }
-
   .link {
     justify-self: start;
     min-height: 32px;
-    color: #b7bef5;
-    font-size: 12.5px;
+    color: var(--text-2);
+    font-size: var(--fs-sm);
     text-decoration: underline;
     text-underline-offset: 2px;
   }

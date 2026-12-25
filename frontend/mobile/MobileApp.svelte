@@ -9,6 +9,7 @@
   import Logo from "../lib/components/Logo.svelte";
   import Toaster from "../lib/components/Toaster.svelte";
   import { confirmState } from "../lib/confirm.svelte";
+  import { errorMessage } from "../lib/errors";
   import { toast } from "../lib/toast.svelte";
   import { passwordsApi as api } from "../app/pages/password-manager/api";
   import PasswordManager from "../app/pages/password-manager/PasswordManager.svelte";
@@ -29,15 +30,16 @@
 
   const welcome = $derived(account.loaded && !account.profile);
 
-  function openSettings() {
+  // Loaded the first time it opens, whatever opens it: the bar's gear, the vault's menu or the sync mark.
+  $effect(() => {
+    if (!shell.settingsOpen) return;
     settingsSheet ??= import("./SettingsSheet.svelte").catch((error: unknown) => {
       settingsSheet = null;
       shell.settingsOpen = false;
-      toast.error({ title: "Couldn't open Settings", detail: String(error) });
+      toast.error({ title: "Couldn't open Settings", detail: errorMessage(error) });
       throw error;
     });
-    shell.settingsOpen = true;
-  }
+  });
 
   $effect(() => {
     if (account.resetVersion) {
@@ -106,10 +108,13 @@
     } else if (document.querySelector('[role="dialog"], .popover > .panel')) {
       // Dialogs and menus close on Escape.
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    } else if (p.selecting) {
+      p.stopSelecting();
     } else if (p.panel.kind === "edit" && p.panel.id) {
-      p.panel = { kind: "view", id: p.panel.id };
-    } else if (p.panel.kind !== "none") {
-      p.panel = { kind: "none" };
+      void p.show({ kind: "view", id: p.panel.id });
+    } else if (p.panel.kind !== "none" || p.screen !== "logins") {
+      // Asks first when something in it is not saved.
+      void p.show({ kind: "none" });
     } else if (isTauri()) {
       void invoke("mobile_leave");
     }
@@ -125,7 +130,7 @@
       <button class="icon-btn" title="Lock now" aria-label="Lock the vault" onclick={() => p.lock()}><Lock size={18} /></button>
     {/if}
     {#if !welcome}
-      <button class="icon-btn account" class:signed-in={!!account.profile} aria-label="Settings" onclick={openSettings}>
+      <button class="icon-btn account" class:signed-in={!!account.profile} aria-label="Settings" onclick={() => (shell.settingsOpen = true)}>
         <Settings size={18} />
       </button>
     {/if}
@@ -148,7 +153,7 @@
   {#await settingsSheet then { default: SettingsSheet }}
     <SettingsSheet />
   {:catch}
-    <!-- The click handler reports the error and restores the closed state. -->
+    <!-- Said in a message, and closed again. -->
   {/await}
 {/if}
 <Toaster />
@@ -161,15 +166,14 @@
   /* The bar: frosted glass over the page, lit along its lower edge, the same panel colours as MYLE's title bar on Windows. */
   .bar { position: relative; z-index: 5; display: flex; flex: none; align-items: center; gap: 6px; padding: calc(env(safe-area-inset-top) + 10px) 12px 10px 16px; border-bottom: 1px solid var(--glass-border); background: linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0.01)), color-mix(in srgb, var(--bg-1) 82%, transparent); box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.04), 0 10px 28px -18px rgb(0 0 0 / 0.7); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); }
 
-  .brand :global(svg) { filter: drop-shadow(0 4px 10px rgb(var(--glow-rgb) / 0.35)); }
+  .brand :global(img) { filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.35)); }
 
-  .brand { display: inline-flex; flex: 1; min-width: 0; align-items: center; gap: 10px; font-family: var(--font-display); font-size: 17px; font-weight: 650; }
+  .brand { display: inline-flex; flex: 1; min-width: 0; align-items: center; gap: 10px; font-family: var(--font-sans); font-size: var(--fs-xl); font-weight: 650; }
 
   .brand > span { min-width: 0; overflow-wrap: anywhere; }
 
-  .brand :global(svg) { flex: none; }
 
-  .account.signed-in { color: var(--good, #8fe3b6); }
+  .account.signed-in { color: var(--ok); }
 
   main { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 14px 14px calc(env(safe-area-inset-bottom) + 12px); overflow: auto; }
 

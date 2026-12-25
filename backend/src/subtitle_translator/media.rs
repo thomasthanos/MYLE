@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -185,14 +184,6 @@ pub(super) fn ffmpeg() -> Result<PathBuf, String> {
     ffmpeg_tool("ffmpeg.exe").ok_or_else(|| {
         "FFmpeg was not found. Install FFmpeg from Install & Update Apps, then import again.".into()
     })
-}
-
-pub(super) fn vlc() -> Option<PathBuf> {
-    let candidates: Vec<_> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
-        .into_iter()
-        .filter_map(|var| Some(PathBuf::from(std::env::var_os(var)?).join(r"VideoLAN\VLC\vlc.exe")))
-        .collect();
-    locate("vlc.exe", &candidates)
 }
 
 async fn fingerprint(path: &Path) -> Result<String, String> {
@@ -891,23 +882,6 @@ pub(super) async fn burn(
         return Err("Burn-in cancelled.".into());
     }
     publish(&stage.path, &folder, &video.path, ".el.burned", "mkv")
-}
-
-pub(super) fn play(video: &Path, subtitle: &Path) -> Result<(), String> {
-    let exe = vlc()
-        .ok_or("VLC was not found. Use Show file to load the subtitle in your preferred player.")?;
-    if !video.is_file() || !subtitle.is_file() {
-        return Err("The video or subtitle has been moved.".into());
-    }
-    let mut option = OsString::from("--sub-file=");
-    option.push(subtitle);
-    std::process::Command::new(exe)
-        .args(["--no-one-instance", "--no-sub-autodetect-file"])
-        .arg(option)
-        .arg(video)
-        .spawn()
-        .map_err(error)?;
-    Ok(())
 }
 
 #[cfg(test)]

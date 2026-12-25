@@ -7,8 +7,6 @@ export interface WaitingView {
 export type GameSort = "playtime" | "name" | "achievements";
 export type ItemSort = "name" | "game" | "kind";
 export type ItemFilter = "all" | "card" | "foil" | "background" | "emoticon" | "booster" | "onSale" | "duplicates" | "locked";
-export type RunningSource = "hand" | "idler" | "farming";
-
 export const IDLE_LIMIT = 32;
 /** A price looked up longer ago than this says little about the Market now. */
 const LOWEST_KEEP_SECS = 600;
@@ -190,10 +188,6 @@ export function addAll(queue: number[], games: GameLike[]): number[] {
   return [...queue, ...games.filter((game) => game.achievementsOk && !queue.includes(game.appid)).map((game) => game.appid)];
 }
 
-export function canQueueIdle(queue: number[], appid: number): boolean {
-  return queue.includes(appid) || queue.length < IDLE_LIMIT;
-}
-
 /** Every copy of a card but one. A copy on sale is on its way out, so it is never the one kept. */
 export function duplicateIds(items: ItemLike[], onSale: Set<string>): Set<string> {
   const seen = new Set<string>();
@@ -246,17 +240,6 @@ export function sortItems<T extends ItemLike>(items: T[], sort: ItemSort): T[] {
     kind: (a, b) => a.kind.localeCompare(b.kind) || byName(a, b),
   };
   return [...items].sort(compare[sort]);
-}
-
-/** What put a running game there. */
-export function runningSource(
-  appid: number,
-  status: { manual: number[]; started: { idle: boolean }; farm: { phase: string } },
-  settings: { idleGames: number[] },
-): RunningSource {
-  if (status.manual.includes(appid)) return "hand";
-  const farming = status.farm.phase === "building" || status.farm.phase === "solo";
-  return status.started.idle && settings.idleGames.includes(appid) && !farming ? "idler" : "farming";
 }
 
 /** Goes through `items` one at a time, ending early when asked to or at the first failure. */

@@ -72,12 +72,23 @@ pub struct GameRoot {
 pub struct CustomGame {
     pub id: String,
     pub name: String,
+    /// Its save folders on this PC. Without any it is only kept for the
+    /// account's other PCs (`elsewhere`), and nothing here looks for it.
     #[serde(default)]
     pub paths: Vec<String>,
     #[serde(default)]
     pub install_path: Option<String>,
     #[serde(default = "default_true")]
     pub auto_backup: bool,
+    /// Folders the account knows from other PCs, or from a drive that is not
+    /// connected: they go back to the account with the next sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elsewhere: Vec<String>,
+}
+impl CustomGame {
+    pub(crate) fn is_here(&self) -> bool {
+        !self.paths.is_empty()
+    }
 }
 fn default_true() -> bool {
     true

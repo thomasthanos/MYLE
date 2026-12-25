@@ -132,8 +132,12 @@ impl Notice {
 fn navy_marker() -> Option<PathBuf> {
     crate::storage::local_item("webview-notice").ok().map(|folder| folder.join("navy"))
 }
+/// The theme MYLE is on, for what is drawn outside its window: "navy" or "dark".
+pub fn theme() -> &'static str {
+    if navy_marker().is_some_and(|marker| marker.exists()) { "navy" } else { "dark" }
+}
 /// The main window's theme, for the notices to come.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_notice_theme(navy: bool) {
     let Some(marker) = navy_marker() else { return };
     if navy {
@@ -152,7 +156,7 @@ pub struct NoticePage {
 }
 impl NoticePage {
     pub fn of(notice: &Notice) -> Self {
-        Self { notice: notice.clone(), navy: navy_marker().is_some_and(|marker| marker.exists()) }
+        Self { notice: notice.clone(), navy: theme() == "navy" }
     }
 }
 /// Puts the notice on the screen from the headless backup. It never holds

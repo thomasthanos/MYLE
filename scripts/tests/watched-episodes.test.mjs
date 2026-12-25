@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clock, earlierProgress, nextEpisode, percentOf } from "../../frontend/app/pages/subtitle-translator/watched.ts";
+import { earlierProgress, nextEpisode, percentOf } from "../../frontend/app/pages/subtitle-translator/watched.ts";
 
 const untouched = { resume: 0, duration: 0, watched: false, at: 0, marked: 0 };
 const seen = (at) => ({ ...untouched, duration: 1000, watched: true, at, marked: at });
@@ -36,8 +36,6 @@ test("earlier progress is read by path, whichever part of it there is", () => {
 });
 
 test("times and percentages", () => {
-  assert.equal(clock(761_000), "12:41");
-  assert.equal(clock(3_661_000), "1:01:01");
   assert.equal(percentOf(50, 0), 0);
   assert.equal(percentOf(50, 200), 25);
 });

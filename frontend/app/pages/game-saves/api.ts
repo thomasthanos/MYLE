@@ -12,7 +12,7 @@ export type GameSaveStatus =
   | "error";
 export type BackupSchedule = "off" | "daily" | "weekly";
 /** quick: only the games already found (seconds); full: the whole database. */
-export type ScanMode = "quick" | "full";
+type ScanMode = "quick" | "full";
 export type ScheduleWeekday =
   | "sunday"
   | "monday"
@@ -22,7 +22,7 @@ export type ScheduleWeekday =
   | "friday"
   | "saturday";
 export type RootStore = "steam" | "epic" | "gog" | "gogGalaxy" | "uplay" | "origin" | "otherWindows";
-export type RootSource = "automatic" | "manual";
+type RootSource = "automatic" | "manual";
 export type OperationKind = "scan" | "updateDatabase" | "backup" | "restore" | "scheduledBackup";
 export type OperationStage =
   | "preparing"
@@ -33,7 +33,7 @@ export type OperationStage =
   | "waitingForOneDrive"
   | "restoring"
   | "finishing";
-export interface GameRoot {
+interface GameRoot {
   id: string;
   path: string;
   store: RootStore;
@@ -42,9 +42,12 @@ export interface GameRoot {
 export interface CustomGame {
   id: string;
   name: string;
+  /** On this PC; none when its folders are only on another one. */
   paths: string[];
   installPath: string | null;
   autoBackup: boolean;
+  /** Its folders on the account's other PCs, or on a drive that is not connected. */
+  elsewhere?: string[];
 }
 export interface GameSavesSettings {
   backupFolder: string | null;
@@ -60,7 +63,7 @@ export interface GameSavesSettings {
   customGames: CustomGame[];
   pathMappings: PathMapping[];
 }
-export interface ScheduledBackupResult {
+interface ScheduledBackupResult {
   attemptedAt: number;
   completedAt: number;
   processedGames: number;
@@ -106,19 +109,19 @@ export interface GameSavesPageState {
   /** The last scan saved on disk, shown at once while a fresh one runs. */
   cachedScan: GameSavesScan | null;
 }
-export interface UndoRestore {
+interface UndoRestore {
   id: string;
   createdAt: number;
   expiresAt: number;
   games: string[];
 }
-export interface GameSavesStats {
+interface GameSavesStats {
   localGames: number;
   backupGames: number;
   totalBytes: number;
   databaseGames: number;
 }
-export interface BackupSnapshot {
+interface BackupSnapshot {
   id: string;
   timestamp: string;
   bytes: number;
@@ -182,7 +185,7 @@ export interface GameSavesOperationResult {
   /* Games whose restore did not finish cleanly and were put back as they were, from the safety copy. */
   rolledBack?: string[];
 }
-export interface DatabaseUpdate {
+interface DatabaseUpdate {
   games: number;
   updatedAt: number;
 }
@@ -215,8 +218,11 @@ export const gameSavesApi = {
     invoke<GameSavesSettings>("game_saves_set_path_mapping", { mapping }),
   removePathMapping: (gameId: string, source: string) =>
     invoke<GameSavesSettings>("game_saves_remove_path_mapping", { gameId, source }),
-  scan: (mode: ScanMode, onEvent: (event: GameSavesEvent) => void) =>
-    invoke<GameSavesScan>("game_saves_scan", { mode, onEvent: channel(onEvent) }),
+  /** `background`: nobody asked for it, so it stays behind whatever else the PC does. */
+  scan: (mode: ScanMode, onEvent: (event: GameSavesEvent) => void, background = false) =>
+    invoke<GameSavesScan>("game_saves_scan", { mode, background, onEvent: channel(onEvent) }),
+  /** Whether a save folder changed since the last scan, and whether a game runs now. Costs a few milliseconds. */
+  watch: () => invoke<{ playing: boolean; changed: boolean }>("game_saves_watch"),
   updateDatabase: (onEvent: (event: GameSavesEvent) => void) =>
     invoke<DatabaseUpdate>("game_saves_update_database", { onEvent: channel(onEvent) }),
   backup: (gameIds: string[], onEvent: (event: GameSavesEvent) => void) =>

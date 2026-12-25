@@ -30,82 +30,21 @@
 </label>
 
 <style>
-  .toggle {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    padding: 9px 10px;
-    border: 1px solid rgb(255 255 255 / 0.055);
-    border-radius: 13px;
-    background: linear-gradient(150deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0.018));
-    cursor: pointer;
-    transition:
-      background var(--dur-fast),
-      border-color var(--dur-fast),
-      transform var(--dur-fast);
-  }
+  .toggle { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 11px 9px 12px; border: 1px solid var(--panel-border); border-radius: var(--tile-radius); background: var(--surface-fill); box-shadow: inset 0 1px 0 var(--edge); cursor: pointer; }
 
-  .toggle:hover {
-    border-color: rgb(255 255 255 / 0.11);
-    background: linear-gradient(150deg, rgb(255 255 255 / 0.065), rgb(255 255 255 / 0.028));
-  }
+  .toggle:hover:not(.disabled) { background: linear-gradient(var(--hover), var(--hover)), var(--surface-fill); }
 
-  .toggle:active {
-    transform: translateY(1px);
-  }
+  .icon { display: grid; flex: none; color: var(--text-3); }
 
-  .icon {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    flex: none;
-    border-radius: 9px;
-    color: var(--text-3);
-    background: rgb(255 255 255 / 0.045);
-    transition:
-      color var(--dur-fast),
-      background var(--dur-fast),
-      box-shadow var(--dur-fast);
-  }
+  .checked .icon { color: var(--text-1); }
 
-  .toggle.checked .icon {
-    color: #e4e4e6;
-    background: rgb(var(--accent-rgb) / 0.16);
-    box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.12);
-  }
+  .toggle.disabled { opacity: 0.5; cursor: default; }
 
-  .toggle.disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
+  .text { display: grid; flex: 1; gap: 1px; min-width: 0; }
 
-  .text {
-    display: grid;
-    gap: 1px;
-    flex: 1;
-    min-width: 0;
-  }
+  .label { font-size: var(--fs-md); font-weight: 600; line-height: 1.25; }
 
-  .label {
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 1.25;
-  }
+  .hint { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.3; }
 
-  .hint {
-    font-size: 11.5px;
-    color: var(--text-3);
-  }
-
-  .switch:focus-visible {
-    outline: 2px solid rgb(var(--accent-rgb) / 0.7);
-    outline-offset: 2px;
-  }
-
-  .switch:checked {
-    box-shadow: 0 0 12px -2px var(--accent-glow);
-  }
+  .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

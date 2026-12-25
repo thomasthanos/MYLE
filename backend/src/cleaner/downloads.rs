@@ -1,4 +1,4 @@
-// ! System Cleaner's "Downloads folder": old downloads that are not documents. ! ! The folder is Windows' own Downloads (the known folder, wherever the user ! moved it). Kept: documents by their extension, and anything changed or ! modified in the last seven days (Date modified, as Explorer shows it; not ! created or accessed, which copying, unpacking and scanning reset). A ! folder is judged by its own date, like in Explorer. Hidden and system ! files (desktop.ini) are left out. Links and junctions are never followed ! or removed. Deleting is ! permanent, and only what the preview listed and still qualifies goes: ! every path is checked again just before it is removed.
+// ! System Cleaner's "Downloads folder": old downloads that are not documents. ! ! The folder is Windows' own Downloads (the known folder, wherever the user ! moved it). Kept: documents by their extension, and anything changed or ! modified in the last seven days (Date modified, as Explorer shows it; not ! created or accessed, which copying, unpacking and scanning reset). A ! folder stays as soon as anything inside it would. Hidden and system ! files (desktop.ini) are left out. Links and junctions are never followed ! or removed. Deleting is ! permanent, and only what the preview listed and still qualifies goes: ! every path is checked again just before it is removed.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use serde::Serialize;
@@ -8,6 +8,12 @@ const DOCUMENTS: &[&str] = &[
     "ppsx", "odt", "ods", "odp", "odg", "txt", "rtf", "csv", "tsv", "md", "markdown", "epub", "mobi", "azw3",
     "djvu", "xps", "oxps", "pages", "numbers", "key", "tex", "one", "vsdx",
     "pub", "wpd", "wps", "ott", "ots", "otp", "fb2", "cbz", "cbr",
+];
+/// Texts that come along with programs: inside a folder they do not make it
+/// one of the user's documents.
+const ALONG: &[&str] = &[
+    "readme", "read me", "license", "licence", "copying", "changelog", "changes", "history", "release notes", "notice",
+    "authors", "credits", "eula", "install", "third-party", "thirdparty", "requirements",
 ];
 /// Anything this new stays.
 const RECENT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -23,14 +29,14 @@ pub struct Item {
     /// Date modified, seconds since 1970.
     changed: u64,
 }
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Kept {
-    name: String,
-    is_dir: bool,
-    /// "document", "recent" or "link".
-    reason: &'static str,
-    changed: u64,
+/// Why something in Downloads stays.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Reason {
+    Document,
+    Recent,
+    Link,
+    /// It cannot be looked into, or goes deeper than is walked.
+    Unknown,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,8 +44,6 @@ pub struct Preview {
     folder: String,
     items: Vec<Item>,
     total: u64,
-    /// Entries left alone, and why.
-    kept: Vec<Kept>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,16 +105,48 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
     }
 }
 /// Why an entry directly in Downloads stays, or `None` when it may go.
-fn keep_reason(path: &Path, meta: &std::fs::Metadata, now: SystemTime) -> Option<&'static str> {
+fn keep_reason(path: &Path, meta: &std::fs::Metadata, now: SystemTime) -> Option<Reason> {
     if is_link(meta) || !(meta.is_file() || meta.is_dir()) {
-        Some("link")
+        Some(Reason::Link)
     } else if recent(meta, now) {
-        Some("recent")
-    } else if meta.is_file() && is_document(path) {
-        Some("document")
+        Some(Reason::Recent)
+    } else if meta.is_dir() {
+        kept_inside(path, now, 0)
+    } else if is_document(path) {
+        Some(Reason::Document)
     } else {
         None
     }
+}
+/// The first thing in a folder that stays, and the folder with it.
+fn kept_inside(folder: &Path, now: SystemTime, depth: usize) -> Option<Reason> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Some(Reason::Unknown) };
+    if depth > MAX_DEPTH {
+        return Some(Reason::Unknown);
+    }
+    for entry in entries {
+        let Ok(entry) = entry else { return Some(Reason::Unknown) };
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { return Some(Reason::Unknown) };
+        // A link inside goes with the folder; what it points to is never touched.
+        let reason = if is_link(&meta) {
+            None
+        } else if meta.is_dir() {
+            kept_inside(&path, now, depth + 1)
+        } else if recent(&meta, now) {
+            Some(Reason::Recent)
+        } else {
+            (is_document(&path) && !comes_along(&path)).then_some(Reason::Document)
+        };
+        if reason.is_some() {
+            return reason;
+        }
+    }
+    None
+}
+fn comes_along(path: &Path) -> bool {
+    let name = path.file_stem().map(|stem| stem.to_string_lossy().to_lowercase()).unwrap_or_default();
+    ALONG.iter().any(|along| name.starts_with(along))
 }
 /// Bytes in a file or folder; links inside are not followed.
 fn size_of(path: &Path, meta: &std::fs::Metadata, depth: usize) -> u64 {
@@ -146,7 +182,6 @@ fn epoch(time: SystemTime) -> u64 {
 }
 fn preview_in(folder: &Path, now: SystemTime) -> Result<Preview, String> {
     let mut items = Vec::new();
-    let mut kept = Vec::new();
     for entry in std::fs::read_dir(folder).map_err(|e| format!("Could not read {}: {e}", folder.display()))? {
         let Ok(entry) = entry else { continue };
         let path = entry.path();
@@ -155,22 +190,19 @@ fn preview_in(folder: &Path, now: SystemTime) -> Result<Preview, String> {
         if is_hidden(&meta, &name) {
             continue;
         }
-        let changed = epoch(changed(&meta));
-        match keep_reason(&path, &meta, now) {
-            Some(reason) => kept.push(Kept { name, is_dir: meta.is_dir(), reason, changed }),
-            None => items.push(Item {
+        if keep_reason(&path, &meta, now).is_none() {
+            items.push(Item {
                 size: size_of(&path, &meta, 0),
                 path: path.to_string_lossy().into_owned(),
                 name,
                 is_dir: meta.is_dir(),
-                changed,
-            }),
+                changed: epoch(changed(&meta)),
+            });
         }
     }
     items.sort_by_key(|item| std::cmp::Reverse(item.size));
-    kept.sort_by_key(|item| std::cmp::Reverse(item.changed));
     let total = items.iter().map(|item| item.size).sum();
-    Ok(Preview { folder: folder.to_string_lossy().into_owned(), items, total, kept })
+    Ok(Preview { folder: folder.to_string_lossy().into_owned(), items, total })
 }
 fn delete_in(folder: &Path, paths: &[String], now: SystemTime) -> Outcome {
     let mut outcome = Outcome { deleted: 0, freed: 0, skipped: Vec::new() };
@@ -216,6 +248,34 @@ pub async fn cleaner_downloads_delete(paths: Vec<String>) -> Result<Outcome, Str
 mod tests {
     use super::*;
     #[test]
+    fn a_folder_stays_with_anything_in_it_that_would() {
+        let root = crate::test_dirs::temp_dir("downloads-inside");
+        let write = |name: &str| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            path
+        };
+        write("app/deep/setup.exe");
+        write("app/README.md");
+        write("app/License.txt");
+        write("work/2025/contract.pdf");
+        let fresh = write("project/src/today.rs");
+        let later = SystemTime::now() + Duration::from_secs(30 * 24 * 3600);
+        std::fs::File::options().write(true).open(&fresh).unwrap().set_modified(later - Duration::from_secs(3600)).unwrap();
+        let reason = |name: &str| keep_reason(&root.join(name), &std::fs::symlink_metadata(root.join(name)).unwrap(), later);
+        assert_eq!(reason("app"), None, "a program's own texts do not keep it");
+        assert_eq!(reason("work"), Some(Reason::Document));
+        assert_eq!(reason("project"), Some(Reason::Recent), "though the folder itself is old");
+        let listed: Vec<String> = preview_in(&root, later).unwrap().items.into_iter().map(|item| item.name).collect();
+        assert_eq!(listed, ["app"]);
+        // Something came into it after the preview: it is looked at again.
+        write("app/notes.docx");
+        let outcome = delete_in(&root, &[root.join("app").to_string_lossy().into_owned()], later);
+        assert_eq!((outcome.deleted, outcome.skipped.len()), (0, 1));
+        assert!(root.join("app/deep/setup.exe").exists());
+    }
+    #[test]
     fn documents_new_files_and_folders_with_either_stay() {
         let root = std::env::temp_dir().join(format!("myle-downloads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -231,15 +291,11 @@ mod tests {
         let preview = preview_in(&root, later).unwrap();
         let mut names: Vec<_> = preview.items.iter().map(|i| i.name.as_str()).collect();
         names.sort();
-        // A folder goes by its own date, whatever is inside.
-        assert_eq!(names, ["installer.exe", "mixed", "setup-folder"]);
-        assert_eq!(preview.kept.len(), 1);
-        assert_eq!(preview.kept[0].reason, "document");
-        assert_eq!(preview.total, 9);
+        assert_eq!(names, ["installer.exe", "setup-folder"]);
+        assert_eq!(preview.total, 8);
         // Today: all of it is new, so nothing goes.
         let today = preview_in(&root, SystemTime::now()).unwrap();
         assert!(today.items.is_empty());
-        assert!(today.kept.iter().all(|k| k.reason == "recent" && k.name != "desktop.ini"));
         // Deleting checks again: a document, or a path outside, is skipped.
         let outside = std::env::temp_dir().join("elsewhere.exe").to_string_lossy().into_owned();
         let asked = vec![

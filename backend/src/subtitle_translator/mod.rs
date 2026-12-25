@@ -236,7 +236,6 @@ pub(crate) struct View {
     last_translation: Option<PassUsage>,
     last_recheck: Option<PassUsage>,
     has_key: bool,
-    has_vlc: bool,
     folder: Option<queue::FolderView>,
     output_folder: Option<PathBuf>,
     enhancements: enhance::Exports,
@@ -306,7 +305,6 @@ impl SubtitleTranslator {
             last_translation: session.last_translation,
             last_recheck: session.last_recheck,
             has_key: secrets::ai_key(ProviderId::DeepSeek).is_some(),
-            has_vlc: media::vlc().is_some(),
             folder: session.folder.as_ref().map(queue::Folder::view),
             output_folder: session.output_folder(),
             enhancements: session.enhancements.clone(),
@@ -357,9 +355,9 @@ impl SubtitleTranslator {
         }
     }
 
-    /// Stops a running task as MYLE closes, and gives it a moment to end its
+    /// Stops a running task as MYLE closes; `wait` gives it a moment to end its
     /// FFmpeg or Video2X process and delete its working files.
-    pub(crate) fn shutdown(&self) {
+    pub(crate) fn shutdown(&self, wait: bool) {
         {
             let mut session = self.lock();
             session.closing = true;
@@ -368,10 +366,18 @@ impl SubtitleTranslator {
             };
             let _ = active.send(true);
         }
+        if !wait {
+            return;
+        }
         let deadline = Instant::now() + SHUTDOWN_WAIT;
         while self.lock().active.is_some() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// What runs and must not be cut short, for the question before MYLE closes.
+    pub(crate) fn work(&self) -> Option<String> {
+        self.lock().active.as_ref().map(|_| "AI Subtitle Translator".into())
     }
 
     fn progress(&self, mut progress: Progress, spent: Option<f64>) {
@@ -666,7 +672,7 @@ impl SubtitleTranslator {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_cues(
     state: State<'_, SubtitleTranslator>,
     track: u32,
@@ -854,35 +860,7 @@ pub(crate) fn subtitle_translator_cancel(state: State<'_, SubtitleTranslator>) -
     state.view()
 }
 
-#[tauri::command]
-pub(crate) fn subtitle_translator_play(
-    state: State<'_, SubtitleTranslator>,
-    track: u32,
-    version: ResultKind,
-) -> Result<(), String> {
-    let (video, subtitle) = {
-        let session = state.lock();
-        let video = session
-            .video
-            .as_ref()
-            .ok_or("Import a video first.")?
-            .path
-            .clone();
-        let output = session
-            .output
-            .as_ref()
-            .filter(|output| output.track == track)
-            .ok_or("Translate the selected track first.")?;
-        if matches!(version, ResultKind::Burned) {
-            return tauri_plugin_opener::open_path(output.path(version)?, None::<&str>)
-                .map_err(|error| error.to_string());
-        }
-        (video, output.version(version)?.path.clone())
-    };
-    media::play(&video, &subtitle)
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_show_file(
     state: State<'_, SubtitleTranslator>,
     track: u32,
@@ -899,7 +877,7 @@ pub(crate) fn subtitle_translator_show_file(
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn subtitle_translator_open_output(
     state: State<'_, SubtitleTranslator>,
 ) -> Result<(), String> {

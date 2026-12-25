@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConfirmHost from "../lib/components/ConfirmHost.svelte";
+  import LeavingHost from "../lib/components/LeavingHost.svelte";
   import TooltipHost from "../lib/components/TooltipHost.svelte";
   import ContextMenuHost from "../lib/components/ContextMenuHost.svelte";
   import { whatsNew } from "../lib/whats-new.svelte";
@@ -13,8 +14,9 @@
   import { account } from "./account/account.svelte";
   import type { Profile } from "./account/api";
   import type { WindowsTarget } from "./pages/password-manager/state.svelte";
-  import { mainReady, whenShown } from "../lib/startup";
+  import { mainEntered, mainReady, whenOpened, whenShown } from "../lib/startup";
   import { toast } from "../lib/toast.svelte";
+  import { updater } from "../lib/updater.svelte";
   import { schedulePreload } from "./preload";
   import { WarmUp } from "./warm-up";
   import { featureReadiness } from "./feature-readiness.svelte";
@@ -26,6 +28,8 @@
 
   let maximized = $state(false);
   let launchKnown = $state(!isTauri());
+  /** The window is open: it fades in over the splash, which goes once it is covered (backend/src/opening.rs). */
+  let entered = $state(!isTauri());
   let NotesHost = $state<Component>();
   let PinOffer = $state<Component>();
   const modules = new PageModules();
@@ -53,7 +57,7 @@
   });
 
   $effect(() => {
-    if (whatsNew.shown && !NotesHost) {
+    if (whatsNew.open && !NotesHost) {
       void import("../lib/components/WhatsNewHost.svelte").then(({ default: Host }) => { NotesHost = Host; }).catch(() => {});
     }
   });
@@ -95,6 +99,14 @@
         }).catch(() => {});
       }
     };
+  });
+
+  // An update that did not go in is said once, wherever the user is; its own dialog shows it by itself.
+  const notInstalled = $derived(updater.state.problem?.during === "install" ? updater.state.problem.text : "");
+  $effect(() => {
+    if (notInstalled) untrack(() => {
+      if (!whatsNew.open) toast.error({ title: "The update was not installed", detail: notInstalled }, { label: "See what to do", run: () => whatsNew.showUpcoming() });
+    });
   });
 
   let previousPage: PageId = "install-apps";
@@ -220,6 +232,7 @@
     });
 
     const shown = whenShown();
+    void whenOpened().then(() => (entered = true));
     void account.init(shown, boot.then((data) => {
       if (data?.accountError) throw new Error(data.accountError);
       return data?.profileReady ? { profile: data.profile } : undefined;
@@ -236,13 +249,8 @@
       if (signal.aborted) return;
       PinOffer = Pin;
       await whatsNew.checkAfterStart();
-      if (signal.aborted) return;
-      const { settingsUpdater } = await import("../lib/updater-state.svelte");
-      if (signal.aborted) return;
-      if (await settingsUpdater.check({ deferred: true }) && !signal.aborted) {
-        toast.info("A MYLE update is available.", { label: "Open Settings", run: () => nav.go("settings") });
-      }
     });
+    void updater.start().catch(() => {});
     return () => {
       disposed = true;
       cancelBackground();
@@ -278,7 +286,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="shell" class:collapsed={nav.collapsed} class:maximized>
+<div class="shell" class:collapsed={nav.collapsed} class:maximized class:waiting={!entered} ontransitionend={(event) => event.target === event.currentTarget && event.propertyName === "opacity" && mainEntered()}>
   <div class="app-backdrop" aria-hidden="true"></div>
   <Titlebar bind:maximized />
   <Sidebar {modules} />
@@ -288,11 +296,12 @@
 {#if PinOffer}<PinOffer />{/if}
 {#if NotesHost}<NotesHost />{/if}
 <ConfirmHost />
+<LeavingHost />
 <TooltipHost />
 <ContextMenuHost appActions />
 
 <style>
-  .shell { --frame-gap: var(--gap); position: relative; isolation: isolate; display: grid; grid-template-areas: "title title" "side main"; grid-template-rows: var(--titlebar-h) minmax(0, 1fr); grid-template-columns: var(--sidebar-w) minmax(0, 1fr); gap: var(--chrome-gap) var(--frame-gap); width: calc(100vw - var(--window-inset) * 2); height: calc(100vh - var(--window-inset) * 2); margin: var(--window-inset); border-radius: var(--window-radius); padding: 0 var(--frame-gap) var(--frame-gap); overflow: hidden; background: linear-gradient(180deg, var(--window-fill-top), var(--window-fill-bottom)); box-shadow: var(--window-shadow); transition: grid-template-columns var(--dur-med) var(--ease-out); }
+  .shell { --frame-gap: var(--gap); position: relative; isolation: isolate; display: grid; grid-template-areas: "title title" "side main"; grid-template-rows: var(--titlebar-h) minmax(0, 1fr); grid-template-columns: var(--sidebar-w) minmax(0, 1fr); gap: var(--chrome-gap) var(--frame-gap); width: calc(100vw - var(--window-inset) * 2); height: calc(100vh - var(--window-inset) * 2); margin: var(--window-inset); border-radius: var(--window-radius); padding: 0 var(--frame-gap) var(--frame-gap); overflow: hidden; background: linear-gradient(180deg, var(--window-fill-top), var(--window-fill-bottom)); box-shadow: var(--window-shadow); }
 
   .shell > :global(.app-backdrop) { position: absolute; inset: 0; z-index: 0; border-radius: inherit; }
 
@@ -310,9 +319,14 @@
 
   .shell.collapsed { grid-template-columns: var(--sidebar-w-collapsed) minmax(0, 1fr); }
 
+  .shell { opacity: 1; transition: opacity 220ms var(--ease-out); }
+
+  /* Not 0: Chromium holds a page's first paint back for half a second while nothing in it can be seen, and the fade would be over before it. */
+  .shell.waiting { opacity: 0.01; }
+
   .shell.maximized { width: 100vw; height: 100vh; margin: 0; border-radius: 0; box-shadow: none; }
 
   .shell.maximized::before { opacity: 0; }
 
-  :global(:root.solid) .shell { background: var(--shell-fill); }
+  .shell { background: var(--shell-fill); }
 </style>

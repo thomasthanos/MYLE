@@ -3,9 +3,52 @@ import { confirm } from "../../../lib/confirm.svelte";
 import { ANDROID, DEVICE, MOBILE, QUICK_UNLOCK } from "../../../lib/platform";
 import { readFlag, readJson, writeFlag, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
-import { passwordsApi as api, type EntryInput, type Summary, type SyncResult, type VaultStatus, type AppLink } from "./api";
+import {
+  passwordsApi as api,
+  type AppLink,
+  type DeletedEntry,
+  type EntryInput,
+  type Mishap,
+  type Summary,
+  type SyncResult,
+  type VaultStatus,
+} from "./api";
 import { errorMessage as message } from "../../../lib/errors";
-export type Filter = "all" | "favorites" | "weak" | "reused" | "totp";
+export type Filter = "all" | "favorites" | "totp";
+/** What fills the page while the vault is open. */
+export type Screen = "logins" | "settings" | "check" | "deleted" | "import";
+/** A login being written, as the app keeps it until it is saved. */
+export interface Draft {
+  id: string | null;
+  title: string;
+  username: string;
+  /** null: not touched. */
+  password: string | null;
+  urls: string[];
+  apps: AppLink[];
+  notes: string;
+  folder: string;
+  favorite: boolean;
+  totp: string;
+  totpRemoved: boolean;
+}
+/** A password this old is worth a thought. */
+const OLD_AFTER = 2 * 365 * 86_400;
+/** How long after the last key a login being written is kept. */
+const DRAFT_AFTER = 600;
+/** The page tells the app the user is there at most this often. */
+const TOUCH_EVERY = 5000;
+/** An address whose sign-in anyone on the network can read; not a device at home. */
+export function isPlainHttp(url: string): boolean {
+  if (!/^http:\/\//i.test(url.trim())) return false;
+  const host = iconHost(url) ?? "";
+  return !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(host) && host.includes(".") && !/\.(local|lan|home|internal|test)$/.test(host);
+}
+/** "30 seconds", "2 minutes". */
+export function spanOf(seconds: number): string {
+  const [count, unit] = seconds >= 60 ? [Math.round(seconds / 60), "minute"] : [seconds, "second"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
 /** The list's order: by name, or the most recently changed first. */
 export type Sort = "name" | "recent";
 const SORT_KEY = "myle.passwords.sort";
@@ -14,7 +57,7 @@ const COPIED_FOR = 1600;
 /** Missing icons are tried again while the vault stays open. */
 const ICON_RETRY_AFTER = 5 * 60_000;
 /** The words of a search, lowercased: every one has to match somewhere. */
-export function searchWords(query: string): string[] {
+function searchWords(query: string): string[] {
   return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 }
 /** Each login's searchable text, made once per login object: a refresh brings new objects, so an edited login is searched afresh. */
@@ -50,7 +93,7 @@ const byName = (a: Summary, b: Summary) => titles.compare(a.title, b.title) || u
 /** Phones: Face ID / fingerprint was offered after an unlock. */
 const QUICK_UNLOCK_OFFERED_KEY = "myle.passwords.quickUnlockOffered";
 /** How the vault stands with the account, for the sync indicator. */
-export type SyncView =
+type SyncView =
   | { kind: "idle" }
   | { kind: "syncing" }
   | { kind: "synced"; at: number; pending: number }
@@ -58,7 +101,7 @@ export type SyncView =
   | { kind: "otherVault" }
   | { kind: "error"; message: string };
 /** Where the right-hand panel is. */
-export type Panel =
+type Panel =
   | { kind: "none" }
   | { kind: "view"; id: string }
   /** `program`: a new login, linked to the Windows program it is for. */
@@ -92,6 +135,29 @@ class PasswordsState {
   /** When each shown password hides itself again, by entry id. */
   #revealTimers = new Map<string, ReturnType<typeof setTimeout>>();
   panel = $state<Panel>({ kind: "none" });
+  screen = $state<Screen>("logins");
+  /** Only this folder's logins; "" those in none, null every one. */
+  folder = $state<string | null>(null);
+  /** Choosing several logins, and which. */
+  selecting = $state(false);
+  selected = $state<string[]>([]);
+  /** What was deleted lately, once asked for. */
+  deleted = $state<DeletedEntry[] | null>(null);
+  /** Leaked passwords by login id, and the password each was found with. */
+  leaks = $state<Record<string, { count: number; since: number }>>({});
+  leaksCheckedAt = $state<number | null>(null);
+  leaksProgress = $state<{ done: number; total: number } | null>(null);
+  leaksError = $state<string | null>(null);
+  /** When the vault locks itself unless the user does something (ms); null: not soon. */
+  lockingAt = $state<number | null>(null);
+  mishap = $state<Mishap | null>(null);
+  clipboardSeconds = $state(30);
+  backupReminderDays = $state(90);
+  lastBackupAt = $state(0);
+  /** The login being written, for the editor that comes back to it. */
+  #draft: Draft | null = null;
+  #draftTimer: ReturnType<typeof setTimeout> | undefined;
+  #touchedAt = 0;
   windowsTarget = $state<WindowsTarget | null>(null);
   /** Passwords the user chose to show, by entry id. Forgotten on lock. */
   revealed = $state<Record<string, string>>({});
@@ -120,6 +186,7 @@ class PasswordsState {
   #unlisten: (() => void) | null = null;
   #unlistenSync: (() => void) | null = null;
   #unlistenChanged: (() => void) | null = null;
+  #unlistenLocking: (() => void) | null = null;
   #syncTimer: ReturnType<typeof setTimeout> | undefined;
   #dataEpoch = 0;
   /** Decrypted replies belong to the unlock that requested them. */
@@ -138,19 +205,44 @@ class PasswordsState {
     const words = searchWords(this.query);
     return this.#sorted.filter((e) => {
       if (this.filter === "favorites" && !e.favorite) return false;
-      if (this.filter === "weak" && e.strength !== "weak") return false;
-      if (this.filter === "reused" && !e.reused) return false;
       if (this.filter === "totp" && !e.hasTotp) return false;
+      if (this.folder !== null && e.folder !== this.folder) return false;
       return matches(e, words);
     });
   });
   readonly counts = $derived({
     all: this.entries.length,
     favorites: this.entries.filter((e) => e.favorite).length,
-    weak: this.entries.filter((e) => e.strength === "weak").length,
-    reused: this.entries.filter((e) => e.reused).length,
     totp: this.entries.filter((e) => e.hasTotp).length,
+    passkeys: this.entries.reduce((sum, e) => sum + e.passkeys.length, 0),
   });
+  /** What the security check has to say, from the list alone (leaks once asked for). */
+  readonly findings = $derived.by(() => {
+    const now = Date.now() / 1000;
+    const leaked = this.entries.filter((e) => this.leakOf(e) > 0);
+    const weak = this.entries.filter((e) => e.strength === "weak");
+    const reused = this.entries.filter((e) => e.reused);
+    return {
+      leaked,
+      weak,
+      reused,
+      old: this.entries.filter((e) => e.hasPassword && e.passwordSince > 0 && now - e.passwordSince > OLD_AFTER),
+      insecure: this.entries.filter((e) => e.urls.some(isPlainHttp)),
+      /** Logins with something to change, each once. */
+      urgent: new Set([...leaked, ...weak, ...reused].map((e) => e.id)).size,
+    };
+  });
+  /** Days since the last backup when it is time for a new one; Infinity when there never was one. */
+  readonly backupDue = $derived.by(() => {
+    if (MOBILE || !this.backupReminderDays || !this.entries.length) return null;
+    const days = this.lastBackupAt ? Math.floor((Date.now() / 1000 - this.lastBackupAt) / 86_400) : Infinity;
+    return days >= this.backupReminderDays ? days : null;
+  });
+  /** How often this login's password was seen in leaks; 0 for one changed since it was checked. */
+  leakOf(entry: Summary): number {
+    const leak = this.leaks[entry.id];
+    return leak && leak.since === entry.passwordSince ? leak.count : 0;
+  }
   setSort(sort: Sort) {
     this.sort = sort;
     writeJson(SORT_KEY, sort);
@@ -159,8 +251,71 @@ class PasswordsState {
   clearSearch() {
     this.query = "";
     this.filter = "all";
+    this.folder = null;
   }
-  readonly folders = $derived([...new Set(this.entries.map((e) => e.folder).filter(Boolean))].sort());
+  readonly folders = $derived([...new Set(this.entries.map((e) => e.folder).filter(Boolean))].sort(titles.compare));
+  /** Shows something else, after asking about changes that are not saved. Whether it did. */
+  async show(panel: Panel, screen: Screen = "logins"): Promise<boolean> {
+    if (!(await this.mayLeave())) return false;
+    this.panel = panel;
+    this.screen = screen;
+    return true;
+  }
+  /** Whether the open editor can go: nothing in it is unsaved, or the user lets it go. */
+  async mayLeave(): Promise<boolean> {
+    if (this.panel.kind !== "edit" || !this.#draft) return true;
+    const known = this.#draft.id !== null;
+    const leave = await confirm({
+      title: "Discard your changes?",
+      message: known ? "This login stays as it was saved." : "This new login is not added.",
+      confirmLabel: "Discard",
+      cancelLabel: "Keep editing",
+      danger: true,
+    });
+    if (leave) this.keepDraft(null);
+    return leave;
+  }
+  /** Keeps what the editor holds, a moment after the last key; null once it is saved or thrown away. */
+  keepDraft(draft: Draft | null) {
+    if (!draft && !this.#draft) return;
+    this.#draft = draft;
+    clearTimeout(this.#draftTimer);
+    const keep = () => void api.draftKeep(draft && JSON.stringify(draft)).catch(() => {});
+    if (draft) this.#draftTimer = setTimeout(keep, DRAFT_AFTER);
+    else keep();
+  }
+  /** What was being written in this login (null: a new one), if anything. */
+  draftOf(id: string | null): Draft | null {
+    return this.#draft && this.#draft.id === id ? this.#draft : null;
+  }
+  /** After the vault opens: the login it was locked, or MYLE closed, in the middle of. */
+  async #pickUpDraft() {
+    const epoch = this.#vaultEpoch;
+    const text = await api.draft().catch(() => null);
+    if (!text || epoch !== this.#vaultEpoch || this.#draft) return;
+    try {
+      const draft = JSON.parse(text) as Draft;
+      // Deleted meanwhile: what was written is a new login.
+      const id = draft.id && this.entry(draft.id) ? draft.id : null;
+      this.#draft = { ...draft, id };
+      this.panel = { kind: "edit", id };
+      this.screen = "logins";
+      toast.info({ title: "You were in the middle of a login", detail: "It is still here, not saved yet." });
+    } catch {
+      this.keepDraft(null);
+    }
+  }
+  /** The mouse or a key on the vault's page. */
+  used = (event: Event) => {
+    if (!event.isTrusted || this.status !== "unlocked") return;
+    if (Date.now() - this.#touchedAt > TOUCH_EVERY) this.stay();
+  };
+  /** The vault stays open: the time to lock starts over. */
+  stay = () => {
+    this.#touchedAt = Date.now();
+    this.lockingAt = null;
+    void api.touch().catch(() => {});
+  };
   entry(id: string) {
     return this.entries.find((e) => e.id === id) ?? null;
   }
@@ -184,6 +339,9 @@ class PasswordsState {
   async #load() {
     const epoch = this.#dataEpoch;
     this.#unlisten ??= await api.onLocked(() => this.#onLocked(true)).catch(() => null);
+    this.#unlistenLocking ??= await api
+      .onLocking((seconds) => (this.lockingAt = seconds ? Date.now() + seconds * 1000 : null))
+      .catch(() => null);
     this.#unlistenSync ??= await api.onSynced((result) => {
       if (this.checkedAccount || this.status !== "new") void this.#afterSync(result);
     }).catch(() => null);
@@ -215,9 +373,15 @@ class PasswordsState {
       this.autoLockMinutes = info.autoLockMinutes;
       this.damaged = info.damaged;
       this.websiteIcons = info.websiteIcons;
+      this.clipboardSeconds = info.clipboardSeconds;
+      this.backupReminderDays = info.backupReminderDays;
+      this.lastBackupAt = info.lastBackupAt;
+      this.mishap = info.mishap;
       if (info.status !== "unlocked" && this.status === "unlocked") this.#onLocked(false);
+      const opened = info.status === "unlocked" && this.status !== "unlocked";
       this.status = info.status;
       if (info.status === "unlocked") await this.refresh();
+      if (opened) await this.#pickUpDraft();
     } catch (error) {
       if (epoch === this.#dataEpoch) this.error = message(error);
     }
@@ -262,6 +426,7 @@ class PasswordsState {
       this.siteWaiting = false;
       this.status = "unlocked";
       await this.refresh();
+      await this.#pickUpDraft();
       this.#syncSoon();
     } else {
       // Reset in Windows, or another vault: it may be off now.
@@ -441,6 +606,7 @@ class PasswordsState {
     if (ok) {
       this.status = "unlocked";
       await this.refresh();
+      await this.#pickUpDraft();
       // Merges what changed elsewhere while this PC was locked.
       this.#syncSoon();
       // Offered once: the menu (⋯) turns it on later.
@@ -463,6 +629,7 @@ class PasswordsState {
       this.status = "unlocked";
       toast.success("Your new master password is set.");
       await this.refresh();
+      await this.#pickUpDraft();
       this.#syncSoon();
     }
     return !!ok;
@@ -488,9 +655,13 @@ class PasswordsState {
     clearTimeout(this.#copiedTimer);
     clearTimeout(this.#syncTimer);
     clearTimeout(this.#iconRetryTimer);
+    clearTimeout(this.#draftTimer);
     this.#askedIcons.clear();
     this.#helloOnOpenUntil = 0;
     this.status = "new";
+    this.#forgetOpen();
+    this.mishap = null;
+    this.clipboardSeconds = 30;
     this.entries = [];
     this.icons = {};
     this.panel = { kind: "none" };
@@ -510,10 +681,26 @@ class PasswordsState {
     this.checkedAccount = false;
     this.sync = { kind: "signedOut" };
   }
+  /** What the page knows only while the vault is open. */
+  #forgetOpen() {
+    this.#draft = null;
+    this.screen = "logins";
+    this.folder = null;
+    this.selecting = false;
+    this.selected = [];
+    this.deleted = null;
+    this.leaks = {};
+    this.leaksCheckedAt = null;
+    this.leaksProgress = null;
+    this.leaksError = null;
+    this.lockingAt = null;
+  }
   #onLocked(automatic: boolean) {
     this.#vaultEpoch++;
     this.busy = false;
     if (this.status !== "unlocked") return;
+    const unsaved = !!this.#draft;
+    this.#forgetOpen();
     this.status = "locked";
     this.entries = [];
     this.#hideAll();
@@ -522,7 +709,21 @@ class PasswordsState {
     clearTimeout(this.#iconRetryTimer);
     this.#askedIcons.clear();
     this.panel = { kind: "none" };
-    if (automatic) toast.info("The password vault locked itself.");
+    if (automatic) {
+      toast.info(
+        unsaved
+          ? { title: "The password vault locked itself", detail: "The login you were writing is kept: it is there when you unlock." }
+          : "The password vault locked itself.",
+      );
+    }
+  }
+  async setClipboardSeconds(seconds: number) {
+    this.clipboardSeconds = seconds;
+    await api.setClipboardSeconds(seconds).catch((error) => toast.error(message(error)));
+  }
+  async setBackupReminder(days: number) {
+    this.backupReminderDays = days;
+    await api.setBackupReminder(days).catch((error) => toast.error(message(error)));
   }
   async setAutoLock(minutes: number) {
     this.autoLockMinutes = minutes;
@@ -575,9 +776,9 @@ class PasswordsState {
       this.#markCopied(`${id}:${field}`);
       toast.success(
         field === "password"
-          ? "Password copied. The clipboard clears in 30 seconds."
+          ? `Password copied. The clipboard clears in ${spanOf(this.clipboardSeconds)}.`
           : field === "totp"
-            ? "2FA code copied. The clipboard clears in 30 seconds."
+            ? `2FA code copied. The clipboard clears in ${spanOf(this.clipboardSeconds)}.`
             : "User name copied.",
       );
     } catch (error) {
@@ -588,7 +789,7 @@ class PasswordsState {
     try {
       await api.copyText(text);
       this.#markCopied("text");
-      toast.success("Copied. The clipboard clears in 30 seconds.");
+      toast.success(`Copied. The clipboard clears in ${spanOf(this.clipboardSeconds)}.`);
     } catch (error) {
       toast.error(message(error));
     }
@@ -602,6 +803,7 @@ class PasswordsState {
       await this.refresh();
       if (epoch !== this.#vaultEpoch) return false;
       this.#syncSoon();
+      this.keepDraft(null);
       this.panel = { kind: "view", id };
       toast.success(entry.id ? "Saved." : "Added to your vault.");
       return true;
@@ -644,6 +846,7 @@ class PasswordsState {
     this.error = null;
     try {
       const r = await api.deleteAll(master, withPasskeys);
+      this.keepDraft(null);
       this.panel = { kind: "none" };
       await this.refresh();
       await this.syncNow();
@@ -658,32 +861,112 @@ class PasswordsState {
       return null;
     }
   }
-  async remove(id: string) {
-    const e = this.entry(id);
-    if (!e) return;
-    if (ANDROID && e.passkeys.length) {
-      toast.info("This login includes a passkey managed on your PC. Delete the login from MYLE on your PC.");
-      return;
+  /** Deletes logins, with a way back: they are kept for 30 days. */
+  async remove(ids: string[]) {
+    let going = ids.map((id) => this.entry(id)).filter((e): e is Summary => !!e);
+    if (ANDROID && going.some((e) => e.passkeys.length)) {
+      going = going.filter((e) => !e.passkeys.length);
+      toast.info("A login with a passkey managed on your PC stays. Delete it from MYLE on your PC.");
     }
-    const ok = await confirm({
-      title: `Delete “${e.title}”?`,
-      message: `It is removed from this ${DEVICE} and from every device your account syncs with.`,
-      confirmLabel: "Delete",
-      danger: true,
-    });
-    if (!ok) return;
+    if (!going.length) return;
+    const gone = going.map((e) => e.id);
     try {
-      await api.remove(id);
-      this.panel = { kind: "none" };
+      await api.removeMany(gone);
+      if (this.panel.kind !== "none" && this.panel.id && gone.includes(this.panel.id)) this.panel = { kind: "none" };
+      this.stopSelecting();
+      this.deleted = null;
       await this.refresh();
       this.#syncSoon();
+      toast.success(
+        { title: gone.length === 1 ? `Deleted “${going[0].title}”` : `Deleted ${gone.length} logins`, detail: "Kept for 30 days in Recently deleted." },
+        { label: "Undo", run: () => void this.restore(gone) },
+      );
     } catch (error) {
       toast.error(message(error));
     }
   }
+  async loadDeleted() {
+    const epoch = this.#vaultEpoch;
+    try {
+      const deleted = await api.deleted();
+      if (epoch === this.#vaultEpoch) this.deleted = deleted;
+    } catch (error) {
+      if (epoch === this.#vaultEpoch) toast.error(message(error));
+    }
+  }
+  /** Brings deleted logins back, here and on every device. */
+  async restore(ids: string[]) {
+    try {
+      const count = await api.deletedRestore(ids);
+      await Promise.all([this.refresh(), this.deleted ? this.loadDeleted() : null]);
+      this.#syncSoon();
+      if (count) toast.success(count === 1 ? "The login is back." : `${count} logins are back.`);
+    } catch (error) {
+      toast.error(message(error));
+    }
+  }
+  /** Deletes these for good before their time; null: all of them. */
+  async forgetDeleted(ids: string[] | null) {
+    const one = ids?.length === 1 ? this.deleted?.find((e) => e.id === ids[0]) : null;
+    const ok = await confirm({
+      title: one ? `Delete “${one.title}” for good?` : "Delete all of them for good?",
+      message: `They cannot be brought back on this ${DEVICE} afterwards.`.replace("They", one ? "It" : "They"),
+      confirmLabel: "Delete for good",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deletedForget(ids);
+      await this.loadDeleted();
+    } catch (error) {
+      toast.error(message(error));
+    }
+  }
+  toggleSelected(id: string) {
+    this.selecting = true;
+    this.selected = this.selected.includes(id) ? this.selected.filter((other) => other !== id) : [...this.selected, id];
+  }
+  stopSelecting() {
+    this.selecting = false;
+    this.selected = [];
+  }
+  /** Puts logins in a folder ("" for none). */
+  async move(ids: string[], folder: string) {
+    try {
+      await api.move(ids, folder);
+      this.stopSelecting();
+      await this.refresh();
+      this.#syncSoon();
+      const what = ids.length === 1 ? "The login is" : `${ids.length} logins are`;
+      toast.success(folder ? `${what} in “${folder}” now.` : `${what} in no folder now.`);
+    } catch (error) {
+      toast.error(message(error));
+    }
+  }
+  /** Asks about leaked passwords: only when the user says so. */
+  async checkLeaks() {
+    if (this.leaksProgress) return;
+    const epoch = this.#vaultEpoch;
+    this.leaksError = null;
+    this.leaksProgress = { done: 0, total: 0 };
+    const stop = await api.onLeaksProgress((done, total) => {
+      if (epoch === this.#vaultEpoch) this.leaksProgress = { done, total };
+    }).catch(() => () => {});
+    try {
+      const found = await api.checkLeaks();
+      if (epoch !== this.#vaultEpoch) return;
+      this.leaks = Object.fromEntries(Object.entries(found).map(([id, count]) => [id, { count, since: this.entry(id)?.passwordSince ?? 0 }]));
+      this.leaksCheckedAt = Date.now();
+    } catch (error) {
+      if (epoch === this.#vaultEpoch) this.leaksError = message(error);
+    } finally {
+      stop();
+      if (epoch === this.#vaultEpoch) this.leaksProgress = null;
+    }
+  }
+  /** A backup was saved now. */
+  backedUp() {
+    this.lastBackupAt = Math.floor(Date.now() / 1000);
+  }
 }
 export const passwords = new PasswordsState();
-/** After an import: the new entries go up to the account. */
-export function afterImport() {
-  void passwords.syncNow();
-}

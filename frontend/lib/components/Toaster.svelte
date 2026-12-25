@@ -74,7 +74,7 @@
     pointer-events: none;
   }
 
-  .toast { --tone: var(--info, var(--accent-2)); display: flex; align-items: flex-start; gap: 12px; width: fit-content; min-width: min(270px, 100%); max-width: 100%; padding: 8px; border: 1px solid var(--frame-line); border-radius: 18px; background: linear-gradient(180deg, color-mix(in srgb, var(--toast-bg) 94%, white), var(--toast-bg)); background-origin: border-box; box-shadow: inset 0 1px 0 var(--edge), 0 2px 5px rgb(0 0 0 / 0.5), 0 14px 30px -6px rgb(0 0 0 / 0.65); color: var(--text-1); pointer-events: auto; }
+  .toast { --tone: var(--info, var(--accent)); display: flex; align-items: flex-start; gap: 12px; width: fit-content; min-width: min(270px, 100%); max-width: 100%; padding: 8px; border: 1px solid var(--frame-line); border-radius: 18px; background: linear-gradient(180deg, color-mix(in srgb, var(--toast-bg) 94%, white), var(--toast-bg)); background-origin: border-box; box-shadow: inset 0 1px 0 var(--edge), 0 2px 5px rgb(0 0 0 / 0.5), 0 14px 30px -6px rgb(0 0 0 / 0.65); color: var(--text-1); pointer-events: auto; }
   .toast.success { --tone: var(--ok); }
   .toast.error { --tone: var(--danger); }
 
@@ -92,5 +92,4 @@
   .action:hover { background: var(--btn-primary); color: var(--btn-primary-text); }
   .action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>

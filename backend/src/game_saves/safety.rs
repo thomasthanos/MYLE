@@ -563,14 +563,14 @@ mod tests {
     }
     #[test]
     fn registry_saves_are_put_back_and_a_key_the_restore_made_is_removed() {
-        use crate::game_saves::registry_copy::tests::TestKey;
+        use crate::test_dirs::TestKey;
         let root = temp("registry");
         let kept = TestKey::new("safety-kept");
         let made = TestKey::new("safety-made");
         kept.open().set_value("Slot", &"before").unwrap();
         let keys = vec![
-            KeyTarget { game: "Game".into(), key: kept.0.clone() },
-            KeyTarget { game: "Game".into(), key: made.0.clone() },
+            KeyTarget { game: "Game".into(), key: kept.full() },
+            KeyTarget { game: "Game".into(), key: made.full() },
         ];
         let slot = root.join("slot");
         let manifest = take(&slot, &[], &keys, 1).unwrap();
@@ -581,7 +581,7 @@ mod tests {
         made.open().set_value("Slot", &"new").unwrap();
         assert!(put_back(&slot, &manifest, None).is_empty());
         assert_eq!(kept.open().get_value::<String, _>("Slot").unwrap(), "before");
-        assert_eq!(registry_copy::capture(&made.0).unwrap(), None);
+        assert_eq!(registry_copy::capture(&made.full()).unwrap(), None);
         // A damaged copy is never written over the key.
         kept.open().set_value("Slot", &"after").unwrap();
         fs::write(slot.join(FILES).join(manifest.registry[0].copy.as_deref().unwrap()), b"{}").unwrap();

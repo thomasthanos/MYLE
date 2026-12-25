@@ -130,26 +130,9 @@ fn from_hex(text: &str) -> io::Result<Vec<u8>> {
         .collect()
 }
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    /// A key of its own under HKEY_CURRENT_USER\Software, removed when dropped.
-    pub(crate) struct TestKey(pub String);
-    impl TestKey {
-        pub(crate) fn new(name: &str) -> Self {
-            let key = Self(format!(r"HKEY_CURRENT_USER\Software\MYLE-test-{name}-{}", std::process::id()));
-            put_back(&key.0, None).unwrap();
-            key
-        }
-        pub(crate) fn open(&self) -> RegKey {
-            let (root, path) = split(&self.0).unwrap();
-            root.create_subkey_with_flags(path, KEY_READ | KEY_WRITE | DELETE).unwrap().0
-        }
-    }
-    impl Drop for TestKey {
-        fn drop(&mut self) {
-            let _ = put_back(&self.0, None);
-        }
-    }
+    use crate::test_dirs::TestKey;
     #[test]
     fn a_key_is_put_back_exactly_values_and_subkeys() {
         let key = TestKey::new("put-back");
@@ -160,26 +143,26 @@ pub(crate) mod tests {
         opened.set_value("", &"default").unwrap();
         opened.create_subkey(r"Profiles\One").unwrap().0.set_value("Level", &7u64).unwrap();
         opened.create_subkey("Old").unwrap();
-        let before = capture(&key.0).unwrap().unwrap();
+        let before = capture(&key.full()).unwrap().unwrap();
         // The restore changes a value, adds one, adds a key and removes another.
         opened.set_value("Slot", &"after").unwrap();
         opened.set_value("New", &1u32).unwrap();
         opened.create_subkey(r"Profiles\Two").unwrap();
         opened.delete_subkey_all("Old").unwrap();
-        put_back(&key.0, Some(&before)).unwrap();
-        assert_eq!(capture(&key.0).unwrap().unwrap(), before);
+        put_back(&key.full(), Some(&before)).unwrap();
+        assert_eq!(capture(&key.full()).unwrap().unwrap(), before);
         assert_eq!(opened.get_value::<String, _>("Slot").unwrap(), "before");
     }
     #[test]
     fn a_key_the_restore_made_is_removed_again() {
         let key = TestKey::new("made");
-        put_back(&key.0, None).unwrap();
-        assert_eq!(capture(&key.0).unwrap(), None);
+        put_back(&key.full(), None).unwrap();
+        assert_eq!(capture(&key.full()).unwrap(), None);
         key.open().create_subkey("Inside").unwrap();
-        put_back(&key.0, None).unwrap();
-        assert_eq!(capture(&key.0).unwrap(), None);
+        put_back(&key.full(), None).unwrap();
+        assert_eq!(capture(&key.full()).unwrap(), None);
         // Removing what is not there is not an error.
-        put_back(&key.0, None).unwrap();
+        put_back(&key.full(), None).unwrap();
     }
     #[test]
     fn only_keys_inside_a_known_root_are_touched() {
@@ -194,13 +177,13 @@ pub(crate) mod tests {
         let key = TestKey::new("long-name");
         let opened = key.open();
         opened.set_value("n".repeat(2047), &"fits").unwrap();
-        let copy = capture(&key.0).unwrap().unwrap();
+        let copy = capture(&key.full()).unwrap().unwrap();
         assert!(copy.values.contains_key(&"n".repeat(2047)));
-        put_back(&key.0, Some(&copy)).unwrap();
-        assert_eq!(capture(&key.0).unwrap().unwrap(), copy);
+        put_back(&key.full(), Some(&copy)).unwrap();
+        assert_eq!(capture(&key.full()).unwrap().unwrap(), copy);
         opened.set_value("n".repeat(2048), &"too long").unwrap();
-        assert!(capture(&key.0).is_err());
-        assert!(put_back(&key.0, Some(&copy)).is_err());
+        assert!(capture(&key.full()).is_err());
+        assert!(put_back(&key.full(), Some(&copy)).is_err());
         // The long one is still there: nothing was deleted on the way.
         assert_eq!(opened.get_value::<String, _>("n".repeat(2048)).unwrap(), "too long");
     }

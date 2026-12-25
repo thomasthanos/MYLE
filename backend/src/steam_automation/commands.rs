@@ -150,9 +150,18 @@ impl SteamAutomationState {
             })
             .clone()
     }
+    /// Everything off while the file cannot be read: the safe state.
     pub(crate) fn settings(&self) -> Settings {
-        let mut settings = self.settings.lock().unwrap_or_else(|p| p.into_inner());
-        settings.get_or_insert_with(|| folder().map(|folder| settings::load(&folder.join("settings.json"))).unwrap_or_default()).clone()
+        self.saved_settings().unwrap_or_default()
+    }
+    /// What is saved. Nothing may be written over it before it was read.
+    fn saved_settings(&self) -> Result<Settings, String> {
+        let mut known = self.settings.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(settings) = known.as_ref() {
+            return Ok(settings.clone());
+        }
+        let settings = settings::load(&folder()?.join("settings.json"))?;
+        Ok(known.insert(settings).clone())
     }
     pub(crate) fn started(&self, settings: &Settings) -> Started {
         *self.started.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(|| Started::from_settings(settings))
@@ -200,6 +209,10 @@ impl SteamAutomationState {
     pub(crate) fn wake(&self) {
         self.poke.notify_one();
     }
+    /// Whether MYLE itself keeps a game open now.
+    pub(crate) fn is_idling(&self) -> bool {
+        self.runner.get().is_some_and(|runner| !runner.running().is_empty())
+    }
     /// Stops everything that acts on the account.
     pub(crate) fn stop_all(&self) {
         if let Some(runner) = self.runner.get() {
@@ -239,6 +252,7 @@ pub fn steam_automation_settings(state: State<'_, SteamAutomationState>) -> Sett
 }
 #[tauri::command]
 pub fn steam_automation_set_settings(state: State<'_, SteamAutomationState>, settings: Settings) -> Result<(), String> {
+    state.saved_settings()?;
     settings::save(&folder()?.join("settings.json"), &settings)?;
     *state.settings.lock().unwrap_or_else(|p| p.into_inner()) = Some(settings);
     state.wake();
@@ -246,7 +260,7 @@ pub fn steam_automation_set_settings(state: State<'_, SteamAutomationState>, set
 }
 #[tauri::command]
 pub fn steam_automation_pause(state: State<'_, SteamAutomationState>, paused: bool) -> Result<(), String> {
-    let settings = Settings { paused, ..state.settings() };
+    let settings = Settings { paused, ..state.saved_settings()? };
     settings::save(&folder()?.join("settings.json"), &settings)?;
     *state.settings.lock().unwrap_or_else(|p| p.into_inner()) = Some(settings);
     state.wake();

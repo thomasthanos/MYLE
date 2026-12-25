@@ -34,8 +34,9 @@ on:
         options: [full, windows]
         default: full
 
+# Only the job that publishes may write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: mobile-${{ github.ref }}
@@ -52,6 +53,7 @@ env:
 jobs:
   version:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.read.outputs.version }}
       build: ${{ steps.read.outputs.build }}
@@ -111,6 +113,7 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 75
     steps:
       # No token in .git/config for the build's tools (gradle, npm, cargo) to read.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -147,12 +150,7 @@ jobs:
       - name: Make the Android project
         run: |
           npx tauri android init --ci
-          npx tauri icon backend/icons/app-icon.svg
-          # Tauri's template has Kotlin 1.9; the biometrics plugin's libraries
-          # (kotlinx-coroutines 1.10) need 2.1.
-          root=backend/mobile/gen/android/build.gradle.kts
-          sed -i 's/kotlin-gradle-plugin:1\.9\.[0-9]*/kotlin-gradle-plugin:2.1.21/' "$root"
-          grep -q 'kotlin-gradle-plugin:2.1.21' "$root" || { echo "::error::Kotlin was not raised in $root"; cat "$root"; exit 1; }
+          npx tauri icon backend/mobile/android-icon/icon.json
           # No backup and no device-to-device transfer of the app's data (the
           # vault, the session tokens): allowBackup=false alone does not stop
           # a transfer from Android 12. On the app's manifest, which wins.
@@ -227,6 +225,7 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: macos-26
+    timeout-minutes: 75
     steps:
       # No token in .git/config for the build's tools (brew, npm, cargo) to read.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -269,7 +268,7 @@ jobs:
       - name: Make the Xcode project
         run: |
           npx tauri ios init --ci
-          npx tauri icon backend/icons/app-icon.svg
+          npx tauri icon backend/icons/app-icon.png
           # The icon in its three looks: light (the default), dark and tinted
           # (iOS 18+: Home Screen > Edit > Customize).
           set=$(find backend/mobile/gen/apple -type d -name AppIcon.appiconset | head -1)
@@ -278,10 +277,7 @@ jobs:
             exit 1
           fi
           rm -f "$set"/*
-          cp backend/mobile/ios-icon/Contents.json "$set/"
-          for look in light dark tinted; do
-            cp "backend/icons/app-icon-$look.png" "$set/AppIcon-$look.png"
-          done
+          cp backend/mobile/ios-icon/* "$set/"
           ls -la "$set"
 
       # Unsigned: SideStore signs it on the phone with the user's Apple ID.
@@ -321,6 +317,9 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [version, android, ios]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:

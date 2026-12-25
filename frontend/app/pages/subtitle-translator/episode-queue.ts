@@ -1,7 +1,7 @@
 type Episode = { stage: string; enhanced: boolean };
 
 /** Translated and enhanced: nothing is left to make for this episode. */
-export function isFinished(episode: Episode | undefined): boolean {
+function isFinished(episode: Episode | undefined): boolean {
   return !!episode && episode.enhanced && episode.stage === "done";
 }
 

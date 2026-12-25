@@ -30,11 +30,10 @@ fn decode(
         CLSID_WICImagingFactory, GUID_WICPixelFormat8bppGray, IWICImagingFactory, WICBitmapDitherTypeNone,
         WICBitmapPaletteTypeCustom,
     };
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     let unreadable = |_| "That picture could not be read. Use a PNG, JPEG or BMP file.".to_string();
+    let _com = crate::com::Com::any();
     unsafe {
-        // This thread may already have COM set up another way: fine either way.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
         let decoder = open(&factory).map_err(unreadable)?;

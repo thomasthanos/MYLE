@@ -484,15 +484,14 @@
   .map { position: relative; flex: 1; min-height: 220px; overflow: hidden; border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--input-fill); }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .marks { cursor: pointer; }
-  .waiting { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text-3); font-size: var(--fluid-xs); pointer-events: none; }
+  .waiting { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text-3); font-size: var(--fs-sm); pointer-events: none; }
 
   .treemap-wrapper { container-type: inline-size; }
   .legend { display: flex; align-items: flex-start; flex-shrink: 0; gap: 8px; padding: 2px 6px 6px; }
   .kinds { display: flex; flex: 1; flex-wrap: wrap; gap: 5px; min-width: 0; }
-  .chip { height: 26px; padding: 0 9px; gap: 6px; font-size: 11.5px; }
+  .chip { height: 26px; padding: 0 9px; gap: 6px; font-size: var(--fs-sm); }
   .dot { flex: none; width: 9px; height: 9px; border-radius: 3px; }
   .labels { flex: none; }
-  .labels :global(svg) { color: rgb(var(--accent-soft-rgb)); }
   /* A narrow pane: the sizes move to each chip's tooltip. */
   @container (max-width: 620px) {
     .kinds .count { display: none; }

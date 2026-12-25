@@ -1,5 +1,5 @@
 // The treemap's layout, as pure functions (no DOM), so Node can test it. `squarify` is the squarified treemap of Bruls, Huijsen and van Wijk (2000): items go largest first into rows along the shorter side of the space left, and a row is closed as soon as adding the next item would make its worst aspect ratio worse. `layoutTreemap` nests it: each folder's children share the folder's rectangle, less a thin frame and, when it is big enough to label, a header strip, and every tile gives up a small gap so the background shows between neighbours.
-export interface Rect {
+interface Rect {
   x: number;
   y: number;
   w: number;
@@ -75,24 +75,15 @@ export function squarify(values: readonly number[], rect: Rect): Rect[] {
   if (row.length) placeRow(row, areas, rowArea, free, out);
   return out;
 }
-/** The worst aspect ratio (≥ 1) among rectangles with an area. */
-export function worstRatio(rects: readonly Rect[]): number {
-  let worstSoFar = 1;
-  for (const r of rects) {
-    if (r.w <= 0 || r.h <= 0) continue;
-    worstSoFar = Math.max(worstSoFar, r.w / r.h, r.h / r.w);
-  }
-  return worstSoFar;
-}
 /** What the layout needs of a treemap payload (see api.ts). */
-export interface TreeData {
+interface TreeData {
   parent: readonly number[];
   size: readonly number[];
   kind: readonly number[];
 }
 export const FOLDER = 0;
 export const SMALLER = 4;
-export interface LayoutOptions {
+interface LayoutOptions {
   /** The frame around a folder's children (and around the whole map). */
   frame: number;
   /** The space between neighbouring tiles. */

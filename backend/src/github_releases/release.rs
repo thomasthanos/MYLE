@@ -759,8 +759,12 @@ async fn release_merged(
         }),
     );
     let rollback = |run: &Session, edits: &[Edit]| {
-        versions::undo(edits);
-        run.log("The version files were put back as they were.");
+        let left = versions::undo(edits);
+        if left.is_empty() {
+            run.log("The version files were put back as they were.");
+        } else {
+            run.log(format!("These files were changed during the release, so they were left as they are: {}", left.join(", ")));
+        }
     };
     // 3. Build and files.
     let mut assets: Vec<PathBuf> = Vec::new();

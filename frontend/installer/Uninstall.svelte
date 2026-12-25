@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { isTauri } from "@tauri-apps/api/core";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
   import Check from "@lucide/svelte/icons/check";
-  import WindowButton from "../lib/components/WindowButton.svelte";
   import { errorMessage } from "../lib/errors";
-  import SplashLogo from "../splash/SplashLogo.svelte";
+  import Logo from "../lib/components/Logo.svelte";
+  import ProgressBar from "../lib/components/ProgressBar.svelte";
+  import UpdateProgress from "../lib/components/UpdateProgress.svelte";
+  import Titlebar from "./Titlebar.svelte";
   import type { Progress, SetupApi, SetupState, Stage } from "./api";
 
   let { info, api }: { info: SetupState; api: SetupApi } = $props();
 
-  const windowHandle = isTauri() ? getCurrentWindow() : null;
   const steps = ["Close", "Remove", "Finish"];
   const stages: Record<string, { step: number; percent: number; label: string }> = {
     closingApp: { step: 0, percent: 0, label: "Closing MYLE…" },
@@ -64,52 +63,42 @@
 <svelte:window onkeydown={(event) => { if (event.key === "Escape") close(); }} />
 
 <div class="uninstall" data-phase={phase}>
-  <header class="chrome" data-tauri-drag-region>
-    <span class="wordmark">MYLE</span>
-    <span class="version">v{info.version}</span>
-    <div class="controls">
-      <WindowButton kind="minimize" label="Minimize" onclick={() => windowHandle?.minimize()} />
-      <WindowButton kind="close" label="Close" disabled={busy} onclick={close} />
-    </div>
-  </header>
+  <Titlebar label="Uninstall" {busy} onclose={close} />
 
   <main>
-    <div class="brand-art"><SplashLogo {phase} /></div>
+    <div class="art"><UpdateProgress ring={156} value={screen === "done" ? 1 : busy ? percent / 100 : 0} label="Uninstall progress"><Logo size={108} /></UpdateProgress></div>
 
     {#key screen}
       <section class="panel" aria-label="Uninstall MYLE">
         {#if screen === "options"}
           <h1>Uninstall MYLE?</h1>
-          <p class="lead">Choose what to do with your local data. MYLE will close before removal.</p>
+          <p class="lead">Version {info.version} goes, and MYLE closes first. What about your settings and data on this PC?</p>
 
           <fieldset>
             <legend class="sr-only">Local settings and data</legend>
             <label class="choice">
               <input type="radio" name="data-choice" value="keep" bind:group={choice} aria-labelledby="keep-title" aria-describedby="keep-detail" />
               <span>
-                <strong id="keep-title">Keep my settings and data</strong>
-                <small id="keep-detail">Reuse them if you install MYLE again.</small>
+                <strong id="keep-title">Keep them</strong>
+                <small id="keep-detail">They are there if you install MYLE again.</small>
               </span>
             </label>
             <label class="choice erase">
               <input type="radio" name="data-choice" value="remove" bind:group={choice} aria-labelledby="remove-title" aria-describedby="remove-detail" />
               <span>
-                <strong id="remove-title">Remove my settings and data</strong>
-                <small id="remove-detail">Delete local settings, sign-in data and caches.</small>
+                <strong id="remove-title">Delete them too</strong>
+                <small id="remove-detail">The settings, the sign-in and the vault with your passwords. Only your account or a backup brings those back.</small>
               </span>
             </label>
           </fieldset>
-          <p class="note">Game Saves backups are kept with either choice.</p>
-          <p class="path" title={info.dir}>{info.dir}</p>
+          <p class="note">Your Game Saves backups stay either way.</p>
         {:else if busy}
           <div class="status-heading">
             <h1>Uninstalling MYLE…</h1>
             <span class="percent" aria-hidden="true">{percent}%</span>
           </div>
           <p class="lead" role="status">{current.label}</p>
-          <div class="track" role="progressbar" aria-label="Uninstall progress" aria-valuenow={percent}>
-            <span class="fill" style:--progress={percent / 100}></span>
-          </div>
+          <div class="bar"><ProgressBar value={percent / 100} label="Uninstall progress" /></div>
           <p class="path" title={files.file}>{stage === "removingFiles" ? files.file : ""}</p>
           <ol class="steps" aria-label="Uninstall stages">
             {#each steps as step, index (step)}
@@ -150,210 +139,82 @@
 </div>
 
 <style>
-  .uninstall {
-    --signal: #c0c0c2;
-    --ink: #f5f5f7;
-    --muted: #b9b9bb;
-    --line: #363638;
-    --delete: #ffb49d;
-    width: 100%;
-    height: 100dvh;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    padding: 14px 21px 17px;
-    border: 1px solid var(--line);
-    background: radial-gradient(ellipse at 50% 23%, #242426, transparent 67%), #0c0c0e;
-    color: var(--ink);
-    font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  }
+  .uninstall { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100dvh; }
 
-  [data-phase="removing"] { --signal: #d4d4d6; }
-  [data-phase="removed"] { --signal: #95efca; }
-  [data-phase="error"] { --signal: var(--delete); }
+  main { min-height: 0; padding: 0 28px; overflow: auto; }
 
-  .chrome {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    min-height: 36px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--line);
-  }
+  .art { display: grid; place-items: center; height: clamp(126px, 34vh, 184px); }
 
-  .wordmark, .version { pointer-events: none; }
-  .wordmark { margin-right: auto; font: 19px/1 var(--font-titlebar); }
-  .version { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .controls { display: flex; align-items: center; gap: 1px; }
+  h1 { font-family: inherit; font-size: var(--fs-2xl); }
 
-  main {
-    min-height: 0;
-    overflow: auto;
-    scrollbar-gutter: stable both-edges;
-  }
+  [data-phase="error"] h1,
+  .error { color: var(--danger); }
 
-  .brand-art { height: clamp(126px, 32vh, 177px); display: grid; }
-  .panel { padding: 7px 0 12px; }
+  .lead { margin-top: 5px; color: var(--text-2); font-size: var(--fs-md); overflow-wrap: anywhere; }
 
-  h1 {
-    display: block;
-    background: none;
-    color: var(--ink);
-    -webkit-text-fill-color: currentColor;
-    filter: none;
-    font: 650 23px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif;
-    letter-spacing: -0.025em;
-  }
+  .note { margin-top: 12px; color: var(--text-3); font-size: var(--fs-sm); }
 
-  [data-phase="error"] h1 { color: var(--delete); }
-  .lead, .note { color: var(--muted); }
-  .lead { margin-top: 5px; }
-  .note { margin-top: 10px; font-size: 11px; }
-  .error { overflow-wrap: anywhere; }
+  fieldset { display: grid; gap: 8px; min-width: 0; margin: 15px 0 0; padding: 0; border: 0; }
 
-  fieldset {
-    min-width: 0;
-    display: grid;
-    gap: 6px;
-    margin: 13px 0 0;
-    padding: 0;
-    border: 0;
-  }
+  .choice { position: relative; display: flex; align-items: center; min-height: 52px; padding: 8px 14px; border: 1px solid var(--btn-border); border-radius: var(--tile-radius); cursor: pointer; transition: background var(--dur-fast); }
 
-  .choice {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 51px;
-    padding: 7px 11px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: rgb(38 38 40 / 0.66);
-    cursor: pointer;
-    transition: background 160ms, border-color 160ms;
-  }
+  .choice:hover { background: var(--hover); }
 
-  .choice:hover { background: #313133; }
-  .choice:has(:checked) { border-color: var(--signal); background: #313133; }
-  .erase:has(:checked) { border-color: var(--delete); background: #34262e; }
-  .choice:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
-  .choice input { flex: none; margin: 0; accent-color: var(--signal); }
-  .erase input { accent-color: var(--delete); }
-  .choice strong, .choice small { display: block; }
-  .choice strong { font-weight: 600; }
-  .choice small { color: var(--muted); font-size: 11px; }
+  .choice:has(:checked) { border-color: transparent; background: var(--btn-fill); box-shadow: var(--btn-sheen), 0 0 0 1.5px var(--accent); }
+
+  .erase:has(:checked) { box-shadow: var(--btn-sheen), 0 0 0 1.5px var(--danger); }
+
+  .choice:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  /* The whole card is the choice. */
+  .choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+
+  .choice strong,
+  .choice small { display: block; }
+
+  .choice strong { font-size: var(--fs-md); }
+
+  .choice small { color: var(--text-3); font-size: var(--fs-sm); }
 
   .status-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .percent { color: var(--signal); font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
 
-  .track {
-    height: 5px;
-    margin-top: 16px;
-    overflow: hidden;
-    border-radius: 999px;
-    background: #3a3a3c;
-  }
+  .percent { font-size: var(--fs-xl); font-weight: 700; font-variant-numeric: tabular-nums; }
 
-  .fill {
-    display: block;
-    height: 100%;
-    overflow: hidden;
-    background: linear-gradient(90deg, #909092, var(--signal));
-    transform: scaleX(var(--progress));
-    transform-origin: left;
-  }
+  .bar { margin-top: 16px; }
 
-  .path {
-    height: 16px;
-    margin-top: 7px;
-    overflow: hidden;
-    color: var(--muted);
-    font-size: 10px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .path { height: 18px; margin-top: 8px; overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 
-  .steps {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    padding: 13px 0 0;
-    margin: 13px 0 0;
-    border-top: 1px solid var(--line);
-    list-style: none;
-  }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); margin: 14px 0 0; padding: 14px 0 0; border-top: 1px solid var(--line); list-style: none; }
 
-  .steps li {
-    display: grid;
-    justify-items: center;
-    gap: 6px;
-    color: var(--muted);
-    position: relative;
-    font-size: 11px;
-  }
+  .steps li { position: relative; display: grid; justify-items: center; gap: 7px; color: var(--text-3); font-size: var(--fs-sm); }
 
-  .steps li + li::before {
-    position: absolute;
-    top: 4px;
-    right: calc(50% + 11px);
-    left: calc(-50% + 11px);
-    border-top: 1px solid #555557;
-    content: "";
-  }
+  .steps li + li::before { position: absolute; top: 4px; right: calc(50% + 12px); left: calc(-50% + 12px); border-top: 1px solid var(--btn-border); content: ""; }
 
-  .steps li span {
-    width: 9px;
-    height: 9px;
-    border: 1px solid #8b8b8d;
-    border-radius: 50%;
-  }
+  .steps li span { width: 9px; height: 9px; border: 1px solid var(--text-3); border-radius: 50%; }
 
-  .steps .completed span { background: #8b8b8d; }
-  .steps [aria-current="step"] { color: var(--signal); }
-  .steps [aria-current="step"] span { background: var(--signal); border-color: var(--signal); box-shadow: 0 0 0 3px rgb(212 212 214 / 0.19); }
+  .steps .completed span { border-color: transparent; background: var(--ok); }
 
-  .check {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border: 1px solid var(--signal);
-    border-radius: 50%;
-    background: rgb(0 0 0 / 0.2);
-    color: var(--signal);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
-  }
+  .steps [aria-current="step"] { color: var(--text-1); font-weight: 700; }
 
-  footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-  }
+  .steps [aria-current="step"] span { border-color: transparent; background: var(--accent); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.2); }
 
-  footer .btn { min-width: 81px; }
-  footer .primary.danger { background: #a63d3b; border-color: #e27069; }
-  footer .primary.danger:hover { background: #bf4c49; }
+  .check { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 
-  .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px 18px; }
+
+  footer .btn { min-width: 88px; height: 36px; }
 
   @media (max-height: 510px) {
-    .brand-art { height: 114px; overflow: hidden; }
-    .brand-art :global(.orbital) { scale: 0.62; }
+    .art { height: 114px; overflow: hidden; }
+
+    .art > :global(.ring) { scale: 0.62; }
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .panel { animation: reveal 240ms var(--ease-out) both; }
-    .fill { transition: transform 210ms linear; }
-    .fill::after {
-      display: block;
-      width: 40%;
-      height: 100%;
-      background: linear-gradient(90deg, transparent, #fff9, transparent);
-      animation: sweep 1.8s ease-in-out infinite;
-      content: "";
-    }
   }
 
-  @keyframes reveal { from { opacity: 0.45; transform: translateY(5px); } }
-  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @keyframes reveal {
+    from { opacity: 0.45; transform: translateY(5px); }
+  }
 </style>

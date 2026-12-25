@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "MYLE Passwords",
   "short_name": "MYLE Passwords",
-  "version": "11.1.1",
+  "version": "12.0.0",
   "description": "Fills in your saved logins from your MYLE password vault, and offers to save new ones.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5vJu4DWi31JrlEH5HvEot3xK+H0epXvGkzddOrLEUwqRPl+K/Sxbv7KfESA3LfJItCQgdyOoGTfYp624pvOV1L6lBaOL4wVHRgxgeDLjciBoPcOWMQRluurUw0rB7VI534JBln8Wwv9cIuObCyHlDIP5m9SzCqgbTEgJu0BcVhGfh9AMG7PeZcZN/9z/x1roNl9qlDRp9TazbslhyL4ZXAXPLyyY8uOKyuLbGIEIGglDm1+Hk8Fz2QlcNgTq9f4eG8z/gOnUgrdCWou+msIYbx4cUWhd6QI9rfaaunNuEazOPwWvFXmVtNUUDZjSqgZAusqjt5Vwn/b7JniqUldGWwIDAQAB",
   "icons": {
@@ -25,9 +25,16 @@
   "commands": {
     "_execute_action": {
       "description": "Show the logins for this page"
+    },
+    "open-menu": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "Open MYLE's menu in the page's sign-in field"
     }
   },
-  "permissions": ["nativeMessaging", "activeTab", "storage"],
+  "permissions": ["nativeMessaging", "activeTab", "storage", "alarms"],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
@@ -40,7 +47,7 @@
     },
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
-      "js": ["content.js"],
+      "js": ["content/core.js", "content/fields.js", "content/layer.js", "content/menu.js", "content/save.js", "content/passkeys.js", "content/codes.js"],
       "run_at": "document_idle",
       "all_frames": true
     }

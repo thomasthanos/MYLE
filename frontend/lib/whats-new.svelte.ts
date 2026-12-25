@@ -1,7 +1,10 @@
-// "What's new" after an update (backend/src/whats_new.rs): asked once at startup, and on request from Settings.
+// The notes of a version (backend/src/whats_new.rs): of the one an update has just put in place, of this one from Settings, or of the next one before it goes in.
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { errorMessage } from "./errors";
 import { toast } from "./toast.svelte";
-export interface VersionNotes {
+import { updater } from "./updater.svelte";
+
+interface VersionNotes {
   version: string;
   /** Markdown; null when no notes could be found. */
   notes: string | null;
@@ -9,50 +12,56 @@ export interface VersionNotes {
   url: string;
   date: string | null;
 }
-export interface WhatsNew {
+interface WhatsNew {
   current: string;
   previous: string | null;
   /** Newest first. */
   versions: VersionNotes[];
   offline: boolean;
 }
+
 class WhatsNewState {
-  shown = $state<WhatsNew | null>(null);
-  loading = $state(false);
-  /** Shown because of an update: closing it marks this version seen. */
-  #afterUpdate = false;
+  /** The version whose notes are open; `upcoming`: it is not in place yet. */
+  open = $state<{ version: string; upcoming: boolean } | null>(null);
+  /** Null while they are on their way. */
+  notes = $state.raw<WhatsNew | null>(null);
+  problem = $state("");
   #asked = false;
-  /** Once per run: the notes of the versions an update brought, if any. */
+  #request = 0;
+
+  /** Once per run: says that an update went in, with its notes one click away. */
   async checkAfterStart() {
     if (!isTauri() || this.#asked) return;
     this.#asked = true;
-    try {
-      const pending = await invoke<WhatsNew | null>("whats_new_pending");
-      if (pending && !this.shown) {
-        this.#afterUpdate = true;
-        this.shown = pending;
-      }
-    } catch {
-      // Not worth a message: the notes are on GitHub, and Settings can show them.
-    }
+    const updated = await invoke<{ version: string; previous: string | null } | null>("whats_new_pending").catch(() => null);
+    if (updated) toast.success(`Updated to ${updated.version}`, { label: "What's new", run: () => this.showCurrent(updated.version, updated.previous) });
   }
-  /** This version's notes (Settings). */
-  async showCurrent() {
-    if (!isTauri() || this.loading) return;
-    this.loading = true;
+  /** This version's notes, and those of the versions since `after`. */
+  showCurrent(version: string, after: string | null = null) {
+    this.open = { version, upcoming: false };
+    void this.#load({ after });
+  }
+  /** What the version that waits would change, and whether it goes in now. */
+  showUpcoming() {
+    const version = updater.state.release?.version;
+    if (!version) return;
+    this.open = { version, upcoming: true };
+    void this.#load({ upcoming: version });
+  }
+  async #load(which: { after?: string | null; upcoming?: string }) {
+    const mine = ++this.#request;
+    this.notes = null;
+    this.problem = "";
     try {
-      const notes = await invoke<WhatsNew>("whats_new_current");
-      this.shown = notes;
+      const notes = await invoke<WhatsNew>("whats_new_notes", which);
+      if (mine === this.#request) this.notes = notes;
     } catch (error) {
-      toast.error(`Could not load what's new: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      this.loading = false;
+      if (mine === this.#request) this.problem = errorMessage(error);
     }
   }
-  close() {
-    if (this.#afterUpdate) void invoke("whats_new_seen").catch(() => {});
-    this.#afterUpdate = false;
-    this.shown = null;
-  }
+  close = () => {
+    this.#request++;
+    this.open = null;
+  };
 }
 export const whatsNew = new WhatsNewState();

@@ -177,6 +177,38 @@ pub struct InstalledReport {
     winget_error: Option<String>,
     custom: Vec<custom::CustomStatus>,
 }
+/// What is installed, as one short text that changes when it does: read from
+/// the registry in a few milliseconds, where asking winget takes seconds.
+#[tauri::command(async)]
+pub fn apps_installed_mark() -> String {
+    use sha2::{Digest, Sha256};
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    /// Store apps, by a name that carries the version.
+    const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let mut hash = Sha256::new();
+    for (root, path, view) in [
+        (HKEY_LOCAL_MACHINE, UNINSTALL, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, UNINSTALL, KEY_WOW64_32KEY),
+        (HKEY_CURRENT_USER, UNINSTALL, 0),
+        (HKEY_CURRENT_USER, PACKAGES, 0),
+    ] {
+        let Ok(key) = RegKey::predef(root).open_subkey_with_flags(path, KEY_READ | view) else { continue };
+        for name in key.enum_keys().flatten() {
+            hash.update(name.as_bytes());
+            hash.update([0]);
+            if path == UNINSTALL
+                && let Ok(version) = key.open_subkey(&name).and_then(|key| key.get_value::<String, _>("DisplayVersion"))
+            {
+                hash.update(version.as_bytes());
+            }
+            hash.update([1]);
+        }
+        hash.update([2]);
+    }
+    crate::download::to_hex(&hash.finalize())
+}
 /// Installed state of every winget package plus the custom apps, and the
 /// updates winget itself reports.
 #[tauri::command]

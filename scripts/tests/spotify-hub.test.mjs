@@ -81,7 +81,7 @@ test("successful installation refreshes detection and stops offering the same up
 test("a failed installation keeps its console and offers one repair action", async () => {
   const h = harness({ run: async () => { throw Error("setup failed"); } });
   await h.hub.load();
-  await h.hub.repair();
+  await h.hub.run("installSpicetify", null);
   assert.equal(h.hub.consoles.installSpicetify.open, true);
   assert.equal(h.hub.installLabel(), "Repair");
 });
@@ -102,7 +102,7 @@ test("completion releases a revisited job even when the final detection fails", 
     },
   }, { setTimer: (run) => { timers.push(run); return timers.length; }, clearTimer() {} });
   await h.hub.load(false, { checkUpdates: false });
-  const repairing = h.hub.repair();
+  const repairing = h.hub.run("installSpicetify", null);
   await h.hub.load(true, { checkUpdates: false });
   // The adopted-job watcher defers to the locally owned command while it runs.
   await timers.shift()();
@@ -147,7 +147,7 @@ test("an old check cannot overwrite the check after a completed repair", async (
   const h = harness({ checkUpdates: () => ++calls === 1 ? new Promise(resolve => { resolveOld = resolve; }) : Promise.resolve(latest) });
   const loading = h.hub.load();
   await new Promise(resolve => setImmediate(resolve));
-  await h.hub.repair();
+  await h.hub.run("installSpicetify", null);
   assert.equal(h.hub.installLabel(), "Up to date");
   resolveOld({ cli: "99.0.0", marketplace: "99.0.0" });
   await loading;

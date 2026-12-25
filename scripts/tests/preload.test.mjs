@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 const startup = globalThis.__preloadStartup = {
   shown: Promise.resolve(),
@@ -127,4 +128,11 @@ test("turning off a preload cancels its queued work and signals active work", as
   assert.equal(signal.aborted, false);
   stopActive();
   assert.equal(signal.aborted, true);
+});
+
+test("a window that fades in has something to paint from its first frame", () => {
+  // Chromium holds a page's first paint back for half a second while everything in it is fully transparent.
+  const read = (path) => readFileSync(new URL("../../frontend/" + path, import.meta.url), "utf8");
+  assert.match(read("app/App.svelte"), /\.shell\.waiting \{ opacity: 0\.0[1-9]; \}/);
+  assert.match(read("notice/Notice.svelte"), /@keyframes enter \{ from \{[^}]*opacity: 0\.0[1-9];/);
 });

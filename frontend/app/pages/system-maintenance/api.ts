@@ -32,7 +32,7 @@ export interface MaintenanceCard {
   console: boolean;
   actions: MaintenanceAction[];
 }
-export type TaskEvent =
+type TaskEvent =
   /** The UAC prompt is on screen; nothing is running yet. */
   | { event: "waiting" }
   | { event: "started" }

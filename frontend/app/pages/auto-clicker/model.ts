@@ -16,15 +16,15 @@ const integer = (n: number, low: number, high: number) => Number.isInteger(n) &&
 export function validateConfig(config: Config): string | null {
   if (!integer(config.intervalMs, 10, MAX_DELAY)) return "Set an interval between 10 ms and 24 hours.";
   if (config.loops !== null && !integer(config.loops, 1, 1_000_000)) return "Set a repeat count between 1 and 1,000,000.";
-  if (config.steps.length > 128 || (config.mode === "sequence" && !config.steps.length)) return "Add at least one step (up to 128).";
+  if (config.steps.length > 128 || (config.mode === "sequence" && !config.steps.length)) return "Add at least one point (up to 128).";
   const ids = new Set<string>();
   for (const [i, step] of config.steps.entries()) {
-    if (ids.has(step.id)) return "Each step needs a unique ID.";
+    if (ids.has(step.id)) return "Two points have the same id. Remove one of them.";
     ids.add(step.id);
-    if (!integer(step.x, -2_147_483_648, 2_147_483_647) || !integer(step.y, -2_147_483_648, 2_147_483_647)) return `Step ${i + 1}: choose whole-number screen coordinates.`;
-    if (!integer(step.clicks, 1, 1_000_000)) return `Step ${i + 1}: set between 1 and 1,000,000 clicks.`;
-    if (!integer(step.intervalMs, 10, MAX_DELAY)) return `Step ${i + 1}: set an interval between 10 ms and 24 hours.`;
-    if (!integer(step.delayMs, 0, MAX_DELAY)) return `Step ${i + 1}: set a delay between 0 and 24 hours.`;
+    if (!integer(step.x, -2_147_483_648, 2_147_483_647) || !integer(step.y, -2_147_483_648, 2_147_483_647)) return `Point ${i + 1}: its place has to be in whole numbers.`;
+    if (!integer(step.clicks, 1, 1_000_000)) return `Point ${i + 1}: set between 1 and 1,000,000 clicks.`;
+    if (!integer(step.intervalMs, 10, MAX_DELAY)) return `Point ${i + 1}: set an interval between 10 ms and 24 hours.`;
+    if (!integer(step.delayMs, 0, MAX_DELAY)) return `Point ${i + 1}: set a delay between 0 and 24 hours.`;
   }
   return null;
 }
@@ -44,7 +44,7 @@ export function progressText(status: Status): string {
     case "stopped": return "Stopped";
     case "error": return "Could not continue";
     case "running": return status.mode === "sequence"
-      ? `Step ${status.step || 1} of ${status.steps}: Click ${status.click}/${status.clicks}`
+      ? `Point ${status.step || 1} of ${status.steps}, click ${status.click} of ${status.clicks}`
       : `${status.completed.toLocaleString()} ${status.completed === 1 ? "click" : "clicks"}${status.total === null ? "" : ` of ${status.total.toLocaleString()}`}`;
     default: return "Ready when you are";
   }

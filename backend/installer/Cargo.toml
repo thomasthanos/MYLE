@@ -41,7 +41,7 @@ uuid = { version = "1", features = ["v4"] }
 # COM (IShellLinkW) writes shortcuts that work for any user name, Greek included.
 # Security_Credentials: the uninstaller removes the Password Manager's
 # Windows Hello key with the app's data.
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Foundation",
     "Security_Credentials",
     "Win32_Storage_FileSystem",
@@ -63,6 +63,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
+    # The program's own icon, at the size of the screen (shell_identity.rs).
+    "Win32_System_LibraryLoader",
     # System32 where Windows says it is, not from %SystemRoot%.
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

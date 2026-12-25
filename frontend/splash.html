@@ -5,26 +5,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <title>MYLE</title>
+    <script>try { if (localStorage.getItem("myle.dark") === "1") document.documentElement.classList.add("dark"); } catch {}</script>
     <style>
-      html { background: #0a0c12; color: #f3f3f3; }
-      #startup-placeholder, #startup-recovery:not([hidden]) {
-        position: fixed;
-        z-index: 20;
-        inset: 0;
-        display: grid;
-        place-content: center;
-        text-align: center;
-        padding: 24px;
-        background: #0a0c12;
+      /* The first frame, before any script: the theme's own colour, which the window has as well (backend/src/opening.rs), and the icon. splash/Splash.svelte draws around it, so nothing changes colour or jumps when it comes. */
+      html { background: #121214; color: #f3f3f4; }
+      html.dark { background: #141820; color: #f2f3f5; }
+      body { margin: 0; overflow: hidden; background: inherit; user-select: none; }
+      #startup-icon { position: fixed; top: 108px; left: calc(50% - 58px); width: 116px; height: 116px; pointer-events: none; }
+      #startup-recovery { position: fixed; z-index: 2; inset: auto 0 0; padding: 22px 20px 20px; background: inherit; font: 13px/1.45 "Segoe UI", sans-serif; text-align: center; }
+      #startup-recovery p { margin: 0 0 12px; }
+      #startup-recovery button { margin: 0 4px; padding: 8px 14px; border: 0; border-radius: 10px; background: rgb(255 255 255 / 0.12); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+      #startup-recovery button:hover { background: rgb(255 255 255 / 0.2); }
+      @media (prefers-reduced-motion: no-preference) {
+        #startup-icon { transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1); }
       }
     </style>
   </head>
   <body>
+    <img id="startup-icon" src="/lib/assets/logo.png" alt="MYLE" decoding="sync" draggable="false" />
     <div id="splash"></div>
-    <div id="startup-placeholder" role="status"><strong>MYLE</strong><span>Starting…</span></div>
     <div id="startup-recovery" role="alert" hidden>
-      <strong>MYLE is taking longer than expected to start.</strong>
-      <span>If it does not open, press Alt+F4 and reopen MYLE.</span>
+      <p>MYLE takes longer than it should to start.</p>
+      <button id="startup-restart" type="button">Restart MYLE</button>
+      <button id="startup-close" type="button">Close</button>
     </div>
     <script type="module" src="/splash.ts"></script>
   </body>

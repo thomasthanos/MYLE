@@ -11,7 +11,10 @@
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
   import Wrench from "@lucide/svelte/icons/wrench";
   import X from "@lucide/svelte/icons/x";
-  import { creativeState, CLIP_STUDIO_ID, GITHUB_TOOL_ID, type CreativeApp, type Job } from "./state.svelte";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import ProgressBar from "../../../lib/components/ProgressBar.svelte";
+  import { creativeState, CLIP_STUDIO_ID, GITHUB_TOOL_ID, type CreativeApp } from "./state.svelte";
+  import { formatAmount, formatBytes, formatRemaining } from "../../../lib/format";
 
   let { app }: { app: CreativeApp } = $props();
 
@@ -42,31 +45,14 @@
     if (!job) return null;
     const label = phaseLabel[job.phase] ?? job.phase;
     if (job.phase !== "downloading" && job.phase !== "extracting") return label;
-    const percent = job.progress !== null ? ` ${Math.round(job.progress * 100)}%` : "";
-    const bytes =
-      job.downloaded === undefined
-        ? ""
-        : job.total
-          ? ` · ${size(job.downloaded)} / ${size(job.total)}`
-          : ` · ${size(job.downloaded) ?? "0 MB"}`;
-    return `${label}${percent}${bytes}${rate(job)}`;
+    return job.progress !== null ? `${label} ${Math.round(job.progress * 100)}%` : label;
   });
-
-  /** " · 24 MB/s · 3 min left" while downloading, once a speed is known. */
-  function rate(job: Job): string {
-    if (job.phase !== "downloading" || !job.speed || job.speed < 1024) return "";
-    const speed = ` · ${(job.speed / 1024 ** 2).toFixed(job.speed >= 10 * 1024 ** 2 ? 0 : 1)} MB/s`;
-    if (!job.total || job.downloaded === undefined) return speed;
-    const seconds = Math.max(0, (job.total - job.downloaded) / job.speed);
-    const left = seconds < 60 ? `${Math.ceil(seconds)} s` : `${Math.ceil(seconds / 60)} min`;
-    return `${speed} · ${left} left`;
-  }
-
-  function size(bytes: number | null) {
-    if (bytes === null) return null;
-    const gb = bytes / 1024 ** 3;
-    return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
-  }
+  const transfer = $derived(
+    job?.phase === "downloading" && job.downloaded !== undefined
+      ? { downloaded: job.downloaded, total: job.total || null, perSecond: job.speed && job.speed >= 1024 ? job.speed : null }
+      : null,
+  );
+  const remaining = $derived(transfer ? formatRemaining(transfer) : "");
 
   /* Clip Studio always offers its revert button: whether it can run yet is the
      button's own disabled state, and the line under it says what is missing. */
@@ -81,7 +67,7 @@
   );
 </script>
 
-<article class="card" class:working={!!job}>
+<article class="card surface" class:working={!!job}>
   <div class="top">
     <span class="icon">
       {#if app.icon && !iconFailed}
@@ -92,14 +78,12 @@
     </span>
     <div class="chips">
       {#if toolUpdate && !app.disabledReason && toolStatus.latestVersion}
-        <span class="chip update" title="Update available: v{toolStatus.latestVersion}">
-          Update v{toolStatus.latestVersion}
-        </span>
+        <Badge tone="info" title="Update available: v{toolStatus.latestVersion}">Update v{toolStatus.latestVersion}</Badge>
       {/if}
       {#if app.disabledReason}
-        <span class="chip unavailable">Unavailable</span>
+        <Badge tone="warn">Unavailable</Badge>
       {/if}
-      <span class="chip">{app.category}</span>
+      <Badge>{app.category[0]?.toUpperCase()}{app.category.slice(1)}</Badge>
     </div>
   </div>
 
@@ -109,17 +93,19 @@
   <div class="foot">
     {#if job}
       <div class="progress">
-        <span class="status" title={job.file}>{statusText}{job.note ? ` · ${job.note}` : ""}</span>
-        {#if job.file}<span class="file" title={job.file}>{job.file}</span>{/if}
-        <div class="bar" class:indeterminate={job.progress === null}>
-          <div class="fill" style:transform={job.progress === null ? undefined : `scaleX(${job.progress})`}></div>
+        <div class="readout">
+          <span class="status" title={job.note ?? job.file}>{statusText}{job.note ? ` · ${job.note}` : ""}</span>
+          {#if remaining}<span class="left">{remaining}</span>{/if}
         </div>
+        {#if transfer}<span class="amount" title={job.file}>{formatAmount(transfer)}</span>
+        {:else if job.file}<span class="file" title={job.file}>{job.file}</span>{/if}
+        <ProgressBar thin value={job.progress} label={statusText ?? app.name} />
       </div>
       <button class="icon-btn" title="Cancel" aria-label="Cancel {app.name}" onclick={() => creativeState.cancel(app)}>
         <X size={16} />
       </button>
     {:else if app.disabledReason}
-      <button class="btn primary" disabled title={app.disabledReason}>
+      <button class="btn" disabled title={app.disabledReason}>
         <Wrench size={14} />
         Disabled until rebuilt
       </button>
@@ -127,7 +113,7 @@
       {#if toolUpdate}
         <!-- Update available: primary action performs update, secondary runs installed version -->
         <button
-          class="btn primary update-btn"
+          class="btn primary"
           onclick={() => creativeState.requestInstall(app)}
           title="Update the app to v{toolStatus.latestVersion}"
         >
@@ -144,7 +130,7 @@
         </button>
       {:else}
         <!-- Up to date: launch directly, with installed version tag and rebuild icon -->
-        <button class="btn primary launch" onclick={() => creativeState.launchGithubTool()}>
+        <button class="btn" onclick={() => creativeState.launchGithubTool()}>
           <Play size={14} />
           Run {app.name}
         </button>
@@ -153,7 +139,7 @@
         {/if}
         <button
           class="icon-btn"
-          title="Download & setup again"
+          title="Download it again and set it up"
           aria-label="Download {app.name} again"
           onclick={() => creativeState.requestInstall(app)}
         >
@@ -170,15 +156,15 @@
       </button>
       <span class="meta">After a CELSYS update</span>
     {:else}
-      <button class="btn primary" disabled={!app.configured} onclick={() => creativeState.requestInstall(app)}>
+      <button class="btn" disabled={!app.configured} onclick={() => creativeState.requestInstall(app)}>
         <Download size={15} />
         {app.actionLabel}
       </button>
       <span class="meta">
         {#if !app.configured}
           No link yet
-        {:else if app.sizeHint && size(app.sizeHint)}
-          {size(app.sizeHint)}
+        {:else if app.sizeHint}
+          {formatBytes(app.sizeHint)}
         {/if}
       </span>
     {/if}
@@ -186,73 +172,39 @@
 </article>
 
 <style>
-  /* 3D glass card: lit top edge, inner depth, and a lift on hover. No backdrop-filter here: it sits inside the content panel. */
-  .card { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 16px 16px 14px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: var(--radius-lg); background: var(--grain), var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 -1px 0 rgb(0 0 0 / 0.25), var(--elev-2); transition: transform var(--dur-med) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-med) var(--ease-out); }
+  .card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 16px; transition: border-color var(--dur-fast); }
 
-  .card:hover { transform: translateY(-2px); border-color: rgb(255 255 255 / 0.16); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 -1px 0 rgb(0 0 0 / 0.25), var(--elev-3); }
+  .card:hover { border-color: rgb(255 255 255 / 0.12); }
 
   .card.working { border-color: rgb(var(--accent-rgb) / 0.4); }
 
-  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 
-  .icon { display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid var(--tile-border); border-radius: 13px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--accent); }
+  .icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: var(--tile-radius); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--text-1); }
 
-  img { border-radius: 8px; object-fit: contain; }
+  img { border-radius: var(--radius-xs); object-fit: contain; }
 
-  .chip { padding: 3px 9px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 999px; background: rgb(255 255 255 / 0.04); color: var(--text-3); font-size: 11.5px; text-transform: capitalize; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
-  .chips { display: flex; align-items: center; gap: 6px; }
-  .chip.update {
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
-    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .chip.unavailable {
-    border-color: rgb(var(--notice-rgb, 255 190 90) / 0.3);
-    background: rgb(var(--notice-rgb, 255 190 90) / 0.08);
-    color: var(--warn);
-  }
+  h3 { margin-top: 2px; font-size: var(--fs-lg); }
 
-  h3 { margin-top: 2px; font-size: 15.5px; }
-
-  .desc { flex: 1; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
+  .desc { flex: 1; color: var(--text-2); font-size: var(--fs-md); line-height: 1.5; }
 
   .foot { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 
-  .meta { color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .meta { color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
   .progress { flex: 1; display: grid; gap: 5px; min-width: 0; }
 
-  .status { overflow: hidden; color: var(--text-2); font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .status { overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
-  .file { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+  .readout { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 
-  .bar { position: relative; height: 5px; overflow: hidden; border-radius: 999px; background: rgb(0 0 0 / 0.3); box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.4); }
+  .left { flex: none; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 
-  .fill { position: absolute; inset: 0; border-radius: inherit; background: var(--accent-grad); box-shadow: 0 0 10px var(--accent-glow); transform-origin: left center; transform: scaleX(0); transition: transform 160ms linear; }
+  .amount { overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
-  .indeterminate .fill { width: 35%; transition: none; animation: sweep 1.2s var(--ease-in-out) infinite; }
+  .file { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
 
-  @media (min-width: 1650px) and (min-height: 930px) {
-    .card { padding: 18px 18px 16px; }
-    .icon { width: 50px; height: 50px; }
-    h3 { font-size: 16.5px; }
-    .desc { font-size: 13.5px; }
-    .foot { margin-top: 10px; }
-  }
-
-  @keyframes sweep {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(290%);
-    }
-  }
-
-  /* Revert button: same size/layout as the primary, but muted amber tint */
-  .btn.revert { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid rgb(var(--notice-rgb, 255 200 80) / 0.25); border-radius: var(--radius-md); background: rgb(var(--notice-rgb, 255 200 80) / 0.08); color: rgb(var(--notice-rgb, 255 215 100)); font-size: 13px; font-weight: 500; cursor: pointer; transition: background var(--dur-fast), border-color var(--dur-fast); }
-
-  .btn.revert:hover { background: rgb(var(--notice-rgb, 255 200 80) / 0.16); border-color: rgb(var(--notice-rgb, 255 200 80) / 0.45); }
+  .btn.revert { color: var(--warn); }
 </style>

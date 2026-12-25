@@ -8,7 +8,9 @@ import { cleanerApi, formatSize, type CleanerCategory, type CleanEvent } from ".
 import { playCleanComplete, prepareCleanAudio, stopCleanAudio } from "./clean-sound";
 import { DOWNLOADS, DOWNLOADS_CATEGORY, type Preview } from "./downloads";
 import { errorMessage as message } from "../../../lib/errors";
-const KEY = { selected: "cleaner.selected", lastCleaned: "cleaner.lastCleaned", sound: "cleaner.sound" };
+const KEY = { selected: "cleaner.selected", unticked: "cleaner.unticked", lastCleaned: "cleaner.lastCleaned", sound: "cleaner.sound" };
+/** So many names of Downloads are in the question; the rest are counted. */
+const NAMED = 10;
 /** The backend's answer when the UAC prompt is declined. */
 const DECLINED = "Administrator approval was declined.";
 interface Measured { bytes: number; files: number; locked: boolean }
@@ -59,6 +61,8 @@ class CleanerState {
   categories = $state<CleanerCategory[]>([]);
   sizes = $state<Record<string, Measured>>({});
   readonly selected = new SvelteSet<string>(readJson<string[]>(KEY.selected, [], isStringArray).filter((id) => id !== DOWNLOADS));
+  /** Unticked by hand: a scan, which ticks everything it found, leaves these alone. */
+  readonly #unticked = new Set<string>(readJson<string[]>(KEY.unticked, [], isStringArray));
   /** Emptied since the last scan: unchecked and switched off until then. */
   readonly cleaned = new SvelteSet<string>();
   phase = $state<Phase>("idle");
@@ -145,6 +149,8 @@ class CleanerState {
   }
   /** Re-reads the saved selection (after account sync replaced it). */
   reloadSelection() {
+    this.#unticked.clear();
+    for (const id of readJson<string[]>(KEY.unticked, [], isStringArray)) this.#unticked.add(id);
     const saved = readJson<string[]>(KEY.selected, [...this.selected], isStringArray);
     const downloadsSelected = this.isTicked(DOWNLOADS);
     this.selected.clear();
@@ -164,7 +170,13 @@ class CleanerState {
   isTicked = (id: string) => this.selection.some((category) => category.id === id);
   toggle(id: string) {
     if (this.busy || !this.selectable.some((category) => category.id === id)) return;
-    if (this.selected.has(id)) this.selected.delete(id); else this.selected.add(id);
+    if (this.selected.has(id)) {
+      this.selected.delete(id);
+      this.#unticked.add(id);
+    } else {
+      this.selected.add(id);
+      this.#unticked.delete(id);
+    }
     this.#persistSelection();
   }
   toggleAll() {
@@ -172,12 +184,15 @@ class CleanerState {
     const remove = this.allSelected;
     for (const { id } of this.bulkSelectable) {
       if (remove) this.selected.delete(id); else this.selected.add(id);
+      this.#unticked.delete(id);
     }
     this.#persistSelection();
   }
   /** A fresh scan includes system folders when requested or when MYLE already runs elevated. */
   async scan(includeSystem = this.appElevated === true) {
     if (this.busy) return;
+    const run = ++this.#scanRun;
+    const stopped = () => run !== this.#scanRun;
     this.phase = includeSystem ? "scanning-all" : "scanning";
     this.scanned = false;
     this.adminGranted = false;
@@ -186,27 +201,43 @@ class CleanerState {
     this.cleaned.clear();
     this.autoSelected = false;
     const systemPass = includeSystem ? this.#measureSystemFolders() : undefined;
-    const downloadsPass = this.#measureDownloads();
+    const downloadsPass = this.#measureDownloads(stopped);
     let scanSucceeded = false;
     try {
-      await cleanerApi.scan((e) => { this.sizes[e.data.id] = e.data; });
+      await cleanerApi.scan((e) => { if (!stopped()) this.sizes[e.data.id] = e.data; });
+      if (stopped()) return;
       scanSucceeded = true;
     } catch (err) {
+      if (stopped()) return;
       this.error = message(err);
       toast.error(`Scan failed: ${message(err)}`);
     }
     // Wait for each pass before releasing the scan. Merge system sizes after the user measurements, regardless of completion order.
     const [, admin] = await Promise.all([downloadsPass, systemPass]);
+    if (stopped()) return;
     if (scanSucceeded && admin) this.#addSystemFolders(admin);
     this.scanned = scanSucceeded;
     if (scanSucceeded) this.#selectAllAfterScan();
     this.phase = "idle";
   }
-  async #measureDownloads() {
+  #scanRun = 0;
+  /** Back to before the scan; what is still on its way is not listened to any more. */
+  cancelScan() {
+    if (!this.scanning) return;
+    this.#scanRun++;
+    void cleanerApi.cancelScan().catch(() => {});
+    // The system folders are added to figures that are there: those stay.
+    if (this.phase !== "scanning-admin") this.sizes = {};
+    this.phase = "idle";
+  }
+  async #measureDownloads(stopped = () => false) {
     try {
-      this.downloads = await cleanerApi.downloadsPreview();
+      const downloads = await cleanerApi.downloadsPreview();
+      if (stopped()) return;
+      this.downloads = downloads;
       this.sizes[DOWNLOADS] = { bytes: this.downloads.total, files: this.downloads.items.length, locked: false };
     } catch (err) {
+      if (stopped()) return;
       this.downloads = null;
       toast.error(`Downloads folder: ${message(err)}`);
     }
@@ -226,11 +257,11 @@ class CleanerState {
       adminSkippedBytes: 0,
     };
   }
-  /** Drop saved ticks from outside the measured scope and select the available categories. */
+  /** Drop saved ticks from outside the measured scope and select the available categories, except those the user unticked before. */
   #selectAllAfterScan() {
     this.autoSelected = !this.allSelected && this.bulkSelectable.length > 0;
     this.selected.clear();
-    for (const { id } of this.bulkSelectable) this.selected.add(id);
+    for (const { id } of this.bulkSelectable) if (!this.#unticked.has(id)) this.selected.add(id);
     this.#persistSelection();
   }
   /** Asks for administrator approval and adds system folders to the existing results. */
@@ -238,12 +269,14 @@ class CleanerState {
     if (this.busy || !this.canScanSystemFolders) return;
     if (!this.scanned) return this.scan(true);
     this.phase = "scanning-admin";
+    const run = ++this.#scanRun;
     const previouslyAvailable = new Set(this.selectable.map(({ id }) => id));
     const added = await this.#measureSystemFolders();
+    if (run !== this.#scanRun) return;
     if (added) {
       this.#addSystemFolders(added);
       for (const { id } of this.bulkSelectable) {
-        if (added[id] && !previouslyAvailable.has(id)) this.selected.add(id);
+        if (added[id] && !previouslyAvailable.has(id) && !this.#unticked.has(id)) this.selected.add(id);
       }
       this.#persistSelection();
     }
@@ -252,10 +285,12 @@ class CleanerState {
 
   async #measureSystemFolders(): Promise<Record<string, Measured> | undefined> {
     const admin: Record<string, Measured> = {};
+    const run = this.#scanRun;
     try {
       await cleanerApi.scanElevated((e) => { admin[e.data.id] = e.data; });
       return admin;
     } catch (err) {
+      if (run !== this.#scanRun) return;
       const error = message(err);
       if (error === DECLINED) toast.info("System folders were left out: administrator approval was declined.");
       else toast.error(`System folders could not be measured: ${error}`);
@@ -286,9 +321,13 @@ class CleanerState {
     const adminLine = withAdmin
       ? this.appElevated || adminReady ? "System folders are included." : "Windows will ask for administrator approval."
       : systemSteps.length ? "System folders will be skipped." : "";
-    const downloadCount = withDownloads ? (this.downloads?.items.length ?? 0) : 0;
-    const downloadLine = downloadCount
-      ? `${downloadCount.toLocaleString()} Downloads ${downloadCount === 1 ? "item" : "items"} will be permanently deleted.`
+    const going = withDownloads ? (this.downloads?.items ?? []) : [];
+    const downloadLine = going.length
+      ? [
+        `\nDeleted from Downloads for good (${going.length.toLocaleString()} ${going.length === 1 ? "item" : "items"}):`,
+        ...going.slice(0, NAMED).map(({ name, isDir, size }) => `• ${name}${isDir ? " (folder)" : ""}, ${formatSize(size)}`),
+        going.length > NAMED ? `• and ${(going.length - NAMED).toLocaleString()} more` : "",
+      ].filter(Boolean).join("\n") + "\n"
       : "";
     const ok = await confirm({
       title: withDownloads && !ids.length ? "Clean Downloads?" : "Clean selected items?",
@@ -443,6 +482,7 @@ class CleanerState {
   }
   #persistSelection() {
     writeJson(KEY.selected, [...this.selected].filter((id) => id !== DOWNLOADS));
+    writeJson(KEY.unticked, [...this.#unticked].filter((id) => id !== DOWNLOADS));
   }
 }
 export const cleanerState = new CleanerState();

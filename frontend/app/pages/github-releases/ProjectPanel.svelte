@@ -20,6 +20,10 @@
   import Tag from "@lucide/svelte/icons/tag";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
+  import Tabs from "../../../lib/components/Tabs.svelte";
   import Popover from "../../../lib/components/Popover.svelte";
   import { confirm } from "../../../lib/confirm.svelte";
   import { toast } from "../../../lib/toast.svelte";
@@ -29,7 +33,8 @@
   import GithubMark from "./GithubMark.svelte";
   import HistoryTab from "./HistoryTab.svelte";
   import ReleaseTab from "./ReleaseTab.svelte";
-  import { buildKindLabels, formatRelative, githubReleases as gr, runState, syncText, type ListItem, type Tab } from "./state.svelte";
+  import { formatRelative, ago } from "../../../lib/format";
+  import { buildKindLabels, githubReleases as gr, runState, syncText, type ListItem, type Tab } from "./state.svelte";
   let { item }: { item: ListItem } = $props();
   const status = $derived(item.status);
   const entry = $derived(item.entry);
@@ -100,6 +105,13 @@
       toast.error(messageOf(error));
     }
   }
+  const shownTabs = $derived(tabs.map((tab, index) => ({
+    ...tab,
+    title: `${tab.label} (Alt+${index + 1})`,
+    count: tab.id === "changes" && changeCount ? changeCount : null,
+    attention: tab.id === "changes",
+    busy: !!entry && ((tab.id === "build" && gr.builds.get(entry.id)?.running) || (tab.id === "release" && gr.releases.get(entry.id)?.running)) || false,
+  })));
   const changeCount = $derived(entry?.monorepo ? entry.changes : (status?.changes ?? 0));
   const versionFiles = $derived(entry ? entry.versions.files.filter((f) => !f.skipped).length : 0);
   const mismatched = $derived((entry?.versions.mismatched.length ?? 0) > 0);
@@ -145,7 +157,7 @@
           {/snippet}
         </Popover>
       {:else if entry}
-        <span class="version muted" title="No version file found">no version</span>
+        <Badge title="No version file found">no version</Badge>
       {/if}
       {#if entry?.monorepo}<span class="in">in {item.repo.name}</span>{/if}
     </div>
@@ -202,12 +214,13 @@
   </div>
 </header>
 {#if !status}
-  <div class="state"><LoaderCircle size={18} class="spin" /> Reading the repository…</div>
+  <div class="state"><Skeleton shape="panes" label="Reading the repository" /></div>
 {:else if status.problem}
-  <div class="state problem">
-    <CircleAlert size={18} />
-    <span>{status.problem}</span>
-    <button class="btn small" onclick={() => void gr.refresh(repoId)}>Check again</button>
+  <div class="state">
+    <Banner tone="warn">
+      {status.problem}
+      {#snippet actions()}<button class="btn small" onclick={() => void gr.refresh(repoId)}>Try again</button>{/snippet}
+    </Banner>
   </div>
 {:else}
   <!-- The Release tab says all of this in its checks: its room goes to the form. -->
@@ -226,36 +239,29 @@
       <div class="fact ci-wrapper ci-{ci}">
         <button class="ci-btn" onclick={() => void openUrl(run.htmlUrl)} title="{run.displayTitle ?? run.name ?? 'Last Actions run'} (open in GitHub)">
           {#if ci === "running"}<LoaderCircle size={13} class="spin" />{:else if ci === "ok"}<CircleCheck size={13} />{:else if ci === "cancelled"}<CircleSlash size={13} />{:else}<CircleX size={13} />{/if}
-          {run.name ?? "CI"} <em>{ci === "running" ? "running" : ci === "ok" ? "passed" : ci === "cancelled" ? "cancelled" : "failed"} · {formatRelative(run.updatedAt ?? run.createdAt)}</em>
+          {run.name ?? "CI"} <em>{ci === "running" ? "running" : ci === "ok" ? "passed" : ci === "cancelled" ? "cancelled" : "failed"} · {ago(run.updatedAt ?? run.createdAt)}</em>
         </button>
         {#if ci === "running"}
           <button
-            class="ci-cancel-btn"
+            class="btn small"
             title="Cancel this CI run on GitHub"
             disabled={cancellingCi}
             onclick={(e) => { e.stopPropagation(); void cancelCiRun(); }}
           >
-            {#if cancellingCi}<LoaderCircle size={10} class="spin" />{:else}<Square size={9} />{/if}
-            <span>Cancel</span>
+            {#if cancellingCi}<LoaderCircle size={12} class="spin" />{:else}<Square size={10} />{/if}
+            Cancel
           </button>
         {/if}
       </div>
     {/if}
     {#if entry?.buildKinds.length}
-      <span class="kinds">{#each entry.buildKinds as kind (kind)}<span>{buildKindLabels[kind]}</span>{/each}</span>
+      <span class="kinds">{#each entry.buildKinds as kind (kind)}<Badge>{buildKindLabels[kind]}</Badge>{/each}</span>
     {/if}
   </div>
-  <nav class="tabs" aria-label="Project">
-    {#each tabs as tab, i (tab.id)}
-      <button class="tab" class:active={gr.tab === tab.id} aria-current={gr.tab === tab.id ? "page" : undefined} title="{tab.label} (Alt+{i + 1})" onclick={() => gr.setTab(tab.id)}>
-        <tab.icon size={14} /> {tab.label}
-        {#if tab.id === "changes" && changeCount}<span class="badge">{changeCount}</span>{/if}
-        {#if tab.id === "build" && entry && gr.builds.get(entry.id)?.running}<LoaderCircle size={12} class="spin" />{/if}
-        {#if tab.id === "release" && entry && gr.releases.get(entry.id)?.running}<LoaderCircle size={12} class="spin" />{/if}
-      </button>
-    {/each}
-  </nav>
-  <div class="body">
+  <div class="tabs">
+    <Tabs group="project" label="Project" tabs={shownTabs} value={gr.tab} onchange={(tab) => gr.setTab(tab)} />
+  </div>
+  <div class="body" id="project-{gr.tab}-panel" role="tabpanel" aria-labelledby="project-{gr.tab}-tab">
     {#if gr.tab === "changes"}
       <ChangesTab {item} />
     {:else if !entry}
@@ -270,82 +276,102 @@
   </div>
 {/if}
 <style>
-  .back { display: none; align-items: center; gap: 7px; align-self: flex-start; margin: 12px 0 0 14px; padding: 6px 10px; border-radius: 8px; color: var(--text-2); font-size: 12.5px; }
+  .back { display: none; align-items: center; gap: 7px; align-self: flex-start; margin: 12px 0 0 14px; padding: 6px 10px; border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-md); }
+
   .back:hover { background: var(--hover); }
+
   @container releases (max-width: 820px) {
-    .back {
-      display: flex;
-    }
+    .back { display: flex; }
   }
+
   .head { display: flex; align-items: center; gap: 14px; padding: 16px 18px 12px; }
-  .avatar { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border: 1px solid var(--tile-border); border-radius: 13px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb)); font-family: var(--font-display); font-size: 19px; font-weight: 650; }
-  .title { display: grid; flex: 1; gap: 4px; min-width: 0; }
-  .name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  h2 { margin: 0; overflow: hidden; font-family: var(--font-display); font-size: 20px; font-weight: 640; text-overflow: ellipsis; white-space: nowrap; }
-  .version { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 999px; background: rgb(var(--accent-rgb) / 0.12); color: rgb(var(--accent-soft-rgb)); font-family: var(--font-mono); font-size: 11.5px; line-height: 19px; }
-  button.version:hover { background: rgb(var(--accent-rgb) / 0.2); }
-  .version.warn { border-color: rgb(var(--notice-rgb, 255 180 84) / 0.35); background: rgb(var(--notice-rgb, 255 180 84) / 0.1); color: var(--notice, #ffd08a); }
-  .version.muted { border-color: rgb(255 255 255 / 0.08); background: none; color: var(--text-3); }
-  .in { flex: none; color: var(--text-3); font-size: 12.5px; }
-  .where { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; }
-  .repo { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: 12px; }
-  .repo:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+  .avatar { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: var(--tile-radius); background: var(--tile-fill); box-shadow: var(--tile-shadow); font-size: var(--fs-xl); font-weight: 700; }
+
+  .title { display: grid; flex: 1; gap: 3px; min-width: 0; }
+
+  .name-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
+
+  h2 { overflow: hidden; font-size: var(--fs-xl); text-overflow: ellipsis; white-space: nowrap; }
+
+  .version { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--radius-xs); background: var(--btn-fill); box-shadow: var(--btn-sheen); font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+  .version:hover { background: var(--btn-fill-hover); }
+
+  .version.warn { color: var(--warn); }
+
+  .in { flex: none; color: var(--text-3); font-size: var(--fs-md); }
+
+  .where { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--fs-sm); }
+
+  .repo { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--text-2); }
+
+  .repo:hover { color: var(--text-1); text-decoration: underline; text-underline-offset: 2px; }
+
   .sep { color: var(--text-3); }
-  .path { min-width: 0; padding: 0; overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+
+  .path { min-width: 0; overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+
   .path:hover { color: var(--text-2); }
-  .last { display: grid; flex: none; justify-items: end; gap: 1px; padding: 4px 12px; border-right: 1px solid rgb(255 255 255 / 0.07); }
-  .last small { color: var(--text-3); font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; }
-  .last strong { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
-  .last strong.none { color: var(--text-2); font-family: inherit; font-size: 12.5px; font-weight: 500; }
-  .last em { color: var(--text-3); font-size: 11px; font-style: normal; }
-  @container releases (max-width: 760px) {
-    .last {
-      display: none;
-    }
-  }
-  @container releases (max-width: 1100px) {
-    .facts .kinds {
-      display: none;
-    }
-  }
+
+  .last { display: grid; flex: none; justify-items: end; gap: 1px; padding-right: 14px; border-right: 1px solid var(--line); font-size: var(--fs-sm); }
+
+  .last small,
+  .last em { color: var(--text-3); font-size: var(--fs-xs); font-style: normal; }
+
+  .last strong { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: var(--fs-md); }
+
+  .last strong.none { color: var(--text-2); font-family: inherit; font-weight: 500; }
+
   .actions { display: flex; flex: none; align-items: center; gap: 6px; }
-  .actions .icon-btn { width: 32px; height: 32px; }
-  .menu { min-width: 210px; padding: 5px; }
-  .menu-item { display: flex; align-items: center; gap: 8px; width: 100%; }
-  .menu-item.danger { color: var(--bad, #ff9d9d); }
-  .versions { min-width: 280px; padding: 8px; }
-  .versions p { margin: 6px 4px 2px; color: var(--text-3); font-size: 11.5px; }
-  .vrow { display: flex; justify-content: space-between; gap: 14px; padding: 4px 6px; border-radius: 6px; font-size: 12px; }
-  .vrow code { color: var(--text-2); font-family: var(--font-mono); font-size: 11px; }
-  .vrow.bad { background: rgb(var(--notice-rgb, 255 180 84) / 0.1); color: var(--notice, #ffd08a); }
+
+  .versions { min-width: 280px; }
+
+  .versions p { margin: 6px 10px 4px; color: var(--text-3); font-size: var(--fs-sm); }
+
+  .vrow { display: flex; justify-content: space-between; gap: 14px; padding: 4px 10px; font-size: var(--fs-sm); }
+
+  .vrow code { color: var(--text-2); font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+  .vrow.bad { color: var(--warn); }
+
   .vrow.off { opacity: 0.5; }
-  .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 18px 12px; padding: 4px 6px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 10px; background: rgb(0 0 0 / 0.16); }
-  .fact { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 7px; color: var(--text-1); font-size: 12px; white-space: nowrap; }
-  .fact + .fact { box-shadow: -1px 0 0 rgb(255 255 255 / 0.06); }
+
+  .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 0 18px 12px; color: var(--text-2); font-size: var(--fs-sm); }
+
+  .fact { display: inline-flex; align-items: center; gap: 7px; min-height: var(--btn-h-small); white-space: nowrap; }
+
   .fact em { color: var(--text-3); font-style: normal; }
-  .fact.link:hover { background: var(--hover); }
+
   .fact.warn,
   .fact .attention,
-  .fact.attention { color: var(--notice, #ffd08a); }
-  .fact.ci-ok { color: var(--good, #7fe0b0); }
-  .fact.ci-failed { color: var(--bad, #ff9d9d); }
+  .fact.attention { color: var(--warn); }
+
+  .fact.ci-ok { color: var(--ok); }
+
+  .fact.ci-failed { color: var(--danger); }
+
   .fact.ci-cancelled { color: var(--text-3); }
-  .fact.ci-running { color: var(--info, #9fd3ff); }
-  .fact.ci-wrapper { padding: 0 4px 0 10px; gap: 8px; }
-  .ci-btn { display: inline-flex; align-items: center; gap: 6px; height: 100%; color: inherit; background: none; border: none; padding: 0; cursor: pointer; font: inherit; }
-  .ci-btn:hover { text-decoration: underline; }
-  .ci-cancel-btn { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 5px; background: rgb(var(--bad-rgb, 255 100 100) / 0.15); border: 1px solid rgb(var(--bad-rgb, 255 100 100) / 0.3); color: var(--bad, #ff9d9d); font-size: 10.5px; font-weight: 550; cursor: pointer; line-height: 1; transition: all 0.15s ease; }
-  .ci-cancel-btn:hover:not(:disabled) { background: rgb(var(--bad-rgb, 255 100 100) / 0.28); border-color: rgb(var(--bad-rgb, 255 100 100) / 0.5); color: var(--bad, #ffbebe); }
-  .ci-cancel-btn:disabled { opacity: 0.5; cursor: default; }
-  .kinds { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding-right: 4px; }
-  .kinds span { padding: 0 8px; border-radius: 6px; background: rgb(var(--accent-rgb) / 0.12); color: rgb(var(--accent-soft-rgb)); font-size: 11px; line-height: 21px; }
-  .tabs { display: flex; gap: 4px; padding: 0 18px; border-bottom: 1px solid rgb(255 255 255 / 0.07); }
-  .tab { display: inline-flex; align-items: center; gap: 8px; margin-bottom: -1px; padding: 10px 14px; border-bottom: 2px solid transparent; color: var(--text-2); font-size: 13px; transition: all 0.15s ease; }
-  .tab:hover { color: var(--text-1); }
-  .tab.active { border-bottom-color: var(--accent); color: var(--text-1); }
-  .badge { min-width: 18px; padding: 0 5px; border-radius: 999px; background: rgb(var(--notice-rgb, 255 196 92) / 0.16); color: var(--notice, #ffd08a); font-size: 10.5px; line-height: 17px; text-align: center; }
+
+  .fact.ci-running { color: var(--info); }
+
+  .ci-btn { display: inline-flex; align-items: center; gap: 7px; }
+
+  .ci-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+  .kinds { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+
+  .tabs { padding: 0 18px 12px; border-bottom: 1px solid var(--line); }
+
   .body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-  .state { display: flex; align-items: center; gap: 10px; margin: 18px; color: var(--text-2); font-size: 12.5px; }
-  .state.problem { padding: 12px 14px; border: 1px solid rgb(var(--notice-rgb, 255 180 84) / 0.3); border-radius: 12px; background: rgb(var(--notice-rgb, 255 180 84) / 0.08); color: var(--notice, #ffd08a); }
-  .state.problem span { flex: 1; color: var(--text-2); }
+
+  .state { padding: 6px 18px 18px; }
+
+  @container releases (max-width: 760px) {
+    .last { display: none; }
+  }
+
+  @container releases (max-width: 1100px) {
+    .facts .kinds { display: none; }
+  }
 </style>

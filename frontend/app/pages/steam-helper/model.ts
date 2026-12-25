@@ -52,15 +52,6 @@ export function appendUnique<T extends { appid: number }>(list: T[], more: T[]):
   return [...list, ...added];
 }
 
-export function updatedAgo(updatedAt: number | null, now: number): string {
-  if (updatedAt === null) return "";
-  const seconds = Math.max(0, now - updatedAt);
-  if (seconds < 60) return "Updated just now";
-  if (seconds < 3_600) return `Updated ${Math.floor(seconds / 60)} min ago`;
-  if (seconds < 86_400) return `Updated ${Math.floor(seconds / 3_600)} h ago`;
-  return `Updated ${Math.floor(seconds / 86_400)} d ago`;
-}
-
 /** Calls `fn` once things have been quiet for `ms`. */
 export function debounce(fn: () => void, ms: number): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;

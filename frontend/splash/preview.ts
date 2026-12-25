@@ -1,41 +1,29 @@
-// Dev-only stand-in for the Rust updater, so the splash can be worked on in a browser: `npx vite`, then open /splash.html?demo=update (or =offline, =latest). Inside the app, `MYLE_UPDATER_DEMO` does the same for real.
-import type { DownloadEvent, UpdateAsset, UpdateCheck } from "../lib/updater";
+// Development only: the start-up window in a browser, without Rust. `npx vite`, then /splash.html?demo (a plain start), =slow (one that takes long), =update (an update comes down) or =updated. In the app itself, debug builds take MYLE_UPDATER_DEMO.
+import type { UpdateState } from "../lib/update-text";
+import { updater } from "../lib/updater.svelte";
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-export function previewUpdater(mode: string) {
-  const current = "7.0.1";
-  return {
-    version: current,
-    async checkForUpdate(): Promise<UpdateCheck> {
-      await sleep(900);
-      if (mode === "offline") throw new Error("error sending request for url (https://downloads.thomast.uk/latest.json)");
-      if (mode === "latest") return { status: "upToDate", current, latest: current };
-      return {
-        status: "available",
-        current,
-        latest: "7.1.0",
-        notes: "",
-        asset: { name: "MYLE.exe", version: "7.1.0", url: "", size: 13_606_875, digest: null },
-      };
-    },
-    async installUpdate(asset: UpdateAsset, onEvent: (e: DownloadEvent) => void): Promise<void> {
-      const total = asset.size;
-      onEvent({ event: "started", data: { total } });
-      let downloaded = 0;
-      while (downloaded < total) {
-        await sleep(50);
-        // An uneven connection, so the speed readout has something to do.
-        downloaded = Math.min(total, downloaded + 60_000 + Math.random() * 180_000);
-        onEvent({ event: "progress", data: { downloaded, total } });
-      }
-      onEvent({ event: "verifying" });
-      await sleep(700);
-      onEvent({ event: "authorizingPublisher" });
-      await sleep(700);
-      onEvent({ event: "installing" });
-      await sleep(1400);
-      onEvent({ event: "restarting", data: { version: asset.version ?? "" } });
-      await sleep(700);
-    },
-    async finishStartup(): Promise<void> {},
-  };
+export async function preview(mode: string, reach: (stage: number) => void) {
+  const set = (change: Partial<UpdateState>) => (updater.state = { ...updater.state, ...change });
+  set({ current: "13.3.0", justUpdated: mode === "updated" });
+  const pace = mode === "slow" ? 3000 : 250;
+  void (async () => {
+    for (const stage of [1, 2, 3, 4]) {
+      await sleep(pace);
+      reach(stage);
+    }
+  })();
+  if (mode !== "update") return;
+  await sleep(600);
+  const total = 13_606_875;
+  set({ step: "downloading", release: { version: "13.4.0", size: total } });
+  for (let downloaded = 0; downloaded < total; ) {
+    await sleep(100);
+    // An uneven connection, so the speed has something to say.
+    downloaded = Math.min(total, downloaded + 90_000 + Math.random() * 260_000);
+    updater.progress = { downloaded, total, perSecond: 2_100_000 };
+  }
+  for (const [step, ms] of [["verifying", 800], ["authorizing", 1200], ["installing", 1600], ["restarting", 1200]] as const) {
+    set({ step });
+    await sleep(ms);
+  }
 }

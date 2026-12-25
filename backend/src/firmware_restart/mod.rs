@@ -25,7 +25,7 @@ pub async fn firmware_restart_run(
     // Reserve the independent maintenance and Game Saves lanes for the full UAC/process window. The Game Saves guard holds its cross-process file lock, so a scheduled headless backup cannot race this restart.
     let _maintenance_reservation = maintenance.reserve_for_firmware_restart()?;
     let _game_saves_reservation = crate::game_saves::reserve_operations(&app, &game_saves)?;
-    ensure_updater_idle(crate::updater::is_updating())?;
+    ensure_updater_idle(crate::updater::is_updating(&app))?;
     // The guard clears the Processing state even if spawning, UAC or the native process fails and this function returns early through `?`.
     let _active = state.begin()?;
     restart::restart().await

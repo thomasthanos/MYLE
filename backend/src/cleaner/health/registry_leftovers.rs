@@ -852,11 +852,8 @@ fn brave_at(settings: &str, roots: &[PathBuf], entries: &[Entry]) -> Vec<(Findin
 mod tests {
     use super::super::scans::Installed;
     use super::*;
+    use crate::test_dirs::TestKey;
     use winreg::enums::KEY_WRITE;
-
-    fn fixture_root() -> String {
-        format!(r"Software\MYLE-health-test-{}", Uuid::new_v4().simple())
-    }
 
     fn entry(key: &str, name: &str, publisher: &str) -> Entry {
         Entry {
@@ -871,25 +868,23 @@ mod tests {
         // A redirected key: the 32-bit and 64-bit views are two keys.
         let iid = Uuid::new_v4().braced().to_string();
         let path = format!(r"{INTERFACES}\{iid}");
+        let _both = [TestKey::at(path.clone()), TestKey::at(format!(r"Software\Classes\WOW6432Node\Interface\{iid}"))];
         let root = sys::root("HKCU");
         root.create_subkey_with_flags(&path, KEY_WRITE | KEY_WOW64_32KEY).unwrap();
         let only_32 = physical_keys(&path, &VIEWS[2..4], &hives).unwrap();
         root.create_subkey_with_flags(&path, KEY_WRITE | KEY_WOW64_64KEY).unwrap();
         let both = physical_keys(&path, &VIEWS[2..4], &hives).unwrap();
         // A shared key: both views open the same key.
-        let shared = fixture_root();
-        root.create_subkey(&shared).unwrap();
-        let once = physical_keys(&shared, &VIEWS[2..4], &hives).unwrap();
-        root.delete_subkey_with_flags(&path, KEY_WOW64_32KEY).unwrap();
-        root.delete_subkey_with_flags(&path, KEY_WOW64_64KEY).unwrap();
-        root.delete_subkey(&shared).unwrap();
+        let shared = TestKey::new("health-shared");
+        shared.open();
+        let once = physical_keys(shared.path(), &VIEWS[2..4], &hives).unwrap();
         assert_eq!(only_32.len(), 1);
         assert_eq!(only_32[0].bits(), 32);
         assert!(only_32[0].path.eq_ignore_ascii_case(&format!(r"Software\Classes\WOW6432Node\Interface\{iid}")), "{}", only_32[0].path);
         assert_eq!(both.len(), 2);
         assert_eq!(once.len(), 1);
         assert_eq!(once[0].hive, "HKCU");
-        assert!(once[0].path.eq_ignore_ascii_case(&shared), "{}", once[0].path);
+        assert!(once[0].path.eq_ignore_ascii_case(shared.path()), "{}", once[0].path);
     }
 
     #[test]
@@ -929,8 +924,9 @@ mod tests {
 
     #[test]
     fn stable_settings_are_cleanable_while_an_installed_beta_keeps_its_own() {
-        let settings = fixture_root();
-        let roots = vec![std::env::temp_dir().join(format!("myle-brave-{}", Uuid::new_v4().simple()))];
+        let fixture = TestKey::new("health-brave");
+        let settings = fixture.path().to_string();
+        let roots = vec![crate::test_dirs::temp_dir("brave").join("apps")];
         let beta = roots[0].join(r"Brave-Browser-Beta\Application");
         std::fs::create_dir_all(&beta).unwrap();
         std::fs::write(beta.join("brave.exe"), b"fixture").unwrap();
@@ -943,7 +939,6 @@ mod tests {
         // Beta goes too: Stable's proof still holds, the updater's does not yet.
         std::fs::remove_dir_all(&roots[0]).unwrap();
         let after_beta = brave_at(&settings, &roots, &[]);
-        sys::root("HKCU").delete_subkey_all(&settings).unwrap();
         let titles: Vec<_> = found.iter().map(|(item, _)| item.title.as_str()).collect();
         assert_eq!(titles, ["Brave settings in the Registry"]);
         assert!(found[0].0.recommended && found[0].0.actions == ["deleteKey"]);
@@ -955,15 +950,15 @@ mod tests {
 
     #[test]
     fn another_apps_browser_connection_keeps_the_brave_key() {
-        let settings = fixture_root();
-        let roots = vec![std::env::temp_dir().join(format!("myle-brave-{}", Uuid::new_v4().simple()))];
+        let fixture = TestKey::new("health-brave");
+        let settings = fixture.path().to_string();
+        let roots = vec![crate::test_dirs::temp_dir("brave").join("apps")];
         let (key, _) = sys::root("HKCU").create_subkey(format!(r"{settings}\Brave-Browser\NativeMessagingHosts\{}", crate::passwords::browser::HOST_NAME)).unwrap();
         key.set_value("", &r"C:\Users\Fixture\AppData\Local\MYLE\native-messaging\chrome.json").unwrap();
         drop(key);
         let found = brave_at(&settings, &roots, &[]);
         let proof = Proof::BraveChannel { channel: "Brave-Browser".into(), roots }
             .verify(&[KeyRef { hive: "HKCU", path: format!(r"{settings}\Brave-Browser") }]);
-        sys::root("HKCU").delete_subkey_all(&settings).unwrap();
         assert_eq!(found.len(), 1);
         let item = &found[0].0;
         assert!(item.actions.is_empty() && !item.recommended);

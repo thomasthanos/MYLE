@@ -7,6 +7,9 @@ import { transpileModule, ScriptTarget, ModuleKind } from "typescript";
 import { compileModule } from "svelte/compiler";
 
 const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier.endsWith("/lib/errors") ? specifier + ".ts" : specifier, context);
+  },
   load(url, context, next) {
     if (!url.endsWith("/page-modules.svelte.ts")) return next(url, context);
     const source = transpileModule(readFileSync(fileURLToPath(url), "utf8"), {

@@ -6,7 +6,7 @@ import { ScriptTarget, ModuleKind, transpileModule } from "typescript";
 
 const source = readFileSync(new URL("../../frontend/lib/startup.ts", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?;\r?\n/gm, "").replace(/^export /gm, "");
-const executable = transpileModule(source + "\nglobalThis.startup = { mainReady, whenShown };", {
+const executable = transpileModule(source + "\nglobalThis.startup = { mainReady, whenOpened, whenShown };", {
   compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.ESNext },
 }).outputText;
 
@@ -48,16 +48,34 @@ test("a hidden webview with suspended animation frames still reports readiness o
 
 test("an already visible window releases its startup listener and fallback timer", async () => {
   const h = harness({ visible: true });
-  await h.whenShown();
+  await h.whenOpened();
   assert.equal(h.listeners.size, 0);
   assert.equal(h.timers.size, 0);
 });
 
+test("what waits for the window starts after it has painted, or a moment later if it is not drawn", { timeout: 5000 }, async () => {
+  for (const drawn of [true, false]) {
+    const h = harness();
+    let started = false;
+    const waiting = h.whenShown().then(() => (started = true));
+    await Promise.resolve();
+    h.show();
+    await h.whenOpened();
+    await Promise.resolve();
+    assert.equal(started, false, "open, and still empty");
+    // Two frames; in the tray none ever comes.
+    if (drawn) { h.frames.shift()(); h.frames.shift()(); } else h.expire();
+    await waiting;
+    assert.equal(started, true);
+    assert.equal(h.whenShown(), h.whenShown(), "asked once for everyone");
+  }
+});
+
 test("a shown event releases a listener that finishes registering after the event", async () => {
   const h = harness({ delayedRegistration: true });
-  const shown = h.whenShown();
+  const opened = h.whenOpened();
   h.show();
-  await shown;
+  await opened;
   assert.equal(h.timers.size, 0);
   h.register();
   await Promise.resolve();
@@ -67,11 +85,11 @@ test("a shown event releases a listener that finishes registering after the even
 
 test("the startup timeout releases the listener and later callers reuse the settled result", async () => {
   const h = harness();
-  const shown = h.whenShown();
+  const opened = h.whenOpened();
   await Promise.resolve();
   h.expire();
-  await shown;
+  await opened;
   assert.equal(h.listeners.size, 0);
   assert.equal(h.timers.size, 0);
-  assert.equal(h.whenShown(), shown);
+  assert.equal(h.whenOpened(), opened);
 });

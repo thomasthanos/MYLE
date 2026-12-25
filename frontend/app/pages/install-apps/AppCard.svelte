@@ -174,18 +174,19 @@
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .name { font-weight: 600; }
-  .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; }
-  .client-type { color: var(--text-3); font-size: 11px; }
+  .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); }
+  .client-type { color: var(--text-3); font-size: var(--fs-xs); }
   .bottom { grid-area: bottom; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
   .foot { display: flex; flex: 1 1 128px; align-items: center; min-width: 0; }
   .better-discord:not(.working) .foot { flex-basis: 0; }
   .mod-states { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
-  .status { max-width: 100%; min-height: 20px; padding: 2px 7px; border: 1px solid rgb(255 255 255 / 0.035); border-radius: 10px; background: rgb(255 255 255 / 0.015); color: var(--text-3); font-size: 11.25px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .mod-state.ok { color: rgb(var(--good-rgb, 62 207 142) / 0.92); }
+  .status { max-width: 100%; min-height: 20px; padding: 2px 7px; border: 1px solid transparent; border-radius: var(--radius-xs); background: rgb(255 255 255 / 0.05); color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .mod-state.ok { color: var(--ok); }
 
-  .mod-state.warn { color: var(--notice, #ffd9a8); }
+  .mod-state.warn { color: var(--warn); }
   .channel-chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .channel-indicator { display: grid; width: 12px; place-items: center; font-weight: 700; }
   .channel-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -209,14 +210,10 @@
     cursor: default;
   }
 
-  .status.installed { border-color: rgb(var(--good-rgb, 62 207 142) / 0.1); background: rgb(var(--good-rgb, 62 207 142) / 0.035); }
-  .status.installed:not(.mod-state) { color: rgb(var(--good-rgb, 80 220 158) / 0.78); }
-  .status.update:not(.mod-state) {
-    border-color: var(--glass-border);
-    background: color-mix(in srgb, var(--text-1) 4%, transparent);
-    color: var(--text-2);
-  }
+  .status.installed { background: color-mix(in srgb, var(--ok) 11%, transparent); }
+  .status.installed:not(.mod-state) { color: var(--ok); }
+  .status.update:not(.mod-state) { background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info); }
   .status.missing, .status.unknown { color: var(--text-3); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; margin-left: auto; }
-  .actions .btn { max-width: 100%; min-height: 26px; height: auto; white-space: normal; overflow-wrap: anywhere; }
+  .actions .btn { max-width: 100%; min-height: var(--btn-h-small); height: auto; white-space: normal; overflow-wrap: anywhere; }
 </style>

@@ -17,8 +17,8 @@ pub fn query() -> Option<(u64, u64)> {
 /// Empties it without the shell's own confirmation, progress or sound.
 pub fn empty() -> Result<(), String> {
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
-    let hr = unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), flags) };
-    match hr {
+    // SAFETY: no window, and a null path means "all drives".
+    match crate::com::on_shell_thread(move || unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), flags) })? {
         // S_OK, or "it was already empty".
         0 | -2147418113 => Ok(()),
         other => Err(format!(

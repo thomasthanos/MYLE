@@ -1,13 +1,13 @@
 // App-wide toast notifications. - at most 2 on screen, the rest wait in a queue - errors stay until dismissed, unless other messages are waiting: then they make room after 12 s; success/info close after 5 s - none goes while it is held (the pointer or the focus is on it) - repeating a visible or queued message bumps its counter (×2, ×3…)
-export type ToastKind = "success" | "info" | "error";
+type ToastKind = "success" | "info" | "error";
 /** A button on the toast; clicking it runs `run` and closes the toast. */
-export interface ToastAction {
+interface ToastAction {
   label: string;
   run: () => void;
 }
 type ToastContent = { title: string; detail?: string };
 
-export interface Toast extends ToastContent {
+interface Toast extends ToastContent {
   id: number;
   kind: ToastKind;
   count: number;

@@ -1,12 +1,9 @@
 <script lang="ts">
   // Repositories found in a folder: pick the ones to add.
   import { untrack } from "svelte";
-  import { fade, scale } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import X from "@lucide/svelte/icons/x";
-  import { portal } from "../../../lib/portal";
-  import { dialogFocus } from "../../../lib/dialog-focus";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import Dialog from "../../../lib/components/Dialog.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import { messageOf, type FoundRepo } from "./api";
   import { githubReleases as gr } from "./state.svelte";
@@ -35,71 +32,51 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && !working && onclose()} />
-
-<div class="backdrop" role="presentation" transition:fade={{ duration: 140 }} {@attach portal}>
-  <div class="dialog glass glass--3" role="dialog" aria-modal="true" aria-labelledby="gr-found-title" tabindex="-1" {@attach dialogFocus} transition:scale={{ start: 0.96, duration: 180, easing: cubicOut }}>
-    <header>
-      <h2 id="gr-found-title">{found.length} {found.length === 1 ? "repository" : "repositories"} found</h2>
-      <button class="icon-btn" aria-label="Close" onclick={onclose}><X size={16} /></button>
-    </header>
-    <div class="actions-row">
-      <button class="btn small ghost" onclick={() => (picked = fresh.map((r) => r.path))}>All new</button>
-      <button class="btn small ghost" onclick={() => (picked = [])}>None</button>
-    </div>
-    <ul>
-      {#each found as repo (repo.path)}
-        <li class:known={repo.known}>
-          <label>
-            <input type="checkbox" class="check" disabled={repo.known} checked={repo.known || picked.includes(repo.path)} onchange={() => toggle(repo.path)} />
-            <span class="text">
-              <strong>{repo.name}{#if repo.known}<em> · already added</em>{/if}</strong>
-              <small>{repo.path}</small>
-              {#if repo.apps.length}<small class="apps">Monorepo: {repo.apps.join(", ")}</small>{/if}
-            </span>
-          </label>
-        </li>
-      {/each}
-    </ul>
-    <footer>
-      <button class="btn ghost" onclick={onclose} disabled={working}>Cancel</button>
-      <button class="btn primary" disabled={working || !picked.length} onclick={() => void add()}>
-        {#if working}<LoaderCircle size={14} class="spin" />{/if} Add {picked.length || ""}
-      </button>
-    </footer>
+<Dialog title="{found.length} {found.length === 1 ? 'repository' : 'repositories'} found" width={560} busy={working} {onclose} onsubmit={() => void add()}>
+  <div class="pick">
+    <span>{picked.length} picked</span>
+    <button type="button" class="btn small" onclick={() => (picked = fresh.map((r) => r.path))}>All new</button>
+    <button type="button" class="btn small" disabled={!picked.length} onclick={() => (picked = [])}>None</button>
   </div>
-</div>
+  <ul>
+    {#each found as repo (repo.path)}
+      <li>
+        <label class:known={repo.known}>
+          <input type="checkbox" class="check" disabled={repo.known} checked={repo.known || picked.includes(repo.path)} onchange={() => toggle(repo.path)} />
+          <span class="text">
+            <strong>{repo.name}</strong>
+            <small title={repo.path}>{repo.path}</small>
+            {#if repo.apps.length}<span class="apps">{repo.apps.length} apps: {repo.apps.join(", ")}</span>{/if}
+          </span>
+          {#if repo.known}<Badge>Already added</Badge>{/if}
+        </label>
+      </li>
+    {/each}
+  </ul>
+  {#snippet actions()}
+    <button type="button" class="btn" onclick={onclose} disabled={working}>Cancel</button>
+    <button type="submit" class="btn primary" disabled={working || !picked.length}>{#if working}<LoaderCircle size={14} class="spin" />{/if} Add {picked.length || ""}</button>
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: 91; display: grid; place-items: center; padding: 24px; background: var(--scrim); }
+  .pick { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-sm); }
 
-  .dialog { display: grid; gap: 10px; width: min(560px, 100%); max-height: min(640px, 100%); padding: 20px; border-radius: var(--radius-xl); grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .pick span { flex: 1; }
 
-  header,
-  footer,
-  .actions-row { display: flex; align-items: center; gap: 8px; }
+  ul { display: grid; gap: 2px; margin: 0; padding: 6px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); list-style: none; }
 
-  header { justify-content: space-between; }
+  label { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-sm); }
 
-  footer { justify-content: flex-end; }
+  label:not(.known):hover { background: var(--hover); }
 
-  h2 { font-size: 17px; }
+  .known .text { opacity: 0.55; }
 
-  ul { display: grid; align-content: start; gap: 2px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+  .text { display: grid; flex: 1; min-width: 0; }
 
-  label { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; }
+  strong { color: var(--text-1); font-size: var(--fs-md); }
 
-  label:hover { background: var(--hover); }
+  small { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 
-  .known { opacity: 0.55; }
-
-  .text { display: grid; min-width: 0; gap: 1px; }
-
-  strong { font-size: 13px; }
-
-  em { color: var(--text-3); font-style: normal; font-weight: 400; }
-
-  small { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 10.8px; text-overflow: ellipsis; white-space: nowrap; }
-
-  .apps { color: rgb(var(--accent-soft-rgb)); font-family: inherit; }
+  .apps { color: var(--text-2); font-size: var(--fs-sm); }
 </style>

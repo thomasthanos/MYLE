@@ -6,6 +6,8 @@ mod recycle_bin;
 mod rules;
 mod targets;
 pub use elevated::run_helper_from_args as run_elevated_helper_from_args;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -26,8 +28,9 @@ pub struct CategoryInfo {
     /// Ticked only by the user, never by a scan.
     opt_in: bool,
 }
-/// Static card data, so the page can draw before any scanning happens.
-#[tauri::command]
+/// Static card data, so the page can draw before any scanning happens. Off the
+/// main thread: it looks for the folders of some 150 programs.
+#[tauri::command(async)]
 pub fn cleaner_categories() -> Vec<CategoryInfo> {
     targets::CATEGORIES
         .iter()
@@ -102,6 +105,8 @@ pub struct ScanSummary {
     bytes: u64,
     /// Categories with folders excluded from the scan.
     locked: Vec<String>,
+    /// Stopped by the user: the figures are not the whole of it.
+    cancelled: bool,
 }
 #[derive(Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,26 +133,61 @@ fn scan_categories(ids: Option<&[String]>) -> impl Iterator<Item = &'static Cate
         .filter(move |category| ids.is_none_or(|ids| ids.iter().any(|id| id == category.id)))
 }
 // --------------------------------------------------------------------------- Scan
+/// So many categories are measured at once: a big folder does not keep the
+/// small ones waiting.
+const SIDE_BY_SIDE: usize = 4;
+/// Goes up with every "Cancel": a scan that began before it stops.
+static STOPS: AtomicU64 = AtomicU64::new(0);
+fn scan_switch() -> impl Fn() -> bool + Clone + Send + Sync + 'static {
+    let began = STOPS.load(Ordering::SeqCst);
+    move || STOPS.load(Ordering::SeqCst) != began
+}
+/// Stops the running scan, the one of the system folders as well.
+#[tauri::command]
+pub fn cleaner_cancel_scan() {
+    STOPS.fetch_add(1, Ordering::SeqCst);
+}
 #[tauri::command]
 pub async fn cleaner_scan(ids: Option<Vec<String>>, on_event: Channel<ScanEvent>) -> Result<ScanSummary, String> {
-    let handle = tauri::async_runtime::spawn_blocking(move || {
-        let mut summary = ScanSummary::default();
-        for category in scan_categories(ids.as_deref()) {
-            let measured = measure(category);
-            summary.bytes += measured.bytes;
-            if measured.locked {
-                summary.locked.push(category.id.into());
-            }
-            let _ = on_event.send(ScanEvent::Category {
-                id: category.id.into(),
-                bytes: measured.bytes,
-                files: measured.files,
-                locked: measured.locked,
+    let stop = scan_switch();
+    let categories: Vec<&'static Category> = scan_categories(ids.as_deref()).collect();
+    let measuring = tauri::async_runtime::spawn_blocking(move || {
+        scan(&categories, &stop, |event| {
+            let _ = on_event.send(event);
+        })
+    });
+    measuring.await.map_err(|e| e.to_string())
+}
+fn scan(categories: &[&'static Category], stop: &(impl Fn() -> bool + Sync), on_event: impl Fn(ScanEvent) + Sync) -> ScanSummary {
+    let next = AtomicUsize::new(0);
+    let summary = Mutex::new(ScanSummary::default());
+    std::thread::scope(|threads| {
+        for _ in 0..SIDE_BY_SIDE.min(categories.len()) {
+            threads.spawn(|| {
+                while let Some(category) = categories.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let measured = measure(category, stop);
+                    // Half a figure is worse than none.
+                    if stop() {
+                        return;
+                    }
+                    let mut summary = summary.lock().unwrap_or_else(|p| p.into_inner());
+                    summary.bytes += measured.bytes;
+                    if measured.locked {
+                        summary.locked.push(category.id.into());
+                    }
+                    on_event(ScanEvent::Category {
+                        id: category.id.into(),
+                        bytes: measured.bytes,
+                        files: measured.files,
+                        locked: measured.locked,
+                    });
+                }
             });
         }
-        summary
     });
-    handle.await.map_err(|e| e.to_string())
+    let mut summary = summary.into_inner().unwrap_or_else(|p| p.into_inner());
+    summary.cancelled = stop();
+    summary
 }
 /// Whether the application itself was started as administrator.
 #[tauri::command]
@@ -164,29 +204,15 @@ pub async fn cleaner_relaunch_elevated(app: tauri::AppHandle) -> Result<(), Stri
         .to_str()
         .ok_or_else(|| "The application path is not valid Unicode.".to_string())?;
 
-    let (done, released) = tokio::sync::oneshot::channel();
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        tauri_plugin_single_instance::destroy(&handle);
-        let _ = done.send(());
-    })
-    .map_err(|e| e.to_string())?;
-    let _ = released.await;
-
-    let args = ["--open-system-cleaner".to_string()];
+    // The new copy waits for this one to go, so a declined prompt changes nothing here.
+    let args = ["--open-system-cleaner".to_string(), crate::one_copy::TAKES_OVER.to_string()];
     match crate::apps::process::start_elevated(exe_str, &args).await? {
         0 => {
             app.exit(0);
             Ok(())
         }
-        crate::apps::process::ERROR_CANCELLED => {
-            crate::hold_instance_lock();
-            Err(crate::elevated_pipe::DECLINED.into())
-        }
-        code => {
-            crate::hold_instance_lock();
-            Err(format!("Could not start as administrator (code {code})"))
-        }
+        crate::apps::process::ERROR_CANCELLED => Err(crate::elevated_pipe::DECLINED.into()),
+        code => Err(format!("Could not start as administrator (code {code})")),
     }
 }
 
@@ -201,7 +227,16 @@ pub async fn cleaner_scan_elevated(ids: Option<Vec<String>>, on_event: Channel<S
     let locked: Vec<&'static Category> = scan_categories(ids.as_deref())
         .filter(|c| c.targets().iter().any(|t| t.admin))
         .collect();
-    let totals = elevated::run(&locked, elevated::Action::Measure).await?;
+    let stop = scan_switch();
+    let folders = locked.clone();
+    // On its own: stopped here, the helper still ends what it is doing, and serves the next scan.
+    let measuring = tauri::async_runtime::spawn(async move { elevated::run(&folders, elevated::Action::Measure).await });
+    let totals = tokio::select! {
+        totals = measuring => totals.map_err(|e| e.to_string())??,
+        _ = async { while !stop() { tokio::time::sleep(std::time::Duration::from_millis(100)).await } } => {
+            return Ok(ScanSummary { cancelled: true, ..ScanSummary::default() });
+        }
+    };
     let mut summary = ScanSummary::default();
     for category in locked {
         let measured = totals.get(category.id).copied().unwrap_or_default();
@@ -210,12 +245,12 @@ pub async fn cleaner_scan_elevated(ids: Option<Vec<String>>, on_event: Channel<S
             id: category.id.into(),
             bytes: measured.bytes,
             files: measured.files,
-            locked: false,
+            locked: measured.failed,
         });
     }
     Ok(summary)
 }
-fn measure(category: &Category) -> targets::Measured {
+fn measure(category: &Category, stop: &impl Fn() -> bool) -> targets::Measured {
     match category.kind {
         Kind::RecycleBin => {
             let (bytes, files) = recycle_bin::query().unwrap_or_default();
@@ -232,7 +267,7 @@ fn measure(category: &Category) -> targets::Measured {
                     acc.locked = true;
                     return acc;
                 }
-                let one = targets::measure(target);
+                let one = targets::measure(target, stop);
                 acc.bytes += one.bytes;
                 acc.files += one.files;
                 acc.locked |= one.locked;
@@ -323,7 +358,7 @@ pub async fn cleaner_clean_elevated(
             in_use_bytes: entry.in_use_bytes,
             admin_skipped: 0,
             admin_skipped_bytes: 0,
-            locked: false,
+            locked: entry.failed,
             close_first: Vec::new(),
         });
     }
@@ -363,7 +398,7 @@ fn clean(category: &Category) -> (targets::Cleaned, Vec<String>) {
                 }
                 // Asked again for each folder: a program can start meanwhile.
                 if !target.running.is_empty() && is_running(target, targets::running_programs().as_ref()) {
-                    let kept = targets::measure(target);
+                    let kept = targets::measure(target, &|| false);
                     acc.skipped += kept.files;
                     acc.skipped_bytes += kept.bytes;
                     acc.in_use += kept.files;
@@ -437,14 +472,47 @@ mod tests {
             admin: true,
             program: "",
             running: &[],
+            fresh_stays: false,
         }]));
         let category = Category {
             kind: Kind::Folders(list),
             ..*targets::find("windows-update").unwrap()
         };
-        assert_eq!(measure(&category), targets::Measured { locked: true, ..Default::default() });
+        assert_eq!(measure(&category, &|| false), targets::Measured { locked: true, ..Default::default() });
         assert_eq!(clean(&category), (targets::Cleaned { locked: true, ..Default::default() }, Vec::new()));
         assert!(file.exists());
+    }
+    #[test]
+    fn every_category_is_measured_once_and_a_stopped_scan_says_so() {
+        let dir = crate::test_dirs::temp_dir("cleaner-scan");
+        let categories: Vec<&'static Category> = (0..9)
+            .map(|index| {
+                let folder = dir.join(index.to_string());
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("file"), vec![0; index]).unwrap();
+                let list: &'static [targets::Target] = Box::leak(Box::new([targets::Target {
+                    dir: folder.to_string_lossy().into_owned().leak(),
+                    patterns: &[],
+                    admin: false,
+                    program: "",
+                    running: &[],
+                    fresh_stays: false,
+                }]));
+                let category: &'static Category = Box::leak(Box::new(Category {
+                    id: format!("c{index}").leak(),
+                    kind: Kind::Folders(list),
+                    ..*targets::find("windows-update").unwrap()
+                }));
+                category
+            })
+            .collect();
+        let seen = Mutex::new(Vec::new());
+        let note = |ScanEvent::Category { id, bytes, .. }| seen.lock().unwrap().push((id, bytes));
+        assert_eq!(scan(&categories, &|| false, note), ScanSummary { bytes: 36, ..Default::default() });
+        let mut all = std::mem::take(&mut *seen.lock().unwrap());
+        all.sort();
+        assert_eq!(all, (0..9).map(|index| (format!("c{index}"), index)).collect::<Vec<_>>());
+        assert!(scan(&categories, &|| true, note).cancelled && seen.lock().unwrap().is_empty());
     }
     #[test]
     fn a_running_programs_cache_is_left_alone_and_the_program_named() {
@@ -459,6 +527,7 @@ mod tests {
                 admin: false,
                 program: "Browser",
                 running: running.leak(),
+                fresh_stays: false,
             }]))),
             ..*targets::find("temp").unwrap()
         };

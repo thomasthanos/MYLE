@@ -68,6 +68,12 @@ pub struct PasskeyInfo {
 }
 
 impl Passkey {
+    /// Whether MYLE can sign with it: one brought in from elsewhere may not be of its kind.
+    pub fn usable(&self) -> bool {
+        let der = unb64(&self.key).map(Zeroizing::new);
+        !self.rp_id.is_empty() && der.is_some_and(|der| SigningKey::from_pkcs8_der(&der).is_ok())
+    }
+
     pub fn info(&self) -> PasskeyInfo {
         PasskeyInfo {
             credential_id: self.credential_id.clone(),

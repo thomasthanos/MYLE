@@ -2011,7 +2011,8 @@ mod tests {
     }
     #[test]
     fn registry_product_names_match_vendor_and_portable_folder_names() {
-        let root_path = format!("Software\\MYLE-Health-Scan-Test-{}", uuid::Uuid::new_v4());
+        let fixture = crate::test_dirs::TestKey::new("health-scan");
+        let root_path = fixture.path();
         let registry = sys::root("HKCU");
         for (key_name, display, folder) in [
             (
@@ -2056,7 +2057,6 @@ mod tests {
                 "{folder} missing from installed inventory"
             );
         }
-        registry.delete_subkey_all(root_path).unwrap();
     }
     #[test]
     fn permission_names_resolve_packages_and_desktop_paths_without_showing_ids() {
@@ -2326,14 +2326,8 @@ mod tests {
     // never read past.
     #[test]
     fn value_names_are_read_safely() {
-        struct Fixture(String);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = sys::root("HKCU").delete_subkey_all(&self.0);
-            }
-        }
-        let fixture = Fixture(format!("Software\\MYLE-Health-Scan-Test-{}", uuid::Uuid::new_v4()));
-        let (key, _) = sys::root("HKCU").create_subkey(&fixture.0).unwrap();
+        let fixture = crate::test_dirs::TestKey::new("health-names");
+        let key = fixture.open();
         key.set_value("Tool", &r"C:\Tools\tool.exe").unwrap();
         key.set_value("n".repeat(2047), &"fits").unwrap();
         let mut names = value_names(&key);

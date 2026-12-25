@@ -193,9 +193,6 @@ class SpotifyHubState {
     if (label === "Up to date") return;
     await this.run("installSpicetify", null);
   }
-  async repair() {
-    if (this.snapshot?.desktop.installed) await this.run("installSpicetify", null, "Repair");
-  }
   async restore() {
     if (this.locked) return;
     const ok = await confirm({
@@ -255,12 +252,12 @@ class SpotifyHubState {
   toggleConsole(action: SpotifyHubAction) {
     this.consoles[action].open = !this.consoles[action].open;
   }
-  private async run(action: SpotifyHubAction, purgeToken: string | null, requestedLabel?: string) {
+  private async run(action: SpotifyHubAction, purgeToken: string | null) {
     if (this.locked || !operationGate.begin("spotify-hub", "run")) {
       toast.info("Finish the current app task before starting another action.");
       return;
     }
-    const requested = requestedLabel ?? this.installLabelFor(action);
+    const requested = this.installLabelFor(action);
     this.startingAction = action;
     this.#updateRequest++;
     this.checkingUpdates = false;

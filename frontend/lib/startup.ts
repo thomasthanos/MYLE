@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 /** Opens anyway if the hand-over never says so (a broken splash, a reload). */
 const GIVE_UP_MS = 15_000;
+let opened: Promise<void> | null = null;
 let shown: Promise<void> | null = null;
 /** Hidden webviews can suspend animation frames while they wait to be shown. */
 export function afterPaint(work: () => void) {
@@ -24,10 +25,20 @@ export function mainReady() {
   if (!isTauri()) return;
   afterPaint(() => void invoke("main_ready").catch(() => {}));
 }
-/** Resolves once the main window is open (or in the tray, started at sign-in). */
+/** The window covers the splash now, which can go. */
+export function mainEntered() {
+  if (isTauri()) void invoke("main_entered").catch(() => {});
+}
+/** Resolves once the main window is open and has painted (or is in the tray, started at sign-in): what can wait does not hold up its first frame. */
 export function whenShown(): Promise<void> {
   if (!isTauri()) return Promise.resolve();
-  shown ??= new Promise<void>((resolve) => {
+  shown ??= whenOpened().then(() => new Promise<void>((resolve) => afterPaint(resolve)));
+  return shown;
+}
+/** Resolves the moment the main window opens, still empty. */
+export function whenOpened(): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  opened ??= new Promise<void>((resolve) => {
     let settled = false;
     let unlisten: (() => void) | undefined;
     const finish = () => {
@@ -46,5 +57,5 @@ export function whenShown(): Promise<void> {
     }, () => {});
     void getCurrentWindow().isVisible().then((visible) => visible && finish(), () => {});
   });
-  return shown;
+  return opened;
 }

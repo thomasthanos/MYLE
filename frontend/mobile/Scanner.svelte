@@ -28,7 +28,7 @@
   p {
     align-self: end;
     margin-bottom: 24px;
-    font-size: 15px;
+    font-size: var(--fs-lg);
     font-weight: 600;
     text-align: center;
     text-shadow: 0 1px 4px rgb(0 0 0 / 0.7);
@@ -38,7 +38,7 @@
     width: 64vmin;
     height: 64vmin;
     border: 3px solid rgb(255 255 255 / 0.9);
-    border-radius: 22px;
+    border-radius: var(--radius-lg);
     box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3);
   }
 

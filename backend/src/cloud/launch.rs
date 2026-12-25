@@ -15,7 +15,7 @@ pub(crate) enum Started {
 pub(crate) fn start_google_drive() -> Result<Started, String> {
     // A backup or a manual launch can overlap MYLE's background launch.
     let _start = GOOGLE_DRIVE_START.lock().unwrap_or_else(|error| error.into_inner());
-    if process_running(GOOGLE_DRIVE_EXE) {
+    if crate::processes::runs_here(GOOGLE_DRIVE_EXE) {
         return Ok(Started::AlreadyRunning);
     }
     let Some(exe) = google_drive_exe() else {
@@ -26,7 +26,7 @@ pub(crate) fn start_google_drive() -> Result<Started, String> {
 /// Starts Dropbox unless it already runs, the way Windows starts it at sign-in
 /// (in the tray, without opening its window).
 pub(crate) fn start_dropbox() -> Result<Started, String> {
-    if process_running(DROPBOX_EXE) {
+    if crate::processes::runs_here(DROPBOX_EXE) {
         return Ok(Started::AlreadyRunning);
     }
     let Some(exe) = dropbox_exe() else {
@@ -122,43 +122,6 @@ pub(crate) fn newest_version_with(root: &Path, exe: &str) -> Option<PathBuf> {
     versions.sort();
     versions.pop().map(|(_, exe)| exe)
 }
-/// Whether a program with this file name runs in this user's session.
-pub(crate) fn process_running(name: &str) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-    let mut mine = 0u32;
-    // SAFETY: plain calls on a zeroed entry with its size set; the snapshot handle is closed below.
-    unsafe {
-        ProcessIdToSessionId(std::process::id(), &mut mine);
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot.is_null() || snapshot as isize == -1 {
-            return false;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-        let mut found = false;
-        while more && !found {
-            let length = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..length]).eq_ignore_ascii_case(name) {
-                let mut session = u32::MAX;
-                ProcessIdToSessionId(entry.th32ProcessID, &mut session);
-                found = session == mine;
-            }
-            more = Process32NextW(snapshot, &mut entry) != 0;
-        }
-        CloseHandle(snapshot);
-        found
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,12 +144,5 @@ mod tests {
             None
         );
         let _ = std::fs::remove_dir_all(root);
-    }
-    #[test]
-    fn this_program_is_seen_running() {
-        let me = std::env::current_exe().unwrap();
-        let name = me.file_name().unwrap().to_string_lossy();
-        assert!(process_running(&name));
-        assert!(!process_running("certainly-not-running-myle.exe"));
     }
 }

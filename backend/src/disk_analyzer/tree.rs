@@ -1,15 +1,13 @@
 // ! The finished scan, kept in memory as one flat list of nodes. ! ! A node is 40 bytes plus its name, which lives in one shared buffer. A ! folder's children are added together, so they sit next to each other and ! the folder only keeps where they start and how many there are. Folder ! totals are summed once the walk is over: children always come after their ! folder in the list, so one pass from the end adds every node to its ! parent after its own children were added to it.
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 /// No node: the root's parent, a file's folder index.
 pub const NONE: u32 = u32::MAX;
-/// How many extensions get their own colour; the rest share one.
-pub const RANKED: usize = 20;
-/// The colour rank of everything outside the first `RANKED`.
-pub const UNRANKED: u8 = 255;
+/// How many extensions are listed by themselves; the rest are one "Other".
+pub const LISTED: usize = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Kind {
@@ -43,6 +41,8 @@ pub mod flag {
     /// Another name of a file counted under its first name (a hard link,
     /// known only to the fast scan).
     pub const HARD_LINK: u8 = 8;
+    /// The name such a file is counted under.
+    pub const SHARED: u8 = 16;
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,8 +120,6 @@ pub struct ExtStat {
     pub size: u64,
     pub alloc: u64,
     pub count: u64,
-    /// The colour, the same as in the treemap.
-    pub rank: u8,
 }
 /// A pruned subtree for drawing, as flat arrays: index 0 is the node asked
 /// for, `parent` points into the same arrays.
@@ -139,8 +137,6 @@ pub struct Treemap {
     pub ext: Vec<u16>,
     pub names: Vec<String>,
     pub exts: Vec<String>,
-    /// The colour rank of each of `exts`.
-    pub ranks: Vec<u8>,
     /// The node cap was reached before every folder was opened.
     pub truncated: bool,
 }
@@ -166,7 +162,11 @@ pub struct Tree {
     /// Children sorted by size, largest first, for folders already read in each mode.
     order: [HashMap<u32, Vec<u32>>; 2],
     top: [Option<Vec<u32>>; 2],
-    ranks: [Option<Vec<u8>>; 2],
+    /// Files with several names: the one the file is counted under, and each other.
+    /// Sorted once the walk is over.
+    links: Vec<(u32, u32)>,
+    /// A file counted under another of its names since the first one went: that name, and the first.
+    moved: HashMap<u32, u32>,
 }
 impl Tree {
     pub fn new(scan_id: u64, root: PathBuf, modified: u32) -> Self {
@@ -182,7 +182,8 @@ impl Tree {
             inaccessible: Vec::new(),
             order: [HashMap::new(), HashMap::new()],
             top: [None, None],
-            ranks: [None, None],
+            links: Vec::new(),
+            moved: HashMap::new(),
         };
         let name_at = tree.store_name(&name);
         tree.nodes.push(Node {
@@ -203,6 +204,10 @@ impl Tree {
         let at = self.names.len() as u32;
         self.names.extend_from_slice(&name[..name.len().min(u16::MAX as usize)]);
         at
+    }
+    /// The id the next item added gets.
+    pub fn next_id(&self) -> u32 {
+        self.nodes.len() as u32
     }
     #[cfg(test)]
     pub fn len(&self) -> usize {
@@ -263,10 +268,11 @@ impl Tree {
             self.inaccessible.push(id);
         }
     }
-    pub fn mark_hard_link(&mut self, id: u32) {
-        if let Some(node) = self.nodes.get_mut(id as usize) {
-            node.flags |= flag::HARD_LINK;
-        }
+    /// `id` is another name of the file counted under `first`.
+    pub fn mark_hard_link(&mut self, first: u32, id: u32) {
+        self.nodes[first as usize].flags |= flag::SHARED;
+        self.nodes[id as usize].flags |= flag::HARD_LINK;
+        self.links.push((first, id));
     }
     /// Sums every folder bottom-up, once the walk is over.
     pub fn finish(&mut self) {
@@ -275,6 +281,8 @@ impl Tree {
         self.nodes.shrink_to_fit();
         self.folders.shrink_to_fit();
         self.names.shrink_to_fit();
+        self.links.sort_unstable();
+        self.links.shrink_to_fit();
         for i in (1..self.nodes.len()).rev() {
             let node = self.nodes[i];
             let (files, dirs) = match node.kind {
@@ -468,41 +476,23 @@ impl Tree {
         }
         totals
     }
-    /// The colour rank of every extension: the `RANKED` largest of the whole
-    /// scan get one each, in order. Kept for the scan, so colours stay put
-    /// after a delete.
-    pub fn ranks(&mut self, mode: SizeMode) -> &[u8] {
-        if self.ranks[mode.slot()].is_none() {
-            let totals = self.ext_totals(0);
-            let mut by_size: Vec<usize> = (0..totals.len()).filter(|&e| totals[e].2 > 0).collect();
-            by_size.sort_by_key(|&e| (Reverse(pick(totals[e], mode)), e));
-            let mut ranks = vec![UNRANKED; totals.len()];
-            for (rank, &e) in by_size.iter().take(RANKED).enumerate() {
-                ranks[e] = rank as u8;
-            }
-            self.ranks[mode.slot()] = Some(ranks);
-        }
-        self.ranks[mode.slot()].as_deref().unwrap_or_default()
-    }
-    /// Files by extension below `under`: the largest `RANKED`, then "Other".
+    /// Files by extension below `under`: the largest `LISTED`, then "Other".
     pub fn extensions(&mut self, under: u32, mode: SizeMode) -> Vec<ExtStat> {
         let totals = self.ext_totals(under);
-        let ranks = self.ranks(mode).to_vec();
         let mut used: Vec<usize> = (0..totals.len()).filter(|&e| totals[e].2 > 0).collect();
         used.sort_by_key(|&e| (Reverse(pick(totals[e], mode)), e));
         let mut stats: Vec<ExtStat> = used
             .iter()
-            .take(RANKED)
+            .take(LISTED)
             .map(|&e| ExtStat {
                 ext: self.exts[e].clone(),
                 other: false,
                 size: totals[e].0,
                 alloc: totals[e].1,
                 count: totals[e].2,
-                rank: ranks[e],
             })
             .collect();
-        let rest = &used[used.len().min(RANKED)..];
+        let rest = &used[used.len().min(LISTED)..];
         if !rest.is_empty() {
             stats.push(ExtStat {
                 ext: String::new(),
@@ -510,7 +500,6 @@ impl Tree {
                 size: rest.iter().map(|&e| totals[e].0).sum(),
                 alloc: rest.iter().map(|&e| totals[e].1).sum(),
                 count: rest.iter().map(|&e| totals[e].2).sum(),
-                rank: UNRANKED,
             });
         }
         stats
@@ -523,7 +512,6 @@ impl Tree {
     /// when `cap` is reached the detail went where the space is. Entries
     /// under `min_bytes` are merged, per folder, into one block.
     pub fn treemap(&mut self, id: u32, depth: u8, min_bytes: u64, mode: SizeMode, cap: usize) -> Treemap {
-        let ranks = self.ranks(mode).to_vec();
         let mut order = std::mem::take(&mut self.order[mode.slot()]);
         let mut out = Treemap {
             scan_id: self.scan_id,
@@ -534,12 +522,11 @@ impl Tree {
             ext: Vec::new(),
             names: Vec::new(),
             exts: vec![String::new()],
-            ranks: vec![UNRANKED],
             truncated: false,
         };
         let mut local_ext: HashMap<u16, u16> = HashMap::new();
         let min_bytes = min_bytes.max(1);
-        self.push_treemap(&mut out, &mut local_ext, &ranks, id, -1, mode);
+        self.push_treemap(&mut out, &mut local_ext, id, -1, mode);
         let mut heap = BinaryHeap::new();
         if self.nodes[id as usize].kind == Kind::Dir && depth > 0 {
             heap.push((self.size(id, mode), Reverse(0usize), id, 1u8));
@@ -562,7 +549,7 @@ impl Tree {
                     continue;
                 }
                 let index = out.ids.len();
-                self.push_treemap(&mut out, &mut local_ext, &ranks, child, at as i32, mode);
+                self.push_treemap(&mut out, &mut local_ext, child, at as i32, mode);
                 if self.nodes[child as usize].kind == Kind::Dir && level < depth && self.has_children(child) {
                     heap.push((size, Reverse(index), child, level + 1));
                 }
@@ -583,7 +570,6 @@ impl Tree {
         &self,
         out: &mut Treemap,
         local_ext: &mut HashMap<u16, u16>,
-        ranks: &[u8],
         id: u32,
         parent: i32,
         mode: SizeMode,
@@ -594,7 +580,6 @@ impl Tree {
         } else {
             *local_ext.entry(node.ext).or_insert_with(|| {
                 out.exts.push(self.exts[node.ext as usize].clone());
-                out.ranks.push(ranks[node.ext as usize]);
                 (out.exts.len() - 1) as u16
             })
         };
@@ -608,7 +593,9 @@ impl Tree {
     // ------------------------------------------------------------------ Removing
     /// Takes an item out after it went to the Recycle Bin: its sizes and
     /// counts come off every folder above it, and it and everything inside
-    /// it are marked removed. Returns its (size, size on disk).
+    /// it are marked removed. A file that has another name elsewhere stays on
+    /// the disk: it is counted under that one from now on. Returns the (size,
+    /// size on disk) given back.
     pub fn remove(&mut self, id: u32) -> (u64, u64) {
         if id == 0 || self.is_removed(id) {
             return (0, 0);
@@ -631,9 +618,13 @@ impl Tree {
             }
             at = up;
         }
+        let mut shared = Vec::new();
         let mut stack = vec![id];
         while let Some(at) = stack.pop() {
             self.nodes[at as usize].flags |= flag::REMOVED;
+            if self.nodes[at as usize].flags & flag::SHARED != 0 {
+                shared.push(at);
+            }
             if self.nodes[at as usize].kind == Kind::Dir {
                 for order in &mut self.order {
                     order.remove(&at);
@@ -641,24 +632,42 @@ impl Tree {
             }
             stack.extend(self.child_range(at));
         }
-        // The folders above shrank: their place among their siblings may have changed.
-        let trail = self.trail(node.parent);
+        let mut changed: HashSet<u32> = self.trail(node.parent).into_iter().collect();
+        let (mut size, mut alloc) = (node.size, node.alloc);
+        for name in shared {
+            let first = self.moved.remove(&name).unwrap_or(name);
+            let names = self.links[self.links.partition_point(|link| link.0 < first)..].iter().take_while(|link| link.0 == first);
+            let Some(next) = names.map(|link| link.1).find(|&other| !self.is_removed(other)) else { continue };
+            let file = self.nodes[name as usize];
+            (size, alloc) = (size - file.size, alloc - file.alloc);
+            self.moved.insert(next, first);
+            let node = &mut self.nodes[next as usize];
+            (node.size, node.alloc) = (file.size, file.alloc);
+            node.flags = node.flags & !flag::HARD_LINK | flag::SHARED;
+            for folder in self.trail(self.nodes[next as usize].parent) {
+                let node = &mut self.nodes[folder as usize];
+                (node.size, node.alloc) = (node.size + file.size, node.alloc + file.alloc);
+                changed.insert(folder);
+            }
+        }
+        // These folders shrank or grew: their place among their siblings may have changed.
         for mode in [SizeMode::Size, SizeMode::Alloc] {
             let order = &mut self.order[mode.slot()];
-            for folder in &trail {
+            for folder in &changed {
                 if let Some(ids) = order.get_mut(folder) {
                     sort_by_size(ids, &self.nodes, mode);
                 }
             }
         }
         self.top = [None, None];
-        (node.size, node.alloc)
+        (size, alloc)
     }
     /// Bytes held by the tree, for the measurements in the PR.
     pub fn memory(&self) -> usize {
         self.nodes.capacity() * size_of::<Node>()
             + self.folders.capacity() * size_of::<Folder>()
             + self.names.capacity()
+            + self.links.capacity() * size_of::<(u32, u32)>()
             + self.exts.iter().map(|e| e.capacity() + size_of::<String>()).sum::<usize>()
             + self.order.iter().map(|order| {
                 order.capacity() * size_of::<(u32, Vec<u32>)>()
@@ -855,19 +864,16 @@ pub mod tests {
         assert_eq!(tree.top_files(SizeMode::Size, 10, Some("nothing")).len(), 0);
     }
     #[test]
-    fn extensions_are_counted_and_ranked_for_colours() {
+    fn extensions_are_counted_largest_first() {
         let mut tree = sample();
         let stats = tree.extensions(0, SizeMode::Size);
-        let exts: Vec<_> = stats.iter().map(|s| (s.ext.as_str(), s.size, s.count, s.rank)).collect();
-        assert_eq!(exts, [("mp4", 1000, 1, 0), ("pdf", 500, 2, 1), ("txt", 51, 2, 2)]);
-        // Below docs only, with the scan's colours.
+        let exts: Vec<_> = stats.iter().map(|s| (s.ext.as_str(), s.size, s.count)).collect();
+        assert_eq!(exts, [("mp4", 1000, 1), ("pdf", 500, 2), ("txt", 51, 2)]);
         let docs = id_of(&tree, "docs");
-        let stats = tree.extensions(docs, SizeMode::Size);
-        assert_eq!(stats[0].ext, "pdf");
-        assert_eq!(stats[0].rank, 1);
+        assert_eq!(tree.extensions(docs, SizeMode::Size)[0].ext, "pdf", "below docs only");
     }
     #[test]
-    fn only_the_first_ranked_extensions_get_a_colour() {
+    fn past_the_first_extensions_the_rest_are_one() {
         let mut tree = Tree::new(1, PathBuf::from(r"D:\"), 0);
         let names: Vec<String> = (0..25).map(|i| format!("f{i}.e{i}")).collect();
         let items: Vec<(&str, (Kind, u64, u64))> =
@@ -875,10 +881,42 @@ pub mod tests {
         tree.add_children(0, &listing(&items));
         tree.finish();
         let stats = tree.extensions(0, SizeMode::Size);
-        assert_eq!(stats.len(), RANKED + 1);
-        assert!(stats[RANKED].other);
-        assert_eq!(stats[RANKED].count, 5);
-        assert_eq!(stats[RANKED].rank, UNRANKED);
+        assert_eq!(stats.len(), LISTED + 1);
+        assert!(stats[LISTED].other);
+        assert_eq!(stats[LISTED].count, 5);
+    }
+    /// A package store: the file is counted in the project, and lives on in the store.
+    #[test]
+    fn a_file_with_another_name_frees_nothing_until_the_last_one_goes() {
+        let mut tree = Tree::new(1, PathBuf::from(r"D:\"), 0);
+        tree.add_children(0, &listing(&[("project", entry(Kind::Dir, 0, 0)), ("store", entry(Kind::Dir, 0, 0)), ("old", entry(Kind::Dir, 0, 0))]));
+        let (project, store, old) = (1, 2, 3);
+        let first = tree.add_children(project, &listing(&[("own.js", entry(Kind::File, 10, 4096)), ("lib.js", entry(Kind::File, 5000, 8192))])).start + 1;
+        let kept = tree.add_children(store, &listing(&[("lib.js", entry(Kind::File, 0, 0))])).start;
+        let copy = tree.add_children(old, &listing(&[("lib.js", entry(Kind::File, 0, 0))])).start;
+        tree.mark_hard_link(first, kept);
+        tree.mark_hard_link(first, copy);
+        tree.finish();
+        let sizes = |tree: &Tree| [0, project, store, old].map(|id| tree.size(id, SizeMode::Size));
+        assert_eq!(sizes(&tree), [5010, 5010, 0, 0]);
+        let _ = tree.children(0, 0, 10, SortKey::Size, SizeMode::Size);
+        assert_eq!(tree.remove(project), (10, 4096), "only its own file");
+        assert_eq!(sizes(&tree)[0], 5000, "the other is still on the disk");
+        assert_eq!(sizes(&tree)[2..], [5000, 0], "counted in the store now");
+        assert_eq!(tree.children(0, 0, 10, SortKey::Size, SizeMode::Size).ids[0], store, "and in its place among the folders");
+        assert_eq!(tree.node(kept).flags & flag::HARD_LINK, 0);
+        assert_eq!(tree.remove(store), (0, 0));
+        assert_eq!(sizes(&tree)[3], 5000);
+        assert_eq!(tree.remove(copy), (5000, 8192), "the last name");
+        assert_eq!(tree.size(0, SizeMode::Alloc), 0);
+        // Two names in one folder go together.
+        let mut tree = Tree::new(1, PathBuf::from(r"D:\"), 0);
+        tree.add_children(0, &listing(&[("both", entry(Kind::Dir, 0, 0))]));
+        let names = tree.add_children(1, &listing(&[("a", entry(Kind::File, 7, 7)), ("b", entry(Kind::File, 0, 0))]));
+        tree.mark_hard_link(names.start, names.start + 1);
+        tree.finish();
+        assert_eq!(tree.remove(1), (7, 7));
+        assert_eq!(tree.size(0, SizeMode::Size), 0);
     }
     #[test]
     fn removing_a_node_fixes_the_totals_up_the_tree() {

@@ -96,12 +96,11 @@ fn expand_vars(value: &str) -> String {
     out
 }
 fn edit_path(before: &str, entry: &Path, add: bool) -> String {
-    let wanted = normalized(entry);
     let mut parts: Vec<String> = before
         .split(';')
         .map(str::trim)
         .filter(|part| !part.is_empty())
-        .filter(|part| normalized(Path::new(&expand_vars(part))) != wanted)
+        .filter(|part| !crate::paths::same(Path::new(&expand_vars(part)), entry))
         .map(str::to_string)
         .collect();
     if add {
@@ -116,7 +115,7 @@ fn edit_path(before: &str, entry: &Path, add: bool) -> String {
     parts.join(";")
 }
 pub fn remove_allowlisted(target: &Path, allowlist: &[PathBuf]) -> Result<(), String> {
-    if !target.is_absolute() || !allowlist.iter().any(|allowed| same_path(target, allowed)) {
+    if !target.is_absolute() || !allowlist.iter().any(|allowed| crate::paths::same(target, allowed)) {
         return Err(format!(
             "Refusing a path outside the Spotify Hub allowlist: {}",
             target.display()
@@ -205,16 +204,6 @@ fn is_reparse(metadata: &std::fs::Metadata) -> bool {
 #[cfg(not(windows))]
 fn is_reparse(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
-}
-fn normalized(path: &Path) -> String {
-    path.as_os_str()
-        .to_string_lossy()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_ascii_lowercase()
-}
-fn same_path(a: &Path, b: &Path) -> bool {
-    normalized(a) == normalized(b)
 }
 /// A same-volume directory replacement. Until `commit`, dropping or manually
 /// rolling back restores the previous installation.

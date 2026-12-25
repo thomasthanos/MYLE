@@ -8,12 +8,14 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import ScanSearch from "@lucide/svelte/icons/scan-search";
-  import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
   import Popover from "../../../lib/components/Popover.svelte";
+  import ProgressBar from "../../../lib/components/ProgressBar.svelte";
+  import SearchField from "../../../lib/components/SearchField.svelte";
   import Select from "../../../lib/components/Select.svelte";
   import type { OperationStage } from "./api";
-  import { formatBytes, gameSavesState as gameSaves, type GameSavesFilter } from "./state.svelte";
+  import { formatBytes, formatDuration } from "../../../lib/format";
+  import { gameSavesState as gameSaves, type GameSavesFilter } from "./state.svelte";
 
   const filterOptions: { value: GameSavesFilter; label: string }[] = [
     { value: "all", label: "All games" },
@@ -51,7 +53,7 @@
   };
   const progress = $derived(
     gameSaves.operation?.total
-      ? Math.max(0, Math.min(100, (gameSaves.operation.done / gameSaves.operation.total) * 100))
+      ? gameSaves.operation.done / gameSaves.operation.total
       : null,
   );
 
@@ -68,30 +70,11 @@
     return () => clearInterval(timer);
   });
   const elapsed = $derived(Math.max(0, Math.round((now - (gameSaves.operation?.startedAt ?? now)) / 1000)));
-
-  function formatElapsed(seconds: number) {
-    return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
-  }
 </script>
 
 <div class="toolbar surface">
   <div class="main-row">
-    <label class="search">
-      <Search size={15} />
-      <input
-        class="input"
-        type="search"
-        value={gameSaves.query}
-        placeholder="Search games…"
-        aria-label="Search games"
-        autocomplete="off"
-        spellcheck="false"
-        oninput={(event) => gameSaves.setQuery(event.currentTarget.value)}
-      />
-      {#if gameSaves.query}
-        <button class="clear icon-btn" aria-label="Clear search" onclick={() => gameSaves.setQuery("")}><X size={13} /></button>
-      {/if}
-    </label>
+    <SearchField main label="Search games" bind:value={() => gameSaves.query, (query) => gameSaves.setQuery(query)} />
 
     <div class="filter">
       <Select
@@ -104,37 +87,33 @@
     </div>
     <Popover align="end">
       {#snippet trigger({ toggle, open })}
-        <button class="btn ghost" aria-label="More Game Saves actions" aria-expanded={open} disabled={gameSaves.locked && !gameSaves.discovering} onclick={toggle}><Ellipsis size={16} /> More</button>
+        <button class="btn" aria-label="More Game Saves actions" aria-expanded={open} disabled={gameSaves.locked && !gameSaves.discovering} onclick={toggle}><Ellipsis size={16} /> More</button>
       {/snippet}
       {#snippet children({ close })}
-        <div class="more-menu surface">
+        <div class="menu more-menu">
           {#if gameSaves.discovering}
-            <button class="btn ghost" onclick={() => { close(); void gameSaves.stopDiscovery(); }}><X size={15} /> Stop looking for new games</button>
+            <button class="menu-item" onclick={() => { close(); void gameSaves.stopDiscovery(); }}><X size={15} /> Stop looking for new games</button>
           {:else}
-            <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void (gameSaves.scanResult ? gameSaves.refresh() : gameSaves.scan()); }}><RefreshCw size={15} /> Refresh saves</button>
+            <button class="menu-item" disabled={gameSaves.locked} onclick={() => { close(); void (gameSaves.scanResult ? gameSaves.refresh() : gameSaves.scan()); }}><RefreshCw size={15} /> Refresh the list</button>
           {/if}
-          <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.scan(); }}><ScanSearch size={15} /> Find new games</button>
-          <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.updateDatabase(); }}><DatabaseZap size={15} /> Update game database</button>
+          <button class="menu-item" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.scan(); }}><ScanSearch size={15} /> Look for new games</button>
+          <button class="menu-item" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.updateDatabase(); }}><DatabaseZap size={15} /> Update the game database</button>
           {#if onPc && scheduledCount}
             <div class="menu-section" role="group" aria-label="Backup options">
               {#if gameSaves.newGames.length && gameSaves.changedGames.length}
-                <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.backupPending("new"); }}>
-                  <Archive size={15} /> Only first backups ({gameSaves.newGames.length})
-                </button>
-                <button class="btn ghost" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.backupPending("changed"); }}>
-                  <Archive size={15} /> Only new progress ({gameSaves.changedGames.length})
-                </button>
+                <button class="menu-item" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.backupPending("new"); }}><Archive size={15} /> Only first backups <span class="hint">{gameSaves.newGames.length}</span></button>
+                <button class="menu-item" disabled={gameSaves.locked} onclick={() => { close(); void gameSaves.backupPending("changed"); }}><Archive size={15} /> Only new progress <span class="hint">{gameSaves.changedGames.length}</span></button>
               {/if}
-              <button class="btn ghost" disabled={gameSaves.selectionLocked} onclick={() => { close(); gameSaves.selectPending(); }}>
-                <ListChecks size={15} /> Select games due for scheduled backup
-              </button>
+              <button class="menu-item" disabled={gameSaves.selectionLocked} onclick={() => { close(); gameSaves.selectPending(); }}><ListChecks size={15} /> Select what the schedule would back up</button>
             </div>
           {/if}
-          <label class="menu-toggle">
-            <input type="checkbox" class="switch" role="switch" checked={gameSaves.steamCovers} onchange={(event) => gameSaves.setSteamCovers(event.currentTarget.checked)} />
-            Covers from Steam
-          </label>
-          <p>Games whose cover is not on this PC get it from Steam, which then sees which games you have.</p>
+          <div class="menu-section">
+            <label class="menu-item">
+              Covers from Steam
+              <input type="checkbox" class="switch hint" role="switch" checked={gameSaves.steamCovers} onchange={(event) => gameSaves.setSteamCovers(event.currentTarget.checked)} />
+            </label>
+            <p>Covers that are not on this PC come from Steam, which then sees which games you have.</p>
+          </div>
         </div>
       {/snippet}
     </Popover>
@@ -168,7 +147,7 @@
       {/if}
       {#if selectedCount}
         <span class="selection">{formatBytes(gameSaves.selectedBytes)}</span>
-        <button class="link-btn" aria-label="Clear selection" disabled={gameSaves.selectionLocked} onclick={() => gameSaves.clearSelection()}>Clear</button>
+        <button class="btn small ghost" aria-label="Clear the selection" disabled={gameSaves.selectionLocked} onclick={() => gameSaves.clearSelection()}>Clear</button>
       {/if}
       {#if gameSaves.discovering}
         <span class="discovering" title="Looking for newly installed games. Your current list stays usable.">
@@ -179,7 +158,7 @@
       {/if}
       {#if onPc && selectedCount}
         <button class="btn primary action" disabled={gameSaves.locked} onclick={() => gameSaves.backupSelected()}>
-          <Archive size={15} /> Back up selected ({selectedCount})
+          <Archive size={15} /> Back up {selectedCount} {selectedCount === 1 ? "game" : "games"}
         </button>
       {:else if onPc && scheduledCount}
         <button class="btn primary action" disabled={gameSaves.locked} title="Back up new or changed saves for games marked Scheduled" onclick={() => gameSaves.backupPending("both")}>
@@ -187,7 +166,7 @@
         </button>
       {:else if selectedCount}
         <button class="btn primary action" disabled={gameSaves.locked} onclick={() => gameSaves.openRestorePicker()}>
-          <RotateCcw size={15} /> Review restore ({selectedCount})
+          <RotateCcw size={15} /> Restore {selectedCount} {selectedCount === 1 ? "game" : "games"}…
         </button>
       {:else if selectableCount}
         {#if !onPc}
@@ -219,7 +198,7 @@
         <span class="numbers">{gameSaves.operation.done}/{gameSaves.operation.total}</span>
       {/if}
       {#if elapsed >= 2}
-        <span class="numbers">{formatElapsed(elapsed)}</span>
+        <span class="numbers">{formatDuration(elapsed)}</span>
       {/if}
       <!-- While saves are written, a game is never cut off half-way: Cancel
            then stops before the next game. The scheduled backup is a process
@@ -234,99 +213,62 @@
           {gameSaves.cancelling ? (writingSaves ? "Stopping after this game…" : "Cancelling…") : writingSaves ? "Stop after this game" : "Cancel"}
         </button>
       {/if}
-      <span class="progress" class:indeterminate={progress === null} aria-hidden="true">
-        <span style:width={progress === null ? undefined : `${progress}%`}></span>
-      </span>
+      <div class="progress"><ProgressBar thin value={progress} label={stageLabels[gameSaves.operation.stage]} /></div>
     </div>
   {/if}
 </div>
 
 <style>
-  .toolbar { display: grid; gap: 9px; margin-bottom: 12px; padding: 12px; position: sticky; top: -18px; z-index: 18; background: var(--bar-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.055), 0 14px 26px -22px rgb(0 0 0 / 0.94); }
+  .toolbar { position: sticky; top: -18px; z-index: 18; display: grid; gap: 10px; margin-bottom: 10px; padding: 12px; background: var(--bar-fill); }
 
   .main-row,
-  .action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+  .action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-  .action-row { padding-top: 10px; border-top: 1px solid rgb(255 255 255 / .055); }
-  .more-menu { display: grid; width: 270px; max-height: min(50vh, 360px); overflow-y: auto; padding: 7px; background: var(--float-bg); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
-  .more-menu .btn { justify-content: flex-start; min-height: 32px; height: auto; padding-block: 6px; text-align: left; white-space: normal; }
-  .more-menu .btn > :global(svg) { flex: none; }
-  .menu-section { display: grid; border-top: 1px solid rgb(255 255 255 / 0.06); padding-block: 4px; }
-  .more-menu p { margin: 0 10px 10px; color: var(--text-3); font-size: 11px; }
-  .menu-toggle { display: flex; align-items: center; gap: 10px; padding: 8px 10px 4px; border-top: 1px solid rgb(255 255 255 / 0.06); color: var(--text-1); font-size: 12.5px; cursor: pointer; }
+  .action-row { min-height: var(--btn-h); }
 
-  .search { position: relative; display: flex; align-items: center; flex: 1 1 230px; min-width: 160px; }
+  .filter { flex: 0 1 190px; min-width: 155px; }
 
-  .search > :global(svg) { position: absolute; left: 11px; z-index: 1; color: var(--text-3); pointer-events: none; }
+  .more-menu { width: 290px; max-height: min(60vh, 420px); overflow-y: auto; }
 
-  .search .input { width: 100%; padding-right: 31px; padding-left: 33px; }
+  .menu-section { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 
-  .search input::-webkit-search-cancel-button { display: none; }
+  .more-menu p { margin: 0 10px 8px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }
 
-  .clear { position: absolute; right: 3px; width: 28px; height: 28px; }
+  .select-all { display: inline-flex; align-items: center; gap: 10px; padding: 4px 8px 4px 4px; color: var(--text-2); font-size: var(--fs-md); }
 
-  .filter { flex: 0 1 182px; min-width: 155px; }
+  .select-all:has(input:disabled) { opacity: 0.55; }
 
-  .select-all { display: inline-flex; align-items: center; gap: 9px; padding: 4px 8px 4px 4px; border-radius: 8px; color: var(--text-2); font-size: 12px; cursor: pointer; }
-  .select-all:hover { background: rgb(255 255 255 / 0.03); }
-  .select-all:has(input:disabled) { cursor: default; opacity: 0.55; }
-  .select-all strong { color: var(--text-1); font-weight: 600; }
-  .selection { color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .select-all strong { color: var(--text-1); }
 
-  .link-btn { padding: 3px 7px; border-radius: 6px; color: rgb(var(--accent-soft-rgb)); font-size: 11.5px; font-weight: 550; }
-  .link-btn:hover { background: var(--hover); color: var(--text-1); }
+  .selection { color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
-  .action, .action-hint { margin-left: auto; }
-  .action-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; }
-  .all-done { color: var(--good, #8fd9b6); }
+  .action,
+  .action-hint { margin-left: auto; }
 
-  .discovering { display: inline-flex; align-items: center; gap: 5px; color: rgb(var(--accent-soft-rgb) / 0.75); font-size: 11px; }
+  .action-hint,
+  .discovering { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-sm); }
 
-  .operation { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 8px 9px; border-radius: 9px; background: rgb(var(--accent-rgb) / 0.045); color: var(--accent); }
+  .all-done { color: var(--ok); }
 
-  .operation-text { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+  .operation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
 
-  .operation-text strong { font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .operation-text { display: flex; flex: 1 1 300px; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 
-  .operation-text small { overflow: hidden; color: var(--text-3); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
+  .operation-text strong { font-size: var(--fs-md); }
 
-  .numbers { margin-left: auto; color: var(--text-2); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .operation-text small { min-width: 0; color: var(--text-3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 
-  .progress { position: absolute; right: 8px; bottom: 3px; left: 8px; height: 2px; overflow: hidden; border-radius: 999px; background: rgb(255 255 255 / 0.06); }
+  .operation-text .slow { color: var(--warn); }
 
-  .numbers + .numbers { margin-left: 0; }
+  .numbers { color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
-  .operation-text small.slow { color: rgb(var(--notice-rgb, 245 188 95) / 0.8); white-space: normal; }
-
-  .progress > span { display: block; height: 100%; border-radius: inherit; background: var(--accent-grad); transition: width var(--dur-med) var(--ease-out); }
-
-  /* The engine gives no count while it scans: a moving band, not a bar frozen at zero. */
-  .progress.indeterminate > span { width: 30%; animation: sweep 1.3s var(--ease-in-out) infinite; }
-
-  @keyframes sweep {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(340%);
-    }
-  }
-
-  button:disabled { opacity: 0.45; pointer-events: none; }
+  .progress { flex: 1 0 100%; }
 
   @container (max-width: 720px) {
-    .toolbar {
-      position: relative;
-      top: auto;
-    }
-
-    .operation { flex-wrap: wrap; }
-    .operation-text { flex-direction: column; align-items: flex-start; gap: 3px; }
-    .operation-text small { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    .toolbar { position: relative; top: auto; }
   }
 
   @container (max-width: 420px) {
-    .search { flex-basis: 100%; }
     .filter { flex-grow: 1; }
     .action { width: 100%; }
   }

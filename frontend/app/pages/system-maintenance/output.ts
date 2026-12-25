@@ -1,4 +1,4 @@
-export interface ScanProgress {
+interface ScanProgress {
   percent: number;
   /** The surrounding words identify the phase, including localized SFC text. */
   signature: string;

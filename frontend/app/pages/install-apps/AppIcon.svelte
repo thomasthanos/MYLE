@@ -63,7 +63,7 @@
     width: calc(var(--size) + 12px);
     height: calc(var(--size) + 12px);
     border: 1px solid rgb(255 255 255 / 0.07);
-    border-radius: 12px;
+    border-radius: var(--radius-sm);
     background: linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.02));
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
   }
@@ -79,7 +79,7 @@
     opacity: 0;
     width: var(--size);
     height: var(--size);
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     object-fit: contain;
   }
   img.loaded { opacity: 1; }
@@ -87,7 +87,7 @@
   .app-icon.custom-svg img {
     width: 100%;
     height: 100%;
-    border-radius: 11px;
+    border-radius: var(--radius-sm);
     object-fit: cover;
   }
 
@@ -97,10 +97,10 @@
     place-items: center;
     width: var(--size);
     height: var(--size);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: linear-gradient(135deg, hsl(var(--hue) 70% 62%), hsl(calc(var(--hue) + 40) 70% 48%));
     color: #fff;
-    font-family: var(--font-display);
+    font-family: var(--font-sans);
     font-size: calc(var(--size) * 0.5);
     font-weight: 700;
   }

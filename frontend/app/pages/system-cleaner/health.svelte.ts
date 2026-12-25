@@ -6,6 +6,7 @@ import { toast } from "../../../lib/toast.svelte";
 import type { CleanupDetail, CleanupRun } from "../../../lib/components/CleanupDialog.svelte";
 import { formatSize, cleanerApi } from "./api";
 import { automaticCleanupPlan, CLEANUP_MODULES, type BatchItem } from "./health-model";
+import { errorMessage } from "../../../lib/errors";
 export type HealthModule =
   | "leftovers" | "broken" | "redundant" | "hibernation"
   | "permissions" | "notifications" | "installers" | "suspicious";
@@ -31,15 +32,15 @@ export interface Finding {
   recommended: boolean;
   reviewReason: string | null;
 }
-export interface ModuleReport { module: HealthModule; findings: Finding[]; error: string | null }
-export interface RestoreEntry { id: string; at: number; module: string; title: string; undo: { kind: string } }
-export type ApplyStatus = "cleaned" | "alreadyGone" | "kept" | "failed";
+interface ModuleReport { module: HealthModule; findings: Finding[]; error: string | null }
+interface RestoreEntry { id: string; at: number; module: string; title: string; undo: { kind: string } }
+type ApplyStatus = "cleaned" | "alreadyGone" | "kept" | "failed";
 /** One finding's outcome as the backend reports it; `ok` means cleaned or already gone. */
-export interface ApplyResult { id: string; ok: boolean; status?: ApplyStatus; message: string | null; title?: string; app?: string | null }
+interface ApplyResult { id: string; ok: boolean; status?: ApplyStatus; message: string | null; title?: string; app?: string | null }
 /** The status of a result, for replies without one (a lost reply is a failure). */
-export const resultStatus = (result: ApplyResult): ApplyStatus => result.status ?? (result.ok ? "cleaned" : "failed");
-export interface BatchProgress { done: number; total: number; current: string }
-export type HealthEvent =
+const resultStatus = (result: ApplyResult): ApplyStatus => result.status ?? (result.ok ? "cleaned" : "failed");
+interface BatchProgress { done: number; total: number; current: string }
+type HealthEvent =
   | { event: "started"; data: { module: HealthModule } }
   | { event: "step"; data: { module: HealthModule; fraction: number } }
   | { event: "result"; data: { report: ModuleReport } };
@@ -127,7 +128,7 @@ export class HealthState {
     try {
       await cleanerApi.relaunchElevated();
     } catch (e) {
-      const err = String(e);
+      const err = errorMessage(e);
       if (err.includes("declined")) toast.info("Administrator approval was declined.");
       else toast.error(`Could not restart as administrator: ${err}`);
     }
@@ -255,7 +256,7 @@ export class HealthState {
       }
       this.#finishCleanup(issues);
     } catch (error) {
-      this.cleanupRun = { title: "Software cleanup", phase: "finished", message: "Cleanup could not finish.", issues: [String(error)] };
+      this.cleanupRun = { title: "Software cleanup", phase: "finished", message: "Cleanup could not finish.", issues: [errorMessage(error)] };
     } finally {
       this.busy = false;
       this.operation = null;
@@ -333,7 +334,7 @@ export class HealthState {
       const received = new Map(results.map((r) => [r.id, r]));
       this.lastResults = items.map((i) => received.get(i.id) ?? { id: i.id, ok: false, message: "No result received. Scan again before retrying." });
     } catch (error) {
-      this.lastResults = items.map((item) => ({ id: item.id, ok: false, message: String(error) }));
+      this.lastResults = items.map((item) => ({ id: item.id, ok: false, message: errorMessage(error) }));
     } finally {
       receivingProgress = false;
     }
@@ -398,7 +399,7 @@ export class HealthState {
       toast.success(`Restored: ${entry.title}`);
       await this.#scan([entry.module as HealthModule], false);
     } catch (e) {
-      toast.error(String(e));
+      toast.error(errorMessage(e));
     } finally {
       this.busy = false;
     }

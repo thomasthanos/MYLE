@@ -395,26 +395,6 @@ async fn enhance_episodes(
     Ok(())
 }
 
-#[tauri::command]
-pub(crate) fn subtitle_translator_open_enhancement(
-    state: State<'_, SubtitleTranslator>,
-    kind: ExportKind,
-    reveal: Option<bool>,
-) -> Result<(), String> {
-    let path = state
-        .lock()
-        .enhancements
-        .path(kind)
-        .map(Path::to_owned)
-        .filter(|path| path.is_file())
-        .ok_or("This enhancement file is unavailable.")?;
-    if reveal == Some(true) {
-        tauri_plugin_opener::reveal_item_in_dir(path).map_err(message)
-    } else {
-        tauri_plugin_opener::open_path(path, None::<&str>).map_err(message)
-    }
-}
-
 async fn render(
     video: &Video,
     output_size: ImageSize,

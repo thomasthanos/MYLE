@@ -699,7 +699,7 @@ mod tests {
         assert!(saved.folder == root && saved.enhancing.is_none());
         // Closing leaves what the run wrote when it started.
         assert!(!job.lock().closing);
-        job.shutdown();
+        job.shutdown(true);
         assert!(job.lock().closing);
     }
 

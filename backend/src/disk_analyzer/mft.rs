@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use super::scan::{PROGRESS_EVERY, Progress, Throttle, kind_of, push_name};
-use super::tree::{Entry, Kind, Listing, Tree, unix_seconds};
+use super::tree::{NONE, Entry, Kind, Listing, Tree, unix_seconds};
 /// The root folder's record.
 pub const ROOT: u32 = 5;
 /// The table is read this much at a time.
@@ -692,7 +692,8 @@ pub fn into_tree(
         next[link.parent as usize] += 1;
     }
     let mut tree = Tree::new(scan_id, root, files[root_at].modified);
-    let mut counted = vec![false; files.len()];
+    // The name each file is counted under: the first one met.
+    let mut counted = vec![NONE; files.len()];
     let mut opened = vec![false; files.len()];
     opened[root_at] = true;
     let mut queue = VecDeque::from([(0u32, ROOT)]);
@@ -708,6 +709,7 @@ pub fn into_tree(
         listing.entries.clear();
         hard_links.clear();
         below.clear();
+        let first = tree.next_id();
         let group = &grouped[start[folder as usize] as usize..start[folder as usize + 1] as usize];
         for &l in group {
             let link = links[l as usize];
@@ -724,10 +726,11 @@ pub fn into_tree(
             let kind = kind_of(attributes, file.tag);
             let (size, alloc) = if file.dir {
                 (0, file.alloc)
-            } else if std::mem::replace(&mut counted[link.file as usize], true) {
-                hard_links.push(n as u32);
+            } else if counted[link.file as usize] != NONE {
+                hard_links.push((counted[link.file as usize], first + n as u32));
                 (0, 0)
             } else {
+                counted[link.file as usize] = first + n as u32;
                 (file.size, file.alloc)
             };
             match kind {
@@ -755,8 +758,8 @@ pub fn into_tree(
             });
         }
         let ids = tree.add_children(id, &listing);
-        for &n in &hard_links {
-            tree.mark_hard_link(ids.start + n);
+        for &(counted, id) in &hard_links {
+            tree.mark_hard_link(counted, id);
         }
         for &(n, folder) in &below {
             queue.push_back((ids.start + n, folder));
@@ -1079,6 +1082,7 @@ mod tests {
         assert_eq!(tree.node(shown).flags & flag::HARD_LINK, 0);
         assert_eq!(tree.size(other, SizeMode::Size), 0);
         assert_ne!(tree.node(other).flags & flag::HARD_LINK, 0);
+        assert_ne!(tree.node(shown).flags & flag::SHARED, 0);
         assert_eq!(tree.node(find(&tree, "Link")).kind, Kind::Link);
         assert_eq!(tree.node(find(&tree, r"Windows\wof.exe")).kind, Kind::File);
         let mft = find(&tree, "$MFT");

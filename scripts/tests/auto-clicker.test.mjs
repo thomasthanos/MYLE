@@ -36,7 +36,7 @@ test("reordering steps preserves values and refuses out-of-bounds moves", () => 
 });
 const running = { revision: 12, runId: 4, phase: "running", mode: "sequence", loop: 2, loops: 3, step: 1, steps: 2, click: 22, clicks: 50, completed: 122, total: 300, countdown: 0, hotkey: true, hotkeyError: null, error: null };
 test("progress reports the current step and a finite overall fraction", () => {
-  assert.equal(progressText(running), "Step 1 of 2: Click 22/50");
+  assert.equal(progressText(running), "Point 1 of 2, click 22 of 50");
   assert.equal(progressShare(running), 122 / 300);
   assert.equal(progressShare({ ...running, total: null }), null);
   assert.equal(progressText({ ...running, phase: "countdown", countdown: 3 }), "Starting in 3…");

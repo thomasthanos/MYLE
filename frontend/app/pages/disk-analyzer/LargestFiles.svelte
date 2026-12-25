@@ -4,7 +4,8 @@
   import Cloud from "@lucide/svelte/icons/cloud";
   import File from "@lucide/svelte/icons/file";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import Search from "@lucide/svelte/icons/search";
+  import SearchField from "../../../lib/components/SearchField.svelte";
+  import Tabs from "../../../lib/components/Tabs.svelte";
   import { contextActions } from "../../../lib/context-menu";
   import { formatSize, sizeOf, type FileView } from "./api";
   import { itemActions } from "./actions";
@@ -20,7 +21,13 @@
 
   // Sorting & Filtering controls
   let sortAsc = $state(false); // false = Largest first, true = Smallest first
-  let sizeFilter = $state<"all" | "huge" | "large" | "medium">("all");
+  const SIZES = [
+    { id: "all", label: "All" },
+    { id: "huge", label: "Over 5 GB" },
+    { id: "large", label: "1 to 5 GB" },
+    { id: "medium", label: "Under 1 GB" },
+  ] as const;
+  let sizeFilter = $state<(typeof SIZES)[number]["id"]>("all");
 
   const rawFiles = $derived(d.topFiles ?? []);
 
@@ -128,32 +135,10 @@
 <div class="files">
   <!-- Search & Filter Controls Bar -->
   <div class="controls-bar">
-    <label class="search">
-      <Search size={14} />
-      <input class="input" type="search" placeholder="Filter by name..." aria-label="Filter the files by name" value={d.filter} oninput={(event) => d.setFilter(event.currentTarget.value)} />
-    </label>
+    <SearchField label="Search the files" placeholder="Search by name" bind:value={() => d.filter, (filter) => d.setFilter(filter)} />
 
-    <div class="filter-actions">
-      <!-- Sort Order Toggle -->
-      <button
-        type="button"
-        class="sort-btn"
-        class:active={sortAsc}
-        onclick={() => sortAsc = !sortAsc}
-        title={sortAsc ? "Smallest first (click for largest first)" : "Largest first (click for smallest first)"}
-      >
-        <ArrowUpDown size={13} />
-        <span>{sortAsc ? "Smallest first" : "Largest first"}</span>
-      </button>
-
-      <!-- Quick Size Filters -->
-      <div class="size-filters" role="group" aria-label="Size filter">
-        <button type="button" class="size-pill" class:active={sizeFilter === "all"} onclick={() => sizeFilter = "all"}>All</button>
-        <button type="button" class="size-pill" class:active={sizeFilter === "huge"} onclick={() => sizeFilter = "huge"}>&gt; 5 GB</button>
-        <button type="button" class="size-pill" class:active={sizeFilter === "large"} onclick={() => sizeFilter = "large"}>1–5 GB</button>
-        <button type="button" class="size-pill" class:active={sizeFilter === "medium"} onclick={() => sizeFilter = "medium"}>&lt; 1 GB</button>
-      </div>
-    </div>
+    <Tabs small tabs={SIZES} value={sizeFilter} label="How big" onchange={(id) => (sizeFilter = id)} />
+    <button type="button" class="btn small ghost" onclick={() => (sortAsc = !sortAsc)}><ArrowUpDown size={13} /> {sortAsc ? "Smallest first" : "Largest first"}</button>
   </div>
 
   {#if d.topFiles === null}
@@ -224,83 +209,9 @@
 <style>
   .files { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; padding-top: 6px; }
 
-  .controls-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin: 0 10px;
-  }
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1;
-    min-width: 180px;
-    color: var(--text-3);
-  }
-  .search .input { flex: 1; min-width: 0; height: 32px; border-radius: 8px; }
+  .controls-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--line); }
 
-  .filter-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .sort-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    border-radius: 7px;
-    border: 1px solid var(--btn-border);
-    background: var(--chip-fill);
-    color: var(--text-2);
-    font-size: 11.5px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-  }
-  .sort-btn:hover {
-    background: var(--chip-fill-hover);
-    color: var(--text-1);
-  }
-  .sort-btn.active {
-    background: var(--selected);
-    border-color: rgb(var(--accent-rgb) / 0.4);
-    color: var(--text-1);
-  }
-
-  .size-filters {
-    display: inline-flex;
-    padding: 2px;
-    border-radius: 8px;
-    background: var(--input-fill);
-    border: 1px solid var(--btn-border);
-    gap: 2px;
-  }
-  .size-pill {
-    padding: 3px 8px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    color: var(--text-3);
-    font-size: 11px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-  }
-  .size-pill:hover {
-    color: var(--text-1);
-  }
-  .size-pill.active {
-    background: var(--selected);
-    color: var(--text-1);
-    box-shadow: var(--btn-sheen);
-  }
-
-  .empty { display: flex; align-items: center; gap: 8px; padding: 18px 12px; color: var(--text-3); font-size: var(--fluid-xs); }
+  .empty { display: flex; align-items: center; gap: 8px; padding: 18px 12px; color: var(--text-3); font-size: var(--fs-sm); }
   .viewport { position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; }
   .viewport:focus-visible { box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.45); }
   .spacer { position: relative; }
@@ -314,7 +225,7 @@
     gap: 12px;
     height: 52px;
     padding: 0 12px;
-    font-size: var(--fluid-xs);
+    font-size: var(--fs-sm);
     user-select: none;
     border-bottom: 1px solid rgb(255 255 255 / 0.04);
     transition: background 0.1s;
@@ -328,7 +239,7 @@
     place-items: center;
     width: 24px;
     height: 24px;
-    border-radius: 7px;
+    border-radius: var(--radius-xs);
     color: rgb(255 255 255 / 0.9);
     flex-shrink: 0;
   }
@@ -349,7 +260,7 @@
   .name {
     overflow: hidden;
     color: var(--text-1);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     font-weight: 500;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -360,7 +271,7 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--tag) 16%, transparent);
     color: color-mix(in srgb, var(--tag) 45%, var(--text-1));
-    font-size: 10.5px;
+    font-size: var(--fs-xs);
     font-weight: 700;
     white-space: nowrap;
     flex-shrink: 0;
@@ -369,7 +280,7 @@
   .path {
     overflow: hidden;
     color: var(--text-3);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -380,7 +291,7 @@
 
   .bar { height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
   .bar span { display: block; height: 100%; border-radius: inherit; background: rgb(var(--accent-rgb) / 0.75); }
-  .size { justify-self: end; color: var(--text-1); font-weight: 600; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .size { justify-self: end; color: var(--text-1); font-weight: 600; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
 
   @container (max-width: 540px) {
     .row { grid-template-columns: 24px minmax(0, 1fr) 76px; }

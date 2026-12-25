@@ -45,20 +45,20 @@
   <div class="chips" role="group" aria-label="Which games">
     <button class="chip" class:active={find.show === "all"} type="button" aria-pressed={find.show === "all"} onclick={() => (find.show = "all")}>All<span class="count">{candidates.length}</span></button>
     <button class="chip" class:active={find.show === "queue"} type="button" aria-pressed={find.show === "queue"} onclick={() => (find.show = "queue")}>Auto-unlock<span class="count">{queue.length}</span></button>
-    <button class="chip" type="button" disabled={!settings} onclick={() => settings && void page.change({ achievementGames: addAll(settings.achievementGames, candidates) })}>Auto-unlock all</button>
-    {#if chosen.length > 0}<button class="chip" type="button" onclick={() => void page.change({ achievementGames: [] })}>Clear</button>{/if}
   </div>
+  <button class="btn small" type="button" disabled={!settings || queue.length === candidates.length} title="Tick Auto-unlock on every game" onclick={() => settings && void page.change({ achievementGames: addAll(settings.achievementGames, candidates) })}>Tick all</button>
+  <button class="btn small" type="button" disabled={chosen.length === 0} title="Untick Auto-unlock on every game" onclick={() => void page.change({ achievementGames: [] })}>Tick none</button>
 {/snippet}
 
 {#snippet tile(game: LibraryGame)}
   {@const on = chosen.includes(game.appid)}
   <GameTile {game} running={page.status?.running.includes(game.appid)}>
     {#snippet actions()}
-      <button type="button" onclick={() => (open = game)}><Trophy size={14} /> Achievements</button>
+      <button type="button" class="btn small primary" onclick={() => (open = game)}><Trophy size={13} /> Achievements</button>
     {/snippet}
     {#snippet caption()}
-      <label title="MYLE unlocks the rest one at a time while Achievements is started"><input class="check" type="checkbox" checked={on} aria-label={`Unlock the rest of ${game.name}'s achievements automatically`} onchange={() => page.toggleAchievementGame(game.appid)} /><span class="auto-text">Auto-unlock</span></label>
-      <button class="open" type="button" onclick={() => (open = game)}>Open</button>
+      <label title="MYLE unlocks the rest one at a time while Achievements is started"><input class="check" type="checkbox" checked={on} aria-label={`Unlock the rest of ${game.name}'s achievements automatically`} onchange={() => page.toggleAchievementGame(game.appid)} />Auto</label>
+      <button class="btn small" type="button" onclick={() => (open = game)}>Open</button>
     {/snippet}
   </GameTile>
 {/snippet}
@@ -70,13 +70,12 @@
   <StartButton feature="achievements" disabled={queue.length === 0} hint="Tick Auto-unlock on a game first" />
 </FeaturePanel>
 
-<GameGrid {games} bind:query={find.query} bind:sort={find.sort} sorts={GAME_SORTS} placeholder="Search" empty={find.show === "queue" ? "No game has Auto-unlock on yet." : "No games with achievements to offer."} loading={page.libraryLoading} error={page.libraryError} onretry={() => void page.loadLibrary(true)} {chips} {tile} />
+<GameGrid {games} bind:query={find.query} bind:sort={find.sort} sorts={GAME_SORTS} placeholder="Search" empty={find.query ? "No game matches" : find.show === "queue" ? "No game has Auto-unlock on" : "No games with achievements"} hint={find.show === "queue" && !find.query ? "Tick it under a game, and MYLE unlocks the rest of its achievements one at a time." : undefined} loading={page.libraryLoading} error={page.libraryError} onretry={() => void page.loadLibrary(true)} {chips} {tile} />
 
 {#if open}<AchievementsDialog game={open} onclose={() => (open = null)} />{/if}
 
 <style>
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .auto-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .open { flex: none; margin-left: auto; padding: 2px 8px; border: 1px solid var(--btn-border); border-radius: 7px; background: var(--btn-fill); color: var(--text-1); font: inherit; font-size: 11.5px; cursor: pointer; }
-  .open:hover { background: var(--btn-fill-hover); }
+  .btn { flex: none; }
+
+  .btn:last-child { margin-left: auto; }
 </style>

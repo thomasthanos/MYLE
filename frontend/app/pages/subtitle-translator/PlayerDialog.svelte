@@ -25,12 +25,14 @@
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import Volume2 from "@lucide/svelte/icons/volume-2";
   import X from "@lucide/svelte/icons/x";
+  import Badge from "../../../lib/components/Badge.svelte";
   import Select from "../../../lib/components/Select.svelte";
   import { portal } from "../../../lib/portal";
   import { dialogFocus } from "../../../lib/dialog-focus";
-  import { formatRelative } from "../../../lib/format";
-  import { clock as time, nextEpisode, percentOf, playerKey, WATCH_EVENT, watchApi, type Watch, type WatchList } from "./watched";
+  import { nextEpisode, percentOf, playerKey, WATCH_EVENT, watchApi, type Watch, type WatchList } from "./watched";
   import type { EnhancementKind } from "./EnhanceDialog.svelte";
+  import { ago, formatClock } from "../../../lib/format";
+  import { errorMessage } from "../../../lib/errors";
 
   type Playlist = { token: string; paths: string[]; index: number; enhanced: boolean[] };
   type Track = { id: number; name: string };
@@ -52,6 +54,7 @@
   /** How often the place in the episode is kept on this PC, and sent to the account. */
   const saveEvery = 5000;
   const sendEvery = 60_000;
+  const time = (ms: number) => formatClock(ms / 1000);
   const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   const speedOptions = speeds.map((value) => ({ value: String(value), label: value + "×" }));
   let { selection, enhancement, start = null, onclose }: {
@@ -166,10 +169,14 @@
   async function mark(index: number) {
     if (!playlist) return;
     try { await watchApi.mark(playlist.paths[index], !watches[index]?.watched); }
-    catch (error) { if (live) issue = String(error); }
+    catch (error) { if (live) issue = errorMessage(error); }
   }
 
-  function title(path: string) { return filename(path).replace(/\.[^.]+$/, ""); }
+  /** The name without its group and quality marks: "[Group] Show - 01 (BD 720p) [A1B2].mkv" is "Show - 01". */
+  function title(path: string) {
+    const name = filename(path).replace(/\.[^.]+$/, "");
+    return name.replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/\s+/g, " ").trim() || name;
+  }
   function filename(path: string) { return path.split(/[\\/]/).at(-1) ?? path; }
   function trackOption(track: Track) { return { value: String(track.id), label: track.name }; }
 
@@ -197,7 +204,7 @@
       });
       if (live && generation === episodeGeneration) playingEnhanced = opened.enhanced;
     } catch (error) {
-      if (live && generation === episodeGeneration) issue = String(error);
+      if (live && generation === episodeGeneration) issue = errorMessage(error);
     } finally {
       if (live && generation === episodeGeneration) busy = false;
     }
@@ -247,14 +254,14 @@
         if (autoNext && current + 1 < playlist.paths.length) await load(current + 1);
       }
     } catch (error) {
-      if (live) issue = String(error);
+      if (live) issue = errorMessage(error);
     } finally { polling = false; }
   }
 
   async function control(control: Control) {
     if (!playlist) return;
     try { await invoke("subtitle_translator_player_control", { token: playlist.token, control }); }
-    catch (error) { if (live) issue = String(error); }
+    catch (error) { if (live) issue = errorMessage(error); }
   }
 
   function toggle() {
@@ -300,7 +307,7 @@
     if (!playlist) return;
     issue = "";
     try { await invoke("subtitle_translator_player_import_subtitles", { token: playlist.token }); }
-    catch (error) { if (live) issue = String(error); }
+    catch (error) { if (live) issue = errorMessage(error); }
   }
 
   async function changeFullscreen(next: boolean) {
@@ -312,7 +319,7 @@
       fullscreen = next;
       sheet.focus({ preventScroll: true });
     } catch (error) {
-      if (live) issue = String(error);
+      if (live) issue = errorMessage(error);
     } finally {
       if (live) switchingFullscreen = false;
     }
@@ -379,7 +386,7 @@
       if (lastLayout === key) return;
       lastLayout = key;
       void invoke("subtitle_translator_player_layout", { token: playlist.token, bounds })
-        .catch((error) => { if (live) issue = String(error); });
+        .catch((error) => { if (live) issue = errorMessage(error); });
     });
   }
 
@@ -470,7 +477,7 @@
         if (next !== first) goOn = next;
         await load(first);
       } catch (error) {
-        if (live) { issue = String(error); busy = false; }
+        if (live) { issue = errorMessage(error); busy = false; }
       }
     })();
     return () => {
@@ -499,13 +506,12 @@
   <div class="player myle-video-player glass glass--3" class:fullscreen bind:this={sheet} onscroll={scheduleLayout}
     role="dialog" aria-modal="true" aria-label="MYLE Player" tabindex="-1" {@attach dialogFocus}>
     <header>
-      <Film size={20} aria-hidden="true" />
+      <span class="tile" aria-hidden="true"><Film size={17} /></span>
       <div class="heading">
         <h2 id="player-title">MYLE Player</h2>
         {#if selectedPath}<p class="muted" title={selectedPath}>{filename(selectedPath)}</p>{/if}
       </div>
-      {#if playback && playingEnhanced}<span class="playing-version"><Sparkles size={13} aria-hidden="true" /> Playing enhanced</span>
-      {:else if playback && enhanced[current]}<span class="playing-version original">Playing original</span>{/if}
+      {#if playback && playingEnhanced}<Badge icon={Sparkles}>Enhanced</Badge>{:else if playback && enhanced[current]}<Badge>Original</Badge>{/if}
       <button class="icon-btn" type="button" aria-label="Close player" data-tip="Close player" onclick={onclose}><X size={20} /></button>
     </header>
 
@@ -519,7 +525,7 @@
           {#if goOn !== null && playlist.paths[goOn]}
             {@const index = goOn}
             {@const resume = watches[index]?.resume}
-            <button class="btn small primary go-on" type="button" disabled={busy} title={filename(playlist.paths[index])} onclick={() => load(index)}>
+            <button class="btn primary go-on" type="button" disabled={busy} title={filename(playlist.paths[index])} onclick={() => load(index)}>
               <Play size={13} aria-hidden="true" /><span>Continue {title(playlist.paths[index])}{resume ? " at " + time(resume) : ""}</span>
             </button>
           {/if}
@@ -530,7 +536,7 @@
               {@const position = playing?.position ?? watch?.resume ?? 0}
               {@const duration = playing?.duration ?? watch?.duration ?? 0}
               {@const status = position ? time(position) + (duration ? " / " + time(duration) : "")
-                : watch?.watched ? "Watched" + (watch.marked > 1 ? " · " + formatRelative(watch.marked) : "") : "Not started"}
+                : watch?.watched ? "Watched" + (watch.marked > 1 ? " · " + ago(watch.marked) : "") : "Not started"}
               <li class:current={current === index}>
                 <button class="episode" aria-current={current === index ? "true" : undefined}
                   type="button" disabled={busy} title={filename(path)}
@@ -554,8 +560,8 @@
           </ol>
           {#if playlist.paths.length > 1}
             <label class="next-option">
-              <input type="checkbox" checked={autoNext} onchange={(event) => { autoNext = event.currentTarget.checked; keepPreferences(); }} />
-              Auto-play next episode
+              <input type="checkbox" class="check" checked={autoNext} onchange={(event) => { autoNext = event.currentTarget.checked; keepPreferences(); }} />
+              Go on with the next episode
             </label>
           {/if}
         </aside>
@@ -617,7 +623,7 @@
             </div>
             <div class="playback-options">
               {#if enhanced[current] || playingEnhanced}
-                <button class="btn small version-toggle" type="button" aria-pressed={playingEnhanced} aria-label="Enhanced version"
+                <button class="btn small" type="button" aria-pressed={playingEnhanced} aria-label="Enhanced version"
                   data-tip={versionTip} disabled={busy} onclick={switchVersion}><Sparkles size={14} aria-hidden="true" /> {playingEnhanced ? "Enhanced" : "Original"}</button>
               {/if}
               <Select value={String(speed)} options={speedOptions} placement="top" animate={false} ariaLabel="Playback speed"
@@ -642,7 +648,7 @@
                 style:--progress={volume + "%"} aria-label="Volume"
                 oninput={(event) => { volume = Number(event.currentTarget.value); keepChoices(); void control({ type: "volume", value: volume }); }} /></label>
               <button class="icon-btn" type="button" aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                data-tip={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen (F)"}
+                data-tip={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen [F]"}
                 aria-keyshortcuts={fullscreen ? "Escape F" : "F"} disabled={!playlist || switchingFullscreen} onclick={() => changeFullscreen(!fullscreen)}>
                 {#if fullscreen}<Minimize size={18} />{:else}<Maximize size={18} />{/if}
               </button>
@@ -655,55 +661,50 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: 125; display: grid; place-items: center; padding: 18px; background: rgb(3 5 9 / 0.76); backdrop-filter: blur(8px); }
-  .player { display: flex; flex-direction: column; width: min(1320px, 100%); max-height: calc(100dvh - 36px); overflow: hidden; border: 1px solid rgb(255 255 255 / 0.12); border-radius: 22px; background: linear-gradient(145deg, #171b25, #10131a 62%); box-shadow: 0 32px 90px rgb(0 0 0 / 0.62), inset 0 1px 0 rgb(255 255 255 / 0.06); outline: none; }
-  header { display: flex; flex: none; align-items: center; gap: 12px; padding: 11px 16px; border-bottom: 1px solid rgb(255 255 255 / 0.08); background: linear-gradient(180deg, rgb(255 255 255 / 0.025), transparent); }
-  header > :global(svg) { box-sizing: content-box; width: 18px; height: 18px; padding: 8px; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 11px; background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); }
+  .backdrop { position: fixed; inset: 0; z-index: 125; display: grid; place-items: center; padding: 18px; background: rgb(0 0 0 / 0.78); }
+  .player { display: flex; flex-direction: column; width: min(1320px, 100%); max-height: calc(100dvh - 36px); overflow: hidden; border-radius: var(--radius-lg); outline: none; }
+  header { display: flex; flex: none; align-items: center; gap: 12px; padding: 11px 14px 11px 16px; border-bottom: 1px solid var(--line); }
+  .tile { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--text-2); }
   .heading { flex: 1; min-width: 0; }
-  .heading h2 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
-  .heading p { margin: 2px 0 0; overflow: hidden; color: var(--text-3); white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+  .heading h2 { font-size: var(--fs-lg); font-weight: 700; }
+  .heading p { overflow: hidden; color: var(--text-3); white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-sm); }
   .layout { display: grid; grid-template-columns: clamp(185px, 22%, 236px) minmax(0, 1fr); grid-template-rows: minmax(0, auto); min-height: 0; }
   .layout.solo { grid-template-columns: minmax(0, 1fr); }
-  .episode-rail { display: flex; flex-direction: column; min-width: 0; min-height: 0; contain: size; border-right: 1px solid rgb(255 255 255 / 0.08); background: linear-gradient(135deg, rgb(255 255 255 / 0.025), transparent 55%); }
-  .rail-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 15px 14px 11px; }
-  .rail-heading h3 { margin: 0; font-size: 13px; font-weight: 700; }
-  .rail-heading span { padding: 4px 7px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 999px; background: rgb(255 255 255 / 0.035); color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
-  .episode-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; list-style: none; margin: 0; padding: 0 9px 10px; }
+  .episode-rail { display: flex; flex-direction: column; min-width: 0; min-height: 0; contain: size; border-right: 1px solid var(--line); }
+  .rail-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 14px 14px 10px 16px; }
+  .rail-heading h3 { font-size: var(--fs-md); font-weight: 700; }
+  .rail-heading span { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+  .episode-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; list-style: none; margin: 0; padding: 0 8px 10px; }
   .episode-list::-webkit-scrollbar, .transport :global(.select-menu::-webkit-scrollbar) { width: 9px; }
   .episode-list::-webkit-scrollbar-thumb, .transport :global(.select-menu::-webkit-scrollbar-thumb) { border-width: 2px; background-color: var(--scroll-thumb-hover); }
-  .episode-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin-bottom: 4px; border: 1px solid transparent; border-radius: 11px; transition: background 150ms ease, border-color 150ms ease; }
-  .episode-list li:hover { background: rgb(255 255 255 / 0.045); }
-  .episode-list li.current { border-color: rgb(var(--accent-rgb) / 0.2); background: linear-gradient(100deg, rgb(var(--accent-rgb) / 0.16), rgb(var(--accent-rgb) / 0.045)); }
-  .episode { display: grid; gap: 6px; min-width: 0; padding: 9px 4px 9px 8px; border: 0; border-left: 2px solid transparent; border-radius: 9px; background: transparent; color: var(--text-1); text-align: left; font-size: 12px; cursor: pointer; }
-  .episode-list li.current .episode { border-left-color: rgb(var(--accent-soft-rgb)); }
-  .episode:focus-visible, .mark:focus-visible { outline: 2px solid rgb(var(--accent-rgb)); outline-offset: -2px; }
+  .episode-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin-bottom: 2px; border-radius: var(--radius-sm); }
+  .episode-list li:hover { background: var(--hover); }
+  .episode-list li.current { background: var(--well); box-shadow: var(--sunk); }
+  .episode { display: grid; gap: 6px; min-width: 0; padding: 9px 4px 9px 9px; border-radius: var(--radius-sm); color: var(--text-1); text-align: left; font-size: var(--fs-sm); }
+  .episode:focus-visible, .mark:focus-visible { outline-offset: -2px; }
   .episode-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .episode-heading :global(svg) { flex: none; color: rgb(var(--accent-soft-rgb)); }
+  .episode-heading :global(svg) { flex: none; color: var(--text-3); }
   .episode-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .episode-title.seen { color: var(--text-2); }
-  .mark { display: grid; place-items: center; width: 24px; height: 24px; margin-right: 6px; padding: 0; border: 1px solid rgb(255 255 255 / 0.15); border-radius: 50%; background: rgb(255 255 255 / 0.035); color: var(--text-3); cursor: pointer; transition: color 140ms ease, background 140ms ease, border-color 140ms ease; }
-  .mark:hover { border-color: rgb(var(--accent-soft-rgb) / 0.5); background: rgb(var(--accent-rgb) / 0.12); color: var(--text-1); }
-  .mark[aria-pressed="true"] { border-color: transparent; background: rgb(var(--accent-rgb)); color: var(--on-ink, #fff); }
-  .btn.go-on { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 34px; margin: 0 10px 9px; border-radius: 10px; }
+  .mark { display: grid; place-items: center; width: 24px; height: 24px; margin-right: 7px; border-radius: 50%; color: var(--text-3); opacity: 0.45; }
+  .mark:hover { background: var(--hover); color: var(--text-1); opacity: 1; }
+  .mark[aria-pressed="true"] { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); opacity: 1; }
+  .btn.go-on { min-width: 0; margin: 0 10px 10px; }
   .go-on span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .playing-version { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid rgb(var(--accent-rgb) / 0.26); border-radius: 999px; background: rgb(var(--accent-rgb) / 0.1); color: var(--text-1); font-size: 11px; }
-  .playing-version.original { border-color: var(--glass-border); background: transparent; color: var(--text-2); }
-  .version-toggle { min-height: 30px; border-radius: 999px; }
-  .version-toggle[aria-pressed="true"] { background: var(--selected); border-color: rgb(var(--accent-rgb) / 0.4); color: var(--text-1); }
-  .watch-status { color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .watch-track { display: block; height: 3px; border-radius: 999px; overflow: hidden; background: var(--glass-border); }
-  .watch-fill { display: block; height: 100%; border-radius: inherit; background: rgb(var(--accent-soft-rgb)); }
-  .next-option { display: flex; align-items: center; gap: 7px; padding: 10px; border-top: 1px solid var(--glass-border); color: var(--text-2); font-size: 12px; }
+  .watch-status { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+  .watch-track { display: block; height: 3px; border-radius: 999px; overflow: hidden; background: rgb(255 255 255 / 0.12); }
+  .watch-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+  .next-option { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); font-size: var(--fs-sm); cursor: pointer; }
   .screen { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .stage { position: relative; min-height: 130px; aspect-ratio: 16 / 9; max-height: min(68dvh, 760px); background: #06070a; color: #e8eaf1; display: grid; place-items: center; }
-  .stage p { max-width: 48ch; margin: 14px; padding: 9px 13px; border: 1px solid rgb(255 255 255 / 0.12); border-radius: 12px; background: rgb(13 15 20 / 0.82); text-align: center; }
+  .stage { position: relative; min-height: 130px; aspect-ratio: 16 / 9; max-height: min(68dvh, 760px); background: #000; color: #e8e8ea; display: grid; place-items: center; }
+  .stage p { max-width: 48ch; margin: 14px; padding: 9px 14px; border-radius: var(--radius-sm); background: rgb(24 24 26 / 0.9); text-align: center; }
   /* The native video is cut out around this button so it stays above the picture. */
-  .center-toggle { position: absolute; inset: 0; width: 92px; height: 92px; margin: auto; display: grid; place-items: center; padding: 0; border: 1px solid rgb(255 255 255 / 0.3); border-radius: 50%; background: linear-gradient(145deg, rgb(var(--accent-rgb) / 0.82), rgb(25 31 50 / 0.9)); box-shadow: 0 8px 28px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.22); color: #fff; cursor: pointer; transition: filter 180ms ease, box-shadow 180ms ease, opacity 180ms ease; }
-  .center-toggle:hover { filter: brightness(1.1); box-shadow: 0 12px 34px rgb(0 0 0 / 0.48), 0 0 0 8px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.26); }
-  .transport { position: absolute; inset: auto 0 22px; z-index: 1; display: grid; width: min(1120px, calc(100% - 64px)); margin-inline: auto; gap: 13px; padding: 16px 21px 17px; border: 1px solid rgb(255 255 255 / 0.18); border-radius: 23px; background: linear-gradient(145deg, rgb(27 30 39 / 0.9), rgb(13 15 20 / 0.94)); box-shadow: 0 18px 48px rgb(0 0 0 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.09); color: var(--text-1); backdrop-filter: blur(22px) saturate(1.35); }
+  .center-toggle { position: absolute; inset: 0; width: 92px; height: 92px; margin: auto; display: grid; place-items: center; padding: 0; border: 1px solid rgb(255 255 255 / 0.22); border-radius: 50%; background: rgb(24 24 26 / 0.86); color: #fff; transition: background var(--dur-fast); }
+  .center-toggle:hover { background: rgb(44 44 48 / 0.94); }
+  .transport { position: absolute; inset: auto 0 22px; z-index: 1; display: grid; width: min(1120px, calc(100% - 64px)); margin-inline: auto; gap: 13px; padding: 16px 21px 17px; border: 1px solid rgb(255 255 255 / 0.12); border-radius: var(--radius-lg); background: rgb(24 24 26 / 0.94); box-shadow: 0 16px 40px rgb(0 0 0 / 0.5); color: #f3f3f4; }
   .timeline, .transport-controls, .playback-buttons, .playback-options, .volume { display: flex; align-items: center; gap: 8px; }
   .timeline input { flex: 1; min-width: 0; }
-  .time { min-width: 5ch; color: rgb(255 255 255 / 0.72); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
+  .time { min-width: 5ch; color: rgb(255 255 255 / 0.72); font-size: var(--fs-md); font-variant-numeric: tabular-nums; text-align: center; }
   .transport-controls, .playback-options { flex-wrap: wrap; }
   .transport-controls { justify-content: space-between; }
   .playback-buttons { gap: 5px; }
@@ -717,37 +718,36 @@
   .seek-glyph { display: grid; place-items: center; }
   .seek-glyph.seek-back { animation: seek-back 420ms ease-out; }
   .seek-glyph.seek-forward { animation: seek-forward 420ms ease-out; }
-  .seek-seconds { position: absolute; top: 50%; left: 50%; color: currentColor; font-size: 8px; font-weight: 700; line-height: 1; transform: translate(-50%, -50%); }
+  .seek-seconds { position: absolute; top: 50%; left: 50%; color: currentColor; font-size: var(--fs-xs); font-weight: 700; line-height: 1; transform: translate(-50%, -50%); }
   @keyframes seek-back { 35% { opacity: 0.65; transform: rotate(-35deg) scale(1.12); } 100% { opacity: 1; transform: rotate(0) scale(1); } }
   @keyframes seek-forward { 35% { opacity: 0.65; transform: rotate(35deg) scale(1.12); } 100% { opacity: 1; transform: rotate(0) scale(1); } }
   .playback-options { margin-inline-start: auto; padding-inline-start: 10px; border-inline-start: 1px solid rgb(255 255 255 / 0.12); gap: 5px; }
   .playback-options { --select-menu-width: 132px; }
   .transport :global(.select-menu) { gap: 2px; padding: 5px; max-height: min(310px, 48dvh, var(--popover-space, 310px)); }
   .transport :global(.select-menu .menu-item) { min-height: 30px; padding: 5px 8px; }
-  .play-toggle { min-width: 56px; width: 56px; height: 56px; border-radius: 50%; padding: 0; justify-content: center; box-shadow: 0 6px 21px rgb(var(--glow-rgb) / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.22); }
+  .play-toggle { min-width: 56px; width: 56px; height: 56px; border-radius: 50%; padding: 0; }
   .volume { gap: 9px; padding: 0 6px; color: rgb(255 255 255 / 0.76); }
   .volume input { width: clamp(64px, 9vw, 112px); }
   .timeline input[type="range"], .volume input[type="range"] { height: 5px; padding: 0; border: 0; border-radius: 999px; outline: none; background: linear-gradient(to right, rgb(var(--accent-rgb)) 0 var(--progress, 0%), rgb(255 255 255 / 0.2) var(--progress, 0%) 100%); cursor: pointer; appearance: none; }
   .timeline input[type="range"]::-webkit-slider-runnable-track, .volume input[type="range"]::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: transparent; }
-  .timeline input[type="range"]::-webkit-slider-thumb, .volume input[type="range"]::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -5px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--glow-rgb) / 0.18); appearance: none; }
+  .timeline input[type="range"]::-webkit-slider-thumb, .volume input[type="range"]::-webkit-slider-thumb { width: 15px; height: 15px; margin-top: -5px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 1px 4px rgb(0 0 0 / 0.5); appearance: none; }
   .timeline input[type="range"]::-moz-range-track, .volume input[type="range"]::-moz-range-track { height: 5px; border-radius: 999px; background: transparent; }
-  .timeline input[type="range"]::-moz-range-thumb, .volume input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 5px rgb(var(--glow-rgb) / 0.18); }
+  .timeline input[type="range"]::-moz-range-thumb, .volume input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: rgb(var(--accent-rgb)); box-shadow: 0 1px 4px rgb(0 0 0 / 0.5); }
   .timeline input[type="range"]:focus-visible, .volume input[type="range"]:focus-visible { outline: 2px solid rgb(var(--accent-soft-rgb)); outline-offset: 5px; }
   .timeline input[type="range"]:disabled { cursor: default; opacity: 0.45; }
   input[type="checkbox"] { accent-color: rgb(var(--accent-rgb)); }
-  .feedback { color: var(--danger-text, var(--text-2)); font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+  .feedback { color: var(--danger); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   @media (max-width: 690px) {
     .backdrop { padding: 8px; }
-    .player { max-height: calc(100dvh - 16px); border-radius: 17px; }
+    .player { max-height: calc(100dvh - 16px); border-radius: var(--radius-md); }
     .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow: auto; }
     .episode-rail { grid-row: 2; contain: none; max-height: 220px; border-right: 0; border-top: 1px solid var(--glass-border); }
-    .transport { bottom: 10px; width: calc(100% - 20px); padding: 12px 13px 13px; border-radius: 17px; }
+    .transport { bottom: 10px; width: calc(100% - 20px); padding: 12px 13px 13px; border-radius: var(--radius-md); }
     .playback-buttons .icon-btn { width: 38px; height: 38px; }
     .play-toggle { min-width: 48px; width: 48px; height: 48px; }
     .center-toggle { width: 76px; height: 76px; }
     .transport-controls { justify-content: center; }
     .playback-options { margin-inline-start: 0; padding-inline-start: 0; border-inline-start: 0; justify-content: center; }
-    .playing-version { display: none; }
   }
   .backdrop.fullscreen { --modal-inset: 0px; --modal-radius: 0px; padding: 0; background: #000; }
   .player.fullscreen { width: 100%; height: 100%; max-height: none; overflow: hidden; border: 0; border-radius: 0; background: #000; box-shadow: none; }
@@ -764,7 +764,7 @@
   .fullscreen .transport.controls-hidden { transform: translateY(calc(100% + var(--hud-inset))); pointer-events: none; }
   :global(body:has(.myle-video-player) .tooltip.placed) { animation: none; }
   @media (prefers-reduced-motion: reduce) {
-    .fullscreen .transport, .transport .icon-btn, .transport .play-toggle, .center-toggle, .episode-list li, .mark { transition: none; }
+    .fullscreen .transport, .transport .icon-btn, .transport .play-toggle, .center-toggle { transition: none; }
     .seek-glyph.seek-back, .seek-glyph.seek-forward { animation: none; }
   }
 </style>

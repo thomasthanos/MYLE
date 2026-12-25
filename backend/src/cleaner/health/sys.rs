@@ -436,14 +436,13 @@ pub fn can_delete(path: &Path) -> bool {
 /// progress). It goes through the Disk Analyzer's guarded shell operation:
 /// an item the bin cannot take (too big for it, a drive without one, a path
 /// too long) is refused and stays where it is, never deleted for good.
-/// Blocking, and needs its own thread for COM: call it from `spawn_blocking`.
+/// Blocking: call it from `spawn_blocking`.
 /// Returns the paths that went to the bin, and the first failure.
 pub fn recycle(
     paths: &[PathBuf],
     automatic: Option<&'static str>,
 ) -> (Vec<PathBuf>, Result<(), String>) {
     use crate::disk_analyzer::delete;
-    let _com = delete::Com::init();
     let mut moved = Vec::new();
     for path in paths {
         if !path.is_absolute() || path.parent().is_none() {
@@ -535,11 +534,9 @@ pub fn running(image: &str) -> bool {
     running_status(image).unwrap_or(false)
 }
 pub fn running_status(image: &str) -> Result<bool, String> {
-    run(
-        &crate::apps::process::system32_str("tasklist.exe"),
-        &["/FI", &format!("IMAGENAME eq {image}"), "/NH", "/FO", "CSV"],
-    )
-    .map(|text| text.to_lowercase().contains(&image.to_lowercase()))
+    crate::cleaner::targets::running_programs()
+        .map(|programs| programs.contains(&image.to_lowercase()))
+        .ok_or_else(|| "Windows did not say which programs are running.".into())
 }
 #[cfg(test)]
 mod executable_tests {

@@ -96,13 +96,13 @@ pub async fn taskbar_pin_offer() -> PinOffer {
             _ => {}
         }
     }
-    PinOffer { pending: true, supported, request_after_setup: std::env::args().any(|arg| arg == "--pin-taskbar") }
+    PinOffer { pending: true, supported, request_after_setup: crate::arguments().any(|arg| arg == "--pin-taskbar") }
 }
 #[tauri::command]
 pub fn taskbar_pin_dismiss() -> Result<(), String> {
     crate::startup::set_flag(TASKBAR_PENDING, false)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn taskbar_open_notification_settings() -> Result<(), String> {
     tauri_plugin_opener::open_url("ms-settings:notifications", None::<&str>)
         .map_err(|error| error.to_string())

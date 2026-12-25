@@ -9,6 +9,7 @@
   import { projectBackupsApi as api, type Preview } from "./api";
   import PreviewList from "./PreviewList.svelte";
   import { parseLines, projectBackupsState as pb } from "./state.svelte";
+  import { errorMessage } from "../../../lib/errors";
 
   const settings = pb.page.settings;
   let text = $state(settings.exclusions.join("\n"));
@@ -49,7 +50,7 @@
       preview = await api.preview({ projectId: previewProject, patterns: parseLines(text), smartBuild, followGitignore });
     } catch (error) {
       preview = null;
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = errorMessage(error);
       previewError = reason === "Cancelled." ? null : reason;
     } finally {
       previewing = false;
@@ -110,24 +111,23 @@
 <style>
   .panel { display: grid; gap: 12px; margin-bottom: 12px; padding: 14px; }
   .card-head { display: flex; align-items: flex-start; gap: 10px; }
-  .card-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--accent); }
-  h2 { font-size: 13.5px; }
-  .card-head p { margin-top: 2px; color: var(--text-3); font-size: 11.5px; }
+  .card-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-sm); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--accent); }
+  h2 { font-size: var(--fs-md); }
+  .card-head p { margin-top: 2px; color: var(--text-3); font-size: var(--fs-sm); }
   .columns { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; }
   .field { display: grid; gap: 6px; min-width: 0; }
-  .field > span { color: var(--text-2); font-size: 12px; font-weight: 600; }
-  .field small { color: var(--text-3); font-size: 10.5px; font-weight: 400; }
+  .field > span { color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
+  .field small { color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
   code { font-family: var(--font-mono); font-size: 0.95em; }
-  .mono { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; }
+  .mono { font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.5; }
   textarea { resize: vertical; min-height: 150px; }
   .side { display: grid; gap: 8px; align-content: start; }
   .toggle { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 11px; }
   .toggle > span { display: grid; gap: 3px; }
-  .toggle strong { font-size: 12px; }
-  .toggle small { color: var(--text-3); font-size: 10.75px; line-height: 1.45; }
+  .toggle strong { font-size: var(--fs-sm); }
+  .toggle small { color: var(--text-3); font-size: var(--fs-xs); line-height: 1.45; }
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   .spacer { flex: 1; }
-  .error { color: rgb(var(--bad-rgb, 255 145 145) / 0.85); font-size: 11.5px; }
-  button:disabled { opacity: 0.45; pointer-events: none; }
+  .error { color: color-mix(in srgb, var(--danger) 85%, transparent); font-size: var(--fs-sm); }
   @container (max-width: 720px) { .columns { grid-template-columns: minmax(0, 1fr); } }
 </style>

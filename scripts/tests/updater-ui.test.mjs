@@ -1,195 +1,112 @@
+// MYLE's own updates as the windows show them, and what the release workflow reads out of the updater's code. `node --test scripts/tests/`.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire, registerHooks } from "node:module";
+import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
 import { compileModule } from "svelte/compiler";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
-const updateActionSource = readFileSync(new URL("../../frontend/app/pages/settings/UpdateAction.svelte", import.meta.url), "utf8");
-const splashSource = readFileSync(new URL("../../frontend/splash/Splash.svelte", import.meta.url), "utf8");
-const stateUrl = new URL("../../frontend/lib/updater-state.svelte.ts", import.meta.url);
-const asset = { name: "MYLE.exe", version: "2.0.0", url: "https://downloads.thomast.uk/MYLE.exe", size: 100, digest: "sha256:" + "0".repeat(64) };
-const available = { status: "available", current: "1.0.0", latest: "2.0.0", notes: "", asset };
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
-  return { promise, resolve, reject };
-};
-const transpile = (source) => transpileModule(source, {
-  compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.ESNext },
-}).outputText;
-const require = createRequire(import.meta.url);
-let instance = 0;
-async function settingsHarness() {
-  const checking = deferred(), installing = deferred();
-  const errors = [];
-  const checkModes = [];
-  let checks = 0, installs = 0, onEvent;
-  const native = {
-    check: (mode) => { checks++; checkModes.push(mode); return checking.promise; },
-    install: (_asset, callback) => { installs++; onEvent = callback; return installing.promise; },
+
+const read = (path) => readFileSync(new URL("../../" + path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const lib = new URL("../../frontend/lib/", import.meta.url);
+registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.startsWith(lib.href) && specifier === "@tauri-apps/api/core") return { url: "data:text/javascript,export const isTauri=()=>true; export const invoke=(c,a)=>globalThis.__native.invoke(c,a);", shortCircuit: true };
+    if (context.parentURL?.startsWith(lib.href) && specifier === "@tauri-apps/api/event") return { url: "data:text/javascript,export const listen=(e,f)=>globalThis.__native.listen(e,f);", shortCircuit: true };
+    if (context.parentURL?.startsWith(lib.href) && specifier.startsWith("./") && !specifier.endsWith(".ts")) return { url: new URL(specifier + ".ts", context.parentURL).href, shortCircuit: true };
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (!url.startsWith(lib.href) || !new URL(url).pathname.endsWith(".svelte.ts")) return next(url, context);
+    const path = fileURLToPath(url);
+    const plain = transpileModule(readFileSync(path, "utf8"), { compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.ESNext } }).outputText;
+    return { format: "module", source: compileModule(plain, { filename: path, generate: "client" }).js.code, shortCircuit: true };
+  },
+});
+const { detail, fraction, headline, isWorking } = await import(new URL("update-text.ts", lib));
+
+const nothing = { current: "13.2.4", step: "none", checking: false, release: null, checkedAt: null, problem: null, automatic: true, later: false, waitingFor: [], justUpdated: false };
+const release = { version: "13.3.0", size: 13_606_875 };
+
+test("each step of an update says which version it is about and what comes next", () => {
+  const steps = ["available", "downloading", "verifying", "ready", "installing", "restarting", "installed"];
+  for (const step of steps) assert.match(headline({ ...nothing, step, release }), /13\.3\.0/, step);
+  assert.deepEqual(steps.filter(isWorking), ["verifying", "installing", "restarting"], "nothing to press meanwhile");
+  assert.equal(headline({ ...nothing, checking: true }), "Looking for updates…");
+  assert.equal(headline({ ...nothing, checkedAt: Date.now() / 1000 }), "MYLE is up to date");
+  assert.equal(detail({ ...nothing, checkedAt: Date.now() / 1000 }), "Version 13.2.4. Last checked just now.");
+  assert.equal(headline(nothing), "MYLE 13.2.4", "not asked yet: nothing is claimed");
+  assert.equal(detail({ ...nothing, step: "ready", release, later: true }), "It goes in the next time MYLE starts.");
+  assert.match(detail({ ...nothing, step: "ready", release, waitingFor: ["Photoshop 2027", "A project backup"] }), /when this is done: Photoshop 2027, A project backup$/);
+});
+
+test("a download says how much, how fast and how long, and only what it knows", () => {
+  const downloading = (progress) => detail({ ...nothing, step: "downloading", release }, progress);
+  assert.equal(downloading(null), "Starting…");
+  assert.equal(downloading({ downloaded: 512 * 1024, total: 1024 * 1024, perSecond: 128 * 1024 }), "512 KB of 1.0 MB · 128 KB/s · 4 s left");
+  // The server's own size turned out wrong: no bar past its end, and none without a size.
+  assert.equal(fraction({ downloaded: 150, total: 100, perSecond: null }), 1);
+  assert.equal(fraction({ downloaded: 150, total: null, perSecond: null }), null);
+  assert.equal(fraction(null), null);
+});
+
+test("every window hears the same state, from the moment it asks", async () => {
+  const heard = new Map(), asked = [];
+  globalThis.__native = {
+    listen: async (event, run) => { heard.set(event, run); return () => {}; },
+    invoke: async (command, args) => {
+      asked.push([command, args]);
+      if (command === "update_get") return { ...nothing, step: "ready", release };
+      if (command === "update_install") throw "The updater is busy.";
+    },
   };
-  globalThis.__updaterNative = native;
-  globalThis.__updaterErrors = errors;
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (context.parentURL?.includes("updater-state.svelte.ts")) {
-        if (specifier === "./updater") return { url: "data:text/javascript," + encodeURIComponent("export const checkForUpdate=(mode)=>globalThis.__updaterNative.check(mode); export const installUpdate=(a,e)=>globalThis.__updaterNative.install(a,e); export const formatBytes=b=>`${b} B`;"), shortCircuit: true };
-        if (specifier === "./errors") return { url: new URL("../../frontend/lib/errors.ts", import.meta.url).href, shortCircuit: true };
-        if (specifier === "./toast.svelte") return { url: "data:text/javascript," + encodeURIComponent("export const toast={error:m=>globalThis.__updaterErrors.push(m)};"), shortCircuit: true };
-      }
-      return next(specifier, context);
-    },
-    load(url, context, next) {
-      if (!new URL(url).pathname.endsWith("updater-state.svelte.ts")) return next(url, context);
-      return { format: "module", source: compileModule(transpile(readFileSync(fileURLToPath(url), "utf8")), { filename: fileURLToPath(url), generate: "client" }).js.code, shortCircuit: true };
-    },
-  });
-  let settingsUpdater;
-  try {
-    settingsUpdater = (await import(`${stateUrl.href}?test=${instance++}`)).settingsUpdater;
-  } finally {
-    hooks.deregister();
+  const { updater } = await import(new URL("updater.svelte.ts", lib));
+  await Promise.all([updater.start(), updater.start()]);
+  assert.deepEqual(asked, [["update_get", undefined]], "asked once, after it listens");
+  assert.deepEqual([...heard.keys()].sort(), ["update-progress", "update-state"]);
+  assert.equal(updater.state.step, "ready");
+  heard.get("update-state")({ payload: { ...nothing, step: "downloading", release } });
+  heard.get("update-progress")({ payload: { downloaded: 1, total: 2, perSecond: null } });
+  assert.equal(updater.state.step, "downloading");
+  assert.equal(updater.progress.downloaded, 1);
+  // What goes wrong is in the state, so nothing is thrown at the button.
+  await updater.install();
+  await updater.setAutomatic(false);
+  assert.deepEqual(asked.slice(1), [["update_install", undefined], ["update_set_automatic", { enabled: false }]]);
+});
+
+test("the pages use the very commands Rust has", () => {
+  const rust = read("backend/src/updater/state.rs"), table = read("backend/src/lib.rs");
+  const commands = [...rust.matchAll(/#\[tauri::command\]\npub (?:async )?fn (\w+)/g)].map(([, name]) => name);
+  assert.equal(commands.length, 8);
+  const pages = read("frontend/lib/updater.svelte.ts") + read("frontend/splash/Splash.svelte");
+  for (const command of commands) {
+    assert.ok(table.includes("updater::state::" + command + ","), command + " is registered");
+    assert.ok(pages.includes('"' + command + '"'), command + " is used");
   }
-  const script = transpile(updateActionSource.match(/<script lang="ts">([\s\S]*?)<\/script>/)[1])
-    .replace(/^import[\s\S]*?;\s*$/gm, "")
-    .replace(/let \{ version \}.*?=\s*\$props\(\);/, 'const version = "2.0.0";');
-  // Compile the page's actual reactive script, with only native calls and mounting replaced. A second execution models leaving and returning.
-  const compiled = compileModule(`${script}\nglobalThis.page={get view(){return settingsUpdater.view},check:(options)=>settingsUpdater.check(options),install:(latest,asset)=>settingsUpdater.install(latest,asset)};`, { filename: "settings-test.svelte.js", generate: "client" }).js.code;
-  const executable = transpileModule(compiled, { compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.CommonJS } }).outputText;
-  const mount = () => {
-    const context = { onMount: () => {}, settingsUpdater, require, exports: {}, message: (error) => (error instanceof Error ? error.message : String(error)) };
-    vm.createContext(context);
-    vm.runInContext(executable, context);
-    return context.page;
-  };
-  return { mount, settingsUpdater, checking, installing, errors, checkModes, event: (event) => onEvent(event), get checks() { return checks; }, get installs() { return installs; } };
-}
-test("a deferred startup check can offer an update without starting installation", async () => {
-  const h = await settingsHarness();
-  const running = h.settingsUpdater.check({ deferred: true });
-  assert.deepEqual(h.checkModes, ["deferred"]);
-  assert.equal(h.settingsUpdater.view.state, "idle");
-  assert.equal(h.settingsUpdater.busy, true);
-  h.checking.resolve(available);
-  assert.equal(await running, true);
-  assert.equal(h.settingsUpdater.busy, false);
-  assert.equal(h.mount().view.state, "available");
-  assert.equal(h.installs, 0);
+  // The names of the steps and of the state's parts, on both sides.
+  const steps = rust.match(/pub enum Step \{([\s\S]*?)\n\}/)[1].match(/^    ([A-Z]\w+),/gm).map((line) => line.trim().slice(0, -1).toLowerCase());
+  const known = read("frontend/lib/update-text.ts").match(/export type UpdateStep =([\s\S]*?);/)[1].match(/"\w+"/g).map((name) => name.slice(1, -1));
+  assert.deepEqual(known.sort(), steps.sort());
 });
-test("background retry failure leaves manual update controls ready", async () => {
-  const h = await settingsHarness();
-  const running = h.settingsUpdater.check({ deferred: true });
-  h.checking.reject(new Error("offline"));
-  assert.equal(await running, false);
-  assert.equal(h.mount().view.state, "idle");
-  assert.equal(h.errors.length, 0);
+
+test("the release workflow still finds the feed and the signers in the updater's code", () => {
+  const workflow = read(".github/workflows/release.yml");
+  const feed = [...workflow.matchAll(/Select-String -Path (\S+) -Pattern 'UPDATE_FEED/g)].map(([, path]) => path);
+  assert.deepEqual(feed, ["backend/src/updater/feed.rs", "backend/src/updater/feed.rs"]);
+  assert.match(read(feed[0]), /UPDATE_FEED: &str = "https:\/\/downloads\.thomast\.uk\/latest\.json"/);
+  const signers = workflow.match(/Get-Content (\S+) -Raw\), 'RELEASE_SIGNERS/)[1];
+  assert.equal(read(signers).match(/RELEASE_SIGNERS: &\[&str\] = &\[([^\]]*)\]/)[1].match(/"[0-9A-F]{40}"/g).length, 2);
 });
-test("splash respects a total withdrawn after a stale manifest size is exceeded", () => {
-  const functionSource = splashSource.slice(splashSource.indexOf("  function onProgress("), splashSource.indexOf("  function timeLeft("));
-  const context = { performance: { now: () => 1000 }, sample: { at: 0, bytes: 0 }, speed: 0, lastMeta: 0, assetSize: 100, progress: null, percent: null, transfer: "", rate: "", SPEED_WINDOW_MS: 500, META_EVERY_MS: 250, formatBytes: (bytes) => `${bytes} B`, timeLeft: () => "1s left" };
-  vm.createContext(context);
-  vm.runInContext(`${transpile(functionSource)}\nonProgress(150,null);`, context);
-  assert.equal(context.progress, null);
-  assert.equal(context.percent, null);
-  assert.equal(context.transfer, "150 B");
-  vm.runInContext("onProgress(50,100);", context);
-  assert.equal(context.progress, 0.5);
-  assert.equal(context.percent, 50);
-  vm.runInContext("onProgress(150,0);", context);
-  assert.equal(context.progress, null);
-  assert.equal(context.percent, null);
-});
-test("settings keeps download progress when the page remounts", async () => {
-  const h = await settingsHarness();
-  const first = h.mount();
-  const running = first.install(available.latest, asset);
-  h.event({ event: "progress", data: { downloaded: 40, total: 100 } });
-  const second = h.mount();
-  assert.equal(second.view.state, "downloading");
-  assert.equal(second.view.progress, 0.4);
-  h.installing.resolve();
-  await running;
-});
-test("settings shows verification instead of a completed download", async () => {
-  const h = await settingsHarness();
-  const page = h.mount();
-  const running = page.install(available.latest, asset);
-  h.event({ event: "progress", data: { downloaded: 100, total: 100 } });
-  h.event({ event: "verifying" });
-  assert.equal(page.view.state, "verifying");
-  h.installing.resolve();
-  await running;
-});
-test("a pending check excludes another check and an install across remounts", async () => {
-  const h = await settingsHarness();
-  const first = h.mount();
-  const running = first.check();
-  const second = h.mount();
-  void second.check();
-  void second.install(available.latest, asset);
-  assert.equal(h.checks, 1);
-  assert.equal(h.installs, 0);
-  h.checking.resolve(available);
-  await running;
-  assert.equal(second.view.state, "available");
-});
-test("a pending install excludes another install and check across remounts", async () => {
-  const h = await settingsHarness();
-  const first = h.mount();
-  const running = first.install(available.latest, asset);
-  const second = h.mount();
-  void second.install(available.latest, asset);
-  void second.check();
-  assert.equal(h.installs, 1);
-  assert.equal(h.checks, 0);
-  h.installing.resolve();
-  await running;
-});
-test("an update failure survives remounting, reports a toast and permits checking again", async () => {
-  const h = await settingsHarness();
-  const first = h.mount();
-  const running = first.install(available.latest, asset);
-  h.installing.reject(new Error("setup closed"));
-  await running;
-  const second = h.mount();
-  assert.equal(second.view.state, "error");
-  assert.equal(second.view.message, "setup closed");
-  assert.deepEqual(h.errors, ["The update failed: setup closed"]);
-  const retry = second.check();
-  h.checking.resolve(available);
-  await retry;
-  assert.equal(second.view.state, "available");
-});
-test("settings keeps unknown totals indeterminate and follows installation and restart events", async () => {
-  const h = await settingsHarness();
-  const page = h.mount();
-  const running = page.install(available.latest, asset);
-  h.event({ event: "started", data: { total: null } });
-  assert.equal(page.view.progress, null);
-  h.event({ event: "progress", data: { downloaded: 150, total: null } });
-  assert.equal(page.view.progress, null);
-  assert.equal(page.view.detail, "150 B");
-  h.event({ event: "installing" });
-  assert.equal(page.view.state, "installing");
-  h.event({ event: "restarting", data: { version: "" } });
-  assert.equal(page.view.state, "restarting");
-  assert.equal(page.view.version, "2.0.0");
-  h.installing.resolve();
-  await running;
-});
-test("a failed check releases the operation guard so installation can retry", async () => {
-  const h = await settingsHarness();
-  const page = h.mount();
-  const checking = page.check();
-  h.checking.reject("offline");
-  await checking;
-  assert.equal(page.view.state, "error");
-  assert.equal(page.view.message, "offline");
-  assert.deepEqual(h.errors, []);
-  const retry = h.mount().install(available.latest, asset);
-  assert.equal(h.installs, 1);
-  h.installing.resolve();
-  await retry;
+
+test("the splash's first frame has the theme's own colours and the icon, without any script of ours", () => {
+  const html = read("frontend/splash.html"), tokens = read("frontend/styles/tokens.css"), opening = read("backend/src/opening.rs");
+  const colour = (theme) => tokens.slice(tokens.search(theme)).match(/--bg-0: (#\w{6})/)[1];
+  const dark = colour(/--bg-0/), navy = colour(/:root\.dark \{/);
+  assert.ok(html.includes("html { background: " + dark + ";") && html.includes("html.dark { background: " + navy + ";"));
+  const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ");
+  assert.ok(opening.includes("Color(" + rgb(dark) + ", 255)") && opening.includes("Color(" + rgb(navy) + ", 255)"), "the window's own colour");
+  assert.match(html, /<img id="startup-icon" src="\/lib\/assets\/logo\.png"/);
+  // The buttons of a start that gets nowhere: their names in Rust, which shows them.
+  for (const name of ["restart", "close"]) assert.ok(html.includes('id="startup-' + name + '"') && opening.includes("pub fn startup_" + name + "("));
 });

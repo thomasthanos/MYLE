@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-const source = (await readFile(new URL("../../extension/content.js", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+import { content as source } from "./extension-files.mjs";
 function namingPage() {
   const start = source.indexOf("  // --- Passkey naming");
   const end = source.indexOf("  const busyLine", start);
@@ -182,11 +181,11 @@ test("only a successful MYLE creation starts naming; the credential response is 
   let buttons;
   let result = { ok: true, credential: { id: "fresh", rawId: "random-cryptographic-id" } };
   const scope = vm.createContext({
-    prompted: "request", busyLine: "", passkeysHere: async () => ({ rpId: "google.com" }),
+    asked: "request", question: () => scope.asked, busyLine: "", passkeysHere: async () => ({ rpId: "google.com" }),
     stopPasskeyNaming() {}, capturePasskeyNaming: () => before,
     startPasskeyNaming: (...args) => named.push(args),
-    prompt: (_id, _title, _line, values) => { buttons = values; },
-    cancel() {}, anotherDevice() {}, closePrompt() {}, failed() {},
+    ask: (_id, _title, _line, values) => { buttons = values; },
+    cancel() {}, anotherDevice() {}, closeQuestion() {}, failed() {},
     passkeyCall: async () => result,
     answerPage: (_id, answer) => answers.push(answer),
   });
@@ -199,7 +198,7 @@ test("only a successful MYLE creation starts naming; the credential response is 
   await offer("request", {});
   await buttons[2][2]({}, {});
   assert.equal(named.length, 1, "native fallback cannot rename a credential");
-  scope.prompted = null;
+  scope.asked = null;
   result = { ok: true, credential: { id: "cancelled" } };
   await offer("request", {});
   await buttons[2][2]({}, {});

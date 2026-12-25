@@ -39,7 +39,7 @@
     background: linear-gradient(145deg, hsl(var(--hue) 55% 62% / 0.34), hsl(var(--hue) 55% 50% / 0.1));
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
     color: hsl(var(--hue) 75% 88%);
-    font-family: var(--font-brand);
+    font-family: var(--font-sans);
     font-size: calc(var(--size) * 0.4);
     font-weight: 600;
     line-height: 1;

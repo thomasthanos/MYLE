@@ -1,35 +1,37 @@
 <script lang="ts">
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import type { Component } from "svelte";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import ProgressBar from "../../../lib/components/ProgressBar.svelte";
   import type { SpotifyHubAction } from "./api";
   import LiveConsole from "./LiveConsole.svelte";
-  import { spotifyHubState as hub } from "./state.svelte";
+  import { spotifyHubState as hub, type HubCardStatus } from "./state.svelte";
 
   let {
     action,
     title,
     description,
     detail,
-    accent,
+    danger = false,
     icon: Icon,
   }: {
     action: SpotifyHubAction;
     title: string;
     description: string;
     detail: string;
-    accent: "green" | "amber" | "red";
-    icon: Component;
+    danger?: boolean;
+    icon: Component<{ size?: number; strokeWidth?: number }>;
   } = $props();
+
+  const TONES: Partial<Record<HubCardStatus, "good" | "warn" | "bad">> = { Completed: "good", Partial: "warn", Error: "bad" };
 
   const status = $derived(hub.statusOf(action));
   const active = $derived(hub.activeAction === action);
   const progress = $derived(hub.progressOf(action));
+  const stage = $derived(hub.stageLabel(action) ?? "Preparing");
   const state = $derived(hub.snapshot);
   const hasConsole = $derived(hub.consoles[action].lines.length > 0 || active);
-  const unavailable = $derived(
-    !state || (action === "restoreSpotify" && !state.spicetify.installed),
-  );
+  const unavailable = $derived(!state || (action === "restoreSpotify" && !state.spicetify.installed));
 
   const label = $derived(
     action === "installSpicetify"
@@ -37,8 +39,8 @@
       : action === "restoreSpotify"
         ? "Restore Spotify"
         : hub.previewingPurge
-          ? "Preparing preview…"
-          : "Review & uninstall",
+          ? "Preparing the preview…"
+          : "Review and uninstall",
   );
   const current = $derived(action === "installSpicetify" && label === "Up to date");
 
@@ -49,170 +51,62 @@
   }
 </script>
 
-<article class="card {accent}" class:active class:error={status === "Error"}>
-  <div class="rim" aria-hidden="true"></div>
-  <!-- The card's height is reserved here, above the console: opening the
-       console grows the card downwards instead of pulling the button up. -->
+<article class="card surface" class:active class:failed={status === "Error"}>
   <div class="main">
-    <span class="icon"><Icon size={22} strokeWidth={1.65} /></span>
-    <span class="status {current ? 'completed' : status.toLowerCase()}" aria-live="polite"><span class="status-dot"></span>{current ? label : status}</span>
-
+    <span class="icon" class:danger aria-hidden="true"><Icon size={21} strokeWidth={1.7} /></span>
     <div class="copy">
-      <h2>{title}</h2>
+      <h2>
+        {title}
+        {#if current}<Badge tone="good">Up to date</Badge>{:else if TONES[status]}<Badge tone={TONES[status]}>{status}</Badge>{/if}
+      </h2>
       <p>{description}</p>
       <p class="detail">{detail}</p>
     </div>
-
-    {#if active}
-      <div class="progress">
-        <div class="progress-meta">
-          <span><LoaderCircle size={13} class="spin" /> {hub.stageLabel(action) ?? "Preparing"}</span>
-          {#if progress !== null}<strong>{Math.round(progress * 100)}%</strong>{/if}
-        </div>
-        <div
-          class="track"
-          class:indeterminate={progress === null}
-          role="progressbar"
-          aria-label={hub.stageLabel(action) ?? "Preparing"}
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow={progress === null ? undefined : Math.round(progress * 100)}
-          aria-valuetext={progress === null
-            ? `${hub.stageLabel(action) ?? "Preparing"} in progress`
-            : `${Math.round(progress * 100)} percent`}
-        >
-          <span style:transform={progress === null ? undefined : `scaleX(${progress})`}></span>
-        </div>
-      </div>
-    {:else if !current}
-      <div class="actions">
-        <button
-          class="btn action"
-          class:danger={action === "purgeAll"}
-          disabled={hub.loading || hub.locked || unavailable || hub.previewingPurge || (action === "installSpicetify" && hub.checkingUpdates)}
-          onclick={run}
-        >
-          {label}
-          <ArrowRight size={14} />
-        </button>
-      </div>
+    {#if !active && !current}
+      <button
+        class="btn"
+        class:primary={action === "installSpicetify"}
+        disabled={hub.loading || hub.locked || unavailable || hub.previewingPurge || (action === "installSpicetify" && hub.checkingUpdates)}
+        onclick={run}
+      >
+        {label}
+        <ArrowRight size={14} />
+      </button>
     {/if}
   </div>
-
-  {#if hasConsole}
-    <LiveConsole {action} />
+  {#if active}
+    <div class="progress">
+      <p aria-live="polite"><span>{stage}…</span>{#if progress !== null}<strong>{Math.round(progress * 100)}%</strong>{/if}</p>
+      <ProgressBar value={progress} label={stage} />
+    </div>
   {/if}
+  {#if hasConsole}<LiveConsole {action} />{/if}
 </article>
 
 <style>
-  .card { --tone: var(--card-tone); --tone-soft: rgb(var(--tone) / 0.1); position: relative; display: flex; flex-direction: column; min-width: 0; padding: 17px; overflow: hidden; border: 1px solid var(--card-edge); border-radius: var(--radius-lg); background: var(--bare-card); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.11), inset 0 -1px 0 rgb(0 0 0 / 0.28), var(--elev-2); transition: transform var(--dur-med) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-med) var(--ease-out); }
+  .card { min-width: 0; padding: 16px 18px; transition: border-color var(--dur-fast); }
 
-  .card.amber { --tone: var(--card-tone); }
-  .card.red { --tone: var(--bad-rgb, 229 72 77); }
+  .active { border-color: rgb(var(--accent-rgb) / 0.4); }
 
-  .card:hover:not(.active) { transform: translateY(-3px); border-color: rgb(var(--tone) / 0.32); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.17), inset 0 -1px 0 rgb(0 0 0 / 0.28), 0 18px 48px -24px rgb(var(--tone) / 0.35), var(--elev-3); }
+  .failed { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 
-  .card.active { border-color: rgb(var(--tone) / 0.48); }
-  .card.error { border-color: rgb(var(--bad-rgb, 229 72 77) / 0.48); }
+  .main { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 
-  .rim { position: absolute; top: 0; left: 12%; width: 76%; height: 1px; background: var(--card-rim); box-shadow: var(--card-rim); }
+  .icon { display: grid; flex: none; place-items: center; width: 46px; height: 46px; border-radius: var(--tile-radius); background: var(--tile-fill); box-shadow: var(--tile-shadow); }
 
-  .progress-meta,
-  .progress-meta span { display: flex; align-items: center; }
+  .danger { color: var(--danger); }
 
-  .main { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto 1fr auto; gap: 14px 10px; flex: 1; }
+  .copy { flex: 1 1 320px; min-width: 0; }
 
-  .icon { grid-column: 1; grid-row: 1; display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--tile-border); border-radius: 13px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--tone)); }
+  h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--fs-lg); }
 
-  .status { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 999px; background: rgb(255 255 255 / 0.035); color: var(--text-3); font-size: 10.5px; font-weight: 600; }
+  .copy p { margin-top: 3px; color: var(--text-2); font-size: var(--fs-md); line-height: 1.45; }
 
-  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--idle); }
+  .copy .detail { margin-top: 1px; color: var(--text-3); font-size: var(--fs-sm); }
 
-  .status.running .status-dot { background: rgb(var(--tone)); box-shadow: 0 0 8px rgb(var(--tone) / 0.6); animation: pulse 1s ease-in-out infinite alternate; }
-  .status.completed .status-dot { background: var(--ok); box-shadow: 0 0 8px var(--ok-glow); }
-  .status.partial .status-dot { background: var(--notice, #f5b454); box-shadow: 0 0 8px rgb(var(--notice-rgb, 245 180 84) / 0.45); }
-  .status.error .status-dot { background: var(--danger); box-shadow: 0 0 8px rgb(var(--bad-rgb, 229 72 77) / 0.5); }
+  .progress { display: grid; gap: 7px; margin-top: 14px; }
 
-  .copy { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+  .progress p { display: flex; justify-content: space-between; gap: 10px; color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
-  h2 { font-size: 16px; }
-  .copy p { margin-top: 6px; color: var(--text-2); font-size: 12px; line-height: 1.48; }
-  .copy .detail { color: var(--text-3); font-size: 10.75px; }
-
-  .actions { grid-column: 1 / -1; grid-row: 3; justify-self: start; align-self: end; display: flex; flex-wrap: wrap; gap: 7px; }
-  .action { border-color: rgb(var(--tone) / 0.22); background: var(--tone-soft); }
-  .action:hover { border-color: rgb(var(--tone) / 0.4); background: rgb(var(--tone) / 0.16); }
-
-  .progress { grid-column: 1 / -1; grid-row: 3; align-self: end; display: grid; gap: 7px; }
-  .progress-meta { justify-content: space-between; gap: 8px; color: var(--text-2); font-size: 11px; }
-  .progress-meta span { gap: 6px; }
-  .progress-meta strong { color: var(--text-3); font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
-  .track { position: relative; height: 4px; overflow: hidden; border-radius: 999px; background: rgb(0 0 0 / 0.28); }
-  .track span { position: absolute; inset: 0; border-radius: inherit; background: rgb(var(--tone)); box-shadow: 0 0 10px rgb(var(--tone) / 0.5); transform-origin: left; transition: transform 160ms linear; }
-  .track.indeterminate span { width: 34%; animation: sweep 1.2s var(--ease-in-out) infinite; }
-
-  @media (max-width: 980px), (min-width: 1400px) and (min-height: 820px) {
-    .main {
-      grid-template-columns: auto minmax(0, 1fr) auto;
-      grid-template-rows: auto auto;
-      align-items: center;
-      gap: 10px 14px;
-    }
-
-    .icon {
-      grid-column: 1;
-      grid-row: 1 / span 2;
-      align-self: start;
-    }
-
-    .copy {
-      grid-column: 2;
-      grid-row: 1 / span 2;
-    }
-
-    .status {
-      grid-column: 3;
-      grid-row: 1;
-      align-self: start;
-    }
-
-    .actions {
-      grid-column: 3;
-      grid-row: 2;
-      justify-self: end;
-      align-self: end;
-    }
-
-    .progress {
-      grid-column: 2 / -1;
-      grid-row: 2;
-    }
-  }
-
-  @media (min-width: 1400px) and (min-height: 820px) {
-    .card { padding: 18px 20px; }
-    .main { gap: 12px 18px; }
-    .icon { align-self: center; width: 52px; height: 52px; border-radius: 15px; }
-    .icon :global(svg) { width: 25px; height: 25px; }
-    .copy { align-self: center; }
-    h2 { font-size: 17px; }
-    .copy p { margin-top: 4px; font-size: 13px; }
-    .copy .detail { font-size: 12px; }
-    .status { padding: 5px 12px; font-size: 12px; }
-    .actions :global(.btn) { min-width: 170px; height: 38px; font-size: 13.5px; }
-    .progress-meta { font-size: 12.5px; }
-  }
-
-  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(295%); } }
-  @keyframes pulse { to { opacity: 0.4; } }
-
-  :global(:root.solid) .card,
-  :global(:root.solid) .card:hover:not(.active) { transform: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 -1px 0 rgb(0 0 0 / 0.28), var(--elev-1); }
-
-  :global(:root.solid) .rim { box-shadow: none; }
-
-  @media (prefers-reduced-motion: reduce) {
-    .card:hover:not(.active) { transform: none; }
-    .rim { box-shadow: none; }
-  }
+  .progress strong { color: var(--text-1); }
 </style>

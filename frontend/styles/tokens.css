@@ -1,32 +1,13 @@
 /* Design tokens: every color, size and timing the UI uses lives here. */
-:root {
-  /* Use extra width for layout while short windows retain compact controls. */
-  --fluid-width-step: min(1vw, 1.8vh);
-  --fluid-xs: clamp(11.5px, var(--fluid-width-step) * .3 + 6px, 14.5px);
-  --fluid-sm: clamp(12.5px, var(--fluid-width-step) * .35 + 6px, 16px);
-  --fluid-md: clamp(13.5px, var(--fluid-width-step) * .4 + 6.5px, 18px);
-  --fluid-lg: clamp(16px, var(--fluid-width-step) * .6 + 6px, 24px);
-  --fluid-xl: clamp(20px, var(--fluid-width-step) * .8 + 7px, 32px);
-  --fluid-gap-1: clamp(4px, var(--fluid-width-step) * .25, 8px);
-  --fluid-gap-2: clamp(6px, var(--fluid-width-step) * .4, 12px);
-  --fluid-gap-3: clamp(10px, var(--fluid-width-step) * .6, 18px);
-  --fluid-gap-4: clamp(14px, var(--fluid-width-step) * .85, 26px);
-  --fluid-icon: clamp(32px, var(--fluid-width-step) * 1.9, 46px);
-}
 
 /* Type, motion and layout: the same in both themes. */
 :root {
   color-scheme: dark;
   /* Readable handwriting throughout the app (bundled: @fontsource/comic-neue). Segoe UI covers characters outside the font's Latin glyph set. Page titles use a softer marker stroke; window chrome keeps its graffiti. */
   --font-sans: "Comic Neue", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --font-display: var(--font-sans);
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
-  --font-brand: var(--font-display);
-  --font-handwritten: "Kalam", var(--font-brand);
-  --font-titlebar: "Permanent Marker", var(--font-brand);
-  /* Clean surfaces - no noisy grain dithering */
-  --noise: none;
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E");
+  --font-handwritten: "Kalam", var(--font-sans);
+  --font-titlebar: "Permanent Marker", var(--font-sans);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-fast: 120ms;
@@ -50,54 +31,47 @@
   --bg-solid-panel: linear-gradient(180deg, var(--solid-fill-top), var(--solid-fill-bottom));
   --sidebar-fill: var(--bg-solid-panel);
   --shell-fill: radial-gradient(1100px 760px at 50% -160px, var(--shell-light), var(--bg-0)) no-repeat var(--bg-0);
-  --window-fill-top: var(--bg-0);
-  --window-fill-bottom: var(--bg-0);
-  --window-shadow: none;
-  --titlebar-fill: transparent;
-  --titlebar-wash: linear-gradient(transparent, transparent);
-  --titlebar-divider: var(--frame-line);
-  --page-fill: transparent;
-  --page-depth: none;
   --shell-rim: var(--frame-line);
 
+  /* Seven sizes of letters and five of corners, for everything. */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 14.5px;
+  --fs-xl: 17px;
+  --fs-2xl: 22px;
+  --fs-3xl: 28px;
+
+  --radius-xs: 6px;
   --radius-sm: 10px;
   --radius-md: 16px;
   --radius-lg: 22px;
   --radius-xl: 26px;
-  --shell-panel-radius: 22px;
-  --btn-radius: 12px;
-  --btn-radius-small: 9px;
-  --icon-btn-radius: 10px;
-  --chip-radius: 999px;
+  --btn-radius: var(--radius-sm);
+  --tile-radius: 12px;
+
+  /* Fields and the buttons beside them; and the small buttons inside cards and rows. */
+  --field-h: 34px;
+  --btn-h: 34px;
+  --btn-h-small: 28px;
 
   --sunk: inset 0 1px 3px rgb(0 0 0 / 0.65), inset 0 -1px 0 rgb(255 255 255 / 0.04);
-  --control-face: linear-gradient(transparent, transparent);
   --control-face-press: linear-gradient(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.08));
   --btn-sheen: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 3px rgb(0 0 0 / 0.55);
   --btn-sheen-press: inset 0 1px 3px rgb(0 0 0 / 0.65), inset 0 -1px 0 rgb(255 255 255 / 0.04);
   --btn-sheen-hover: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 1px 3px rgb(0 0 0 / 0.55), 0 5px 14px -4px rgb(0 0 0 / 0.5);
-  --chip-selected-border: transparent;
   --check-fill: var(--btn-fill);
-  --on-shadow: none;
-  --glow-rgb: 0 0 0;
-  --accent-glow: rgb(0 0 0 / 0.35);
   --idle: rgb(255 255 255 / 0.28);
 
   /* Sidebar */
   --icon-neutral: currentColor;
   --nav-ink: var(--text-3);
-  --nav-hover-shadow: none;
   --nav-on: var(--well);
   --nav-on-shadow: var(--sunk);
 
   /* A card's icon stands in a sunk tile; cards themselves carry no colour. */
   --tile-fill: var(--well);
-  --tile-border: transparent;
   --tile-shadow: var(--sunk);
-  --tab-ink: currentColor;
-  --bare-card: var(--surface-fill);
-  --card-rim: none;
-  --card-edge: var(--panel-border);
 
   --elev-1: 0 1px 2px rgb(0 0 0 / 0.5), 0 12px 24px -8px rgb(0 0 0 / 0.6);
   --elev-2: 0 2px 4px rgb(0 0 0 / 0.5), 0 18px 36px -6px rgb(0 0 0 / 0.7);
@@ -126,35 +100,22 @@
   --text-3: #a4a4aa;
 
   /* "On", chosen and primary are contrast, not colour: off-white with ink on it. */
-  --on: #ececee;
   --on-ink: #18181a;
   --on-kbd: rgb(0 0 0 / 0.12);
   --accent-rgb: 236 236 238;
   --accent-soft-rgb: 243 243 244;
   --accent: rgb(var(--accent-rgb));
-  --accent-2: #c9c9ce;
   --accent-grad: linear-gradient(180deg, #f6f6f7, #dedee1);
   --bar-sheen: rgb(0 0 0 / 0.16);
 
-  /* Colour only where it says something. The -rgb ones have no Navy value: the page's own shade follows as the fallback. */
+  /* Colour only where it says something: fine, waiting, wrong, worth knowing. `stop` is a button's fill, under white letters. */
   --ok: #74d19a;
-  --ok-glow: rgb(116 209 154 / 0.3);
   --warn: #e7b761;
   --danger: #ff8f86;
-  --update: #58a6f5;
-  --update-glow: rgb(51 140 237 / 0.35);
-  --good: #74d19a;
-  --good-rgb: 116 209 154;
-  --notice: #e7b761;
-  --notice-rgb: 231 183 97;
-  --bad: #ff8f86;
-  --bad-rgb: 255 143 134;
   --stop: #d0312a;
-  --stop-rgb: 208 49 42;
   --stop-hover: #dc3f37;
   --stop-press: #b02823;
   --info: #58a6f5;
-  --info-rgb: 51 140 237;
 
   --glass-border: rgb(255 255 255 / 0.08);
   --panel-border: rgb(255 255 255 / 0.045);
@@ -200,9 +161,6 @@
   --scrim: rgb(8 8 10 / 0.66);
 
   --tile-ink: var(--text-1);
-  --neutral-tint: rgb(255 255 255 / 0.08);
-  --neutral-ink: #c3c3c9;
-  --card-tone: 236 236 238;
 
   /* The start-up window (splash/Splash.svelte). */
   --splash-base: #121214;
@@ -234,16 +192,16 @@
   --accent-rgb: 145 158 230;
   --accent-soft-rgb: 193 202 248;
   --accent: rgb(var(--accent-rgb));
-  --accent-2: #919ee6;
   --accent-grad: linear-gradient(180deg, #6658be, #5d50b4);
   --bar-sheen: rgb(255 255 255 / 0.35);
 
   --ok: #10b981;
-  --ok-glow: rgb(16 185 129 / 0.45);
   --warn: #f5b454;
-  --danger: #e5484d;
-  --update: var(--accent);
-  --update-glow: rgb(var(--accent-rgb) / 0.4);
+  --danger: #ff8b8f;
+  --info: #7ab6f7;
+  --stop: #c93a40;
+  --stop-hover: #d4474d;
+  --stop-press: #ab2f35;
 
   --glass-border: #303847;
   --panel-border: rgb(194 208 255 / 0.06);
@@ -286,9 +244,6 @@
   --scrim: rgb(8 8 10 / 0.72);
 
   --tile-ink: rgb(var(--accent-soft-rgb));
-  --neutral-tint: rgb(var(--accent-rgb) / 0.14);
-  --neutral-ink: rgb(var(--accent-soft-rgb));
-  --card-tone: 193 202 248;
 }
 /* A modal's backdrop covers the window's frame (`.shell`), not the transparent margin around it where the frame's shadow is drawn (lib/portal.ts); the whole window while maximized. */
 :root { --modal-inset: var(--window-inset); --modal-radius: var(--window-radius); --modal-viewport-height: calc(100dvh - 2 * var(--modal-inset)); }

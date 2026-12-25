@@ -109,6 +109,14 @@ impl GameSavesState {
             _lock: operation_lock,
         })
     }
+    /// What runs and must not be cut short, for the question before MYLE closes.
+    pub(crate) fn work(&self) -> Option<String> {
+        match self.active_kind()? {
+            OperationKind::Backup | OperationKind::ScheduledBackup => Some("Backing up game saves".into()),
+            OperationKind::Restore => Some("Restoring game saves".into()),
+            OperationKind::Scan | OperationKind::UpdateDatabase => None,
+        }
+    }
     pub(crate) fn active_kind(&self) -> Option<OperationKind> {
         self.lock().active.as_ref().map(|active| active.kind)
     }

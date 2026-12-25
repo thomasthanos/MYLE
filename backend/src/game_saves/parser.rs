@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
+use crate::paths::within;
 use super::detection::{same_title, stable_id};
 use super::models::{
     GameSaveEntry, GameSaveSnapshot, GameSaveStatus, GameSavesScan, GameSavesSettings,
@@ -384,14 +385,14 @@ pub(crate) struct Unknown {
 /// (OneDrive's folder backup on one side and not the other, or another
 /// user): `<profile>\Documents\…` or `<profile>\OneDrive…\Documents\…`
 /// that is not this PC's Documents. `Some(the same place in this one)`.
-fn moved_documents(normalized: &str, raw: &str, here: &Here) -> Option<String> {
+fn moved_documents(raw: &str, here: &Here) -> Option<String> {
     let documents = here.documents.as_deref()?;
-    let current = normalized_path(documents);
-    if within(normalized, &current) {
+    if within(Path::new(raw), documents) {
         return None;
     }
-    // `c:\users\<name>\[onedrive…\]documents\rest` Empty parts dropped on both sides, so the two line up.
-    let parts: Vec<&str> = normalized.split('\\').filter(|part| !part.is_empty()).collect();
+    // `C:\Users\<name>\[OneDrive…\]Documents\rest`. Empty parts dropped on both sides, so the two line up.
+    let lower = raw.to_ascii_lowercase();
+    let parts: Vec<&str> = lower.split(['\\', '/']).filter(|part| !part.is_empty()).collect();
     let users = parts.iter().position(|part| *part == "users")?;
     // `get`: a path that ends at `users` (or one part after it) has no rest.
     let after = parts.get(users + 2..)?;
@@ -413,41 +414,40 @@ pub(crate) fn restore_destination_unknown(
     settings: &GameSavesSettings,
     here: &Here,
 ) -> Unknown {
-    let mappings: Vec<String> = settings
+    let mappings: Vec<&Path> = settings
         .path_mappings
         .iter()
         .filter(|mapping| mapping.game_id == game_id)
-        .map(|mapping| normalized_path(Path::new(&mapping.source)))
+        .map(|mapping| Path::new(&mapping.source))
         .collect();
     if paths.is_empty() {
         return Unknown { needs_location: !has_registry && mappings.is_empty(), ..Unknown::default() };
     }
-    let profiles_root = here.profile.as_deref().and_then(Path::parent).map(normalized_path);
-    let current_profile = here.profile.as_deref().map(normalized_path);
+    let profiles_root = here.profile.as_deref().and_then(Path::parent);
+    let current_profile = here.profile.as_deref();
     // Folders every user shares: the same on any PC.
-    let shared: Vec<String> = here
+    let shared: Vec<PathBuf> = here
         .public
         .iter()
-        .map(|public| normalized_path(public))
-        .chain(profiles_root.iter().flat_map(|root| [format!("{root}\\default"), format!("{root}\\all users")]))
+        .cloned()
+        .chain(profiles_root.iter().flat_map(|root| [root.join("Default"), root.join("All Users")]))
         .collect();
     let mut unknown = Unknown::default();
     for raw in paths {
         let path = Path::new(raw);
-        let normalized = normalized_path(path);
         // A mapping of this game whose folder holds it: it has its place.
-        if mappings.iter().any(|source| within(&normalized, source)) {
+        if mappings.iter().any(|source| within(path, source)) {
             continue;
         }
-        let is_shared = shared.iter().any(|folder| within(&normalized, folder));
+        let is_shared = shared.iter().any(|folder| within(path, folder));
         let without_place = if !path.is_absolute() || raw.contains('<') || raw.contains('%') {
             true
-        } else if let Some(target) = (!is_shared).then(|| moved_documents(&normalized, raw, here)).flatten() {
+        } else if let Some(target) = (!is_shared).then(|| moved_documents(raw, here)).flatten() {
             unknown.suggested_target.get_or_insert(target);
             true
-        } else if let (Some(profiles_root), Some(current_profile)) = (profiles_root.as_deref(), current_profile.as_deref())
-            && within(&normalized, profiles_root)
-            && !within(&normalized, current_profile)
+        } else if let (Some(profiles_root), Some(current_profile)) = (profiles_root, current_profile)
+            && within(path, profiles_root)
+            && !within(path, current_profile)
             && !is_shared
         {
             true
@@ -464,19 +464,7 @@ pub(crate) fn restore_destination_unknown(
 }
 /// Whether a restore-location mapping from `source` covers `path`.
 pub(crate) fn covered_by(path: &str, source: &str) -> bool {
-    within(&normalized_path(Path::new(path)), &normalized_path(Path::new(source)))
-}
-fn normalized_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .trim_end_matches(['\\', '/'])
-        .replace('/', "\\")
-        .to_ascii_lowercase()
-}
-fn within(path: &str, parent: &str) -> bool {
-    path == parent
-        || path
-            .strip_prefix(parent)
-            .is_some_and(|rest| rest.starts_with('\\'))
+    within(Path::new(path), Path::new(source))
 }
 fn snapshots(history: Option<&ApiGame>) -> Vec<GameSaveSnapshot> {
     let Some(history) = history else {
@@ -584,9 +572,9 @@ mod tests {
     #[test]
     fn a_path_that_ends_at_users_is_not_a_moved_documents_folder() {
         let here = here(r"C:\Users\P\OneDrive\Documents");
-        assert_eq!(moved_documents(r"d:\games\foo\users", r"D:\Games\Foo\Users", &here), None);
-        assert_eq!(moved_documents(r"c:\users", r"C:\Users", &here), None);
-        assert_eq!(moved_documents(r"c:\users\old", r"C:\Users\Old", &here), None);
+        assert_eq!(moved_documents(r"D:\Games\Foo\Users", &here), None);
+        assert_eq!(moved_documents(r"C:\Users", &here), None);
+        assert_eq!(moved_documents(r"C:\Users\Old", &here), None);
     }
     #[test]
     fn another_users_documents_are_offered_this_users() {
@@ -665,6 +653,7 @@ Registry Game:
                 paths: Vec::new(),
                 install_path: None,
                 auto_backup: false,
+                elsewhere: Vec::new(),
             }],
             ..Default::default()
         };

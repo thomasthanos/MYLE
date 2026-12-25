@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use super::models::{GAME_SAVES_SETTINGS_VERSION, GameSavesSettings, RootSource};
 use super::{atomic, detection};
+use crate::paths;
 const SETTINGS_FILE: &str = "settings.json";
 pub(crate) fn config_root(app: &AppHandle) -> Result<PathBuf, String> {
     let _ = app;
@@ -50,7 +51,7 @@ fn has_user_configuration(value: &GameSavesSettings, default: &Path) -> bool {
         || !value.path_mappings.is_empty()
         || !value.auto_backup_excluded_game_ids.is_empty()
         || value.roots.iter().any(|root| root.source == RootSource::Manual)
-        || value.backup_folder.as_deref().is_some_and(|folder| !same_location(Path::new(folder), default))
+        || value.backup_folder.as_deref().is_some_and(|folder| !paths::same(Path::new(folder), default))
 }
 pub(crate) fn load_from_root(root: &Path) -> Result<GameSavesSettings, String> {
     load_from_path(&root.join(SETTINGS_FILE))
@@ -117,14 +118,14 @@ pub(crate) fn recover_backup_folder(
     if validate_backup_folder(app, &folder, value).is_err() {
         return Ok(false);
     }
-    value.backup_folder_chosen = Some(preferred.is_some_and(|hint| same_location(Path::new(hint), &folder)));
+    value.backup_folder_chosen = Some(preferred.is_some_and(|hint| paths::same(Path::new(hint), &folder)));
     value.backup_folder = Some(folder.to_string_lossy().into_owned());
     Ok(true)
 }
 fn may_recover_backup_folder(value: &GameSavesSettings, default: &Path) -> bool {
     value.backup_folder_chosen != Some(true)
         && value.backup_folder.as_deref().is_none_or(|current| {
-            same_location(Path::new(current), default) || value.backup_folder_chosen == Some(false)
+            paths::same(Path::new(current), default) || value.backup_folder_chosen == Some(false)
         })
 }
 fn recovered_backup_folder(
@@ -144,27 +145,23 @@ fn recovered_backup_folder(
     if let Some(preferred) = preferred.filter(|path| !path.trim().is_empty()) {
         let preferred = Path::new(preferred);
         if preferred.is_absolute() && has_backup_history(preferred) {
-            return current.is_none_or(|current| !same_location(current, preferred))
+            return current.is_none_or(|current| !paths::same(current, preferred))
                 .then(|| preferred.to_path_buf());
         }
     }
     // Ordinary startup keeps its earlier discovery, even if that cloud drive is temporarily offline. Only a verified account hint can supersede it.
-    if current_has_history || current.is_some_and(|current| !same_location(current, default)) {
+    if current_has_history || current.is_some_and(|current| !paths::same(current, default)) {
         return None;
     }
     let mut found = Vec::<PathBuf>::new();
     for candidate in candidates {
-        if !found.iter().any(|known| same_location(known, candidate) || paths_equal(known, candidate))
+        if !found.iter().any(|known| paths::same(known, candidate) || paths_equal(known, candidate))
             && has_backup_history(candidate)
         {
             found.push(candidate.clone());
         }
     }
     (found.len() == 1).then(|| found.remove(0))
-}
-pub(crate) fn same_location(a: &Path, b: &Path) -> bool {
-    let normal = |path: &Path| path.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
-    normal(a) == normal(b)
 }
 /// MYLE writes full zip snapshots. Require their Ludusavi mapping and a
 /// mapped snapshot on disk: an empty folder or an orphan zip is no history.
@@ -230,7 +227,7 @@ fn normalize(settings: &mut GameSavesSettings) {
     }
     settings
         .custom_games
-        .retain(|game| !game.name.trim().is_empty() && !game.paths.is_empty());
+        .retain(|game| !game.name.trim().is_empty() && !(game.paths.is_empty() && game.elsewhere.is_empty()));
     for game in &mut settings.custom_games {
         game.paths.retain(|path| !path.trim().is_empty());
         game.paths.sort_by_key(|path| path.to_ascii_lowercase());
@@ -301,17 +298,17 @@ pub(crate) fn validate_backup_folder_for_root(
         return Err("Choose a folder, not the root of a drive.".into());
     }
     let config = resolved_normalized(config_root)?;
-    if overlaps(&candidate, &config) {
+    if paths::overlap(&candidate, &config) {
         return Err("The backup folder cannot contain the application's settings.".into());
     }
     if let Ok(windir) = std::env::var("WINDIR")
-        && overlaps(&candidate, &resolved_normalized(Path::new(&windir))?)
+        && paths::overlap(&candidate, &resolved_normalized(Path::new(&windir))?)
     {
         return Err("The backup folder cannot be inside the Windows folder.".into());
     }
     for variable in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
         if let Some(program_files) = std::env::var_os(variable)
-            && overlaps(&candidate, &resolved_normalized(Path::new(&program_files))?)
+            && paths::overlap(&candidate, &resolved_normalized(Path::new(&program_files))?)
         {
             return Err("The backup folder cannot be inside Program Files.".into());
         }
@@ -321,7 +318,7 @@ pub(crate) fn validate_backup_folder_for_root(
         let Ok(root_path) = resolved_normalized(Path::new(&root.path)) else {
             continue;
         };
-        if overlaps(&candidate, &root_path) {
+        if paths::overlap(&candidate, &root_path) {
             return Err(format!(
                 "The backup folder cannot overlap the game folder {}.",
                 root.path
@@ -333,7 +330,7 @@ pub(crate) fn validate_backup_folder_for_root(
             let Ok(game_path) = resolved_normalized(Path::new(path)) else {
                 continue;
             };
-            if overlaps(&candidate, &game_path) {
+            if paths::overlap(&candidate, &game_path) {
                 return Err(format!(
                     "The backup folder cannot overlap the save folder for {}.",
                     game.name
@@ -447,21 +444,6 @@ fn resolved_normalized(path: &Path) -> Result<PathBuf, String> {
     }
     Ok(resolved.components().collect())
 }
-pub(crate) fn overlaps(a: &Path, b: &Path) -> bool {
-    let a = a
-        .to_string_lossy()
-        .trim_end_matches(['\\', '/'])
-        .to_ascii_lowercase();
-    let b = b
-        .to_string_lossy()
-        .trim_end_matches(['\\', '/'])
-        .to_ascii_lowercase();
-    a == b
-        || a.strip_prefix(&b)
-            .is_some_and(|rest| rest.starts_with(['\\', '/']))
-        || b.strip_prefix(&a)
-            .is_some_and(|rest| rest.starts_with(['\\', '/']))
-}
 pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
     let Ok(a) = resolved_normalized(a) else {
         return false;
@@ -469,13 +451,11 @@ pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
     let Ok(b) = resolved_normalized(b) else {
         return false;
     };
-    a.to_string_lossy()
-        .trim_end_matches(['\\', '/'])
-        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
+    paths::same(&a, &b)
 }
 fn reject_overlap(candidate: &Path, protected: &Path, message: &str) -> Result<(), String> {
     let protected = resolved_normalized(protected)?;
-    if overlaps(candidate, &protected) {
+    if paths::overlap(candidate, &protected) {
         Err(message.into())
     } else {
         Ok(())
@@ -652,21 +632,6 @@ mod tests {
         let error = resolved_normalized(&folder).unwrap_err();
         assert!(error.contains("not connected") && error.contains("Google Drive"), "{error}");
         assert!(drive_connected(&std::env::temp_dir().join("not-made-yet")));
-    }
-    #[test]
-    fn overlap_is_case_insensitive_and_segment_aware() {
-        assert!(overlaps(
-            Path::new(r"C:\Games"),
-            Path::new(r"c:\games\Steam")
-        ));
-        assert!(overlaps(
-            Path::new(r"C:\Games\Steam"),
-            Path::new(r"C:\Games")
-        ));
-        assert!(!overlaps(
-            Path::new(r"C:\Games"),
-            Path::new(r"C:\Games-old")
-        ));
     }
     #[test]
     fn schedule_time_requires_twenty_four_hour_hh_mm() {

@@ -1,0 +1,376 @@
+// A vault in memory with made-up logins, for working on the page in a plain browser (`npx vite`). Loaded only by a development build (api.ts).
+import type { DeletedEntry, PasswordsApi, VaultStatus, Summary, Strength } from "./api";
+export function previewApi(): PasswordsApi {
+  let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
+  let websiteIcons = true;
+  let browserFilling = true;
+  // Stand-ins for fetched icons: a coloured mark per site.
+  const mark = (color: string, text: string) =>
+    `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${color}"/><text x="16" y="22" font-family="Segoe UI,sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">${text}</text></svg>`)}`;
+  const previewIcons: Record<string, string> = {
+    "github.com": mark("#1f2328", "Gh"),
+    "account.riotgames.com": mark("#eb0029", "R"),
+    "store.steampowered.com": mark("#1b2838", "S"),
+    "netflix.com": mark("#e50914", "N"),
+    "discord.com": mark("#5865f2", "D"),
+    "accounts.google.com": mark("#4285f4", "G"),
+    "spotify.com": mark("#1db954", "S"),
+  };
+  const now = Math.floor(Date.now() / 1000);
+  const passwords = new Map<string, string>([
+    ["1", "k8#Vq2!zLp9wRt"],
+    ["2", "hunter2"],
+    ["3", "hunter2"],
+    ["4", "Correct-Horse-Battery-Staple-42"],
+    ["5", "Netflix-and-2024"],
+    ["6", "q7!Lm2#Vx9@Rt4$w"],
+    ["7", "Gz8#nQ2!pW5&kR9m"],
+    ["8", "spotify-music-1"],
+    ["9", "admin"],
+    ["10", "hunter2"],
+  ]);
+  const made: Omit<Summary, "passwordSince">[] = [
+    { id: "1", title: "GitHub", username: "thomas@example.com", urls: ["https://github.com/login"], apps: [], notes: "", favorite: true, folder: "Work", updatedAt: now - 3600, hasPassword: true, strength: "strong", reused: false, historyCount: 2, hasTotp: true, passkeys: [{ credentialId: "pk1", rpId: "github.com", userName: "thomas", userDisplayName: "Thomas", createdAt: now - 86400 * 4 }] },
+    { id: "2", title: "Old forum", username: "tommy", urls: ["https://forum.example.org"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 40, hasPassword: true, strength: "weak", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
+    { id: "3", title: "Riot Games", username: "tommy_gg", urls: ["https://account.riotgames.com"], apps: [{ exe: "riotclientux.exe", name: "Riot Client" }], notes: "", favorite: true, folder: "Games", updatedAt: now - 86400 * 3, hasPassword: true, strength: "weak", reused: true, historyCount: 1, hasTotp: false, passkeys: [] },
+    { id: "4", title: "Steam", username: "thomas_steam", urls: ["https://store.steampowered.com"], apps: [{ exe: "steam.exe", name: "Steam" }], notes: "Steam Guard on phone", favorite: false, folder: "Games", updatedAt: now - 86400 * 10, hasPassword: true, strength: "strong", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
+    { id: "5", title: "netflix.com", username: "family@example.com", urls: ["https://www.netflix.com/login"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 2, hasPassword: true, strength: "fair", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
+    { id: "6", title: "Discord", username: "thomas#0001", urls: ["https://discord.com/login"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 5, hasPassword: true, strength: "strong", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
+    { id: "7", title: "Google", username: "thomas@gmail.example", urls: ["https://accounts.google.com"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 8, hasPassword: true, strength: "strong", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
+    { id: "8", title: "Spotify", username: "thomas", urls: ["https://spotify.com"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 20, hasPassword: true, strength: "fair", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
+    { id: "9", title: "192.168.1.1", username: "admin", urls: ["http://192.168.1.1"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 60, hasPassword: true, strength: "weak", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
+    { id: "10", title: "account.cosmote.gr", username: "6900000000", urls: ["https://account.cosmote.gr"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 12, hasPassword: true, strength: "fair", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
+  ];
+  let items: Summary[] = made.map((item, i) => ({ ...item, passwordSince: now - 86400 * [90, 1500, 1500, 30, 200, 5, 60, 400, 900, 1500][i] }));
+  let trash: { entry: Summary; at: number }[] = [];
+  let kept: string | null = null;
+  let clipboardSeconds = 30;
+  let backupReminderDays = 90;
+  let lastBackupAt = 0;
+  let autoLockMinutes = 5;
+  let neverSites = ["shop.example", "news.example.org"];
+  const query = new URLSearchParams(location.search);
+  // ?logins=3000: a long list.
+  for (let i = 0; i < Number(query.get("logins") ?? 0); i++) {
+    items.push({ ...items[i % 10], id: `many-${i}`, title: `Site ${i + 1}`, username: `user${i}@example.com`, favorite: false, folder: ["", "Work", "Games"][i % 3], strength: "strong", reused: false });
+  }
+  let progress: ((done: number, total: number) => void) | null = null;
+  const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
+  const rate = (p: string): Strength => (!p ? "none" : p.length < 10 ? "weak" : p.length < 16 ? "fair" : "strong");
+  return {
+    async status() {
+      const mishap = query.has("restored") ? ({ kind: "restored", at: now - 7200 } as const) : query.has("lost") ? ({ kind: "lost" } as const) : null;
+      return { status, autoLockMinutes, damaged: 0, websiteIcons, clipboardSeconds, backupReminderDays, lastBackupAt, mishap };
+    },
+    async create() {
+      await wait(600);
+      status = "unlocked";
+      return "7Q2M-9KXA-4TZB-EH3R-W8NP-6DFC-JY1V-5SGK-0MQT-2BXW-HR7E-9PZC-4A";
+    },
+    async unlock(master) {
+      await wait(500);
+      if (master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
+      status = "unlocked";
+    },
+    async recover() {
+      await wait(500);
+      status = "unlocked";
+    },
+    async changeMaster() {
+      await wait(500);
+    },
+    async lock() {
+      status = "locked";
+    },
+    async touch() {},
+    async setAutoLock(minutes) {
+      autoLockMinutes = minutes;
+    },
+    async setClipboardSeconds(seconds) {
+      clipboardSeconds = seconds;
+    },
+    async setBackupReminder(days) {
+      backupReminderDays = days;
+    },
+    async recoveryNew(master) {
+      await wait(500);
+      if (master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
+      return "3KTM-9KXA-4TZB-EH3R-W8NP-6DFC-JY1V-5SGK-0MQT-2BXW-HR7E-9PZC-7Q";
+    },
+    async recoveryUse() {},
+    async recoverySave() {
+      return true;
+    },
+    async draftKeep(draft) {
+      kept = draft;
+    },
+    async draft() {
+      return kept;
+    },
+    async icons(skip) {
+      await wait(300);
+      return websiteIcons ? Object.fromEntries(Object.entries(previewIcons).filter(([host]) => !skip.includes(host))) : {};
+    },
+    async setWebsiteIcons(on) {
+      websiteIcons = on;
+    },
+    async onIcon() {
+      return () => {};
+    },
+    async list() {
+      return items.map((i) => ({ ...i }));
+    },
+    async reveal(id) {
+      return passwords.get(id) ?? "";
+    },
+    async history(id) {
+      return id === "1" ? [{ password: "old-github-pass", changedAt: now - 86400 * 90 }] : [];
+    },
+    async copy() {},
+    async totp() {
+      // A stand-in that changes like a real one.
+      const now = Math.floor(Date.now() / 1000);
+      const step = Math.floor(now / 30);
+      return { code: String((step * 7919) % 1_000_000).padStart(6, "0"), period: 30, remaining: 30 - (now % 30) };
+    },
+    async totpCheck(text) {
+      if (!/^otpauth:\/\/totp\//i.test(text.trim()) && !/^[a-z2-7\s=-]{16,}$/i.test(text.trim())) {
+        throw new Error("That is not a 2FA key: use the key the site shows (letters A–Z and digits 2–7) or its otpauth:// link.");
+      }
+      return { issuer: "", account: "", digits: 6, period: 30, algorithm: "SHA1" };
+    },
+    async totpScanClipboard() {
+      await wait(300);
+      return "otpauth://totp/GitHub:thomas?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=GitHub";
+    },
+    async totpScanFile() {
+      return null;
+    },
+    async passkeyDelete(id, credentialId) {
+      items = items.map((i) => (i.id === id ? { ...i, passkeys: i.passkeys.filter((k) => k.credentialId !== credentialId) } : i));
+    },
+    async verifyPending() {
+      return new URLSearchParams(location.search).has("verify") ? { id: 1, site: "github.com" } : null;
+    },
+    async verifyAnswer(_id, master) {
+      await wait(300);
+      if (master !== null && master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
+    },
+    async onVerify() {
+      return () => {};
+    },
+    async onVerifyCancelled() {
+      return () => {};
+    },
+    async copyText() {},
+    async save(entry) {
+      const id = entry.id ?? String(Date.now());
+      if (entry.password !== undefined) passwords.set(id, entry.password);
+      const password = passwords.get(id) ?? "";
+      const { totp, ...fields } = entry;
+      const before = items.find((i) => i.id === id);
+      const summary: Summary = {
+        ...fields,
+        id,
+        updatedAt: Math.floor(Date.now() / 1000),
+        hasPassword: !!password,
+        strength: rate(password),
+        reused: false,
+        historyCount: 0,
+        passwordSince: entry.password === undefined && before ? before.passwordSince : Math.floor(Date.now() / 1000),
+        hasTotp: totp === undefined ? !!before?.hasTotp : !!totp,
+        passkeys: before?.passkeys ?? [],
+      };
+      items = entry.id ? items.map((i) => (i.id === id ? summary : i)) : [...items, summary];
+      return id;
+    },
+    async removeMany(ids) {
+      trash = [...items.filter((i) => ids.includes(i.id)).map((entry) => ({ entry, at: Math.floor(Date.now() / 1000) })), ...trash];
+      items = items.filter((i) => !ids.includes(i.id));
+      return ids.length;
+    },
+    async move(ids, folder) {
+      items = items.map((i) => (ids.includes(i.id) ? { ...i, folder } : i));
+      return ids.length;
+    },
+    async deleted() {
+      return trash.map(({ entry, at }): DeletedEntry => ({ id: entry.id, title: entry.title, username: entry.username, urls: entry.urls, deletedAt: at, goneAt: at + 30 * 86400 }));
+    },
+    async deletedRestore(ids) {
+      items = [...items, ...trash.filter((t) => ids.includes(t.entry.id)).map((t) => t.entry)];
+      trash = trash.filter((t) => !ids.includes(t.entry.id));
+      return ids.length;
+    },
+    async deletedForget(ids) {
+      const before = trash.length;
+      trash = ids ? trash.filter((t) => !ids.includes(t.entry.id)) : [];
+      return before - trash.length;
+    },
+    async shared() {
+      return [["2", "3", "10"]];
+    },
+    async checkLeaks() {
+      for (let done = 0; done <= 8; done++) {
+        progress?.(done, 8);
+        await wait(180);
+      }
+      return { "2": 17043, "3": 17043, "10": 17043, "9": 42_000_000 };
+    },
+    async onLeaksProgress(handler) {
+      progress = handler;
+      return () => (progress = null);
+    },
+    async generate(o) {
+      if (o.kind === "passphrase") {
+        const sample = ["river", "copper", "lantern", "orbit", "maple", "quartz", "harbor", "velvet", "summit", "pebble", "meadow", "falcon"];
+        const pick = () => sample[crypto.getRandomValues(new Uint32Array(1))[0] % sample.length];
+        const count = Math.min(12, Math.max(3, o.words ?? 5));
+        const digitAt = o.number ? crypto.getRandomValues(new Uint32Array(1))[0] % count : -1;
+        return Array.from({ length: count }, (_, i) => {
+          const word = pick();
+          const shown = o.capitalize ? word[0].toUpperCase() + word.slice(1) : word;
+          return i === digitAt ? `${shown}${crypto.getRandomValues(new Uint32Array(1))[0] % 10}` : shown;
+        }).join(o.separator ?? "-");
+      }
+      const sets = [o.lower && "abcdefghjkmnpqrstuvwxyz", o.upper && "ABCDEFGHJKLMNPQRSTUVWXYZ", o.digits && "23456789", o.symbols && "!@#$%^&*-_=+?"].filter(Boolean).join("");
+      return Array.from(crypto.getRandomValues(new Uint32Array(o.length)), (n) => sets[n % sets.length]).join("");
+    },
+    async strength(password) {
+      return rate(password);
+    },
+    async importPick() {
+      return { path: "C:\\Users\\You\\Downloads\\Chrome Passwords.csv", backup: false, count: 42, sample: [["reddit.com", "me"], ["Netflix", "me@example.com"]], withTotp: 6, withPasskeys: 2, withHistory: 11, leftOut: ["3 cards", "1 secure note"] };
+    },
+    async importFile() {
+      await wait(400);
+      return { added: 30, completed: 6, same: 6 };
+    },
+    async deleteAll(_master, withPasskeys) {
+      const keep = withPasskeys ? [] : items.filter((i) => i.passkeys.length);
+      const deleted = items.length - keep.length;
+      items = keep.map((i) => ({ ...i, hasPassword: false }));
+      return { deleted, stripped: keep.length, keptWithPasskeys: keep.length, damaged: 0 };
+    },
+    async exportApple() {
+      return true;
+    },
+    async exportCsv(master) {
+      await wait(400);
+      if (master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
+      return "C:\\Users\\You\\Documents\\passwords.csv";
+    },
+    async exportCsvDelete() {},
+    async exportBackup() {
+      await wait(400);
+      lastBackupAt = Math.floor(Date.now() / 1000);
+      return "C:\\Users\\You\\Documents\\passwords.myle-vault";
+    },
+    async sync() {
+      await wait(300);
+      return { state: "signedOut" };
+    },
+    async useAccountVault() {},
+    async helloStatus() {
+      return { available: true, enabled: status === "locked" };
+    },
+    async helloEnable() {
+      await wait(500);
+    },
+    async helloDisable() {},
+    async helloUnlock() {
+      await wait(700);
+      status = "unlocked";
+    },
+    async browserGet() {
+      const seconds = Math.floor(Date.now() / 1000);
+      const connected = new URLSearchParams(location.search).has("browser-connected");
+      return {
+        enabled: browserFilling,
+        extensionDir: "C:\\Users\\You\\AppData\\Local\\ThomasThanos\\MakeYourLifeEasier\\extension",
+        registrationError: null,
+        lastContact: connected
+          ? { browser: "Edge", at: seconds - 95, copy: new URLSearchParams(location.search).has("folder-copy") ? "folder" : "store" }
+          : null,
+        installedBrowsers: [
+          { name: "Chrome", family: "chromium", extensionInstalled: connected, contact: connected ? { browser: "Chrome", at: seconds - 7200, copy: "folder", version: "11.1.1" } : null },
+          { name: "Edge", family: "chromium", extensionInstalled: connected, contact: connected ? { browser: "Edge", at: seconds - 95, copy: "store", version: "12.0.0" } : null },
+          { name: "Brave", family: "chromium", extensionInstalled: false, contact: null },
+          { name: "Firefox", family: "firefox", extensionInstalled: connected, contact: null },
+        ],
+        lastRefusal: null,
+        vault: status,
+        now: seconds,
+        bundledVersion: "12.0.0",
+        serverListening: !new URLSearchParams(location.search).has("not-listening"),
+        serverError: new URLSearchParams(location.search).has("not-listening") ? "Access is denied. (os error 5)" : null,
+        lastServedAt: connected ? Date.now() - 95_000 : null,
+        elevated: new URLSearchParams(location.search).has("elevated"),
+      };
+    },
+    async browserSet(enabled) {
+      browserFilling = enabled;
+    },
+    async browserRepair() {
+      await wait(400);
+    },
+    async openExtensionDir() {},
+    async browserOpenStore() {},
+    async never() {
+      if (status !== "unlocked") throw new Error("The vault is locked.");
+      return [...neverSites];
+    },
+    async neverRemove(site) {
+      neverSites = neverSites.filter((had) => had !== site);
+    },
+    async generatorOptions() {
+      return null;
+    },
+    async keepGenerator() {},
+    async onBrowserContact() {
+      return () => {};
+    },
+    async windowsHotkey() {
+      return "Ctrl+Shift+L";
+    },
+    async windowsFill() {
+      await wait(300);
+    },
+    async windowsMatches() {
+      return new URLSearchParams(location.search).has("windows-linked") ? [{ id: "3", exact: true }, { id: "4", exact: false }] : [];
+    },
+    async windowsLink() {},
+    async pickProgram() {
+      return "C:\\Riot Games\\Riot Client\\RiotClientServices.exe";
+    },
+    async onChanged() {
+      return () => {};
+    },
+    async onLocked() {
+      return () => {};
+    },
+    async onLocking(handler) {
+      // ?locking: the notice, a moment after the page opens.
+      if (query.has("locking")) setTimeout(() => handler(30), 3000);
+      return () => {};
+    },
+    async onSynced() {
+      return () => {};
+    },
+    async appHidden() {
+      return false;
+    },
+    async updateCheck() {
+      return new URLSearchParams(location.search).has("update")
+        ? { version: "1.1.0", notes: "https://github.com/thomasthanos/MYLE/releases", url: "https://downloads.thomast.uk/MYLE-Passwords.apk" }
+        : null;
+    },
+    async updateDownload() {
+      await wait(900);
+      return "/cache/updates/MYLE-Passwords-9.9.9.apk";
+    },
+    async updateInstall() {},
+    async onUpdateProgress() {
+      return () => {};
+    },
+  };
+}

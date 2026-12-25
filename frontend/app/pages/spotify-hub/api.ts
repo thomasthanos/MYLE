@@ -10,16 +10,16 @@ export type SpotifyHubStage =
   | "uninstalling"
   | "cleaning"
   | "finalizing";
-export type SpotifyHubResult = "done" | "cancelled" | "partial" | "needsAdmin";
-export interface DetectedInstall {
+type SpotifyHubResult = "done" | "cancelled" | "partial" | "needsAdmin";
+interface DetectedInstall {
   installed: boolean;
   version: string | null;
 }
-export interface SpicetifyState extends DetectedInstall {
+interface SpicetifyState extends DetectedInstall {
   healthy: boolean;
   applied: boolean;
 }
-export interface MarketplaceState {
+interface MarketplaceState {
   installed: boolean;
   version: string | null;
 }
@@ -27,7 +27,7 @@ export interface SpotifyHubReleases {
   cli: string;
   marketplace: string;
 }
-export interface SpotifyHubPrerequisites {
+interface SpotifyHubPrerequisites {
   desktopSpotify: boolean;
   supported: boolean;
   message: string | null;

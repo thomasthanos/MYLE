@@ -1,15 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { cubicOut } from "svelte/easing";
-  import type { TransitionConfig } from "svelte/transition";
+  import { slide } from "svelte/transition";
   import Radar from "@lucide/svelte/icons/radar";
   import History from "@lucide/svelte/icons/history";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
-  import Search from "@lucide/svelte/icons/search";
+  import SearchX from "@lucide/svelte/icons/search-x";
   import CheckCheck from "@lucide/svelte/icons/check-check";
   import Check from "@lucide/svelte/icons/check";
-  import X from "@lucide/svelte/icons/x";
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import FolderMinus from "@lucide/svelte/icons/folder-minus";
   import FolderX from "@lucide/svelte/icons/folder-x";
   import FolderDown from "@lucide/svelte/icons/folder-down";
@@ -19,19 +17,21 @@
   import Mic from "@lucide/svelte/icons/mic";
   import MapPin from "@lucide/svelte/icons/map-pin";
   import AppWindow from "@lucide/svelte/icons/app-window";
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Info from "@lucide/svelte/icons/info";
   import Copy from "@lucide/svelte/icons/copy";
-  import Clock from "@lucide/svelte/icons/clock";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import Trash from "@lucide/svelte/icons/trash";
-  import Recycle from "@lucide/svelte/icons/recycle";
   import Bell from "@lucide/svelte/icons/bell";
   import ShieldAlert from "@lucide/svelte/icons/shield-alert";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import ExternalLink from "@lucide/svelte/icons/external-link";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import Disclosure from "../../../lib/components/Disclosure.svelte";
+  import EmptyState from "../../../lib/components/EmptyState.svelte";
   import ProgressBar from "../../../lib/components/ProgressBar.svelte";
+  import SearchField from "../../../lib/components/SearchField.svelte";
   import CleanupDialog from "../../../lib/components/CleanupDialog.svelte";
   import Select, { type SelectOption } from "../../../lib/components/Select.svelte";
   import { toast } from "../../../lib/toast.svelte";
@@ -175,7 +175,7 @@
 
   function extractIdleDays(detail: string): string | null {
     const match = detail.match(/(\d+)\s+days?/i);
-    return match ? `${match[1]}d idle` : null;
+    return match ? `Idle for ${match[1]} days` : null;
   }
 
   function isEmptyFolder(detail: string): boolean {
@@ -186,104 +186,49 @@
     void health.checkElevated();
   });
 
-  function dockSlide(node: HTMLElement, { duration = 220, easing = cubicOut } = {}): TransitionConfig {
-    const style = getComputedStyle(node);
-    const opacity = +style.opacity || 1;
-    const height = parseFloat(style.height) || 0;
-    const paddingTop = parseFloat(style.paddingTop) || 0;
-    const paddingBottom = parseFloat(style.paddingBottom) || 0;
-    const marginTop = parseFloat(style.marginTop) || 0;
-    const marginBottom = parseFloat(style.marginBottom) || 0;
-    const borderTopWidth = parseFloat(style.borderTopWidth) || 0;
-    const borderBottomWidth = parseFloat(style.borderBottomWidth) || 0;
-
-    return {
-      duration,
-      easing,
-      css: (t: number) =>
-        `overflow: hidden; ` +
-        `opacity: ${t * opacity}; ` +
-        `height: ${t * height}px; ` +
-        `padding-top: ${t * paddingTop}px; ` +
-        `padding-bottom: ${t * paddingBottom}px; ` +
-        `margin-top: ${t * marginTop}px; ` +
-        `margin-bottom: ${t * marginBottom}px; ` +
-        `border-top-width: ${t * borderTopWidth}px; ` +
-        `border-bottom-width: ${t * borderBottomWidth}px; ` +
-        `min-height: 0;`
-    };
-  }
 </script>
 
 <section class="health" aria-label="Software Health">
   <header class="overview">
-    <div>
-      <h2>Software Health</h2>
-      <p>Find leftovers, clean temporary files, or manage app settings.</p>
-    </div>
+    <p>Finds what uninstalled programs left behind, and the settings apps keep.</p>
     <div class="actions">
       {#if health.appElevated === false}
-        <button
-          class="btn admin-btn"
-          type="button"
-          disabled={disabled}
-          title="Run MYLE as Administrator for full access to clean protected leftover folders and registry keys"
-          onclick={() => health.relaunchElevated()}
-        >
-          <ShieldAlert size={15} /> Run as Administrator
-        </button>
+        <button class="btn ghost" type="button" {disabled} title="Protected folders and registry keys need it" onclick={() => health.relaunchElevated()}><ShieldAlert size={15} /> Restart as administrator</button>
       {:else if health.appElevated === true}
-        <span class="admin-badge" title="Running with Administrator privileges (Full access to all system files and registry)">
-          <ShieldCheck size={14} /> Administrator Mode
-        </span>
+        <span class="page-status" title="Every system folder and the whole registry can be cleaned"><ShieldCheck size={14} /> Runs as administrator</span>
       {/if}
       {#if health.restore.length}
-        <button class="btn" disabled={disabled} aria-expanded={showRestore} onclick={() => showRestore = !showRestore}><History size={15} /> History ({health.restore.length})</button>
+        <button class="btn" {disabled} aria-expanded={showRestore} onclick={() => showRestore = !showRestore}><History size={15} /> History <span class="count">{health.restore.length}</span></button>
       {/if}
-      <button class="btn" disabled={disabled} onclick={() => health.scan()}>
-        {#if health.scanning}<LoaderCircle size={15} class="spin" />{:else}<Radar size={15} />{/if}
-        {health.scanning ? "Scanning…" : "Scan software"}
-      </button>
-      <button class="btn primary" type="button" disabled={disabled} bind:this={scanAndCleanButton} onclick={() => health.scanAndClean()}
-        title="Scan cleanup categories and move verified files to the Recycle Bin">
-        <Sparkles size={15} /> Scan &amp; clean
-      </button>
+      <button class="btn" {disabled} onclick={() => health.scan()}><Radar size={15} class={health.scanning ? "spin" : undefined} /> {health.scanning ? "Scanning…" : "Scan"}</button>
+      <button class="btn primary" type="button" {disabled} bind:this={scanAndCleanButton} onclick={() => health.scanAndClean()} title="Scans, and moves what is surely left over to the Recycle Bin"><Sparkles size={15} /> Scan and clean</button>
     </div>
   </header>
 
   {#if !cleanupRun && (health.scanning || health.operation)}
     <div class="work surface" role="status">
       {#if health.operation}
-        <span>{health.operation.current || "Finishing changes…"}<b>{health.operation.done}/{health.operation.total}</b></span>
+        <p>{health.operation.current || "Finishing changes…"}<b>{health.operation.done}/{health.operation.total}</b></p>
         <ProgressBar value={health.operation.total ? health.operation.done / health.operation.total : 0} label="Software Health changes" />
       {:else}
-        <span>
-          <span class="work-label">
-            <LoaderCircle size={14} class="spin" />
-            <span>{health.running.size ? `Scanning ${[...health.running].map(moduleTitle).join(", ")}…` : "Preparing scan…"}</span>
-          </span>
-          <b>{health.done}/{health.total}</b>
-        </span>
+        <p>{health.running.size ? `Scanning ${[...health.running].map(moduleTitle).join(", ")}…` : "Getting ready…"}<b>{health.done}/{health.total}</b></p>
         <ProgressBar value={health.fraction} label="Software Health scan" />
       {/if}
     </div>
   {/if}
 
   {#if !cleanupRun && health.lastResults.length && !disabled}
-    <div class="outcome" role="status">
-      <CheckCheck size={16} />
-      <span>{lastSucceeded} completed{lastFailed ? ` · ${lastFailed} need attention` : " · Changes applied"}</span>
-    </div>
+    <p class="outcome" role="status"><CheckCheck size={15} /> {lastSucceeded} done{lastFailed ? `, ${lastFailed} need attention` : ""}</p>
   {/if}
 
   {#if showRestore}
     <section class="history surface" aria-label="Change history">
-      <h3>Change history</h3>
+      <h3 class="section-title">What was changed</h3>
       {#each health.restore as entry (entry.id)}
         <div class="history-row">
           <div><strong>{entry.title}</strong><small>{moduleTitle(entry.module)} · {new Date(entry.at).toLocaleString()}</small></div>
-          {#if entry.undo.kind === "recycled"}<span class="muted">Restore from Windows Recycle Bin</span>
-          {:else}<button class="btn small" disabled={disabled} onclick={() => health.undo(entry)}><RotateCcw size={13} /> Restore</button>{/if}
+          {#if entry.undo.kind === "recycled"}<span class="muted">In the Recycle Bin of Windows</span>
+          {:else}<button class="btn small" {disabled} onclick={() => health.undo(entry)}><RotateCcw size={13} /> Restore</button>{/if}
         </div>
       {/each}
     </section>
@@ -308,68 +253,46 @@
         </label>
       </div>
       <div class="search-row">
-        <label class="search"><Search size={16} /><input class="input" type="search" bind:value={query} aria-label="Search software results" placeholder="Search apps or paths…" /></label>
-        <Select bind:value={sort} options={sortOptions} ariaLabel="Sort results" minWidth="135px" align="end" />
+        <SearchField main label="Search the results" placeholder="Search apps or folders" bind:value={query} />
+        <Select bind:value={sort} options={sortOptions} ariaLabel="Sort results" minWidth="150px" align="end" />
       </div>
-      <div class="filters" aria-label="Result filters">
-        {#each filters as f}<button class="chip" class:active={filter === f.id} aria-pressed={filter === f.id} onclick={() => filter = f.id}>{f.label}</button>{/each}
-      </div>
-
-      {#if rows.length > 0}
-        <div class="list-tools">
-          <div class="tools-left">
-            <span class="results-badge" tabindex="-1" bind:this={resultsSummary} aria-label={pageCount > 1 ? `${rows.length} results, page ${currentPage} of ${pageCount}` : undefined}>
-              <strong>{rows.length}</strong> {rows.length === 1 ? "result" : "results"}
-            </span>
-            {#if health.selected.size}
-              <span class="selection-pill">
-                <Check size={12} /> {health.selected.size} selected
-              </span>
-            {/if}
-          </div>
-          <div class="tools-actions">
-            {#if rows.some((f) => f.recommended)}
-              <button class="tool-btn recommend-btn" disabled={disabled} onclick={chooseRecommended}>
-                <Sparkles size={13} /> Select recommended
-              </button>
-            {/if}
-            <button class="tool-btn" disabled={disabled || !rows.some((f) => f.actions.length)} onclick={() => health.selected = selectResults(health.selected, rows)}>
-              <CheckCheck size={13} /> Select all results
-            </button>
-            {#if health.selected.size}
-              <button class="tool-btn clear-btn" disabled={disabled} onclick={() => health.selected = new Set()}>
-                <X size={13} /> Clear selection
-              </button>
-            {/if}
-          </div>
+      <div class="list-tools">
+        <div class="chips" role="group" aria-label="Show">
+          {#each filters as f (f.id)}<button class="chip" class:active={filter === f.id} aria-pressed={filter === f.id} onclick={() => filter = f.id}>{f.label}</button>{/each}
         </div>
-      {/if}
+        {#if rows.length > 0}
+          <span class="summary" tabindex="-1" bind:this={resultsSummary} aria-label={pageCount > 1 ? `${rows.length} results, page ${currentPage} of ${pageCount}` : undefined}>{rows.length} {rows.length === 1 ? "result" : "results"}</span>
+          <div class="tools-actions">
+            {#if rows.some((f) => f.recommended)}<button class="btn small" {disabled} onclick={chooseRecommended}><Sparkles size={13} /> Select recommended</button>{/if}
+            <button class="btn small ghost" disabled={disabled || !rows.some((f) => f.actions.length)} onclick={() => health.selected = selectResults(health.selected, rows)}>Select all</button>
+            {#if health.selected.size}<button class="btn small ghost" {disabled} onclick={() => health.selected = new Set()}>Clear</button>{/if}
+          </div>
+        {/if}
+      </div>
       {#if categoryError}<p class="error" role="alert">{categoryError}</p>{/if}
       {#if category === "cleanup" || category === "controls"}
         {#each MODULES.filter((m) => CLEANUP_MODULES.has(m.id) === (category === "cleanup") && health.reports[m.id]?.error) as m}<p class="error" role="alert">{m.title}: {health.reports[m.id].error}</p>{/each}
       {/if}
 
       {#if health.appElevated === false && rows.some((f) => f.flags.some((fl) => fl.toLowerCase().includes("admin")))}
-        <div class="admin-callout surface">
-          <div class="admin-callout-info">
-            <ShieldAlert size={18} class="admin-callout-icon" />
-            <div>
-              <strong>Some leftovers require Administrator privileges</strong>
-              <p>Protected folders in ProgramData, Program Files, or system registry entries need administrator rights to be removed.</p>
-            </div>
-          </div>
-          <button class="btn primary small" disabled={disabled} onclick={() => health.relaunchElevated()}>
-            <ShieldCheck size={14} /> Restart as Administrator
-          </button>
+        <div class="message">
+          <Banner tone="warn">
+            Some of these are in protected folders or registry keys, and can only be removed by an administrator.
+            {#snippet actions()}<button class="btn small" {disabled} onclick={() => health.relaunchElevated()}>Restart as administrator</button>{/snippet}
+          </Banner>
         </div>
       {/if}
 
       {#if !rows.length}
-        <div class="empty">
-          <Radar size={32} />
-          <h3>{!Object.keys(health.reports).length ? "Start with a software scan" : query || filter !== "all" ? "No matching results" : "No results in this category"}</h3>
-          <p>{!Object.keys(health.reports).length ? "Scan for leftovers and app settings, or clean verified files automatically." : "Choose another category or change your filters."}</p>
-        </div>
+        {#if !Object.keys(health.reports).length}
+          <EmptyState icon={Radar} title="Start with a scan">It looks for leftovers and app settings, and changes nothing by itself.</EmptyState>
+        {:else if query || filter !== "all"}
+          <EmptyState icon={SearchX} title="Nothing matches">
+            {#snippet actions()}<button class="btn" onclick={() => { query = ""; filter = "all"; }}>Show all results</button>{/snippet}
+          </EmptyState>
+        {:else}
+          <EmptyState icon={CheckCheck} title="Nothing here">This category is clean.</EmptyState>
+        {/if}
       {:else}
         <ul class="list" aria-label="Software results">
           {#each visibleRows as f (f.id)}
@@ -377,7 +300,7 @@
             {@const hasFailure = !!health.failures[f.id]}
             {@const PermissionIcon = f.module === "permissions" ? (permissionIcons[f.flags[0]] ?? AppWindow) : null}
             {@const ModuleIcon = PermissionIcon ?? (moduleIcons[f.module] ?? FolderX)}
-            <li class="card-item" class:selected={isSelected} class:failed={hasFailure}>
+            <li class="card-item surface" class:selected={isSelected} class:failed={hasFailure}>
               <div class="card-top">
                 <label class="checkbox-wrap">
                   <input
@@ -390,52 +313,27 @@
                   />
                 </label>
 
-                <div class="icon-bubble module-{f.module}">
-                  <ModuleIcon size={17} strokeWidth={1.8} />
-                </div>
+                <span class="tile" aria-hidden="true"><ModuleIcon size={17} strokeWidth={1.8} /></span>
 
                 <div class="card-main">
                   <div class="card-header-row">
                     <div class="title-group">
                       <strong class="item-title">{f.title}</strong>
-                      {#if f.app && !f.title.startsWith(f.app)}
-                        <span class="tag subtle">{f.app}</span>
-                      {/if}
-                      {#if f.module === "permissions" && f.flags[0]}
-                        <span class="tag capability">{f.flags[0]}</span>
-                      {/if}
-                      {#if f.recommended}
-                        <span class="tag recommended">
-                          <ShieldCheck size={11} /> Recommended
-                        </span>
-                      {:else if f.actions.length && f.cleanupAction}
-                        <span class="tag review">Manual choice</span>
-                      {/if}
-                      {#if f.enabled !== null}
-                        <span class="tag status" class:active-status={f.enabled}>
-                          {f.module === "permissions" ? (f.enabled ? "Allowed" : "Blocked") : (f.enabled ? "On" : "Off")}
-                        </span>
-                      {/if}
-                      {#if isEmptyFolder(f.detail)}
-                        <span class="tag subtle"><FolderMinus size={11} /> Empty</span>
-                      {/if}
-                      {#if extractIdleDays(f.detail)}
-                        <span class="tag subtle"><Clock size={11} /> {extractIdleDays(f.detail)}</span>
-                      {/if}
+                      {#if f.app && !f.title.startsWith(f.app)}<Badge>{f.app}</Badge>{/if}
+                      {#if f.module === "permissions" && f.flags[0]}<Badge>{f.flags[0]}</Badge>{/if}
+                      {#if f.recommended}<Badge tone="good">Recommended</Badge>{:else if f.actions.length && f.cleanupAction}<Badge tone="warn">Look first</Badge>{/if}
+                      {#if f.enabled !== null}<Badge tone={f.enabled ? "good" : "plain"}>{f.module === "permissions" ? (f.enabled ? "Allowed" : "Blocked") : (f.enabled ? "On" : "Off")}</Badge>{/if}
+                      {#if isEmptyFolder(f.detail)}<Badge>Empty</Badge>{/if}
+                      {#if extractIdleDays(f.detail)}<Badge>{extractIdleDays(f.detail)}</Badge>{/if}
                     </div>
 
                     <div class="meta-col">
                       {#if f.module === "permissions" && f.actions.length === 1}
-                        <button class="btn small action-trigger" disabled={disabled} onclick={() => health.applyBatch([{ id: f.id, action: f.actions[0] }])}>
+                        <button class="btn small" {disabled} onclick={() => health.applyBatch([{ id: f.id, action: f.actions[0] }])}>
                           {ACTION_LABELS[f.actions[0]]}
                         </button>
                       {:else}
-                        <span class="action-badge">
-                          {#if f.cleanupAction === "recycle" || f.actions.includes("recycle")}
-                            <Recycle size={11} />
-                          {/if}
-                          <small>{f.cleanupAction ? ACTION_LABELS[health.overrides[f.id] ?? f.cleanupAction] : (!f.actions.length ? "Information only" : f.actions.map((a) => ACTION_LABELS[a]).join(" / "))}</small>
-                        </span>
+                        <span class="action">{f.cleanupAction ? ACTION_LABELS[health.overrides[f.id] ?? f.cleanupAction] : (!f.actions.length ? "Only to know" : f.actions.map((a) => ACTION_LABELS[a]).join(" / "))}</span>
                       {/if}
                       {#if f.size !== null}
                         <strong class="size-text">{formatSize(f.size)}</strong>
@@ -446,28 +344,18 @@
                   <p class="detail-text">{humanizeDetail(f.detail)}</p>
 
                   {#if hasFailure}
-                    <div class="failure-callout" role="status">
-                      <CircleAlert size={15} class="failure-icon" />
-                      <div class="failure-body">
-                        {#if isSharingViolation(health.failures[f.id])}
-                          {@const appName = f.title.includes(":") ? f.title.split(":")[0].trim() : f.title}
-                          <strong class="failure-title">In use: {appName} is currently open</strong>
-                          <p class="failure-sub">
-                            Windows cannot clean these files while {appName} is running. Please close {appName} completely (from system tray/taskbar), then click Retry.
-                          </p>
-                        {:else if health.failures[f.id].includes("code 120") || health.failures[f.id].toLowerCase().includes("administrator") || health.failures[f.id].toLowerCase().includes("access denied")}
-                          <strong class="failure-title">{health.failures[f.id]}</strong>
-                          <p class="failure-sub">
-                            This item requires Administrator privileges.
-                            {#if health.appElevated === false}
-                              <button type="button" class="link-btn" onclick={() => health.relaunchElevated()}>Restart MYLE as Administrator</button> to clean it.
-                            {/if}
-                          </p>
-                        {:else}
-                          <strong class="failure-title">{health.failures[f.id]}</strong>
-                        {/if}
-                      </div>
-                    </div>
+                    {@const failure = health.failures[f.id]}
+                    {@const appName = f.title.split(":")[0].trim()}
+                    {#if isSharingViolation(failure)}
+                      <Banner tone="bad" title="{appName} is open">Windows does not remove files a program is using. Close it completely, also next to the clock, then try again.</Banner>
+                    {:else if failure.includes("code 120") || failure.toLowerCase().includes("administrator") || failure.toLowerCase().includes("access denied")}
+                      <Banner tone="bad" title={failure}>
+                        Only an administrator can remove it.
+                        {#snippet actions()}{#if health.appElevated === false}<button type="button" class="btn small" onclick={() => health.relaunchElevated()}>Restart as administrator</button>{/if}{/snippet}
+                      </Banner>
+                    {:else}
+                      <Banner tone="bad">{failure}</Banner>
+                    {/if}
                   {/if}
 
                   {#if health.kept[f.id] && !hasFailure}
@@ -477,34 +365,14 @@
                     </div>
                   {/if}
 
-                  <details class="card-details">
-                    <summary class="details-summary">
-                      <ChevronRight size={13} class="disclosure-arrow" />
-                      <span>Details{f.actions.includes("forceClean") ? " & cleanup options" : ""}</span>
-                    </summary>
-
+                  <Disclosure title={f.actions.includes("forceClean") ? "Details and options" : "Details"}>
                     <div class="details-pane">
                       {#if f.path}
                         <div class="path-box">
                           <Folder size={14} class="path-folder-icon" />
                           <code class="path-code" title={f.path}>{f.path}</code>
-                          <div class="path-actions">
-                            <button type="button" class="mini-btn" title="Copy path" onclick={() => copyPath(f.path, f.id)}>
-                              {#if copiedId === f.id}
-                                <Check size={13} class="success-color" />
-                                <span class="btn-text">Copied</span>
-                              {:else}
-                                <Copy size={13} />
-                                <span class="btn-text">Copy</span>
-                              {/if}
-                            </button>
-                            {#if isFileSystemPath(f.path)}
-                              <button type="button" class="mini-btn" title="Open in File Explorer" onclick={() => openInExplorer(f.path)}>
-                                <ExternalLink size={13} />
-                                <span class="btn-text">Open</span>
-                              </button>
-                            {/if}
-                          </div>
+                          <button type="button" class="icon-btn" title="Copy the path" aria-label="Copy the path" onclick={() => copyPath(f.path, f.id)}>{#if copiedId === f.id}<Check size={14} />{:else}<Copy size={14} />{/if}</button>
+                          {#if isFileSystemPath(f.path)}<button type="button" class="icon-btn" title="Show it in File Explorer" aria-label="Show it in File Explorer" onclick={() => openInExplorer(f.path)}><ExternalLink size={14} /></button>{/if}
                         </div>
                       {/if}
 
@@ -523,36 +391,29 @@
 
                       {#if f.flags.length}
                         <div class="flags-row">
-                          {#each f.flags as flag}
-                            <span class="flag-chip">
-                              {#if flag.toLowerCase().includes("admin")}
-                                <ShieldAlert size={11} />
-                              {/if}
-                              {flag}
-                            </span>
-                          {/each}
+                          {#each f.flags as flag (flag)}<Badge tone={flag.toLowerCase().includes("admin") ? "warn" : "plain"}>{flag}</Badge>{/each}
                         </div>
                       {/if}
 
                       {#if f.cleanupAction && f.actions.includes("forceClean")}
                         <div class="cleanup-options-box">
-                          <label class="cleanup-label">Cleanup action
+                          <label class="cleanup-label">What cleaning does
                             <Select
                               value={(health.overrides[f.id] ?? f.cleanupAction) as HealthAction}
                               options={cleanupActionOptions}
-                              disabled={disabled}
-                              ariaLabel="Cleanup action"
+                              {disabled}
+                              ariaLabel="What cleaning does"
                               fullWidth
                               onchange={(val) => {
                                 health.overrides = { ...health.overrides, [f.id]: val };
                               }}
                             />
                           </label>
-                          <p class="cleanup-hint">Force clean moves remaining installation folders to the Recycle Bin.</p>
+                          <p class="cleanup-hint">The remaining folders go to the Recycle Bin.</p>
                         </div>
                       {/if}
                     </div>
-                  </details>
+                  </Disclosure>
                 </div>
               </div>
             </li>
@@ -564,34 +425,15 @@
   </div>
 
   {#if health.selected.size > 0 || failedCount > 0}
-    <footer transition:dockSlide={{ duration: 220, easing: cubicOut }} class="selection surface has-items" aria-label="Selected software actions">
-      <div class="selection-summary">
-        <span class="selection-count-badge">
-          <Check size={14} /> <strong>{health.selected.size}</strong> selected
-        </span>
-        {#if selectedBytes > 0}
-          <span class="selection-size-badge">{formatSize(selectedBytes)}</span>
-        {:else}
-          <span class="selection-desc">Across all categories</span>
-        {/if}
-        {#if health.selected.size > health.picked.length}
-          <span class="selection-warn">{health.selected.size - health.picked.length} unavailable after scan error</span>
-        {/if}
-      </div>
+    <footer transition:slide={{ duration: 200, easing: cubicOut }} class="selection surface" aria-label="Selected results">
+      <p>
+        <strong>{health.selected.size} selected</strong>{selectedBytes > 0 ? `, ${formatSize(selectedBytes)}` : ""}
+        {#if health.selected.size > health.picked.length}<span class="gone">{health.selected.size - health.picked.length} are not there after the last scan</span>{/if}
+      </p>
       <div class="actions">
-        {#each controlActions as choice}
-          <button class="btn" disabled={disabled} onclick={() => controlAction(choice.action)}>
-            {ACTION_LABELS[choice.action]} ({choice.count})
-          </button>
-        {/each}
-        {#if failedCount}
-          <button class="btn" disabled={disabled} onclick={() => health.retryFailed()}>
-            <RotateCcw size={14} /> Retry failed ({failedCount})
-          </button>
-        {/if}
-        <button class="btn primary clean-selected-btn" disabled={disabled || !plan.length} onclick={() => health.cleanSelected(plan)}>
-          <CheckCheck size={16} /> Clean selected ({plan.length})
-        </button>
+        {#each controlActions as choice (choice.action)}<button class="btn" {disabled} onclick={() => controlAction(choice.action)}>{ACTION_LABELS[choice.action]} ({choice.count})</button>{/each}
+        {#if failedCount}<button class="btn" {disabled} onclick={() => health.retryFailed()}><RotateCcw size={14} /> Try the {failedCount} failed again</button>{/if}
+        <button class="btn primary" disabled={disabled || !plan.length} onclick={() => health.cleanSelected(plan)}><Sparkles size={15} /> Clean {plan.length || "selected"}</button>
       </div>
     </footer>
   {/if}
@@ -602,291 +444,152 @@
 {/if}
 
 <style>
-  .health { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; gap: 0; }
-  .overview, .actions, .search-row, .filters, .list-tools, .history-row, .outcome, .pagination { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .overview { justify-content: space-between; gap: 16px; flex: none; margin-bottom: 14px; }
-  h2 { font-size: var(--fluid-lg); font-weight: 600; }
-  .overview p, .muted, .empty p { color: var(--text-2); font-size: var(--fluid-sm); }
-  .overview p { margin-top: 4px; max-width: 70ch; }
-  .work { display: grid; gap: 8px; padding: 14px 18px; flex: none; margin-bottom: 14px; }
-  .work span { display: flex; gap: 16px; font-size: var(--fluid-sm); }
-  .work b { margin-left: auto; font-variant-numeric: tabular-nums; }
-  .work-label { display: inline-flex; align-items: center; gap: 8px; color: var(--text-1); }
-  .outcome { color: var(--ok); padding: 0 4px; font-size: var(--fluid-sm); flex: none; margin-bottom: 14px; }
-  .history { padding: 18px; flex: none; margin-bottom: 14px; }
-  .history-row { justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--glass-border); }
-  .history-row div { min-width: 0; flex: 1; }
-  .history-row strong, .history-row small { display: block; overflow-wrap: anywhere; }
-  .history-row small { color: var(--text-3); margin-top: 4px; }
-  .workspace { display: grid; grid-template-columns: 230px minmax(0, 1fr); flex: 1 1 auto; min-height: 0; overflow: hidden; border-radius: 14px; }
-  .categories { padding: 14px 10px; background: rgb(0 0 0 / .08); border-right: 1px solid var(--glass-border); overflow-y: auto; }
-  .group, .category { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
-  .group { color: var(--text-1); font-size: var(--fluid-sm); margin: 4px 0; }
-  .group:nth-of-type(6) { margin-top: 24px; }
-  .group :global(svg) { color: var(--tab-ink); flex: none; }
-  .group:nth-of-type(6) :global(svg) { color: var(--tab-ink); }
-  .group span, .category small { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .category { padding-left: 36px; font-size: var(--fluid-xs); }
+  .health { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+
+  .overview { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin-bottom: 14px; }
+
+  .overview p { color: var(--text-2); font-size: var(--fs-md); }
+
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  .count { color: var(--text-3); font-weight: 500; }
+
+  .work { display: grid; flex: none; gap: 9px; margin-bottom: 14px; padding: 13px 18px; }
+
+  .work p { display: flex; justify-content: space-between; gap: 16px; font-size: var(--fs-md); }
+
+  .work b { font-variant-numeric: tabular-nums; }
+
+  .outcome { display: flex; flex: none; align-items: center; gap: 8px; margin-bottom: 14px; color: var(--ok); font-size: var(--fs-md); }
+
+  .history { flex: none; margin-bottom: 14px; padding: 16px 18px 6px; }
+
+  .history-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: var(--fs-md); }
+
+  .history-row div { flex: 1; min-width: 0; }
+
+  .history-row strong,
+  .history-row small { display: block; overflow-wrap: anywhere; }
+
+  .history-row small,
+  .muted { color: var(--text-3); font-size: var(--fs-sm); }
+
+  .workspace { display: grid; flex: 1 1 auto; grid-template-columns: 230px minmax(0, 1fr); min-height: 0; overflow: hidden; }
+
+  .categories { padding: 12px 10px; overflow-y: auto; border-right: 1px solid var(--line); }
+
+  .group,
+  .category { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 6px 12px; border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-md); text-align: left; }
+
+  .group { margin: 2px 0; color: var(--text-1); }
+
+  .group:nth-of-type(6) { margin-top: 18px; }
+
+  .group :global(svg) { flex: none; }
+
+  .group span,
+  .category small { margin-left: auto; color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
+  .category { padding-left: 38px; }
+
   .category span { flex: 1; }
-  .category:hover, .group:hover { background: var(--hover); }
-  .category.active, .group.active { background: var(--selected); color: var(--text-1); }
-  .results { min-width: 0; padding: 18px 20px; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-  .search-row { flex-wrap: nowrap; flex: none; }
-  .search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-  .search :global(svg) { color: var(--text-3); flex: none; }
-  .search input { width: 100%; min-width: 0; }
-  .filters { margin-top: 14px; gap: 6px; flex: none; }
 
-  /* Toolbar */
-  .list-tools { margin: 14px 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; }
-  .tools-left { display: flex; align-items: center; gap: 8px; }
-  .results-badge { font-size: var(--fluid-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
-  .results-badge strong { color: var(--text-1); }
-  .selection-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--accent); background: rgb(var(--accent-rgb) / .12); border: 1px solid rgb(var(--accent-rgb) / .28); border-radius: 6px; padding: 2px 7px; }
-  .tools-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
-  .tool-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--glass-border); border-radius: 7px; background: rgb(255 255 255 / .04); color: var(--text-2); font: inherit; font-size: var(--fluid-xs); padding: 4px 10px; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast); }
-  .tool-btn:hover:not(:disabled) { background: rgb(255 255 255 / .09); color: var(--text-1); border-color: rgb(255 255 255 / .18); }
-  .tool-btn:disabled { opacity: .4; cursor: default; }
-  .recommend-btn { color: var(--good, #a7f3d0); border-color: rgb(var(--good-rgb, 16 185 129) / .25); background: rgb(var(--good-rgb, 16 185 129) / .08); }
-  .recommend-btn:hover:not(:disabled) { background: rgb(var(--good-rgb, 16 185 129) / .15); color: #ecfdf5; border-color: rgb(var(--good-rgb, 16 185 129) / .4); }
-  .clear-btn:hover:not(:disabled) { color: var(--bad, #fca5a5); border-color: rgb(var(--bad-rgb, 239 68 68) / .3); background: rgb(var(--bad-rgb, 239 68 68) / .08); }
+  .category:hover,
+  .group:hover { background: var(--hover); }
 
-  /* Cards List */
-  .list { display: flex; flex-direction: column; gap: 8px; list-style: none; padding: 0; margin: 0; flex: 1 1 auto; overflow-y: auto; }
-  .card-item { display: flex; flex-direction: column; padding: 12px 14px; border: 1px solid var(--glass-border); border-radius: 12px; background: var(--surface-fill); box-shadow: var(--surface-depth); transition: border-color 220ms var(--ease-out), background 220ms var(--ease-out), box-shadow 220ms var(--ease-out), transform 220ms var(--ease-out); }
-  .card-item:hover { border-color: rgb(255 255 255 / .15); background: rgb(255 255 255 / .03); }
-  .card-item.selected { border-color: rgb(var(--accent-rgb) / .45); background: rgb(var(--accent-rgb) / .07); box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / .2), 0 4px 14px rgb(var(--glow-rgb) / .1), var(--surface-depth); }
-  .card-item.failed { border-color: rgb(var(--bad-rgb, 229 72 77) / .42); background: rgb(var(--bad-rgb, 229 72 77) / .035); }
+  .category.active,
+  .group.active { background: var(--well); box-shadow: var(--sunk); color: var(--text-1); }
 
-  /* Card Head */
-  .card-top { display: flex; align-items: flex-start; gap: 10px; }
-  .checkbox-wrap { display: flex; align-items: center; justify-content: center; height: 30px; width: 18px; cursor: pointer; flex: none; }
-  .checkbox-wrap { cursor: pointer; }
+  .results { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; padding: 14px 16px; overflow-y: auto; }
 
-  /* Icon Bubble */
-  .icon-bubble { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 8px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .1); }
-  .module-leftovers { color: var(--notice, #fb923c); background: rgb(var(--notice-rgb, 251 146 60) / .12); }
-  .module-broken { color: var(--bad, #f87171); background: rgb(var(--bad-rgb, 248 113 113) / .12); }
-  .module-redundant { color: var(--tile-ink); background: var(--neutral-tint); }
-  .module-hibernation { color: var(--tile-ink); background: var(--neutral-tint); }
-  .module-permissions { color: var(--tile-ink); background: var(--neutral-tint); }
-  .module-notifications { color: var(--notice, #fbbf24); background: rgb(var(--notice-rgb, 251 191 36) / .12); }
-  .module-installers { color: var(--good, #34d399); background: rgb(var(--good-rgb, 52 211 153) / .12); }
-  .module-suspicious { color: var(--bad, #f43f5e); background: rgb(var(--bad-rgb, 244 63 94) / .12); }
+  .search-row { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-  /* Card Body */
-  .card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-  .card-header-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
-  .title-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  .item-title { font-size: var(--fluid-sm); font-weight: 600; color: var(--text-1); line-height: 1.25; overflow-wrap: anywhere; }
+  .list-tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0; }
 
-  /* Badges & Tags */
-  .tag { font-size: 11px; color: var(--text-3); background: rgb(255 255 255 / .05); border: 1px solid rgb(255 255 255 / .07); border-radius: 5px; padding: 2px 6px; line-height: 1.2; display: inline-flex; align-items: center; gap: 3px; }
-  .tag.capability { color: var(--neutral-ink); background: var(--neutral-tint); border-color: var(--line); }
-  .tag.recommended { color: var(--good, #6ee7b7); background: rgb(var(--good-rgb, 16 185 129) / .12); border-color: rgb(var(--good-rgb, 16 185 129) / .26); font-weight: 600; }
-  .tag.review { color: var(--notice, #fbbf24); background: rgb(var(--notice-rgb, 245 158 11) / .12); border-color: rgb(var(--notice-rgb, 245 158 11) / .26); font-weight: 600; }
-  .tag.status.active-status { color: var(--good, #6ee7b7); background: rgb(var(--good-rgb, 16 185 129) / .1); }
-  .tag.subtle { color: var(--text-3); background: rgb(255 255 255 / .04); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
-  /* Right Meta */
-  .meta-col { display: flex; align-items: center; gap: 8px; flex: none; text-align: right; }
-  .size-text { font-size: var(--fluid-sm); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-1); min-width: 45px; text-align: right; }
-  .action-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-3); background: rgb(255 255 255 / .04); padding: 2px 7px; border-radius: 5px; border: 1px solid rgb(255 255 255 / .07); white-space: nowrap; height: 22px; }
-  .action-badge :global(svg) { color: var(--accent); }
-  .action-badge small { font-size: 11px; color: inherit; }
+  .summary { color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
-  .detail-text { font-size: var(--fluid-xs); color: var(--text-2); line-height: 1.45; margin: 0; overflow-wrap: anywhere; }
+  .summary:focus { outline: none; }
 
-  /* Failure Callout */
-  .failure-callout { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; margin-top: 2px; border-radius: 7px; background: rgb(var(--bad-rgb, 229 72 77) / .09); border: 1px solid rgb(var(--bad-rgb, 229 72 77) / .26); color: var(--bad, #ff8589); }
-  .failure-icon { flex: none; margin-top: 2px; color: var(--bad, #ff8589); }
-  .failure-body { font-size: var(--fluid-xs); display: grid; gap: 2px; }
-  .failure-title { font-weight: 600; line-height: 1.3; color: var(--bad, #ff9da1); font-size: 12px; }
-  .failure-sub { color: rgb(255 255 255 / .7); font-size: 11px; margin: 0; line-height: 1.35; }
+  .tools-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 
-  /* Details Accordion */
-  .card-details { margin-top: 2px; font-size: var(--fluid-xs); }
-  .details-summary { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); cursor: pointer; user-select: none; list-style: none; font-size: 11.5px; padding: 2px 6px; border-radius: 4px; transition: color var(--dur-fast), background var(--dur-fast); width: fit-content; }
-  .details-summary::-webkit-details-marker { display: none; }
-  .details-summary:hover { color: var(--text-1); background: rgb(255 255 255 / .05); }
-  .disclosure-arrow { transition: transform var(--dur-fast); flex: none; }
-  :global(.card-details[open]) .disclosure-arrow { transform: rotate(90deg); }
+  .message { flex: none; margin-bottom: 12px; }
 
-  .details-pane { display: grid; gap: 7px; margin-top: 6px; padding: 2px 0 0; }
+  .list { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 
-  /* Path Box */
-  .path-box { display: flex; align-items: center; gap: 8px; background: rgb(0 0 0 / .3); border: 1px solid rgb(255 255 255 / .08); border-radius: 8px; padding: 6px 10px; font-family: var(--font-mono); }
-  .path-folder-icon { color: rgb(var(--accent-soft-rgb)); flex: none; }
-  .path-code { flex: 1; min-width: 0; font-size: 12px; color: var(--text-1); overflow-wrap: anywhere; }
-  .path-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-  .mini-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgb(255 255 255 / .1); background: rgb(255 255 255 / .06); color: var(--text-2); font: inherit; font-size: 11px; border-radius: 6px; padding: 3px 8px; cursor: pointer; transition: all var(--dur-fast); }
-  .mini-btn:hover { background: rgb(255 255 255 / .12); color: var(--text-1); border-color: rgb(255 255 255 / .2); }
-  .btn-text { font-size: 11px; }
-  .success-color { color: var(--ok); }
+  .card-item { padding: 11px 14px; transition: border-color var(--dur-fast); }
 
-  /* Review Reason */
-  .review-box { display: flex; align-items: flex-start; gap: 8px; background: rgb(255 255 255 / .03); border: 1px solid rgb(255 255 255 / .06); border-radius: 8px; padding: 7px 11px; color: var(--text-2); font-size: 12px; line-height: 1.4; }
-  .info-icon { color: rgb(var(--accent-soft-rgb)); flex: none; margin-top: 2px; }
-  .review-box p { margin: 0; }
-  .evidence-list { display: grid; gap: 4px; max-height: 14rem; overflow-y: auto; margin: 0; padding: 0 4px 0 18px; color: var(--text-2); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; user-select: text; }
+  .card-item:hover { border-color: rgb(255 255 255 / 0.12); }
 
-  /* Flags */
+  .card-item.selected { border-color: rgb(var(--accent-rgb) / 0.4); }
+
+  .card-item.failed { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+
+  .card-top { display: flex; align-items: flex-start; gap: 11px; }
+
+  .checkbox-wrap { display: grid; flex: none; place-items: center; height: 32px; }
+
+  .tile { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--text-2); }
+
+  .card-main { display: grid; flex: 1; gap: 4px; min-width: 0; }
+
+  .card-header-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
+
+  .title-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+
+  .item-title { font-size: var(--fs-md); line-height: 1.3; overflow-wrap: anywhere; }
+
+  .meta-col { display: flex; flex: none; align-items: center; gap: 14px; text-align: right; }
+
+  .action { color: var(--text-3); font-size: var(--fs-sm); }
+
+  .size-text { min-width: 52px; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
+  .detail-text { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+
+  .details-pane { display: grid; gap: 9px; padding-left: 30px; }
+
+  .path-box { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 12px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); }
+
+  .path-box :global(.path-folder-icon) { flex: none; margin-right: 6px; color: var(--text-3); }
+
+  .path-code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+
+  .review-box { display: flex; align-items: flex-start; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.45; }
+
+  .review-box :global(.info-icon) { flex: none; margin-top: 2px; color: var(--text-3); }
+
+  .evidence-list { display: grid; gap: 4px; max-height: 14rem; margin: 0; padding: 0 4px 0 18px; overflow-y: auto; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.4; overflow-wrap: anywhere; user-select: text; }
+
   .flags-row { display: flex; flex-wrap: wrap; gap: 6px; }
-  .flag-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-2); background: rgb(255 255 255 / .06); border: 1px solid rgb(255 255 255 / .08); border-radius: 6px; padding: 2px 7px; }
-  .flag-chip :global(svg) { color: var(--notice, #fbbf24); }
 
-  .cleanup-options-box { display: grid; gap: 6px; margin-top: 4px; }
-  .cleanup-label { display: grid; gap: 6px; max-width: 450px; color: var(--text-2); font-size: var(--fluid-xs); }
-  .cleanup-hint { color: var(--text-3); font-size: 11px; margin: 0; }
+  .cleanup-options-box { display: grid; gap: 6px; }
 
-  .error { color: var(--bad, #ffb4b0); font-size: var(--fluid-xs); }
-  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 12px; padding: 40px 20px; flex: 1 1 auto; min-height: 200px; }
-  .empty h3 { margin: 0; font-size: var(--fluid-md); font-weight: 600; color: var(--text-1); }
-  .empty p { margin: 0; font-size: var(--fluid-sm); color: var(--text-2); max-width: 48ch; }
-  .empty :global(svg) { color: var(--accent); }
+  .cleanup-label { display: grid; gap: 6px; max-width: 450px; color: var(--text-2); font-size: var(--fs-sm); }
 
-  .pagination { justify-content: flex-end; margin-top: 12px; font-size: var(--fluid-xs); color: var(--text-2); flex: none; }
-  .selection { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 18px; background: var(--surface-fill); z-index: 2; border: 1px solid var(--glass-border); border-radius: 12px; margin-top: 14px; box-shadow: 0 -4px 20px rgb(0 0 0 / .35); flex: none; box-sizing: border-box; }
-  .selection.has-items {
-    border-color: rgb(var(--accent-rgb) / .35);
-    background: var(--surface-fill);
-    box-shadow: 0 -8px 25px rgb(0 0 0 / .4), 0 0 16px rgb(var(--glow-rgb) / .12);
-  }
-  .selection-summary {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .selection-count-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--fluid-xs);
-    font-weight: 600;
-    color: var(--text-1);
-    background: rgba(255, 255, 255, 0.06);
-    padding: 4px 10px;
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  .selection-count-badge strong {
-    color: var(--accent);
-    font-weight: 700;
-  }
-  .selection-size-badge {
-    display: inline-flex;
-    align-items: center;
-    font-size: var(--fluid-xs);
-    font-weight: 700;
-    color: var(--good, #4ade80);
-    background: rgb(var(--good-rgb, 34 197 94) / 0.1);
-    border: 1px solid rgb(var(--good-rgb, 34 197 94) / 0.25);
-    border-radius: 8px;
-    padding: 4px 10px;
-    font-variant-numeric: tabular-nums;
-  }
-  .selection-desc {
-    font-size: var(--fluid-xs);
-    color: var(--text-3);
-  }
-  .selection-warn {
-    font-size: var(--fluid-xs);
-    color: var(--bad, #f87171);
-  }
-  .clean-selected-btn {
-    font-weight: 600;
-    padding: 8px 16px;
-    border-radius: 9px;
-  }
-  .selection .actions { justify-content: flex-end; }
+  .cleanup-hint { color: var(--text-3); font-size: var(--fs-sm); }
+
+  .error { margin-bottom: 10px; color: var(--danger); font-size: var(--fs-sm); }
+
+  .pagination { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; color: var(--text-2); font-size: var(--fs-sm); }
+
+  .selection { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-top: 12px; padding: 11px 16px; }
+
+  .selection p { color: var(--text-2); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
+  .gone { margin-left: 10px; color: var(--warn); }
+
   .mobile-category { display: none; }
+
   @media (max-width: 1000px) {
     .workspace { grid-template-columns: minmax(0, 1fr); }
     .categories { display: none; }
     .mobile-category { display: block; margin-bottom: 12px; }
-    .mobile-category label { display: grid; gap: 5px; color: var(--text-2); font-size: var(--fluid-xs); }
+    .mobile-category label { display: grid; gap: 5px; color: var(--text-2); font-size: var(--fs-sm); }
   }
+
   @media (max-width: 600px) {
-    .results { padding: 12px; }
-    .meta-col { flex-basis: 85px; }
-    .search-row { flex-wrap: wrap; }
-    .search { flex-basis: 100%; }
-    .selection .actions { width: 100%; justify-content: flex-start; }
     .tools-actions { width: 100%; margin-left: 0; }
-  }
-  .admin-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: 8px;
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--good, #4ade80);
-    background: rgb(var(--good-rgb, 34 197 94) / 0.12);
-    border: 1px solid rgb(var(--good-rgb, 34 197 94) / 0.28);
-  }
-  .admin-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--notice, #fbbf24);
-    background: rgb(var(--notice-rgb, 245 158 11) / 0.1);
-    border: 1px solid rgb(var(--notice-rgb, 245 158 11) / 0.3);
-    transition: all 150ms ease;
-  }
-  .admin-btn:hover {
-    background: rgb(var(--notice-rgb, 245 158 11) / 0.2);
-    border-color: rgb(var(--notice-rgb, 245 158 11) / 0.5);
-    color: var(--notice, #fef08a);
-  }
-  .admin-callout {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 12px 18px;
-    border-radius: 12px;
-    margin-bottom: 12px;
-    background: rgb(var(--notice-rgb, 245 158 11) / 0.08);
-    border: 1px solid rgb(var(--notice-rgb, 245 158 11) / 0.25);
-  }
-  .admin-callout-info {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  :global(.admin-callout-icon) {
-    color: var(--notice, #fbbf24);
-    flex-shrink: 0;
-  }
-  .admin-callout-info strong {
-    display: block;
-    font-size: 0.88rem;
-    color: var(--notice, #fef3c7);
-  }
-  .admin-callout-info p {
-    margin: 2px 0 0;
-    font-size: 0.8rem;
-    color: var(--text-2);
-  }
-  .admin-retry-btn {
-    background: var(--notice, #eab308);
-    color: #000;
-    font-weight: 600;
-  }
-  .link-btn {
-    background: none;
-    border: none;
-    color: var(--accent);
-    text-decoration: underline;
-    cursor: pointer;
-    font: inherit;
-    padding: 0;
-    margin: 0;
-  }
-  .link-btn:hover {
-    color: rgb(var(--accent-soft-rgb));
   }
 </style>

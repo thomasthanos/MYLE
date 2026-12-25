@@ -125,10 +125,15 @@ impl Jobs {
             process::kill_tree(pid);
         }
     }
-    /// True when nothing is installing or updating, so a bulk winget run on
-    /// another page cannot collide with one started here.
+    #[cfg(test)]
     pub fn is_idle(&self) -> bool {
         self.lock().jobs.is_empty()
+    }
+    /// What runs, in words, for the question before MYLE closes.
+    pub(crate) fn running(&self) -> Vec<String> {
+        let mut running: Vec<String> = self.lock().jobs.keys().map(|id| describe(id)).collect();
+        running.sort();
+        running
     }
     pub fn cancel_all(&self) {
         let ids: Vec<String> = self.lock().jobs.keys().cloned().collect();
@@ -153,6 +158,12 @@ impl JobHandle {
         if let Some(job) = self.jobs.lock().jobs.get_mut(&self.id) {
             job.pid = pid;
         }
+    }
+    /// The same question for a worker thread; a job that is over counts as
+    /// cancelled.
+    pub(crate) fn cancel_switch(&self) -> impl Fn() -> bool + Send + 'static {
+        let (jobs, id) = (self.jobs.clone(), self.id.clone());
+        move || jobs.lock().jobs.get(&id).is_none_or(|job| job.cancelled)
     }
     pub fn is_cancelled(&self) -> bool {
         self.jobs
@@ -186,10 +197,34 @@ fn describe(id: &str) -> String {
     if id == "application-update" {
         return "MYLE's own update".into();
     }
-    if let Some(rest) = id.strip_prefix("Custom.") {
-        return rest.to_string();
+    if id == "disk-analyzer-delete" {
+        return "Disk Analyzer".into();
+    }
+    if let Some(name) = super::custom::app_name(id) {
+        return name;
+    }
+    // A package of winget's ("VideoLAN.VLC"): the program after its maker, as words.
+    if let Some((_, name)) = id.split_once('.').filter(|(maker, name)| !maker.is_empty() && !name.is_empty()) {
+        return words(name);
     }
     "Another MYLE task".into()
+}
+/// "VisualStudioCode" as "Visual Studio Code"; "FFmpeg" stays as it is.
+fn words(name: &str) -> String {
+    let mut words = String::with_capacity(name.len() + 4);
+    let mut before = ' ';
+    for letter in name.chars() {
+        if letter == '.' {
+            words.push(' ');
+        } else {
+            if letter.is_uppercase() && before.is_lowercase() {
+                words.push(' ');
+            }
+            words.push(letter);
+        }
+        before = letter;
+    }
+    words
 }
 #[cfg(test)]
 mod tests {
@@ -199,8 +234,10 @@ mod tests {
         let jobs = Jobs::default();
         let a = jobs.start("A").unwrap();
         let b = jobs.start("B").unwrap();
+        let stop = a.cancel_switch();
+        assert!(!stop());
         jobs.cancel("A");
-        assert!(a.is_cancelled());
+        assert!(a.is_cancelled() && stop());
         assert!(!b.is_cancelled());
         drop(a);
         assert!(!jobs.lock().jobs.contains_key("A"));
@@ -255,6 +292,15 @@ mod tests {
         assert!(jobs.start("installer").err().is_some_and(|error| error.contains("MYLE's own update")));
         drop(update);
         assert!(jobs.start("installer").is_ok());
+    }
+    #[test]
+    fn what_runs_is_named_as_a_person_knows_it() {
+        let jobs = Jobs::default();
+        let ids = ["Microsoft.VisualStudioCode", "Gyan.FFmpeg", "Mozilla.Firefox.DeveloperEdition", "disk-analyzer-delete", "installer"];
+        let handles: Vec<_> = ids.iter().map(|id| jobs.start(id).unwrap()).collect();
+        assert_eq!(jobs.running(), ["Another MYLE task", "Disk Analyzer", "FFmpeg", "Firefox Developer Edition", "Visual Studio Code"]);
+        drop(handles);
+        assert!(jobs.running().is_empty());
     }
     #[test]
     fn exclusive_job_blocks_both_directions_atomically() {

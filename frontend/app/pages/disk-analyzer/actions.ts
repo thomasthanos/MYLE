@@ -7,7 +7,7 @@ import ZoomIn from "@lucide/svelte/icons/zoom-in";
 import type { PageAction } from "../../../lib/context-menu";
 import { SMALLER_ID } from "./api";
 import { diskState as d } from "./state.svelte";
-export interface ItemInfo {
+interface ItemInfo {
   kind?: string;
   /** Known to be protected (the backend refuses it anyway). */
   locked?: boolean;

@@ -7,17 +7,10 @@
   import { DEVICE, MOBILE } from "../../../lib/platform";
   import { shell } from "../../../mobile/shell.svelte";
   import { passwords as p } from "./state.svelte";
+  import { ago } from "../../../lib/format";
 
-  let now = $state(Date.now());
-  $effect(() => {
-    const timer = setInterval(() => (now = Date.now()), 30_000);
-    return () => clearInterval(timer);
-  });
-
-  function ago(at: number) {
-    const minutes = Math.floor((now - at) / 60_000);
-    return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : "a while ago";
-  }
+  /** On a phone's narrow row only what needs the user is in words. */
+  const wordless = MOBILE;
 </script>
 
 {#if p.sync.kind === "signedOut"}
@@ -29,12 +22,12 @@
     <CloudOff size={14} /> {MOBILE ? "Sign in to sync" : `Only on this ${DEVICE}`}
   </button>
 {:else if p.sync.kind === "syncing"}
-  <span class="sync"><LoaderCircle size={14} class="spin" /> Syncing…</span>
+  <span class="sync"><LoaderCircle size={14} class="spin" /> <span class:sr-only={wordless}>Syncing…</span></span>
 {:else if p.sync.kind === "error"}
-  <button class="sync bad" title={p.sync.message} onclick={() => p.syncNow()}><CloudAlert size={14} /> Sync failed · retry</button>
+  <button class="sync bad" title={p.sync.message} onclick={() => p.syncNow()}><CloudAlert size={14} /> Sync failed. Try again</button>
 {:else if p.sync.kind === "synced"}
   <button class="sync ok" title="Synced with your account. Click to sync now." onclick={() => p.syncNow()}>
-    <Cloud size={14} /> Synced {ago(p.sync.at)}{p.sync.pending ? ` · ${p.sync.pending} waiting` : ""}
+    <Cloud size={14} /> <span class:sr-only={wordless}>Synced {ago(p.sync.at)}{p.sync.pending ? ` · ${p.sync.pending} waiting` : ""}</span>
   </button>
 {/if}
 
@@ -47,9 +40,10 @@
     padding: 0 10px;
     border-radius: 999px;
     color: var(--text-3);
-    font-size: 11.5px;
+    font-size: var(--fs-sm);
     white-space: nowrap;
   }
+
 
   button.sync:hover {
     background: var(--hover);
@@ -57,10 +51,10 @@
   }
 
   .ok {
-    color: var(--good, #8fe3b6);
+    color: var(--ok);
   }
 
   .bad {
-    color: var(--bad, #ff9d9d);
+    color: var(--danger);
   }
 </style>

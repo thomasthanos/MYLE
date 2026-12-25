@@ -1,24 +1,8 @@
 /*
- * Raised panel (the class keeps its old name, `.glass`, used all over).
- *
- * Panels stay opaque for legibility. Fine edge highlights, soft shadows and
- * a quiet upper wash give them glass-like depth without background bleed.
- *
- * Layers, back to front:
- *   noise + fill        a faint grain over the panel colour
- *   inset shadows       a lit top edge and a darker bottom lip (thickness)
- *   ::before rim        a 1px gradient border that is brightest on top
- *   outer shadows       lift the panel off the background
- *
- * Layout rule: never set `overflow` on a .glass element: the ::before rim
- * sits 1px outside it, so `auto` scrolls by 1px (a doubled edge) and
- * `hidden` cuts the rim off. Scroll an inner element instead.
+ * Raised panel (the class keeps its old name, `.glass`, used all over): an
+ * opaque fill, lit along the top, with a soft shadow under it.
  */
 .glass { position: relative; isolation: isolate; border: 1px solid var(--panel-border); border-radius: var(--radius-lg); background: var(--bg-solid-panel); box-shadow: var(--panel-depth); }
-
-.glass::before { display: none; }
-
-.glass--1 { box-shadow: var(--panel-edge), var(--elev-1); }
 
 .glass--3 { box-shadow: var(--panel-edge), var(--elev-3); }
 

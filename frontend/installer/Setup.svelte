@@ -8,6 +8,7 @@
   import Check from "@lucide/svelte/icons/check";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Monitor from "@lucide/svelte/icons/monitor";
   import Pin from "@lucide/svelte/icons/pin";
   import Power from "@lucide/svelte/icons/power";
@@ -15,7 +16,10 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Rocket from "@lucide/svelte/icons/rocket";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
-  import { formatBytes } from "../lib/updater";
+  import Badge from "../lib/components/Badge.svelte";
+  import Logo from "../lib/components/Logo.svelte";
+  import UpdateProgress from "../lib/components/UpdateProgress.svelte";
+  import { formatBytes } from "../lib/format";
   import { loadApi, type Progress, type SetupApi, type SetupState, type Stage } from "./api";
   import Brand from "./Brand.svelte";
   import Titlebar from "./Titlebar.svelte";
@@ -79,6 +83,8 @@
   let installedDir = $state("");
 
   const busy = $derived(screen === "working");
+  /** An update that MYLE itself started: nothing to choose, so it looks like MYLE's own start-up window. */
+  const updating = $derived(!!info?.passive && (busy || (screen === "done" && !launchError)));
 
   /** Where this setup's version stands against the installed one. */
   const relation = $derived.by(() => {
@@ -271,7 +277,8 @@
       shortcutWarnings = done.warnings;
       screen = "done";
       if (info.passive) void finishPassive();
-      else if (launchAfter) void finish();
+      // What went wrong stays on screen until it has been read.
+      else if (launchAfter && !done.warnings.length) void finish();
     } catch (err) {
       error = message(err);
       screen = "error";
@@ -352,18 +359,24 @@
 <div class="window">
   <Titlebar label="Setup" {busy} onclose={close} />
 
+  {#if updating && info}
+    <div class="updating" role="status" in:fade={{ duration: 200 }}>
+      <UpdateProgress ring={204} value={percent / 100} label="Updating MYLE"><Logo size={136} /></UpdateProgress>
+      <h1>{busy ? `Updating to ${info.version}` : `Updated to ${info.version}`}</h1>
+      <p>{busy ? action : `Opening ${info.product}…`}</p>
+    </div>
+  {:else}
   <div class="body">
     <Brand
       version={info?.version ?? "…"}
-      note="Apps, cleanup, game saves and Windows tweaks, all in one place."
-      paused={screen === "error" || screen === "done"}
+      note="Apps, passwords, game saves and cleanup, all in one place."
     />
 
     <main class="main">
       {#key screen}
         <div class="screen" in:fly={{ y: 10, duration: 280, easing: cubicOut }}>
           {#if screen === "loading"}
-            <div class="center"><span class="loader" aria-label="Loading"></span></div>
+            <div class="center"><LoaderCircle size={28} class="spin" /></div>
           {:else if screen === "unavailable"}
             <div class="center">
               <h2>Nothing to install</h2>
@@ -378,20 +391,20 @@
               <div class="title-row">
                 <h2>{copy.title}</h2>
                 {#if relation === "same"}
-                  <span class="version-pill"><RefreshCw size={12} strokeWidth={2} /> Same version installed</span>
+                  <Badge icon={RefreshCw}>Same version installed</Badge>
                 {/if}
               </div>
               <p class="lead">{copy.lead}</p>
               {#if info.publisher && !info.publisher.trusted}
                 <p class="publisher-status">
                   <ShieldCheck size={14} />
-                  <span>Windows requires administrator approval to trust {info.publisher.name} on this PC. This trust applies to every Windows account and stays after uninstalling MYLE.</span>
+                  <span>Windows asks for administrator approval to trust {info.publisher.name}, for every account on this PC. This stays if you uninstall MYLE.</span>
                 </p>
               {/if}
 
               <div class="section-heading location-heading">
-                <span class="label">Install location</span>
-                <span class="section-note">This account only</span>
+                <h3>Where it goes</h3>
+                <span class="section-note">For this Windows account</span>
               </div>
               <div class="location" class:invalid={folderError}>
                 <span class="location-icon"><FolderOpen size={16} strokeWidth={1.8} /></span>
@@ -404,13 +417,13 @@
               {/if}
 
               <div class="section-heading shortcut-heading">
-                <span class="label">Shortcuts and startup</span>
-                <span class="section-note">Choose how to access the app</span>
+                <h3>Shortcuts and startup</h3>
+                
               </div>
               <div class="toggles">
                 <Toggle bind:checked={desktop} icon={Monitor} label="Desktop shortcut" />
-                <Toggle bind:checked={startMenu} icon={LayoutGrid} label="Start menu (All apps)" />
-                <Toggle bind:checked={taskbar} disabled={!startMenu} icon={Pin} label="Pin to taskbar" hint="Windows will ask you to confirm" />
+                <Toggle bind:checked={startMenu} icon={LayoutGrid} label="Start menu" />
+                <Toggle bind:checked={taskbar} disabled={!startMenu} icon={Pin} label="Pin to taskbar" hint="Windows asks you first" />
                 <Toggle bind:checked={startup} icon={Power} label="Start with Windows">
                   {#snippet extra()}
                     <button
@@ -492,22 +505,15 @@
               {/if}
             </div>
             <div class="footer">
-              {#if info.passive && !launchError}
-                <span class="opening" role="status">
-                  <span class="dot" aria-hidden="true"></span>
-                  Opening {info.product}…
-                </span>
-              {:else if !launchError}
+              {#if !launchError}
                 <Toggle bind:checked={launchAfter} icon={Rocket} label="Open {info.product}" />
-              {:else if launchError}
+              {:else}
                 <button class="btn" onclick={closeAfterInstall}>Close setup</button>
               {/if}
               <span class="spacer"></span>
-              {#if !info.passive || launchError}
-                <button class="btn primary big" onclick={finish} disabled={finishing}>
-                  {launchError ? "Try again" : launchAfter ? "Finish and open" : "Finish"}
-                </button>
-              {/if}
+              <button class="btn primary big" onclick={finish} disabled={finishing}>
+                {launchError ? "Try again" : launchAfter ? "Finish and open" : "Finish"}
+              </button>
             </div>
           {:else if screen === "error"}
             <div class="result failed">
@@ -528,6 +534,7 @@
       {/key}
     </main>
   </div>
+  {/if}
 
   {#if running}
     <div class="overlay" transition:fade={{ duration: 150 }}>
@@ -548,490 +555,127 @@
 {/if}
 
 <style>
-  .window {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-  }
+  .window { position: relative; display: flex; flex-direction: column; height: 100vh; }
 
-  .body {
-    flex: 1;
-    display: flex;
-    min-height: 0;
-  }
+  .body { display: flex; flex: 1; min-height: 0; }
 
-  .main {
-    flex: 1;
-    min-width: 0;
-    padding: 22px 25px 17px;
-  }
+  .updating { display: grid; flex: 1; place-content: center; justify-items: center; padding-bottom: 24px; text-align: center; }
 
-  .screen {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
+  .updating h1 { margin-top: 26px; font-family: inherit; font-size: var(--fs-2xl); }
+
+  .updating p { min-height: 20px; margin-top: 6px; color: var(--text-2); font-size: var(--fs-md); }
+
+  .main { flex: 1; min-width: 0; padding: 22px 25px 17px; }
+
+  .screen { display: flex; flex-direction: column; height: 100%; }
 
   .options-scroll { min-height: 0; overflow-y: auto; }
 
-  h2 {
-    font-size: 20px;
-    line-height: 1.2;
-  }
+  h2 { font-size: 20px; line-height: 1.2; }
 
-  .title-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 9px;
-    min-width: 0;
-  }
+  h3 { font-size: var(--fs-md); font-weight: 700; }
 
-  .version-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    flex: none;
-    padding: 5px 8px;
-    border: 1px solid rgb(var(--accent-rgb) / 0.2);
-    border-radius: 999px;
-    background: rgb(var(--accent-rgb) / 0.1);
-    color: #dadadc;
-    font-size: 10.5px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
+  .title-row,
+  .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 9px; min-width: 0; }
 
-  .lead {
-    margin-top: 7px;
-    font-size: 13px;
-    color: var(--text-2);
-    line-height: 1.45;
-  }
+  .lead { margin-top: 5px; color: var(--text-2); font-size: var(--fs-md); line-height: 1.45; }
 
-  .section-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
+  .location-heading { margin: 13px 0 6px; }
 
-  .location-heading {
-    margin-top: 16px;
-  }
+  .shortcut-heading { margin: 12px 0 6px; }
 
-  .shortcut-heading {
-    margin-top: 14px;
-    margin-bottom: 7px;
-  }
+  .section-note,
+  .field-note,
+  .field-error { color: var(--text-3); font-size: var(--fs-sm); white-space: nowrap; }
 
-  .label {
-    margin: 0;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-3);
-  }
+  .location { display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 6px 12px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); }
 
-  .section-note {
-    font-size: 10.5px;
-    color: var(--text-3);
-    white-space: nowrap;
-  }
+  .location.invalid { box-shadow: var(--sunk), 0 0 0 1.5px var(--danger); }
 
-  .location {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 38px;
-    padding: 7px 11px;
-    border: 1px solid rgb(255 255 255 / 0.065);
-    border-radius: 12px;
-    background: linear-gradient(145deg, rgb(255 255 255 / 0.04), rgb(0 0 0 / 0.16));
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.025);
-  }
+  .location-icon { display: grid; flex: none; color: var(--text-3); }
 
-  .location.invalid {
-    border-color: rgb(var(--bad-rgb, 229 72 77) / 0.6);
-    box-shadow: 0 0 0 2px rgb(var(--bad-rgb, 229 72 77) / 0.08);
-  }
+  .location .path { flex: 1; }
 
-  .location-icon {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    flex: none;
-    border-radius: 8px;
-    color: #ceced0;
-    background: rgb(var(--accent-rgb) / 0.1);
-  }
+  .path { overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 
-  .location .path {
-    flex: 1;
-    font-size: 12px;
-  }
-
-  .path {
-    overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    color: var(--text-2);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .lead .path {
-    display: inline-block;
-    max-width: 100%;
-    vertical-align: bottom;
-  }
+  .lead .path { display: inline-block; max-width: 100%; vertical-align: bottom; }
 
   .field-note,
-  .field-error {
-    margin-top: 4px;
-    font-size: 10.5px;
-    color: var(--text-3);
-  }
+  .field-error { margin-top: 5px; }
 
-  .field-error {
-    color: var(--bad, #ff9f9b);
-  }
+  .field-error { color: var(--danger); }
 
-  .toggles {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 7px;
-    margin: 0;
-  }
+  .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-  .toggles :global(.toggle) {
-    min-height: 55px;
-  }
-
-  .toggles :global(.toggle .label) {
-    color: var(--text-1);
-    font-size: 12px;
-  }
+  .toggles :global(.toggle) { min-height: 52px; padding-block: 6px; }
 
   /* "Get the browser extension": its page opens once setup is done. */
-  .extension {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    height: 34px;
-    padding: 0 10px 0 11px;
-    border: 1px solid rgb(255 255 255 / 0.08);
-    border-radius: 11px;
-    background: rgb(255 255 255 / 0.03);
-    color: var(--text-2);
-    font-size: 12px;
-    font-weight: 560;
-    transition:
-      background var(--dur-fast),
-      border-color var(--dur-fast),
-      color var(--dur-fast);
-  }
+  .extension { display: inline-flex; align-items: center; gap: 9px; height: 36px; padding: 0 12px; border: 1px solid var(--btn-border); border-radius: var(--radius-sm); background: var(--btn-fill); box-shadow: var(--btn-sheen); font-size: var(--fs-md); font-weight: 600; }
 
-  .extension:hover {
-    border-color: rgb(255 255 255 / 0.14);
-    color: var(--text-1);
-  }
+  .extension:hover { background: var(--btn-fill-hover); }
 
-  .extension.on {
-    border-color: rgb(var(--accent-rgb) / 0.4);
-    background: rgb(var(--accent-rgb) / 0.12);
-    color: #e4e4e6;
-  }
+  .tick { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid var(--text-3); border-radius: 5px; }
 
-  .extension:focus-visible {
-    outline: 2px solid rgb(var(--accent-rgb) / 0.75);
-    outline-offset: 2px;
-  }
-
-  .tick {
-    display: grid;
-    place-items: center;
-    width: 16px;
-    height: 16px;
-    border: 1.5px solid rgb(255 255 255 / 0.25);
-    border-radius: 5px;
-  }
-
-  .extension.on .tick {
-    border-color: transparent;
-    background: rgb(var(--accent-rgb));
-    color: var(--on-ink, #fff);
-  }
+  .extension.on .tick { border-color: transparent; background: var(--btn-primary); color: var(--btn-primary-text); }
 
   /* "Minimized / On screen at sign-in", under "Start with Windows". */
-  .start-mode {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    justify-self: start;
-    margin-top: 2px;
-    padding: 1px 7px 1px 6px;
-    border: 1px solid rgb(var(--accent-rgb) / 0.22);
-    border-radius: 999px;
-    background: rgb(var(--accent-rgb) / 0.1);
-    color: #d4d4d6;
-    font-size: 10.5px;
-    font-weight: 500;
-    white-space: nowrap;
-    transition:
-      background var(--dur-fast),
-      border-color var(--dur-fast);
-  }
+  .start-mode { display: inline-flex; align-items: center; gap: 5px; justify-self: start; color: var(--text-3); font-size: var(--fs-sm); white-space: nowrap; }
 
-  .start-mode:hover {
-    border-color: rgb(var(--accent-rgb) / 0.4);
-    background: rgb(var(--accent-rgb) / 0.18);
-  }
+  .start-mode:hover:not(:disabled) { color: var(--text-1); text-decoration: underline; text-underline-offset: 2px; }
 
-  .start-mode:disabled {
-    border-color: rgb(255 255 255 / 0.06);
-    background: none;
-    color: var(--text-3);
-  }
+  .footer { display: flex; flex: none; align-items: center; gap: 10px; margin-top: auto; padding-top: 16px; }
 
-  .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--notice, #ffb454);
-    box-shadow: 0 0 8px rgb(var(--notice-rgb, 255 180 84) / 0.6);
-  }
+  .footer :global(.toggle) { padding-block: 6px; }
 
-  .footer {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 10px;
-    margin-top: auto;
-    padding-top: 16px;
-  }
+  .spacer { flex: 1; }
 
-  .footer :global(.toggle) {
-    margin-left: 0;
-  }
+  .btn.big { min-width: 112px; }
 
-  .spacer {
-    flex: 1;
-  }
+  .footer .btn { height: 36px; }
 
-  .btn.big {
-    height: 36px;
-    min-width: 112px;
-    padding: 0 18px;
-    font-weight: 600;
-  }
+  .center { display: grid; place-content: center; gap: 8px; height: 100%; text-align: center; }
 
-  .center {
-    display: grid;
-    place-content: center;
-    gap: 8px;
-    height: 100%;
-    text-align: center;
-  }
+  .result { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; min-height: 0; text-align: center; }
 
-  .loader {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    border: 2.5px solid rgb(var(--accent-rgb) / 0.2);
-    border-top-color: var(--accent);
-    animation: spin 0.8s linear infinite;
-  }
+  .result h2 { margin-top: 18px; }
 
-  .result {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    flex: 1;
-    min-height: 0;
-    text-align: center;
-  }
+  .result .lead { max-width: 380px; }
 
-  .result h2 {
-    margin-top: 18px;
-  }
+  .launch-error { display: grid; gap: 5px; width: min(100%, 400px); margin-top: 16px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--warn) 7%, transparent); color: var(--warn); font-size: var(--fs-md); text-align: left; }
 
-  .result .lead {
-    max-width: 380px;
-  }
+  .launch-error span { overflow-wrap: anywhere; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.45; }
 
-  .opening {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--text-2);
-    font-size: 13px;
-  }
-
-  .opening .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--ok);
-    box-shadow: 0 0 10px var(--ok-glow);
-    animation: opening-pulse 0.9s ease-in-out infinite alternate;
-  }
-
-  @keyframes opening-pulse {
-    from {
-      opacity: 0.45;
-      transform: scale(0.8);
-    }
-  }
-
-  .launch-error {
-    display: grid;
-    gap: 5px;
-    width: min(100%, 400px);
-    margin-top: 16px;
-    padding: 11px 13px;
-    border: 1px solid rgb(var(--notice-rgb, 255 180 84) / 0.22);
-    border-radius: 12px;
-    background: rgb(var(--notice-rgb, 255 180 84) / 0.065);
-    color: var(--notice, #ffd6a1);
-    text-align: left;
-  }
-
-  .launch-error strong {
-    font-size: 12px;
-  }
-
-  .publisher-status {
-    display: inline-flex;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 8px 0 0;
-    color: var(--text-2);
-    font-size: 12px;
-    line-height: 1.35;
-  }
+  .publisher-status { display: inline-flex; align-items: flex-start; gap: 9px; margin-top: 8px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.4; }
 
   .publisher-status :global(svg) { flex: none; }
 
-  .launch-error span {
-    overflow-wrap: anywhere;
-    color: var(--text-2);
-    font-size: 11.5px;
-    line-height: 1.45;
-  }
-
   .mark-ok,
-  .mark-fail {
-    width: 76px;
-    height: 76px;
-    fill: none;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    filter: drop-shadow(0 0 18px var(--accent-glow));
-  }
+  .mark-fail { --mark: var(--ok); width: 76px; height: 76px; fill: none; stroke: var(--mark); stroke-linecap: round; stroke-linejoin: round; }
+
+  .mark-fail { --mark: var(--danger); }
 
   .mark-ok circle,
-  .mark-fail circle {
-    stroke: var(--accent);
-    stroke-width: 3;
-    stroke-dasharray: 183;
-    stroke-dashoffset: 183;
-    animation: draw 620ms var(--ease-out) forwards;
-  }
+  .mark-fail circle { stroke-width: 3; stroke-dasharray: 183; stroke-dashoffset: 183; animation: draw 620ms var(--ease-out) forwards; }
 
-  .mark-ok path {
-    stroke: var(--accent-2);
-    stroke-width: 4;
-    stroke-dasharray: 42;
-    stroke-dashoffset: 42;
-    animation: draw 380ms var(--ease-out) 420ms forwards;
-  }
+  .mark-ok path { stroke-width: 4; stroke-dasharray: 42; stroke-dashoffset: 42; animation: draw 380ms var(--ease-out) 420ms forwards; }
 
-  .mark-fail {
-    filter: drop-shadow(0 0 18px rgb(var(--bad-rgb, 229 72 77) / 0.45));
-  }
+  .mark-fail path { stroke-width: 4; stroke-dasharray: 60; stroke-dashoffset: 60; animation: draw 380ms var(--ease-out) 420ms forwards; }
 
-  .mark-fail circle {
-    stroke: var(--bad, #e5484d);
-  }
+  .error-text { max-width: 420px; max-height: 140px; margin-top: 10px; overflow: auto; color: var(--text-2); font-size: var(--fs-md); line-height: 1.55; overflow-wrap: anywhere; }
 
-  .mark-fail path {
-    stroke: var(--bad, #ff9f9b);
-    stroke-width: 4;
-    stroke-dasharray: 60;
-    stroke-dashoffset: 60;
-    animation: draw 380ms var(--ease-out) 420ms forwards;
-  }
+  .overlay { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; background: var(--scrim); }
 
-  .error-text {
-    max-width: 400px;
-    max-height: 120px;
-    margin-top: 10px;
-    overflow: auto;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    line-height: 1.55;
-    color: var(--bad, #ffc2bf);
-    text-align: left;
-  }
+  .dialog { width: 390px; padding: 18px 20px 16px; border: 1px solid var(--panel-border); border-radius: var(--radius-lg); background: var(--bg-solid-panel); box-shadow: var(--panel-edge), var(--elev-3); }
 
-  .overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 10;
-    display: grid;
-    place-items: center;
-    background: rgb(6 6 8 / 0.6);
-  }
+  .dialog h3 { font-size: var(--fs-xl); }
 
-  .dialog {
-    width: 380px;
-    padding: 20px 20px 16px;
-    border-radius: 16px;
-    background: linear-gradient(180deg, #1d1d1f, #151517);
-    box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.08),
-      0 24px 60px -20px rgb(0 0 0 / 0.9);
-  }
+  .dialog p { margin-top: 8px; color: var(--text-2); font-size: var(--fs-md); }
 
-  .dialog h3 {
-    font-size: 16px;
-  }
+  .dialog ul { margin: 10px 0 0; padding-left: 18px; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-sm); }
 
-  .dialog p {
-    margin-top: 8px;
-    font-size: 13px;
-    color: var(--text-2);
-  }
-
-  .dialog ul {
-    margin: 10px 0 0;
-    padding-left: 18px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--text-3);
-  }
-
-  .dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 18px;
-  }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
   @keyframes draw {
-    to {
-      stroke-dashoffset: 0;
-    }
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(1turn);
-    }
+    to { stroke-dashoffset: 0; }
   }
 </style>

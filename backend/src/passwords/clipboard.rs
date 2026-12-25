@@ -9,7 +9,6 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 const CF_UNICODETEXT: u32 = 13;
 const CF_DIB: u32 = 8;
-pub const CLEAR_AFTER: Duration = Duration::from_secs(30);
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
@@ -48,8 +47,8 @@ fn put(format: u32, bytes: &[u8]) -> bool {
 fn format(name: &str) -> u32 {
     unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) }
 }
-/// Copies `text` and clears it after `CLEAR_AFTER` if it is still there.
-pub fn copy_secret(text: &str) -> Result<(), String> {
+/// Copies `text` and clears it after `clear_after` if it is still there.
+pub fn copy_secret(text: &str, clear_after: Duration) -> Result<(), String> {
     open()?;
     let copied = unsafe {
         EmptyClipboard();
@@ -69,7 +68,7 @@ pub fn copy_secret(text: &str) -> Result<(), String> {
     let sequence = unsafe { GetClipboardSequenceNumber() };
     *pending() = Some(sequence);
     std::thread::spawn(move || {
-        std::thread::sleep(CLEAR_AFTER);
+        std::thread::sleep(clear_after);
         let mut pending = pending();
         if *pending == Some(sequence) {
             *pending = None;

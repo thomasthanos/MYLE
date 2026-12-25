@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { FileDiff } from "../project-backups/api";
 import { channel } from "../../../lib/ipc";
+import { errorMessage } from "../../../lib/errors";
 export type { FileDiff };
 // ─── Shared ────────────────────────────────────────────────────────────────
 /** A failure the page can act on: `code` says what, `message` is for people. */
@@ -14,7 +15,7 @@ export interface Problem {
 }
 /** The backend's errors are plain text or a Problem as JSON. */
 export function problemOf(error: unknown): Problem {
-  const text = error instanceof Error ? error.message : String(error);
+  const text = errorMessage(error);
   try {
     const value = JSON.parse(text) as Partial<Problem>;
     if (value && typeof value.code === "string" && typeof value.message === "string") {
@@ -57,7 +58,7 @@ export interface Account {
   source: string;
   scopes: string[];
 }
-export interface GbrImport {
+interface GbrImport {
   at: number;
   project: string | null;
   deepseekKey: boolean;
@@ -84,7 +85,7 @@ export interface PageState {
 }
 // ─── Status ────────────────────────────────────────────────────────────────
 export type FileKind = "packageJson" | "packageLock" | "cargoToml" | "tauriConf" | "pyproject" | "csproj" | "extensionManifest";
-export interface VersionFile {
+interface VersionFile {
   path: string;
   kind: FileKind;
   version: string;
@@ -96,7 +97,7 @@ export interface Versions {
   mismatched: string[];
 }
 export type BuildKind = "tauri" | "electron" | "vite" | "node" | "rust" | "dotnet" | "python" | "go" | "flutter" | "extension";
-export interface LastTag {
+interface LastTag {
   name: string;
   /** Unix seconds. */
   date: number;
@@ -116,7 +117,7 @@ export interface Remote {
   repo: string | null;
   ssh: boolean;
 }
-export interface BranchInfo {
+interface BranchInfo {
   branch: string | null;
   head: string | null;
   upstream: string | null;
@@ -151,7 +152,7 @@ export interface RepoStatus {
   workflows: Workflow[];
   problem: string | null;
 }
-export interface Asset {
+interface Asset {
   id: number;
   name: string;
   size: number;
@@ -211,12 +212,12 @@ export interface FoundRepo {
   known: boolean;
   apps: string[];
 }
-export interface AddResult {
+interface AddResult {
   state: PageState;
   added: string | null;
   found: FoundRepo[];
 }
-export interface EntrySettings {
+interface EntrySettings {
   skipVersionFiles?: string[];
   releaseMode?: "local" | "actions" | "";
   buildCommand?: string | null;
@@ -224,7 +225,7 @@ export interface EntrySettings {
 }
 // ─── Changes ───────────────────────────────────────────────────────────────
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "untracked" | "conflicted";
-export type Staged = "all" | "partial" | "none";
+type Staged = "all" | "partial" | "none";
 export interface FileChange {
   path: string;
   origPath: string | null;
@@ -236,30 +237,30 @@ export interface GitStatus {
   changes: FileChange[];
 }
 export type GitEvent = { event: "line"; data: { text: string; replace: boolean } };
-export interface NetOutcome {
+interface NetOutcome {
   ok: boolean;
   problem: Problem | null;
   setUpstream: boolean;
   usedToken: boolean;
   output: string;
 }
-export interface CommitOutcome {
+interface CommitOutcome {
   commit: string | null;
   problem: Problem | null;
   push: NetOutcome | null;
   status: GitStatus;
 }
-export interface Answer {
+interface Answer {
   text: string;
   provider: ProviderId;
   model: string;
 }
 // ─── Build ─────────────────────────────────────────────────────────────────
-export interface BuildStep {
+interface BuildStep {
   title: string;
   command: string | null;
 }
-export interface BuildOption {
+interface BuildOption {
   id: string;
   command: string;
   label: string;
@@ -269,13 +270,13 @@ export interface BuildOption {
   /** The project's whole build: the one to run before a release. */
   full: boolean;
 }
-export interface BuildPlan {
+interface BuildPlan {
   options: BuildOption[];
   packageManager: string | null;
   needsInstall: boolean;
   installCommand: string | null;
 }
-export interface BuildStats {
+interface BuildStats {
   command: string;
   durationMs: number;
   lines: number;
@@ -289,7 +290,7 @@ export interface BuildInfo {
   lastBuild: BuildStats | null;
   running: boolean;
 }
-export type Severity = "error" | "warning";
+type Severity = "error" | "warning";
 export interface Diagnostic {
   severity: Severity;
   message: string;
@@ -335,7 +336,7 @@ export interface Artifact {
   modified: number;
   kind: "installer" | "program" | "package" | "archive" | "update" | "signature" | "file";
 }
-export interface BuildResult {
+interface BuildResult {
   outcome: BuildOutcome;
   artifacts: Artifact[];
   selected: string[];
@@ -371,7 +372,7 @@ export interface RecentCommits {
   unreleased: number;
   lastTag: string | null;
 }
-export type CheckState = "ok" | "warn" | "fail";
+type CheckState = "ok" | "warn" | "fail";
 export interface Check {
   id: string;
   state: CheckState;
@@ -385,7 +386,7 @@ export interface Notes {
   provider: ProviderId;
   model: string;
 }
-export interface ReleaseRequest {
+interface ReleaseRequest {
   entryId: string;
   version: string;
   mode: Mode;
@@ -470,7 +471,7 @@ export interface LoneTag {
   /** Unix seconds. */
   date: number | null;
 }
-export interface TagDeleted {
+interface TagDeleted {
   tag: string;
   remoteDeleted: boolean;
   localDeleted: boolean;
@@ -480,7 +481,7 @@ export interface GhStatus {
   installed: boolean;
   signedIn: boolean;
 }
-export interface AiChanges {
+interface AiChanges {
   order?: ProviderId[];
   models?: Partial<Record<ProviderId, string>>;
   ollamaUrl?: string | null;

@@ -1,6 +1,7 @@
 // ! The icon next to the clock, only when the user asked for it ("Keep ! running in the tray" in Settings, off unless switched on): closing the ! window then keeps the app running there, so Ctrl+Shift+L and the browser ! extension keep working, and the icon's menu opens the app, locks the ! vault or quits. Otherwise closing the window quits the app.
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use crate::startup;
 const TRAY_ID: &str = "main";
@@ -16,28 +17,51 @@ pub fn keep_running() -> bool {
 }
 /// Brings the main window back, from the tray or from hiding.
 pub fn show_window(app: &AppHandle) {
-    if let Some(splash) = app.get_webview_window("splash") {
+    if let Some(splash) = app.get_webview_window("splash").filter(|_| !crate::opening::is_open()) {
         let _ = splash.set_focus();
         return;
     }
     if let Some(window) = app.get_webview_window("main") {
+        crate::webview_memory::set_hidden(&window, false);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+}
+/// The version that waits for a restart, for the icon's menu.
+static UPDATE: Mutex<Option<String>> = Mutex::new(None);
+/// A newer version waits (or none does any more): the menu offers it.
+pub(crate) fn offer_update(app: &AppHandle, version: Option<String>) {
+    let mut offered = UPDATE.lock().unwrap_or_else(|p| p.into_inner());
+    if *offered == version {
+        return;
+    }
+    *offered = version;
+    drop(offered);
+    if let Some(tray) = app.tray_by_id(TRAY_ID)
+        && let Ok(menu) = menu(app)
+    {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let menu = Menu::with_items(app, &[&item("open", "Open MYLE")?, &item("passwords", "Password Manager")?, &item("lock", "Lock the vault")?])?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    if let Some(version) = UPDATE.lock().unwrap_or_else(|p| p.into_inner()).as_deref() {
+        menu.append(&item("update", &format!("Restart to update to {version}"))?)?;
+    }
+    menu.append(&item("quit", "Quit")?)?;
+    Ok(menu)
 }
 /// Adds the icon if it is not there yet.
 pub fn ensure(app: &AppHandle) -> tauri::Result<()> {
     if app.tray_by_id(TRAY_ID).is_some() {
         return Ok(());
     }
-    let open = MenuItem::with_id(app, "open", "Open MYLE", true, None::<&str>)?;
-    let passwords = MenuItem::with_id(app, "passwords", "Password Manager", true, None::<&str>)?;
-    let lock = MenuItem::with_id(app, "lock", "Lock the vault", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &passwords, &lock, &separator, &quit])?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+    let menu = menu(app)?;
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon())
         .tooltip("MYLE")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -45,7 +69,11 @@ pub fn ensure(app: &AppHandle) -> tauri::Result<()> {
             "open" => show_window(app),
             "passwords" => crate::passwords::browser::open_vault(app),
             "lock" => crate::passwords::lock_now(app),
-            "quit" => app.exit(0),
+            "update" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { crate::updater::update_install(app).await });
+            }
+            "quit" if crate::leaving::may_go(app, crate::leaving::Why::Close) => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -57,12 +85,22 @@ pub fn ensure(app: &AppHandle) -> tauri::Result<()> {
             {
                 show_window(tray.app_handle());
             }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
+        })
+        .build(app)?;
     Ok(())
+}
+/// The icon drawn for this screen's scale: Windows would squeeze a larger one.
+fn icon() -> tauri::image::Image<'static> {
+    use tauri::include_image;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+    // SAFETY: reads a system setting.
+    match unsafe { GetSystemMetrics(SM_CXSMICON) } {
+        ..=16 => include_image!("icons/tray/16.png"),
+        17..=20 => include_image!("icons/tray/20.png"),
+        21..=24 => include_image!("icons/tray/24.png"),
+        25..=32 => include_image!("icons/tray/32.png"),
+        _ => include_image!("icons/tray/40.png"),
+    }
 }
 /// The setup asks the app to quit through this event before it closes the
 /// window: a closed window only hides to the tray, and a program still

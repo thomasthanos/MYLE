@@ -48,6 +48,23 @@ impl GithubReleasesState {
             cancel,
         })
     }
+    /// What runs and must not be cut short, for the question before MYLE closes.
+    pub(crate) fn work(&self) -> Vec<String> {
+        let mut work: Vec<String> = self
+            .lock()
+            .values()
+            .filter_map(|(_, job)| match job {
+                Job::Release => Some("A GitHub release"),
+                Job::Build => Some("A project build"),
+                Job::Git => Some("A git command"),
+                Job::Scan => None,
+            })
+            .map(str::to_string)
+            .collect();
+        work.sort();
+        work.dedup();
+        work
+    }
     /// What runs on `key`, if anything.
     pub(crate) fn job(&self, key: &str) -> Option<Job> {
         self.lock().get(key).map(|(_, job)| *job)

@@ -1,9 +1,11 @@
 <script lang="ts">
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import Badge from "../../../lib/components/Badge.svelte";
   import Select, { type SelectOption } from "../../../lib/components/Select.svelte";
   import type { GameSaveEntry, GameSaveStatus, GameSavesTab } from "./api";
-  import { formatBytes, formatDate, formatRelative, gameSavesState as state } from "./state.svelte";
+  import { formatBytes, formatDate, ago } from "../../../lib/format";
+  import { gameSavesState as state } from "./state.svelte";
   let { game, tab }: { game: GameSaveEntry; tab: GameSavesTab } = $props();
   const uid = $props.id();
   const selected = $derived(state.isSelected(game));
@@ -42,14 +44,14 @@
     for (const char of game.title) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
     return { letters, hue: hash % 360 };
   });
-  const statusInfo: Record<GameSaveStatus, { label: string; tone: string }> = {
-    notBackedUp: { label: "First backup needed", tone: "warning" },
-    backedUp: { label: "Backed up", tone: "success" },
-    changedSinceBackup: { label: "New progress", tone: "changed" },
-    backupOnly: { label: "Backup only", tone: "neutral" },
-    needsLocation: { label: "Choose restore location", tone: "warning" },
-    unknown: { label: "Unknown", tone: "neutral" },
-    error: { label: "Needs attention", tone: "danger" },
+  const statusInfo: Record<GameSaveStatus, { label: string; tone: "plain" | "good" | "warn" | "bad" | "info" }> = {
+    notBackedUp: { label: "First backup needed", tone: "warn" },
+    backedUp: { label: "Backed up", tone: "good" },
+    changedSinceBackup: { label: "New progress", tone: "info" },
+    backupOnly: { label: "Only in the backup", tone: "plain" },
+    needsLocation: { label: "Choose where to restore", tone: "warn" },
+    unknown: { label: "Unknown", tone: "plain" },
+    error: { label: "Needs attention", tone: "bad" },
   };
 </script>
 <article class="card surface" class:selected class:problem={game.status === "error"}>
@@ -72,13 +74,13 @@
       <span class="title-line">
         <label class="title" title={game.title} for="{uid}-check">{game.title}</label>
         {#each game.platformBadges as badge (badge)}
-          <span class="platform">{badge}</span>
+          <Badge>{badge[0]?.toUpperCase()}{badge.slice(1)}</Badge>
         {/each}
       </span>
       <span class="meta-line">
-        <span class="status {statusInfo[game.status].tone}"><i aria-hidden="true"></i>{statusInfo[game.status].label}</span>
+        <Badge tone={statusInfo[game.status].tone}>{statusInfo[game.status].label}</Badge>
         <span class="path selectable" title={game.paths.join("\n")}>{shownPath}</span>
-        {#if folderCount}<span class="more-paths" title={game.paths.join("\n")}>{folderCount}</span>{/if}
+        {#if folderCount}<Badge title={game.paths.join("\n")}>{folderCount}</Badge>{/if}
       </span>
       {#if game.error}
         <span class="error" title={game.error}><TriangleAlert size={13} /> {game.error}</span>
@@ -92,11 +94,11 @@
     </div>
     <div>
       <dt>Last save</dt>
-      <dd title={formatDate(game.lastSaveAt)}>{#if game.hasLocalData}<small aria-hidden="true">Saved</small> {formatRelative(game.lastSaveAt)}{:else}Not on this PC{/if}</dd>
+      <dd title={formatDate(game.lastSaveAt)}>{#if game.hasLocalData}<small aria-hidden="true">Saved</small> {ago(game.lastSaveAt)}{:else}Not on this PC{/if}</dd>
     </div>
     <div>
       <dt>Last backup</dt>
-      <dd class:never={!game.lastBackupAt} title={formatDate(game.lastBackupAt)}>{#if game.lastBackupAt}<small aria-hidden="true">Backed up</small> {formatRelative(game.lastBackupAt)}{:else}Never backed up{/if}</dd>
+      <dd class:never={!game.lastBackupAt} title={formatDate(game.lastBackupAt)}>{#if game.lastBackupAt}<small aria-hidden="true">Backed up</small> {ago(game.lastBackupAt)}{:else}Never backed up{/if}</dd>
     </div>
   </dl>
   <div class="actions">
@@ -148,44 +150,34 @@
   /* Identity takes what is left; the stats keep the same widths on every row, so the columns line up down the list. */
   .card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "check identity stats actions"; align-items: center; gap: 6px 14px; min-width: 0; padding: 7px 12px; transition: border-color var(--dur-fast), background var(--dur-fast); }
   .card:hover { border-color: rgb(255 255 255 / 0.11); }
-  .card.selected { border-color: rgb(var(--accent-rgb) / 0.34); background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.085), rgb(var(--accent-rgb) / 0.025)); }
-  .card.problem { border-color: rgb(var(--bad-rgb, 229 72 77) / 0.2); }
+  .card.selected { border-color: rgb(var(--accent-rgb) / 0.34); background: linear-gradient(rgb(var(--accent-rgb) / 0.05), rgb(var(--accent-rgb) / 0.05)), var(--surface-fill); }
+  .card.problem { border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
   .check { grid-area: check; }
   .identity { grid-area: identity; display: flex; align-items: center; gap: 10px; min-width: 0; }
   /* Steam's portrait art; the monogram takes the same place without one. */
-  .cover { width: 28px; height: 42px; flex: none; border-radius: 7px; object-fit: cover; background: rgb(255 255 255 / 0.04); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 6px 14px -8px rgb(0 0 0 / 0.8); }
-  .monogram { display: grid; place-items: center; width: 28px; height: 42px; flex: none; border: 1px solid hsl(var(--hue) 70% 70% / 0.18); border-radius: 6px; background: linear-gradient(145deg, hsl(var(--hue) 55% 55% / 0.3), hsl(var(--hue) 55% 35% / 0.12)); color: hsl(var(--hue) 85% 86%); font-family: var(--font-display); font-size: 11.5px; font-weight: 700; letter-spacing: 0.02em; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07); }
+  .cover { width: 28px; height: 42px; flex: none; border-radius: var(--radius-xs); object-fit: cover; background: rgb(255 255 255 / 0.04); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 6px 14px -8px rgb(0 0 0 / 0.8); }
+  .monogram { display: grid; place-items: center; width: 28px; height: 42px; flex: none; border: 1px solid hsl(var(--hue) 70% 70% / 0.18); border-radius: var(--radius-xs); background: linear-gradient(145deg, hsl(var(--hue) 55% 55% / 0.3), hsl(var(--hue) 55% 35% / 0.12)); color: hsl(var(--hue) 85% 86%); font-family: var(--font-sans); font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.02em; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07); }
   .title-wrap { display: grid; gap: 3px; min-width: 0; }
   .title-line,
   .meta-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .title-line { flex-wrap: wrap; row-gap: 3px; }
-  .title { cursor: pointer; min-width: 0; overflow: hidden; font-size: 13.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
-  .status,
-  .platform { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 18px; padding: 1px 7px; border: 1px solid rgb(255 255 255 / 0.055); border-radius: 999px; background: rgb(255 255 255 / 0.02); color: var(--text-3); font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap; }
-  .platform { font-weight: 500; }
-  .status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.9; }
-  .status.success { border-color: rgb(var(--good-rgb, 62 207 142) / 0.14); background: rgb(var(--good-rgb, 62 207 142) / 0.05); color: rgb(var(--good-rgb, 92 218 166) / 0.85); }
-  .status.warning { border-color: rgb(var(--notice-rgb, 245 176 65) / 0.16); background: rgb(var(--notice-rgb, 245 176 65) / 0.05); color: rgb(var(--notice-rgb, 245 188 95) / 0.86); }
-  .status.changed { border-color: rgb(var(--accent-rgb) / 0.16); background: rgb(var(--accent-rgb) / 0.05); color: rgb(var(--accent-soft-rgb) / 0.86); }
-  .status.danger { border-color: rgb(var(--bad-rgb, 229 72 77) / 0.2); background: rgb(var(--bad-rgb, 229 72 77) / 0.05); color: rgb(var(--bad-rgb, 255 145 145) / 0.86); }
-  .path { min-width: 0; overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
-  .more-paths { flex: none; padding: 1px 7px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 999px; color: var(--text-3); font-size: 10px; white-space: nowrap; }
-  .error { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; color: rgb(var(--bad-rgb, 255 145 145) / 0.8); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+  .title { cursor: pointer; min-width: 0; overflow: hidden; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+  .path { min-width: 0; overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+  .error { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; color: var(--danger); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
   .stats { grid-area: stats; display: grid; grid-template-columns: 112px 128px 150px; gap: 12px; margin: 0; }
   .stats div { min-width: 0; }
   /* For screen readers: each value says what it is on screen. */
   dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  dd { margin: 0; overflow: hidden; color: var(--text-2); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
-  dd small { color: var(--text-3); font-size: 11px; font-weight: 400; }
-  dd.never { color: rgb(var(--notice-rgb, 245 188 95) / 0.75); }
+  dd { margin: 0; overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
+  dd small { color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
+  dd.never { color: var(--warn); }
   .actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
-  .auto { display: flex; align-items: center; gap: 7px; padding: 2px 3px 2px 9px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 999px; background: rgb(255 255 255 / 0.02); color: var(--text-3); font-size: 11px; font-weight: 600; cursor: pointer; transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast); }
-  .auto.on { border-color: rgb(var(--accent-rgb) / 0.2); background: rgb(var(--accent-rgb) / 0.06); color: rgb(var(--accent-soft-rgb) / 0.95); }
-  .auto.saving { border-color: rgb(var(--accent-rgb) / .4); }
+  .auto { display: flex; align-items: center; gap: 9px; color: var(--text-3); font-size: var(--fs-sm); font-weight: 600; }
+  .auto.on { color: var(--text-1); }
+  .auto.saving { opacity: 0.6; }
   /* Both words take the same room, so the switch does not move. */
   .auto-label { min-width: 58px; text-align: right; }
-  .snapshot { display: grid; gap: 3px; color: var(--text-3); font-size: 10.5px; }
-  button:disabled { opacity: 0.35; pointer-events: none; }
+  .snapshot { display: grid; gap: 3px; color: var(--text-3); font-size: var(--fs-xs); }
   /* Narrower: the values go under the name, on one short line. */
   @container game-save-row (max-width: 980px) {
     .card {

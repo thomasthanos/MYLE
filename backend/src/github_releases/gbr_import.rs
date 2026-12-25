@@ -104,7 +104,7 @@ mod tests {
         assert_eq!(saved.borrow().as_deref(), Some("sk-test-123456"));
         assert!(report.deepseek_key && report.plaintext_removed);
         assert_eq!(settings.repos.len(), 1);
-        assert!(super::super::store::same_path(
+        assert!(crate::paths::same(
             Path::new(&settings.repos[0].path),
             &repo
         ));

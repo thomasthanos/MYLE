@@ -8,7 +8,8 @@ use serde_json::json;
 use super::archive::{self, MIN_ZIP_SIZE, ZipJob};
 use super::naming;
 use super::rules::{BACKUP_INFO_FILE, RuleInput, Rules};
-use super::store::{Project, inside, valid_file_name};
+use super::store::{Project, valid_file_name};
+use crate::paths::inside;
 use super::walk;
 use super::{Failure, Sink, Stage};
 /// `__partial__` files younger than this may belong to a backup running in
@@ -329,20 +330,12 @@ pub(crate) fn older_first<'a>(
     }
 }
 // ─── Preview ───────────────────────────────────────────────────────────────
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExcludedItem {
-    pub path: String,
-    pub is_dir: bool,
-    pub rule: String,
-    /// `pattern`, `detected`, `gitignore` or `internal`.
-    pub kind: &'static str,
-}
 /// How many items one reason left out.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleCount {
     pub rule: String,
+    /// `pattern`, `detected`, `gitignore` or `internal`.
     pub kind: &'static str,
     pub folders: usize,
     pub files: usize,
@@ -371,7 +364,6 @@ pub struct PreviewNode {
 pub struct Preview {
     pub file_count: usize,
     pub total_bytes: u64,
-    pub excluded: Vec<ExcludedItem>,
     pub excluded_total: usize,
     pub by_rule: Vec<RuleCount>,
     pub skipped: Vec<SkippedItem>,
@@ -380,7 +372,6 @@ pub struct Preview {
     /// Files directly in the project folder not listed in the tree.
     pub tree_hidden_files: u64,
 }
-const PREVIEW_LIMIT: usize = 1000;
 /// Lines of the preview tree at most (folders and what is left out come
 /// first; files fill the rest).
 const TREE_LIMIT: usize = 4000;
@@ -586,17 +577,6 @@ pub(crate) fn preview(
         file_count: found.files.len(),
         total_bytes: found.total_bytes(),
         excluded_total: found.excluded.len(),
-        excluded: found
-            .excluded
-            .iter()
-            .take(PREVIEW_LIMIT)
-            .map(|item| ExcludedItem {
-                path: item.rel.clone(),
-                is_dir: item.is_dir,
-                rule: item.why.describe(),
-                kind: item.why.kind(),
-            })
-            .collect(),
         by_rule,
         skipped: found
             .skipped
@@ -834,9 +814,8 @@ mod tests {
         let preview = preview(&root, &input(), &[], &|| false).unwrap();
         assert_eq!(preview.file_count, 2);
         assert_eq!(preview.env_files, [".env.local"]);
-        assert_eq!(preview.excluded.len(), 1);
-        assert_eq!(preview.excluded[0].path, "target");
-        assert_eq!(preview.excluded[0].kind, "detected");
+        assert_eq!(preview.excluded_total, 1);
+        assert_eq!((preview.by_rule[0].kind, preview.by_rule[0].folders), ("detected", 1));
         // The tree: the folders, sizes and what is left out with its reason.
         let lines: Vec<(&str, Option<u64>, Option<&str>)> = preview
             .tree

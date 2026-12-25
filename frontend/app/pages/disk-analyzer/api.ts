@@ -5,7 +5,7 @@ export { formatSize } from "../system-cleaner/api";
 /** "size" is the files' length, "alloc" what they take on the disk. */
 export type SizeMode = "size" | "alloc";
 export type SortKey = "size" | "name" | "files" | "modified";
-export type NodeKind = "dir" | "file" | "link" | "cloud";
+type NodeKind = "dir" | "file" | "link" | "cloud";
 /** A treemap block that merges a folder's small entries. */
 export const SMALLER_ID = 4294967295;
 export interface Drive {
@@ -23,7 +23,7 @@ export interface Drive {
   mftPossible: boolean;
 }
 /** A fast scan's step: waiting for the UAC prompt, reading the file table, building the tree. */
-export type ScanPhase = "approval" | "table" | "build";
+type ScanPhase = "approval" | "table" | "build";
 export interface Progress {
   files: number;
   dirs: number;
@@ -98,14 +98,11 @@ export interface TreemapPayload {
   ext: number[];
   names: string[];
   exts: string[];
-  ranks: number[];
   truncated: boolean;
 }
 export interface FileView extends NodeView {
   path: string;
   parent: number;
-  /** Its extension's colour, as in the treemap. */
-  rank: number;
 }
 export interface ExtStat {
   ext: string;
@@ -113,7 +110,6 @@ export interface ExtStat {
   size: number;
   alloc: number;
   count: number;
-  rank: number;
 }
 export interface DeleteProgress {
   done: number;
@@ -123,7 +119,7 @@ export interface DeleteProgress {
   workDone?: number | null;
   workTotal?: number | null;
 }
-export type DeleteEvent = { event: "progress"; data: DeleteProgress };
+type DeleteEvent = { event: "progress"; data: DeleteProgress };
 /** Include work inside the current folder, rather than waiting for it to vanish. */
 export function deletionShare(progress: DeleteProgress | null): number | null {
   if (!progress || progress.total <= 0 || !progress.workTotal || progress.workTotal <= 0 || progress.workDone == null) return null;
@@ -136,7 +132,7 @@ export interface Skipped {
   reason: string;
   canDeletePermanently: boolean;
 }
-export interface DeleteOutcome {
+interface DeleteOutcome {
   recycled: number;
   deleted: number;
   ids: number[];

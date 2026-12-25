@@ -163,6 +163,11 @@ impl Drop for RunGuard {
         *self.0.lock() = None;
     }
 }
+/// What runs and must not be cut short, for the question before MYLE closes.
+pub(crate) fn running_title(running: &Running) -> Option<String> {
+    let id = running.current()?;
+    Some(tasks::find(&id).map_or("System Maintenance", |(card, _)| card.title).to_string())
+}
 #[tauri::command]
 pub fn maintenance_running(running: State<'_, Running>) -> Option<String> {
     running.current()

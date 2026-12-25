@@ -65,15 +65,15 @@
 
   .avatar img { object-fit: cover; }
 
-  .initials { display: grid; place-items: center; background: var(--accent-grad); color: var(--on-ink, #fff); font-size: 17px; font-weight: 700; }
+  .initials { display: grid; place-items: center; background: var(--accent-grad); color: var(--on-ink); font-size: var(--fs-xl); font-weight: 700; }
 
   .who { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
 
-  .who strong { font-size: 15.5px; }
+  .who strong { font-size: var(--fs-lg); }
 
-  .who small { color: var(--text-2); font-size: 13px; }
+  .who small { color: var(--text-2); font-size: var(--fs-sm); }
 
-  .sync :global(.sync) { height: 48px; margin: -6px 0 -6px -10px; font-size: 13px; }
+  .sync :global(.sync) { height: 48px; margin: -6px 0 -6px -10px; font-size: var(--fs-sm); }
 
   .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 

@@ -5,12 +5,17 @@ mod autologin;
 mod apps;
 pub mod cleaner;
 mod cloud;
+mod com;
 mod console;
 mod disk_analyzer;
 mod download;
 mod elevated_pipe;
 mod elevated_process;
 mod firmware_restart;
+mod leaving;
+mod message_box;
+mod one_copy;
+mod opening;
 pub mod game_saves;
 pub mod github_releases;
 pub mod crash_log;
@@ -20,6 +25,8 @@ pub mod cleanup_service;
 pub mod project_backups;
 mod maintenance;
 mod passwords;
+mod paths;
+mod processes;
 mod publisher_offer;
 /// Safe Registry enumeration for the scanners.
 mod registry_read;
@@ -57,111 +64,7 @@ pub fn run_steam_helper() -> Option<i32> {
 pub fn run_disk_analyzer_helper() -> Option<i32> {
     disk_analyzer::run_elevated_helper_from_args()
 }
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-/// The splash alone: the main window follows once the splash is on screen
-/// (`splash_shown`), so the two web views don't compete for the first paint.
-fn create_splash(app: &mut tauri::App) -> tauri::Result<()> {
-    use tauri::window::Color;
-    let monitor = window_placement::cursor_monitor(app.handle());
-    let data_dir = storage::webview_dir().map_err(std::io::Error::other)?;
-    let splash = WebviewWindowBuilder::new(
-        app,
-        "splash",
-        WebviewUrl::App("splash.html".into()),
-    )
-    .title("MYLE")
-    .inner_size(
-        window_sizing::SPLASH_SIZE.width,
-        window_sizing::SPLASH_SIZE.height,
-    )
-    .resizable(false)
-    .maximizable(false)
-    .decorations(false)
-    .shadow(true)
-    .visible(false)
-    .devtools(cfg!(debug_assertions))
-    .background_color(Color(18, 18, 20, 255))
-    .data_directory(data_dir)
-    .build()?;
-    window_sizing::center_splash(&splash, monitor)?;
-    webview_policy::harden(&splash)?;
-    splash.show()
-}
-/// The main window, hidden until the hand-over. Once only.
-async fn create_main(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::window::Color;
-    static CREATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _creating = CREATING.lock().await;
-    if app.get_webview_window("main").is_some() {
-        return Ok(());
-    }
-    let data_dir = storage::webview_dir().map_err(std::io::Error::other)?;
-    let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("MYLE")
-        .inner_size(1280.0, 720.0)
-        .min_inner_size(window_sizing::MIN_WIDTH, window_sizing::MIN_HEIGHT)
-        .center()
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .visible(false)
-        .devtools(cfg!(debug_assertions))
-        .background_color(Color(0, 0, 0, 0))
-        .data_directory(data_dir)
-        .build()?;
-    if let Err(error) = webview_policy::harden(&main) {
-        let _ = main.destroy();
-        return Err(error);
-    }
-    Ok(())
-}
-/// The splash and shell each report when they are ready to hand over.
-static SPLASH_DONE: AtomicBool = AtomicBool::new(false);
-static MAIN_READY: AtomicBool = AtomicBool::new(false);
-static HANDED_OVER: AtomicBool = AtomicBool::new(false);
-/// The main page has drawn behind the splash; the update lookup listens for it.
-pub(crate) static MAIN_DRAWN: tokio::sync::Notify = tokio::sync::Notify::const_new();
-async fn hand_over(app: &AppHandle) -> tauri::Result<()> {
-    if SPLASH_DONE.load(Ordering::SeqCst) && MAIN_READY.load(Ordering::SeqCst) {
-        static HANDOVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _handover = HANDOVER.lock().await;
-        if !HANDED_OVER.load(Ordering::SeqCst) {
-            show_main(app)?;
-            HANDED_OVER.store(true, Ordering::SeqCst);
-        }
-    }
-    Ok(())
-}
-/// Called by the splash once it is on screen: now the main window loads.
-/// Async: a window created from a sync command deadlocks on Windows.
-#[tauri::command]
-async fn splash_shown(window: tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() != "splash" {
-        return Err("Only the splash can acknowledge its first frame.".into());
-    }
-    create_main(window.app_handle()).await.map_err(|e| e.to_string())
-}
-/// Called once the splash is ready to make way for the main window.
-#[tauri::command]
-async fn finish_startup(window: tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() != "splash" {
-        return Err("Only the splash can finish startup.".into());
-    }
-    SPLASH_DONE.store(true, Ordering::SeqCst);
-    hand_over(window.app_handle()).await.map_err(|e| e.to_string())
-}
-/// Called by the main page once it has drawn.
-#[tauri::command]
-async fn main_ready(window: tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("Only the main window can report readiness.".into());
-    }
-    if !MAIN_READY.swap(true, Ordering::SeqCst) {
-        MAIN_DRAWN.notify_one();
-    }
-    hand_over(window.app_handle()).await.map_err(|e| e.to_string())
-}
+use tauri::{AppHandle, Manager, WindowEvent};
 fn page_asked(args: &[String]) -> Option<&'static str> {
     if args.iter().any(|a| a == passwords::browser::OPEN_FLAG) {
         Some("password-manager")
@@ -193,63 +96,6 @@ fn owner_gate(
         }
         handler(invoke)
     }
-}
-/// The app's identifier (`tauri.conf.json`), which names the single-instance
-/// plugin's mutex.
-const IDENTIFIER: &str = "com.thomasthanos.makeyourlifeeasier";
-/// Whether MYLE is running already: the mutex the single-instance plugin
-/// holds while it runs (`<identifier>-sim`) exists.
-fn already_running() -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-    let name: Vec<u16> = format!("{IDENTIFIER}-sim").encode_utf16().chain(Some(0)).collect();
-    // SAFETY: `name` is NUL-terminated and outlives the call; the handle is closed at once.
-    unsafe {
-        let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
-        if mutex.is_null() {
-            return false;
-        }
-        CloseHandle(mutex);
-    }
-    true
-}
-/// Whether the running MYLE takes this launch's arguments: the single-
-/// instance plugin's window (`<identifier>-sic`) is there.
-fn running_copy_listens() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
-    let class: Vec<u16> = format!("{IDENTIFIER}-sic").encode_utf16().chain(Some(0)).collect();
-    let title: Vec<u16> = format!("{IDENTIFIER}-siw").encode_utf16().chain(Some(0)).collect();
-    // SAFETY: both strings are NUL-terminated and outlive the call.
-    !unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }.is_null()
-}
-/// Lets a launch without administrator rights reach this copy when it runs
-/// as administrator (started from an elevated setup or terminal). Windows
-/// otherwise drops the `WM_COPYDATA` the single-instance plugin's second
-/// launch sends to its window: the shortcut or taskbar launch quits without
-/// a word and the window stays in the tray. Only that message, only to that
-/// window, which shows the app or opens one of its pages.
-fn accept_launches_from_unelevated() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        ChangeWindowMessageFilterEx, FindWindowW, MSGFLT_ALLOW, WM_COPYDATA,
-    };
-    let class: Vec<u16> = format!("{IDENTIFIER}-sic").encode_utf16().chain(Some(0)).collect();
-    let title: Vec<u16> = format!("{IDENTIFIER}-siw").encode_utf16().chain(Some(0)).collect();
-    // SAFETY: both strings are NUL-terminated and outlive the calls; the window is the plugin's own, created on this thread.
-    unsafe {
-        let window = FindWindowW(class.as_ptr(), title.as_ptr());
-        if !window.is_null() {
-            ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, std::ptr::null_mut());
-        }
-    }
-}
-/// Takes the single-instance lock back, for the rest of this process, after
-/// the plugin let it go for an update whose new version then closed: a
-/// later launch sees this copy and does not start a second one.
-pub(crate) fn hold_instance_lock() {
-    use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = format!("{IDENTIFIER}-sim").encode_utf16().chain(Some(0)).collect();
-    // SAFETY: `name` is NUL-terminated; the handle is kept open until the process ends, which is the point.
-    let _ = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
 }
 /// Everything the app is built from, for its normal run and for a notice.
 fn context() -> tauri::Context<tauri::Wry> {
@@ -288,40 +134,23 @@ pub fn run_game_saves_notice() -> Option<i32> {
         Err(_) => 1,
     })
 }
-fn show_main(app: &AppHandle) -> tauri::Result<()> {
-    let Some(main) = app.get_webview_window("main") else {
-        return Err(std::io::Error::other("The main window is unavailable.").into());
-    };
-    let splash = app.get_webview_window("splash");
-    if !main.is_visible()? {
-        // Keep the handover on the splash's monitor even if the pointer moved during startup.
-        let monitor = splash
-            .as_ref()
-            .and_then(|window| window.current_monitor().ok().flatten());
-        window_sizing::fit_to_screen(&main, monitor)?;
-        // Launched by the Startup shortcut: stay out of the way, unless the user chose to have it open at sign-in. With the tray icon, out of the way means there; otherwise minimized in the taskbar.
-        let quietly = startup::launched_at_sign_in() && startup::start_minimized();
-        if quietly && tray::keep_running() {
-            let _ = tray::ensure(app);
-            webview_memory::set_low(&main, true);
-        } else {
-            main.show()?;
-            if quietly {
-                main.minimize()?;
-            } else {
-                main.set_focus()?;
-            }
-        }
+/// Another launch gave its arguments to this copy.
+pub(crate) fn launched_again(app: &AppHandle, args: &[String]) {
+    // Still starting: the splash. Otherwise the main window, also when it waits in the tray.
+    tray::show_window(app);
+    // The browser extension (or a myle: link) wants the vault.
+    if args.iter().any(|a| a == passwords::browser::OPEN_FLAG) {
+        passwords::browser::ask_to_unlock(app);
+    } else if let Some(page) = page_asked(args) {
+        boot::navigate(app, page);
     }
-    if let Some(splash) = splash {
-        // destroy() skips CloseRequested, which would otherwise quit the app.
-        splash.destroy()?;
-    }
-    // Notify the main webview that the splash has handed over.
-    let _ = app.emit("myle-shown", ());
-    Ok(())
 }
+/// When this copy began, for the timings a debug build prints.
+#[cfg(debug_assertions)]
+pub(crate) static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 pub fn run() {
+    #[cfg(debug_assertions)]
+    STARTED.get_or_init(std::time::Instant::now);
     // SAFETY: a valid string, copied by Windows. The process and installed shortcuts share the same identity for taskbar grouping and pinning.
     unsafe {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(
@@ -332,16 +161,11 @@ pub fn run() {
     if startup::respect_choice() {
         return;
     }
-    // A second launch only hands its arguments to the running copy (the
-    // single-instance plugin, below): it must not move, tidy or clear the
-    // data and web caches that copy is using.
-    let running = already_running();
-    // A MYLE that stayed open after an update it could not hand over holds
-    // the lock without listening for launches: this one would be a second
-    // copy on the same data and web view profile.
-    if running && !running_copy_listens() {
+    // A second launch only hands its arguments to the running copy: it must not move, tidy or clear the data and web caches that copy is using.
+    if !one_copy::claim() {
         return;
     }
+    opening::pause_before_retry();
     let account_state = account::AccountState::default();
     let cleanup = apps::Cleanup::default();
     let jobs = apps::Jobs::default();
@@ -355,25 +179,6 @@ pub fn run() {
     let disk_analyzer_state = disk_analyzer::DiskAnalyzerState::default();
     let autoclicker_state = autoclicker::AutoClickerState::default();
     let app = tauri::Builder::default()
-        // Must be registered first. A second launch focuses the running app.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // Still starting: the splash. Otherwise the main window, also when it waits in the tray.
-            let splash = app
-                .get_webview_window("splash")
-                .filter(|w| w.is_visible().unwrap_or(false));
-            match splash {
-                Some(splash) => {
-                    let _ = splash.set_focus();
-                }
-                None => tray::show_window(app),
-            }
-            // The browser extension (or a myle: link) wants the vault.
-            if args.iter().any(|a| a == passwords::browser::OPEN_FLAG) {
-                passwords::browser::ask_to_unlock(app);
-            } else if let Some(page) = page_asked(&args) {
-                boot::navigate(app, page);
-            }
-        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(account_state)
@@ -395,17 +200,19 @@ pub fn run() {
         .manage(cloud::online_only::OnlineOnlyState::default())
         .manage(steam_helper::commands::SteamHelperState::default())
         .manage(steam_automation::commands::SteamAutomationState::default())
+        .manage(updater::Updater::from_settings())
         .setup({
             let cleanup = cleanup.clone();
             move |app| {
-                // The single-instance plugin has claimed the process before any migration.
-                accept_launches_from_unelevated();
+                one_copy::listen(app.handle());
                 if let Err(error) = storage::prepare() {
                     eprintln!("Application-data preparation failed: {error}");
                 }
+                crash_log::settled();
                 whats_new::note_previous_install();
                 boot::start(app);
-                create_splash(app)?;
+                opening::show_splash(app);
+                updater::start(app.handle());
                 passwords::watch(app.handle().clone(), passwords_state.clone());
                 passwords::serve_browser(app.handle().clone(), passwords_state.clone());
                 passwords::start_windows_fill(app.handle().clone(), passwords_windows_state.clone());
@@ -424,7 +231,6 @@ pub fn run() {
                         cleanup.init(file);
                     }
                 });
-                tauri::async_runtime::spawn_blocking(updater::clear_previous_stage);
                 tauri::async_runtime::spawn_blocking(|| {
                     // This moves the sealed files without opening the vault or reading its cache.
                     if let Err(error) = storage::passwords_dir() {
@@ -436,43 +242,19 @@ pub fn run() {
                 // While MYLE runs, whoever has opened Steam Game Helper hears about games that have just become free.
                 steam_helper::watcher::start(app.handle().clone());
                 steam_automation::engine::start(app.handle().clone());
-                // Recover a failed splash module without exposing a main window that never mounted.
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                    loop {
-                        if HANDED_OVER.load(Ordering::SeqCst) {
-                            return;
-                        }
-                        if !updater::is_updating() {
-                            let _ = create_main(&handle).await;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_secs(9)).await;
-                        if HANDED_OVER.load(Ordering::SeqCst) {
-                            return;
-                        }
-                        if !updater::is_updating() {
-                            SPLASH_DONE.store(true, Ordering::SeqCst);
-                            if MAIN_READY.load(Ordering::SeqCst) && hand_over(&handle).await.is_ok() {
-                                return;
-                            }
-                            if let Some(splash) = handle.get_webview_window("splash") {
-                                let _ = splash.eval("document.getElementById('startup-recovery')?.removeAttribute('hidden')");
-                            }
-                        }
-                    }
-                });
+                opening::begin(app.handle());
                 Ok(())
             }
         })
         .on_window_event(|window, event| {
-            // Out of sight (minimized), WebView2 keeps less in memory; back in use (restored, focused from the tray), as much as it needs.
+            // Out of sight (minimized), the page rests; back in use (restored, focused from the tray), it draws again.
             if window.label() == "main"
                 && let Some(main) = window.app_handle().get_webview_window("main")
             {
                 match event {
-                    WindowEvent::Resized(_) => webview_memory::set_low(&main, window.is_minimized().unwrap_or(false)),
-                    WindowEvent::Focused(true) => webview_memory::set_low(&main, false),
+                    WindowEvent::Resized(_) => webview_memory::set_hidden(&main, window.is_minimized().unwrap_or(false)),
+                    WindowEvent::Focused(true) => webview_memory::set_hidden(&main, false),
+                    WindowEvent::ScaleFactorChanged { .. } => shell_identity::set_window_icon(&main),
                     _ => {}
                 }
             }
@@ -488,9 +270,10 @@ pub fn run() {
                     let _ = tray::ensure(window.app_handle());
                     let _ = window.hide();
                     if let Some(main) = window.app_handle().get_webview_window("main") {
-                        webview_memory::set_low(&main, true);
+                        webview_memory::set_hidden(&main, true);
                     }
                 }
+                "main" if !leaving::may_go(window.app_handle(), leaving::Why::Close) => api.prevent_close(),
                 _ => {}
             }
         })
@@ -498,13 +281,18 @@ pub fn run() {
             autoclicker::autoclicker_start,
             autoclicker::autoclicker_stop,
             autoclicker::autoclicker_configure,
+            autoclicker::autoclicker_page,
             autoclicker::autoclicker_get_status,
             autoclicker::autoclicker_pick_location,
             autoclicker::autoclicker_save_profiles,
             autoclicker::autoclicker_load_profiles,
-            splash_shown,
-            finish_startup,
-            main_ready,
+            opening::splash_shown,
+            opening::main_ready,
+            opening::main_entered,
+            opening::startup_restart,
+            opening::startup_close,
+            leaving::leaving_shown,
+            leaving::leaving_answer,
             game_saves::notice::set_notice_theme,
             taskbar::taskbar_pin_offer,
             taskbar::taskbar_pin,
@@ -524,7 +312,6 @@ pub fn run() {
             subtitle_translator::subtitle_translator_recheck,
             subtitle_translator::subtitle_translator_burn,
             subtitle_translator::subtitle_translator_cancel,
-            subtitle_translator::subtitle_translator_play,
             subtitle_translator::subtitle_translator_show_file,
             subtitle_translator::subtitle_translator_open_output,
             subtitle_translator::player::subtitle_translator_player_open,
@@ -539,7 +326,6 @@ pub fn run() {
             subtitle_translator::enhance::subtitle_translator_enhance_plan,
             subtitle_translator::enhance::subtitle_translator_locate_video2x,
             subtitle_translator::enhance::subtitle_translator_enhance,
-            subtitle_translator::enhance::subtitle_translator_open_enhancement,
             subtitle_translator::resume::subtitle_translator_resume_enhancement,
             subtitle_translator::resume::subtitle_translator_forget_enhancement,
             subtitle_translator::watched::subtitle_translator_watch_list,
@@ -552,13 +338,30 @@ pub fn run() {
             passwords::passwords_browser_set,
             passwords::passwords_browser_repair,
             passwords::passwords_open_extension_dir,
-            passwords::passwords_extension_sync,
+            passwords::passwords_browser_open_store,
             passwords::windows_fill::passwords_windows_hotkey_status,
             passwords::windows_fill::passwords_windows_fill,
             passwords::windows_fill::passwords_windows_matches,
             passwords::windows_fill::passwords_windows_link,
             passwords::passwords_pick_program,
             passwords::passwords_status,
+            passwords::passwords_touch,
+            passwords::passwords_set_clipboard_seconds,
+            passwords::passwords_set_backup_reminder,
+            passwords::passwords_delete_many,
+            passwords::passwords_move,
+            passwords::passwords_draft_keep,
+            passwords::passwords_draft,
+            passwords::passwords_check_leaks,
+            passwords::passwords_shared,
+            passwords::passwords_export_csv,
+            passwords::passwords_export_csv_delete,
+            passwords::passwords_recovery_save,
+            passwords::passwords_recovery_new,
+            passwords::passwords_recovery_use,
+            passwords::passwords_deleted,
+            passwords::passwords_deleted_restore,
+            passwords::passwords_deleted_forget,
             passwords::passwords_create,
             passwords::passwords_unlock,
             passwords::passwords_hello_status,
@@ -586,9 +389,12 @@ pub fn run() {
             passwords::passwords_verify_answer,
             passwords::passwords_passkey_delete,
             passwords::passwords_save,
-            passwords::passwords_delete,
             passwords::passwords_delete_all,
             passwords::passwords_generate,
+            passwords::passwords_generator,
+            passwords::passwords_generator_keep,
+            passwords::passwords_never,
+            passwords::passwords_never_remove,
             passwords::passwords_strength,
             passwords::passwords_import_pick,
             passwords::passwords_import,
@@ -602,11 +408,16 @@ pub fn run() {
             startup::startup_set_minimized,
             publisher_offer::publisher_get,
             publisher_offer::publisher_trust_machine,
-            updater::check_for_update,
+            updater::state::update_get,
+            updater::state::update_look,
+            updater::state::update_retry,
+            updater::state::update_cancel,
+            updater::state::update_install,
+            updater::state::update_later,
+            updater::state::update_set_automatic,
+            updater::state::update_open_now,
             whats_new::whats_new_pending,
-            whats_new::whats_new_seen,
-            whats_new::whats_new_current,
-            updater::install_update,
+            whats_new::whats_new_notes,
             account::account_profile,
             account::account_access,
             account::account_sign_in,
@@ -615,6 +426,7 @@ pub fn run() {
             account::account_pull,
             account::account_push,
             apps::apps_installed,
+            apps::apps_installed_mark,
             apps::apps_cancel,
             apps::winget::apps_search,
             apps::winget::apps_package_links,
@@ -629,14 +441,13 @@ pub fn run() {
             apps::io::apps_import_list,
             apps::creative::creative_catalog,
             apps::creative::creative_install,
-            apps::creative::creative_clip_studio_restore_available,
             apps::creative::creative_clip_studio_status,
             apps::creative::creative_clip_studio_swap_exe,
             apps::creative::creative_github_tool_status,
-            apps::creative::creative_github_tool_available,
             apps::creative::creative_github_tool_launch,
             cleaner::cleaner_categories,
             cleaner::cleaner_scan,
+            cleaner::cleaner_cancel_scan,
             cleaner::cleaner_scan_elevated,
             cleaner::cleaner_admin_ready,
             cleaner::cleaner_is_elevated,
@@ -697,6 +508,7 @@ pub fn run() {
             game_saves::commands::game_saves_set_path_mapping,
             game_saves::commands::game_saves_remove_path_mapping,
             game_saves::commands::game_saves_scan,
+            game_saves::watch::game_saves_watch,
             game_saves::commands::game_saves_update_database,
             game_saves::commands::game_saves_backup,
             project_backups::commands::project_backups_get_state,
@@ -812,6 +624,12 @@ pub fn run() {
     app.run(move |app, event| {
         // Downloaded packages are removed once the app is closed.
         if matches!(event, tauri::RunEvent::Exit) {
+            // A launch from now on is a start of its own, while this copy puts its things away.
+            one_copy::let_go_here();
+            // Before anything that takes time: a copied password is not left behind.
+            passwords::clipboard::clear_pending();
+            // Windows gives a program a few seconds as it shuts down, and then ends it wherever it is. What can wait for the next start does.
+            let in_a_hurry = shutting_down();
             // An elevated scan runs in its own process, so it has to be told to stop rather than dying with the window.
             running.stop_all();
             game_saves_state.cancel();
@@ -820,13 +638,23 @@ pub fn run() {
             disk_analyzer_state.cancel();
             autoclicker_state.shutdown();
             jobs.cancel_all();
-            app.state::<subtitle_translator::SubtitleTranslator>().shutdown();
+            app.state::<subtitle_translator::SubtitleTranslator>().shutdown(!in_a_hurry);
             app.state::<apps::creative::GithubTools>().shutdown();
-            cleanup.run_once();
-            // A password copied in the last half-minute is not left behind.
-            passwords::clipboard::clear_pending();
+            if !in_a_hurry {
+                cleanup.run_once();
+            }
         }
     });
+}
+/// What this copy was started with. `std::env::args` ends the program over an argument that is not valid text.
+pub fn arguments() -> impl Iterator<Item = String> {
+    std::env::args_os().map(|argument| argument.to_string_lossy().into_owned())
+}
+/// Whether Windows itself is shutting down, or the user signs out.
+fn shutting_down() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+    // SAFETY: reads a system setting.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 #[cfg(test)]
 mod start_page_tests {
@@ -845,25 +673,5 @@ mod start_page_tests {
         // Uninstall Apps and Discord Quests are shelved (shelved/).
         assert_eq!(page_asked(&["x".into(), "--open-uninstall-apps".into()]), None);
         assert_eq!(page_asked(&["x".into(), "--open-discord-quests".into()]), None);
-    }
-}
-#[cfg(test)]
-mod single_instance_tests {
-    #[test]
-    fn the_mutex_is_named_after_the_apps_identifier() {
-        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(config["identifier"], super::IDENTIFIER);
-    }
-    #[test]
-    fn a_held_mutex_is_seen() {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::CreateMutexW;
-        let name: Vec<u16> = format!("{}-sim", super::IDENTIFIER).encode_utf16().chain(Some(0)).collect();
-        // SAFETY: `name` is NUL-terminated; the handle is closed below.
-        let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
-        assert!(!mutex.is_null());
-        assert!(super::already_running());
-        // SAFETY: the handle created above.
-        unsafe { CloseHandle(mutex) };
     }
 }

@@ -1,32 +1,34 @@
 <script lang="ts">
-  let { title, subtitle = "" }: { title: string; subtitle?: string } = $props();
+  import type { Snippet } from "svelte";
+
+  interface Props {
+    title: string;
+    subtitle?: string;
+    /** At the right: how things stand (`.page-status`), and what the whole page can do. */
+    children?: Snippet;
+  }
+
+  let { title, subtitle = "", children }: Props = $props();
 </script>
 
 <header class="page-header">
-  <div class="title-wrap">
+  <div class="words">
     <h1>{title}</h1>
-    <span class="ambient-glow" aria-hidden="true"></span>
+    {#if subtitle}<p>{subtitle}</p>{/if}
   </div>
-  {#if subtitle}<p class="subtitle">{subtitle}</p>{/if}
+  {#if children}<div class="side">{@render children()}</div>{/if}
 </header>
 
 <style>
-  .page-header { position: relative; margin-bottom: 22px; }
+  .page-header { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 18px; }
 
-  .title-wrap { position: relative; display: inline-flex; align-items: center; }
+  .words { min-width: 0; }
 
-  h1 { font-family: var(--font-handwritten); font-size: 28px; font-weight: 700; font-synthesis: none; line-height: 1.25; letter-spacing: 0; background: linear-gradient(180deg, var(--text-1) 15%, var(--text-2) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; filter: drop-shadow(0 2px 10px rgb(0 0 0 / 0.5)); margin: 0; }
+  p { max-width: 110ch; margin-top: 3px; color: var(--text-2); font-size: var(--fs-md); line-height: 1.45; text-wrap: pretty; }
 
-  .ambient-glow { position: absolute; top: -6px; left: -14px; width: 80px; height: 42px; border-radius: 50%; background: radial-gradient(ellipse at center, rgb(var(--glow-rgb) / 0.18) 0%, transparent 70%); pointer-events: none; z-index: -1; }
+  .side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; margin-left: auto; }
 
-  .subtitle { margin: 5px 0 0; color: var(--text-2); font-size: 13px; line-height: 1.45; letter-spacing: -0.005em; max-width: 110ch; text-wrap: pretty; }
-
-  @media (max-width: 600px) {
-    h1 {
-      font-size: 23px;
-    }
-    .subtitle {
-      font-size: 12px;
-    }
+  @media (max-width: 700px) {
+    .side { margin-left: 0; }
   }
 </style>

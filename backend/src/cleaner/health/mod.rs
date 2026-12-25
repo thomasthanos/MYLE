@@ -542,27 +542,23 @@ mod identity_tests {
     }
     #[tokio::test]
     async fn exported_registry_fixture_can_be_restored() {
-        let path = format!("Software\\MYLE-Health-Test-{}", uuid::Uuid::new_v4());
+        let fixture = crate::test_dirs::TestKey::new("health-restore");
+        let path = fixture.path();
         let root = sys::root("HKCU");
-        let (key, _) = root.create_subkey(&path).unwrap();
-        key.set_value("Fixture", &"original").unwrap();
-        drop(key);
-        let file = std::env::temp_dir().join(format!("myle-health-{}.reg", uuid::Uuid::new_v4()));
-        sys::export_key("HKCU", &path, &file).unwrap();
-        root.delete_subkey_all(&path).unwrap();
+        fixture.open().set_value("Fixture", &"original").unwrap();
+        let file = crate::test_dirs::temp_dir("health-restore").join("copy.reg");
+        sys::export_key("HKCU", path, &file).unwrap();
+        root.delete_subkey_all(path).unwrap();
         undo(&Undo::RegImport {
             file: file.to_string_lossy().into_owned(),
         })
         .await
         .unwrap();
-        let restored = root.open_subkey(&path).unwrap();
+        let restored = root.open_subkey(path).unwrap();
         assert_eq!(
             restored.get_value::<String, _>("Fixture").unwrap(),
             "original"
         );
-        drop(restored);
-        root.delete_subkey_all(&path).unwrap();
-        std::fs::remove_file(file).unwrap();
     }
 }
 fn now_ms() -> i64 {
@@ -588,12 +584,8 @@ thread_local! {
 fn journal_path() -> Result<PathBuf, String> {
     Ok(health_dir()?.join("restore.json"))
 }
-fn read_journal() -> Vec<RestoreEntry> {
-    journal_path()
-        .ok()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+fn read_journal() -> Result<Vec<RestoreEntry>, String> {
+    crate::storage::read_json(&journal_path()?).map(Option::unwrap_or_default)
 }
 fn write_journal(list: &[RestoreEntry]) -> Result<(), String> {
     #[cfg(test)]
@@ -604,7 +596,7 @@ fn write_journal(list: &[RestoreEntry]) -> Result<(), String> {
     crate::game_saves::atomic::write(&journal_path()?, &bytes)
 }
 fn remember(module: &str, title: &str, undo: Undo) -> Result<(), String> {
-    let mut list = read_journal();
+    let mut list = read_journal()?;
     list.insert(
         0,
         RestoreEntry {
@@ -924,8 +916,8 @@ fn claim_keys(claims: &[String], seen: &mut std::collections::HashSet<String>) -
     seen.extend(claims.iter().cloned());
     true
 }
-#[tauri::command]
-pub fn cleaner_health_restore_list() -> Vec<RestoreEntry> {
+#[tauri::command(async)]
+pub fn cleaner_health_restore_list() -> Result<Vec<RestoreEntry>, String> {
     read_journal()
 }
 /// Puts back what a restore entry changed, and drops it from the list.
@@ -934,7 +926,7 @@ pub async fn cleaner_health_restore(id: String) -> Result<(), String> {
     let _operation = OPERATION
         .try_lock()
         .map_err(|_| "Software Health is busy. Wait for the current operation.".to_string())?;
-    let list = read_journal();
+    let list = read_journal()?;
     let entry = list
         .iter()
         .find(|e| e.id == id)
@@ -1458,7 +1450,12 @@ async fn apply_change(finding: &Finding, target: &Target, action: &str) -> Resul
         }
         (Target::FirefoxNotify { exe, user_js }, "block") => {
             closed(exe)?;
-            let old = std::fs::read_to_string(user_js).ok();
+            // Firefox's own settings file: written over only once it was read, or when there is none.
+            let old = match std::fs::read_to_string(user_js) {
+                Ok(text) => Some(text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(format!("Firefox's settings could not be read, so nothing was changed: {error}")),
+            };
             let mut text = old.clone().unwrap_or_default();
             if !text.ends_with('\n') && !text.is_empty() {
                 text.push('\n');
@@ -1670,6 +1667,7 @@ mod reveal_tests {
 #[cfg(test)]
 mod apply_tests {
     use super::*;
+    use crate::test_dirs::TestKey;
     use winreg::enums::{KEY_READ, KEY_WOW64_32KEY, KEY_WRITE};
 
     fn leftover(keys: Vec<KeyRef>, folders: Vec<PathBuf>, keep: Option<&str>) -> (Finding, Target) {
@@ -1683,7 +1681,7 @@ mod apply_tests {
     }
 
     /// A 32-bit (WOW6432Node) key with a 64-bit twin of the same name.
-    fn redirected_fixture() -> (String, KeyRef) {
+    fn redirected_fixture() -> (String, KeyRef, [TestKey; 2]) {
         let name = uuid::Uuid::new_v4().braced().to_string();
         let path = format!(r"Software\Classes\Interface\{name}");
         let root = sys::root("HKCU");
@@ -1691,7 +1689,9 @@ mod apply_tests {
         wow.set_value("", &"32-bit fixture").unwrap();
         let (native, _) = root.create_subkey_with_flags(&path, KEY_WRITE | KEY_WOW64_64KEY).unwrap();
         native.set_value("", &"64-bit twin").unwrap();
-        (path, KeyRef { hive: "HKCU", path: format!(r"Software\Classes\WOW6432Node\Interface\{name}") })
+        let key = KeyRef { hive: "HKCU", path: format!(r"Software\Classes\WOW6432Node\Interface\{name}") };
+        let both = [TestKey::at(path.clone()), TestKey::at(key.path.clone())];
+        (path, key, both)
     }
 
     fn value(path: &str, view: u32) -> Option<String> {
@@ -1700,7 +1700,7 @@ mod apply_tests {
 
     #[tokio::test]
     async fn a_32_bit_key_is_backed_up_removed_and_restored_in_its_own_view() {
-        let (path, key) = redirected_fixture();
+        let (path, key, _both) = redirected_fixture();
         let (finding, target) = leftover(vec![key.clone()], Vec::new(), None);
         let outcome = apply_one(&finding, &target, "deleteKey", true, true).await;
         let removed_32 = key.present().unwrap();
@@ -1708,6 +1708,7 @@ mod apply_tests {
         // This change's entry on the restore list: its backup names this key.
         let wanted = format!("[{}]", key.reg_name().to_lowercase());
         let (entry, backup) = read_journal()
+            .unwrap()
             .into_iter()
             .find_map(|entry| match &entry.undo {
                 Undo::RegImport { file } => read_reg_file(Path::new(file)).ok().filter(|text| text.to_lowercase().contains(&wanted)).map(|text| (entry.clone(), text)),
@@ -1720,9 +1721,6 @@ mod apply_tests {
         let restored = sys::root("HKCU")
             .open_subkey_with_flags(format!(r"{path}\TypeLib"), KEY_READ | KEY_WOW64_32KEY)
             .and_then(|key| key.get_value::<String, _>(""));
-        let root = sys::root("HKCU");
-        root.delete_subkey_all(&key.path).unwrap();
-        root.delete_subkey_with_flags(&path, KEY_WOW64_64KEY).unwrap();
         assert_eq!(outcome, Outcome::Cleaned);
         assert!(!removed_32, "the 32-bit key was removed");
         assert_eq!(twin_after.as_deref(), Some("64-bit twin"), "the 64-bit twin stays");
@@ -1733,31 +1731,25 @@ mod apply_tests {
 
     #[tokio::test]
     async fn nothing_changes_when_the_backup_cannot_be_put_on_the_restore_list() {
-        let (path, key) = redirected_fixture();
+        let (_path, key, _both) = redirected_fixture();
         let (finding, target) = leftover(vec![key.clone()], Vec::new(), None);
         JOURNAL_FAILS.set(true);
         let interrupted = apply_one(&finding, &target, "deleteKey", true, true).await;
         JOURNAL_FAILS.set(false);
         let still_there = key.present().unwrap();
-        let root = sys::root("HKCU");
-        root.delete_subkey_all(&key.path).unwrap();
-        root.delete_subkey_with_flags(&path, KEY_WOW64_64KEY).unwrap();
         assert!(matches!(interrupted, Outcome::Failed(ref message) if message.contains("restore list")), "{interrupted:?}");
         assert!(still_there);
     }
 
     #[tokio::test]
     async fn a_failed_proof_or_missing_rights_keeps_the_item_with_its_reason() {
-        let (path, key) = redirected_fixture();
+        let (_path, key, _both) = redirected_fixture();
         let (finding, target) = leftover(vec![key.clone()], Vec::new(), Some("Fixture app is installed again."));
         let reinstalled = apply_one(&finding, &target, "deleteKey", true, true).await;
         let machine = KeyRef { hive: "HKLM", path: r"SOFTWARE\Microsoft\Windows\CurrentVersion".into() };
         let (admin_finding, admin_target) = leftover(vec![machine], Vec::new(), None);
         let needs_admin = apply_one(&admin_finding, &admin_target, "deleteKey", true, false).await;
         let still_there = key.present().unwrap();
-        let root = sys::root("HKCU");
-        root.delete_subkey_all(&key.path).unwrap();
-        root.delete_subkey_with_flags(&path, KEY_WOW64_64KEY).unwrap();
         assert_eq!(reinstalled, Outcome::Kept("Fixture app is installed again.".into()));
         assert!(matches!(needs_admin, Outcome::Kept(ref reason) if reason.starts_with("Needs administrator")), "{needs_admin:?}");
         assert!(still_there);
@@ -1783,10 +1775,11 @@ mod apply_tests {
 
     #[tokio::test]
     async fn a_broken_entry_that_came_back_or_went_is_not_removed_again() {
-        let path = format!(r"Software\MYLE-health-entry-{}", uuid::Uuid::new_v4().simple());
-        let exe = std::env::temp_dir().join(format!("myle-health-uninstall-{}.exe", uuid::Uuid::new_v4().simple()));
+        let fixture = TestKey::new("health-entry");
+        let path = fixture.path().to_string();
+        let exe = crate::test_dirs::temp_dir("health-entry").join("uninstall.exe");
         std::fs::write(&exe, b"fixture").unwrap();
-        let (key, _) = sys::root("HKCU").create_subkey(&path).unwrap();
+        let key = fixture.open();
         key.set_value("DisplayName", &"Fixture App").unwrap();
         key.set_value("UninstallString", &format!("\"{}\" /uninstall", exe.display())).unwrap();
         drop(key);

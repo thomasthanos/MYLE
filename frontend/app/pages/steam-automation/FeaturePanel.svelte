@@ -15,11 +15,17 @@
 </section>
 
 <style>
-  .panel { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-bottom: 16px; padding: 13px 16px; }
+  .panel { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 16px; }
+
   .light { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--idle); }
-  .active .light { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+
+  .active .light { background: var(--ok); }
+
   .words { flex: 1 1 300px; min-width: 0; }
-  h2 { margin: 0; font-size: 15px; font-weight: 700; }
-  p { margin: 2px 0 0; color: var(--text-2); font-size: 12.5px; line-height: 1.4; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+
+  h2 { font-size: var(--fs-lg); font-weight: 700; }
+
+  p { max-width: 124ch; margin-top: 2px; color: var(--text-2); font-size: var(--fs-md); line-height: 1.45; }
+
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 </style>

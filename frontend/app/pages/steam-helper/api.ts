@@ -18,7 +18,7 @@ export interface Game {
   story: boolean;
 }
 
-export type OfferKind = "freeWeekend" | "freeToKeep";
+type OfferKind = "freeWeekend" | "freeToKeep";
 
 export interface FreeOffer {
   game: Game;
@@ -40,7 +40,7 @@ export interface Section<T> {
 
 export type RowKind = "deals" | "freeToPlay";
 
-export interface MorePage {
+interface MorePage {
   games: Game[];
   nextCursor: number | null;
 }

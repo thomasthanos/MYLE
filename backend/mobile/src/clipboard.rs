@@ -1,5 +1,5 @@
-//! Copying a password: the clipboard is emptied 30 seconds later, unless
-//! something else was copied in the app since.
+//! Copying a password: the clipboard is emptied a little later (30 seconds,
+//! or what the user chose), unless something else was copied in the app since.
 //!
 //! The phone does not let an app in the background read the clipboard
 //! (Android), or asks the user first (iOS), so the app cannot check what is
@@ -13,11 +13,10 @@ use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_myle_mobile::MobileExt;
 
-const CLEAR_AFTER: Duration = Duration::from_secs(30);
 /// Counts copies: only the last one clears the clipboard.
 static COPIES: AtomicU64 = AtomicU64::new(0);
 
-/// The last copy, and when it was made (wall clock: the phone's timers stop
+/// The last copy, and when it is to go (wall clock: the phone's timers stop
 /// while it sleeps, and the app's while it is suspended).
 static LAST: Mutex<Option<(u64, SystemTime)>> = Mutex::new(None);
 
@@ -36,9 +35,9 @@ fn empty(app: &AppHandle) {
     *LAST.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
-pub fn copy_secret(app: &AppHandle, text: &str) -> Result<(), String> {
+pub fn copy_secret(app: &AppHandle, text: &str, clear_after: Duration) -> Result<(), String> {
     // Sensitive on Android, this device only and self-expiring on iOS; the plain clipboard where neither is (Windows).
-    let phone = app.myle_mobile().copy_secret(text, CLEAR_AFTER.as_secs() as u32).is_ok();
+    let phone = app.myle_mobile().copy_secret(text, clear_after.as_secs() as u32).is_ok();
     if !phone {
         app.clipboard()
             .write_text(text.to_string())
@@ -52,10 +51,10 @@ pub fn copy_secret(app: &AppHandle, text: &str) -> Result<(), String> {
         *LAST.lock().unwrap_or_else(|p| p.into_inner()) = None;
         return Ok(());
     }
-    *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((copy, SystemTime::now()));
+    *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((copy, SystemTime::now() + clear_after));
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(CLEAR_AFTER).await;
+        tokio::time::sleep(clear_after).await;
         if COPIES.load(Ordering::SeqCst) == copy {
             empty(&app);
         }
@@ -63,13 +62,13 @@ pub fn copy_secret(app: &AppHandle, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The app is in front again: a copy whose half-minute ran out while it was
+/// The app is in front again: a copy whose time ran out while it was
 /// suspended (its timer did not run) is emptied now.
 pub fn resumed(app: &AppHandle) {
     let last = *LAST.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some((copy, at)) = last
+    if let Some((copy, until)) = last
         && COPIES.load(Ordering::SeqCst) == copy
-        && SystemTime::now().duration_since(at).is_ok_and(|age| age >= CLEAR_AFTER)
+        && SystemTime::now() >= until
     {
         empty(app);
     }

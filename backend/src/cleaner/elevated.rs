@@ -55,6 +55,9 @@ pub struct Totals {
     pub in_use: u64,
     #[serde(default)]
     pub in_use_bytes: u64,
+    /// A folder of it could not be opened, and was passed over.
+    #[serde(default)]
+    pub failed: bool,
 }
 impl Totals {
     /// Files that could not be removed: those in use, and the ones this
@@ -176,7 +179,15 @@ fn handle(request: &Request, app_pid: u32) -> Result<HashMap<String, Totals>, St
         };
         let mut total = Totals::default();
         for target in category.targets().iter().filter(|target| target.admin) {
-            let one = visit_target(target, request.action)?;
+            let one = visit_target(target, request.action).unwrap_or_else(|error| {
+                eprintln!("{}: {error}", target.dir);
+                let mut one = Totals { failed: true, ..Totals::default() };
+                if request.action != Action::Measure {
+                    one.skip(0);
+                }
+                one
+            });
+            total.failed |= one.failed;
             total.bytes += one.bytes;
             total.files += one.files;
             total.skipped += one.skipped;
@@ -256,7 +267,7 @@ fn remove_item(path: &Path, profile: &str) -> Result<Totals, String> {
         return Ok(totals);
     }
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-        visit_directory(&item, &final_path, &[], Action::Remove, 0, &mut totals)?;
+        visit_directory(&item, &final_path, Wanted { patterns: &[], fresh_stays: false }, Action::Remove, 0, &mut totals)?;
         if item.delete().is_err() {
             totals.skip(0); // something inside stayed (in use, or refused)
         }
@@ -272,6 +283,30 @@ fn remove_item(path: &Path, profile: &str) -> Result<Totals, String> {
         }
     }
     Ok(totals)
+}
+/// What of a folder is meant.
+#[derive(Clone, Copy)]
+struct Wanted<'a> {
+    patterns: &'a [&'a str],
+    /// What was made or changed within the last day is not (`targets::is_fresh`).
+    fresh_stays: bool,
+}
+impl Wanted<'_> {
+    fn spares(self, info: &BY_HANDLE_FILE_INFORMATION) -> bool {
+        self.fresh_stays && {
+            let is_directory = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+            // A folder that was emptied a moment ago changed with that.
+            let changed = if is_directory { None } else { system_time(info.ftLastWriteTime) };
+            targets::is_fresh(system_time(info.ftCreationTime), changed, std::time::SystemTime::now())
+        }
+    }
+}
+fn system_time(time: windows_sys::Win32::Foundation::FILETIME) -> Option<std::time::SystemTime> {
+    /// From 1601, where Windows counts from, to 1970, in 100 ns.
+    const TO_UNIX: u64 = 116_444_736_000_000_000;
+    let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    let since = ticks.checked_sub(TO_UNIX)?;
+    Some(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_nanos(since.checked_mul(100)?))
 }
 fn visit_target(target: &Target, action: Action) -> Result<Totals, String> {
     let root_path = elevated_target_path(target)?;
@@ -290,7 +325,8 @@ fn visit_target(target: &Target, action: Action) -> Result<Totals, String> {
     }
     let root_path = normalized_final_path(root.0)?;
     let mut totals = Totals::default();
-    visit_directory(&root, &root_path, target.patterns, action, 0, &mut totals)?;
+    let wanted = Wanted { patterns: target.patterns, fresh_stays: target.fresh_stays };
+    visit_directory(&root, &root_path, wanted, action, 0, &mut totals)?;
     Ok(totals)
 }
 /// The elevated process must not trust inherited environment variables for
@@ -311,7 +347,7 @@ fn known_program_data() -> Result<PathBuf, String> {
 fn visit_directory(
     directory: &OwnedHandle,
     root_path: &str,
-    patterns: &[&str],
+    wanted: Wanted<'_>,
     action: Action,
     depth: usize,
     totals: &mut Totals,
@@ -365,7 +401,7 @@ fn visit_directory(
             let name = String::from_utf16_lossy(name);
             if name != "." && name != ".." {
                 visit_entry(
-                    directory, root_path, patterns, action, depth, entry, &name, totals,
+                    directory, root_path, wanted, action, depth, entry, &name, totals,
                 );
             }
             if entry.NextEntryOffset == 0 {
@@ -410,7 +446,7 @@ fn remove_link(parent: &OwnedHandle, root_path: &str, entry: &FILE_ID_BOTH_DIR_I
 fn visit_entry(
     parent: &OwnedHandle,
     root_path: &str,
-    patterns: &[&str],
+    wanted: Wanted<'_>,
     action: Action,
     depth: usize,
     entry: &FILE_ID_BOTH_DIR_INFO,
@@ -492,11 +528,11 @@ fn visit_entry(
     let child = pinned;
     let info = pinned_info;
     if is_directory {
-        if patterns.is_empty() {
-            if visit_directory(&child, root_path, patterns, action, depth + 1, totals).is_err() {
+        if wanted.patterns.is_empty() {
+            if visit_directory(&child, root_path, wanted, action, depth + 1, totals).is_err() {
                 totals.skip(0);
             }
-            if action != Action::Measure {
+            if action != Action::Measure && !wanted.spares(&info) {
                 let _ = child.delete(); // only succeeds when now empty
             }
         }
@@ -506,7 +542,7 @@ fn visit_entry(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(listed_name);
-    if !targets::matches(actual_name, patterns) {
+    if !targets::matches(actual_name, wanted.patterns) || wanted.spares(&info) {
         return;
     }
     let size = size_of_entry(&info);
@@ -718,8 +754,26 @@ mod tests {
                 admin: true,
                 program: "",
                 running: &[],
+                fresh_stays: false,
             },
         )
+    }
+    #[test]
+    fn the_administrator_pass_spares_the_last_days_files_too() {
+        use std::os::windows::fs::FileTimesExt;
+        let (root, target) = temp_target("fresh");
+        let target = Target { fresh_stays: true, ..target };
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
+        std::fs::write(root.join("new.tmp"), b"xx").unwrap();
+        std::fs::write(root.join("old.tmp"), b"xxx").unwrap();
+        let times = std::fs::FileTimes::new().set_created(old).set_modified(old);
+        std::fs::File::options().write(true).open(root.join("old.tmp")).unwrap().set_times(times).unwrap();
+        std::fs::create_dir(root.join("empty")).unwrap();
+        for action in [Action::Measure, Action::Clean] {
+            assert_eq!(visit_target(&target, action).unwrap(), Totals { bytes: 3, files: 1, ..Totals::default() });
+        }
+        assert!(root.join("new.tmp").exists() && root.join("empty").exists() && !root.join("old.tmp").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn handle_walk_measures_and_deletes_normal_descendants() {

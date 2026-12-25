@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProgressBar from "../../../lib/components/ProgressBar.svelte";
   import { isTauri } from "@tauri-apps/api/core";
   import { tick } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
@@ -71,7 +72,7 @@
           {#if gs.cloudInstall}
             {@const install = gs.cloudInstall}
             <p role="status">{stageLabels[install.stage]} {BACKUP_CLOUD_CLIENTS[install.provider].name}…</p>
-            <progress aria-label="Cloud app installation progress" max="1" value={install.progress ?? undefined}></progress>
+            <div class="bar"><ProgressBar value={install.progress} label="Cloud app installation" /></div>
           {:else if awaitingFolder && pending}
             <p role="status">Open {BACKUP_CLOUD_CLIENTS[pending].name}, sign in and set up sync. Its folder will appear here when it is ready.</p>
             <div class="actions">
@@ -135,11 +136,11 @@
   }
 
   header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-  h2 { margin: 0; font-size: 18px; }
-  h3 { margin: 0; font-size: 15px; }
+  h2 { margin: 0; font-size: var(--fs-xl); }
+  h3 { margin: 0; font-size: var(--fs-lg); }
   h3:focus { outline: none; }
-  p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
-  header p { color: var(--text-3); font-size: 12px; }
+  p { margin: 0; font-size: var(--fs-md); line-height: 1.5; color: var(--text-2); }
+  header p { color: var(--text-3); font-size: var(--fs-sm); }
   .step { display: grid; gap: 9px; min-width: 0; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .destination {
@@ -160,6 +161,6 @@
     background: rgb(var(--accent-rgb) / 0.05);
   }
 
-  progress { width: min(320px, 100%); accent-color: var(--accent); }
+  .bar { width: min(320px, 100%); }
   .back { justify-self: start; }
 </style>

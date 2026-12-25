@@ -4,15 +4,23 @@
   import File from "@lucide/svelte/icons/file";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderX from "@lucide/svelte/icons/folder-x";
-  import Search from "@lucide/svelte/icons/search";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import SearchField from "../../../lib/components/SearchField.svelte";
+  import Tabs from "../../../lib/components/Tabs.svelte";
   import type { Preview, PreviewNode, RuleKind } from "./api";
-  import { formatBytes } from "./state.svelte";
+  import { formatBytes } from "../../../lib/format";
 
   let { preview }: { preview: Preview } = $props();
 
-  const kindNames: Record<RuleKind, string> = { pattern: "Pattern", detected: "Detected build / cache folder", gitignore: "From .gitignore", internal: "MYLE's own file" };
+  const kindNames: Record<RuleKind, string> = { pattern: "One of your exclusions", detected: "What a program builds, or a cache", gitignore: "From .gitignore", internal: "MYLE's own file" };
 
   type Show = "all" | "kept" | "left";
+  const SHOW = [
+    { id: "all", label: "Everything" },
+    { id: "kept", label: "Goes in" },
+    { id: "left", label: "Left out" },
+  ] as const satisfies readonly { id: Show; label: string }[];
   let show = $state<Show>("all");
   let query = $state("");
   let rule = $state<string | null>(null);
@@ -73,128 +81,105 @@
   const plural = (count: number, one: string, many: string) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 </script>
 
-<div class="preview surface">
+<div class="preview">
   <p class="summary">
-    <strong>{preview.fileCount.toLocaleString()}</strong> files · <strong>{formatBytes(preview.totalBytes)}</strong> backed up ·
-    <strong>{preview.excludedTotal.toLocaleString()}</strong> left out
-    {#if preview.envFiles.length}· includes <span class="env selectable">{preview.envFiles.join(", ")}</span>{/if}
+    <strong>{plural(preview.fileCount, "file", "files")}, {formatBytes(preview.totalBytes)}</strong>, and {preview.excludedTotal.toLocaleString("en-US")} left out.
+    {#if preview.envFiles.length}<code class="selectable">{preview.envFiles.join(", ")}</code> {preview.envFiles.length === 1 ? "goes" : "go"} in too.{/if}
   </p>
   {#if preview.skipped.length}
-    <p class="skipped">
-      Can't be zipped: {preview.skipped.map((item) => `${item.path} (${item.reason})`).join(", ")}
-    </p>
+    <Banner tone="warn" title="These cannot go in">{preview.skipped.map((item) => `${item.path} (${item.reason})`).join(", ")}</Banner>
   {/if}
 
   {#if preview.byRule.length}
-    <div class="rules" aria-label="Left out, by rule">
+    <div class="rules" role="group" aria-label="Left out, by reason">
       {#each preview.byRule as count (count.rule)}
-        <button class="rule-chip {count.kind}" class:active={rule === count.rule} aria-pressed={rule === count.rule}
-          title={`${kindNames[count.kind]}. Click to list what it leaves out.`}
+        <button type="button" class="chip" class:active={rule === count.rule} aria-pressed={rule === count.rule} title={`${kindNames[count.kind]}. Press to see what it leaves out.`}
           onclick={() => { rule = rule === count.rule ? null : count.rule; limit = STEP; }}>
-          <span class="rule-name">{count.rule}</span>
-          <span class="rule-count">
-            {[count.folders ? plural(count.folders, "folder", "folders") : "", count.files ? plural(count.files, "file", "files") : ""]
-              .filter(Boolean)
-              .join(", ")}
-          </span>
+          {count.rule}
+          <span class="count">{(count.folders + count.files).toLocaleString("en-US")}</span>
         </button>
       {/each}
     </div>
   {/if}
 
   {#if preview.tree.length}
-    <div class="tree-bar">
-      <span class="segmented" role="group" aria-label="Show">
-        {#each [["all", "Everything"], ["kept", "Backed up"], ["left", "Left out"]] as const as [value, text] (value)}
-          <button class:active={show === value} aria-pressed={show === value} onclick={() => { show = value; limit = STEP; }}>{text}</button>
-        {/each}
-      </span>
-      <label class="search">
-        <Search size={12} />
-        <input class="input" type="search" placeholder="Find a file or folder" bind:value={query} aria-label="Find in the preview" />
-      </label>
+    <div class="bar">
+      <Tabs small tabs={SHOW} value={show} label="Show" onchange={(id) => { show = id; limit = STEP; }} />
+      <SearchField label="Search files" bind:value={query} />
       {#if !flat}
-        <button class="btn small ghost" onclick={() => setAll(true)}>Expand all</button>
-        <button class="btn small ghost" onclick={() => setAll(false)}>Collapse all</button>
+        <button type="button" class="btn small" onclick={() => setAll(true)}>Open all</button>
+        <button type="button" class="btn small" onclick={() => setAll(false)}>Fold all</button>
       {/if}
     </div>
 
-    <ul class="tree" role="tree" aria-label="What will be backed up">
+    <ul role="tree" aria-label="What goes into the backup">
       {#each lines.slice(0, limit) as node (node.path)}
         {@const folder = node.isDir && !node.rule}
         {@const open = folder && !collapsed.has(node.path)}
         <li role="treeitem" aria-selected="false" aria-expanded={folder ? open : undefined} class:left={!!node.rule}>
-          <div class="row" style:padding-left={flat ? "4px" : `${4 + node.depth * 14}px`}>
+          <div class="row" style:padding-left={flat ? "6px" : `${6 + node.depth * 16}px`}>
             {#if folder && !flat}
-              <button class="twisty" class:open aria-label={open ? `Fold ${node.name}` : `Unfold ${node.name}`}
-                onclick={() => toggle(node.path)} onkeydown={(event) => onRowKey(event, node)}>
-                <ChevronRight size={12} />
-              </button>
+              <button type="button" class="twisty" class:open aria-label={open ? `Fold ${node.name}` : `Open ${node.name}`} onclick={() => toggle(node.path)} onkeydown={(event) => onRowKey(event, node)}><ChevronRight size={13} /></button>
             {:else}
-              <span class="twisty-space"></span>
+              <span class="twisty"></span>
             {/if}
-            <span class="icon">
-              {#if node.rule && node.isDir}<FolderX size={12} />{:else if node.isDir}<Folder size={12} />{:else}<File size={12} />{/if}
-            </span>
+            {#if node.rule && node.isDir}<FolderX size={14} />{:else if node.isDir}<Folder size={14} />{:else}<File size={14} />{/if}
             <span class="name selectable" title={node.path}>{flat ? node.path : node.name}{node.isDir ? "/" : ""}</span>
             {#if node.rule}
-              <span class="tag {node.kind}" title={node.kind ? kindNames[node.kind] : undefined}>{node.rule}</span>
+              <Badge title={node.kind ? kindNames[node.kind] : undefined}>{node.rule}</Badge>
             {:else if node.size !== null}
-              <span class="meta">
-                {#if node.isDir}{plural(node.files, "file", "files")} · {/if}{formatBytes(node.size)}
-                {#if node.hiddenFiles}<span class="more-files">· {node.hiddenFiles.toLocaleString()} not listed</span>{/if}
-              </span>
+              <span class="size">{node.isDir ? `${plural(node.files, "file", "files")} · ` : ""}{formatBytes(node.size)}{node.hiddenFiles ? ` · ${node.hiddenFiles.toLocaleString("en-US")} not listed` : ""}</span>
             {/if}
           </div>
         </li>
       {:else}
-        <li class="empty">Nothing matches.</li>
+        <li class="more">Nothing matches.</li>
       {/each}
+      {#if lines.length > limit}
+        <li class="more"><button type="button" class="btn small" onclick={() => (limit += STEP * 2)}>Show more ({(lines.length - limit).toLocaleString("en-US")} left)</button></li>
+      {/if}
     </ul>
-    {#if lines.length > limit}
-      <button class="btn small" onclick={() => (limit += STEP * 2)}>Show more ({(lines.length - limit).toLocaleString()} left)</button>
-    {/if}
     {#if preview.treeHiddenFiles && !flat}
-      <p class="more">{plural(preview.treeHiddenFiles, "more file", "more files")} in the project folder are backed up but not listed (the list is kept short).</p>
+      <p>{plural(preview.treeHiddenFiles, "more file goes", "more files go")} in and {preview.treeHiddenFiles === 1 ? "is" : "are"} not listed, to keep this short.</p>
     {/if}
   {/if}
 </div>
 
 <style>
-  .preview { display: grid; gap: 7px; width: 100%; padding: 9px 10px; }
-  .summary { color: var(--text-2); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
-  .summary strong { color: var(--text-1); font-variant-numeric: tabular-nums; }
-  .env { font-family: var(--font-mono); font-size: 10.5px; }
-  .skipped { color: rgb(var(--notice-rgb, 245 188 95) / 0.85); font-size: 11px; overflow-wrap: anywhere; }
-  .rules { display: flex; flex-wrap: wrap; gap: 4px; max-height: 92px; overflow: auto; }
-  .rule-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 7px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 6px; background: rgb(255 255 255 / 0.03); color: var(--text-2); font-size: 10.5px; }
-  .rule-chip:hover { border-color: rgb(var(--accent-rgb) / 0.3); }
-  .rule-chip.active { border-color: rgb(var(--accent-rgb) / 0.45); background: var(--selected); }
-  .rule-name { font-family: var(--font-mono); }
-  .rule-chip.detected .rule-name { color: rgb(var(--accent-soft-rgb) / 0.95); font-family: inherit; }
-  .rule-chip.gitignore .rule-name { color: rgb(var(--notice-rgb, 245 188 95) / 0.9); }
-  .rule-count { color: var(--text-3); font-size: 10px; }
-  .tree-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-  .segmented { display: inline-flex; padding: 2px; border-radius: 7px; background: rgb(0 0 0 / 0.16); }
-  .segmented button { padding: 2px 8px; border-radius: 5px; color: var(--text-3); font-size: 10.5px; }
-  .segmented button.active { background: var(--selected); color: var(--text-1); }
-  .search { display: flex; flex: 1; align-items: center; gap: 5px; min-width: 140px; color: var(--text-3); }
-  .search input { width: 100%; height: 26px; font-size: 11px; }
-  .tree { display: grid; max-height: 300px; margin: 0; padding: 2px 0; overflow: auto; list-style: none; border-radius: 7px; background: rgb(0 0 0 / 0.1); }
-  .row { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 21px; padding-right: 6px; font-size: 11px; }
-  .row:hover { background: rgb(255 255 255 / 0.03); }
-  .twisty, .twisty-space { display: grid; flex: none; place-items: center; width: 16px; height: 16px; border-radius: 4px; color: var(--text-3); }
-  .twisty :global(svg) { transition: transform 120ms; }
-  .twisty.open :global(svg) { transform: rotate(90deg); }
-  .twisty:hover { background: rgb(255 255 255 / 0.06); }
-  .icon { display: grid; flex: none; place-items: center; color: var(--text-3); }
-  .name { min-width: 0; overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
-  li.left .name { color: var(--text-3); text-decoration: line-through; text-decoration-color: rgb(255 255 255 / 0.18); }
-  li.left .icon { color: rgb(var(--bad-rgb, 255 145 145) / 0.6); }
-  .meta { flex: none; margin-left: auto; color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .more-files { opacity: 0.8; }
-  .tag { flex: none; margin-left: auto; padding: 0 5px; border-radius: 4px; background: rgb(255 255 255 / 0.05); color: var(--text-3); font-family: var(--font-mono); font-size: 10px; white-space: nowrap; }
-  .tag.detected { background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb) / 0.95); font-family: inherit; }
-  .tag.gitignore { background: rgb(var(--notice-rgb, 245 176 65) / 0.08); color: rgb(var(--notice-rgb, 245 188 95) / 0.9); }
-  .empty, .more { padding: 6px 8px; color: var(--text-3); font-size: 10.5px; }
+  .preview { display: grid; gap: 10px; width: 100%; color: var(--text-3); font-size: var(--fs-sm); }
+
+  .summary { color: var(--text-2); font-size: var(--fs-md); overflow-wrap: anywhere; }
+
+  code,
+  .name { font-family: var(--font-mono); font-size: var(--fs-sm); }
+
+  .rules { display: flex; flex-wrap: wrap; gap: 6px; max-height: 104px; overflow: auto; }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  ul { display: grid; max-height: 320px; margin: 0; padding: 6px; overflow: auto; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); list-style: none; }
+
+  li { content-visibility: auto; contain-intrinsic-size: auto 26px; }
+
+  .row { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 26px; padding-right: 8px; border-radius: var(--radius-xs); }
+
+  .row:hover { background: var(--hover); }
+
+  .row > :global(svg) { flex: none; }
+
+  .twisty { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-xs); color: var(--text-3); }
+
+  .twisty :global(svg) { transition: rotate var(--dur-fast); }
+
+  .twisty.open :global(svg) { rotate: 90deg; }
+
+  button.twisty:hover { background: var(--hover); color: var(--text-1); }
+
+  .name { flex: 1; min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+
+  .left .name { color: var(--text-3); text-decoration: line-through; text-decoration-color: rgb(255 255 255 / 0.25); }
+
+  .size { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .more { padding: 8px; }
 </style>

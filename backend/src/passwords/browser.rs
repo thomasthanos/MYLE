@@ -8,13 +8,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::ServerOptions;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_PIPE_BUSY, HANDLE};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
+use windows_sys::Win32::Foundation::{ERROR_PIPE_BUSY, HANDLE};
 use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
@@ -77,8 +74,12 @@ const ICONS_PER_ANSWER: usize = 384 * 1024;
 /// look-ups of which logins a site has.
 const SENSITIVE_PER_MINUTE: usize = 20;
 const LOOKUPS_PER_MINUTE: usize = 120;
+/// New passwords a minute (a slider in the popup's generator asks for many):
+/// they give nothing of the vault away.
+const MADE_PER_MINUTE: usize = 600;
 static SENSITIVE: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
 static LOOKUPS: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
+static MADE: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
 /// Counts a request against `bucket`; false when the minute's share is used.
 fn allow(bucket: &Mutex<VecDeque<Instant>>, per_minute: usize) -> bool {
     let mut times = bucket.lock().unwrap_or_else(|p| p.into_inner());
@@ -195,6 +196,9 @@ impl Hosts {
 /// already know: checked on every start, unlock and look at the setup, so a
 /// moved program or a deleted manifest mends itself.
 pub fn ensure_registered() -> Result<(), String> {
+    if crate::one_copy::trial().is_some() {
+        return Ok(());
+    }
     let hosts = Hosts::here()?;
     if hosts.check().is_ok() {
         return Ok(());
@@ -210,6 +214,9 @@ pub fn register_hosts() -> Result<(), String> {
 }
 /// Browser filling switched off: the browsers forget the host.
 pub fn unregister_hosts() {
+    if crate::one_copy::trial().is_some() {
+        return;
+    }
     if let Ok(hosts) = Hosts::here() {
         hosts.remove();
     }
@@ -227,6 +234,9 @@ pub struct Contact {
     /// The extension's own version, when it says (1.5.1 and later).
     #[serde(default)]
     pub version: String,
+    /// The keys that open its menu there (12.0 and later).
+    #[serde(default)]
+    pub keys: String,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -236,6 +246,8 @@ pub struct InstalledBrowser {
     pub family: String,
     /// Whether the MYLE Passwords extension was found in this browser's profile(s).
     pub extension_installed: bool,
+    /// When its extension last asked MYLE for something, and which one it is.
+    pub contact: Option<Contact>,
 }
 
 struct BrowserSpec {
@@ -342,7 +354,13 @@ const BROWSER_SPECS: [BrowserSpec; 13] = [
     },
 ];
 
-fn app_path_exists(exe: &str) -> bool {
+/// The browser's program, where Windows says it is (App Paths) or in one of
+/// the usual places.
+fn program_of(spec: &BrowserSpec) -> Option<PathBuf> {
+    app_path(spec.exe).or_else(|| known_exe(spec.exe_paths))
+}
+
+fn app_path(exe: &str) -> Option<PathBuf> {
     let subkey = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         if let Ok(key) = RegKey::predef(hive).open_subkey(&subkey)
@@ -350,24 +368,31 @@ fn app_path_exists(exe: &str) -> bool {
         {
             let trimmed = raw.trim().trim_matches('"');
             if !trimmed.is_empty() && Path::new(trimmed).is_file() {
-                return true;
+                return Some(PathBuf::from(trimmed));
             }
         }
     }
-    false
+    None
 }
 
-fn known_exe_exists(rel_paths: &[&str]) -> bool {
-    for var in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
-        let Some(base) = std::env::var_os(var) else { continue };
-        let base = PathBuf::from(base);
-        for rel in rel_paths {
-            if base.join(rel).is_file() {
-                return true;
-            }
-        }
+fn known_exe(rel_paths: &[&str]) -> Option<PathBuf> {
+    ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|base| rel_paths.iter().map(move |rel| PathBuf::from(&base).join(rel)))
+        .find(|path| path.is_file())
+}
+
+/// Opens `url`, a page of the browsers' stores and nothing else, in `browser`
+/// itself and not in whichever is the default.
+pub fn open_store(browser: &str, url: &str) -> Result<(), String> {
+    const STORES: [&str; 2] = ["https://chromewebstore.google.com/", "https://addons.mozilla.org/"];
+    if !STORES.iter().any(|store| url.starts_with(store)) {
+        return Err("That is not a page of the browser's store.".into());
     }
-    false
+    let spec = BROWSER_SPECS.iter().find(|spec| spec.name == browser).ok_or("MYLE does not know that browser.")?;
+    let program = program_of(spec).ok_or_else(|| format!("{browser} was not found on this PC."))?;
+    std::process::Command::new(program).arg(url).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 fn chromium_profile_has_extension(user_data: &Path) -> bool {
@@ -422,11 +447,13 @@ fn firefox_profiles_have_extension(profiles_dir: &Path) -> bool {
 
 /// Detects supported browsers installed on this PC and whether the MYLE
 /// Passwords extension is already installed in each.
-pub fn installed_browsers(last_contact: Option<&Contact>) -> Vec<InstalledBrowser> {
+pub fn installed_browsers(contacts: &[Contact]) -> Vec<InstalledBrowser> {
     let mut found = Vec::new();
     for spec in &BROWSER_SPECS {
-        let contacted = last_contact.is_some_and(|c| c.browser.eq_ignore_ascii_case(spec.name));
-        let installed = contacted || app_path_exists(spec.exe) || known_exe_exists(spec.exe_paths);
+        // The newest first.
+        let contact = contacts.iter().find(|c| c.browser.eq_ignore_ascii_case(spec.name)).cloned();
+        let contacted = contact.is_some();
+        let installed = contacted || program_of(spec).is_some();
         if !installed {
             continue;
         }
@@ -444,6 +471,7 @@ pub fn installed_browsers(last_contact: Option<&Contact>) -> Vec<InstalledBrowse
             name: spec.name.to_string(),
             family: spec.family.to_string(),
             extension_installed: contacted || ext_in_profile,
+            contact,
         });
     }
     found
@@ -459,28 +487,65 @@ pub struct Refusal {
 }
 /// Sent to the page when a browser asks for the first time in a while.
 pub const CONTACT_EVENT: &str = "passwords-browser-contact";
-static LAST_CONTACT: Mutex<Option<Contact>> = Mutex::new(None);
-/// Notes a request from `browser`; true for the first in a minute (kept on
-/// disk too, so the setup still knows after a restart).
-fn note_contact(browser: &str, copy: &str, version: &str) -> bool {
-    let now = super::vault::now();
-    let mut last = LAST_CONTACT.lock().unwrap_or_else(|p| p.into_inner());
-    let recent = last
-        .as_ref()
-        .is_some_and(|c| c.browser == browser && c.copy == copy && c.version == version && now.saturating_sub(c.at) < 60);
-    let contact = Contact { browser: browser.to_string(), at: now, copy: copy.to_string(), version: version.to_string() };
-    *last = Some(contact.clone());
-    if !recent && let Ok(dir) = manifest_dir() {
-        let _ = std::fs::write(dir.join("contact.json"), serde_json::to_vec(&contact).unwrap_or_default());
-    }
+/// Every browser whose extension asked something, the latest first; read from
+/// disk the first time.
+static CONTACTS: Mutex<Option<Vec<Contact>>> = Mutex::new(None);
+fn with_contacts<T>(work: impl FnOnce(&mut Vec<Contact>) -> T) -> T {
+    let mut kept = CONTACTS.lock().unwrap_or_else(|p| p.into_inner());
+    work(kept.get_or_insert_with(|| {
+        let read = |name: &str| std::fs::read(manifest_dir().ok()?.join(name)).ok();
+        // Up to 13.2 only the last browser was kept.
+        read("contacts.json")
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .or_else(|| Some(vec![serde_json::from_slice(&read("contact.json")?).ok()?]))
+            .unwrap_or_default()
+    }))
+}
+/// Notes a request; true for the first of a browser in a minute, or when its
+/// extension changed (kept on disk too, so the setup still knows after a
+/// restart).
+fn note_contact(browser: &str, copy: &str, version: &str, keys: &str) -> bool {
+    let contact = Contact {
+        browser: browser.to_string(),
+        at: super::vault::now(),
+        copy: copy.to_string(),
+        version: version.to_string(),
+        keys: keys.to_string(),
+    };
+    with_contacts(|all| {
+        if !take_contact(all, contact) {
+            return false;
+        }
+        if let Ok(dir) = manifest_dir() {
+            let _ = std::fs::write(dir.join("contacts.json"), serde_json::to_vec(all).unwrap_or_default());
+        }
+        true
+    })
+}
+/// Puts `contact` first, in place of what was known of that browser. False
+/// when nothing about it is new.
+fn take_contact(all: &mut Vec<Contact>, contact: Contact) -> bool {
+    let at = all.iter().position(|c| c.browser == contact.browser);
+    let known = at.map(|at| all.remove(at));
+    let recent = known.is_some_and(|c| {
+        c.copy == contact.copy && c.version == contact.version && c.keys == contact.keys && contact.at.saturating_sub(c.at) < 60
+    });
+    all.insert(0, contact);
     !recent
 }
-pub fn last_contact() -> Option<Contact> {
-    if let Some(contact) = LAST_CONTACT.lock().unwrap_or_else(|p| p.into_inner()).clone() {
-        return Some(contact);
-    }
-    let text = std::fs::read(manifest_dir().ok()?.join("contact.json")).ok()?;
-    serde_json::from_slice(&text).ok()
+/// The browsers whose extension asked something, the latest first.
+pub fn contacts() -> Vec<Contact> {
+    with_contacts(|all| all.clone())
+}
+/// Whether `browser`'s extension opens its menu with `keys`: then MYLE, which
+/// holds them for Windows programs, hands them on to it.
+pub(super) fn answers_to(browser: &str, keys: &str) -> bool {
+    let named = |text: &str| {
+        let mut names: Vec<String> = text.split('+').map(|key| key.trim().to_lowercase()).collect();
+        names.sort();
+        names
+    };
+    with_contacts(|all| all.iter().any(|c| c.browser == browser && !c.keys.is_empty() && named(&c.keys) == named(keys)))
 }
 /// Called by the host when it turns a start away.
 fn note_refusal(program: &str, reason: &str) {
@@ -514,35 +579,17 @@ fn pipe_name() -> String {
     let id: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
     format!(r"\\.\pipe\myle-passwords-{id}")
 }
-pub(super) use crate::elevated_pipe::{is_this_program, process_path};
 /// This process's parent, grandparent and so on (Chrome starts the host
 /// through `cmd.exe`), as program file names, lowercase.
 fn ancestors() -> Vec<String> {
-    let mut parents = std::collections::HashMap::new();
-    let mut names = std::collections::HashMap::new();
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot.is_null() || snapshot as isize == -1 {
-            return Vec::new();
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-        while more {
-            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            names.insert(entry.th32ProcessID, String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase());
-            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-            more = Process32NextW(snapshot, &mut entry) != 0;
-        }
-        CloseHandle(snapshot);
-    }
+    let all: std::collections::HashMap<u32, crate::processes::Process> =
+        crate::processes::all().unwrap_or_default().into_iter().map(|process| (process.id, process)).collect();
     let mut chain = Vec::new();
     let mut pid = std::process::id();
     for _ in 0..4 {
-        let Some(&parent) = parents.get(&pid) else { break };
-        let Some(name) = names.get(&parent) else { break };
-        chain.push(name.clone());
-        pid = parent;
+        let Some(parent) = all.get(&pid).and_then(|process| all.get(&process.parent)) else { break };
+        chain.push(parent.name.to_lowercase());
+        pid = parent.id;
     }
     chain
 }
@@ -550,7 +597,7 @@ fn ancestors() -> Vec<String> {
 /// `Some(exit code)` when a browser started this program as the extension's
 /// native messaging host; `None` for a normal start.
 pub fn run_native_host() -> Option<i32> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::arguments().skip(1).collect();
     let asked = args.iter().any(|a| a.starts_with("chrome-extension://"))
         || args.iter().any(|a| a.ends_with(".json")) && args.iter().any(|a| a.contains('@'));
     if !asked {
@@ -708,8 +755,8 @@ fn reply_for(browser: &str, copy: &str, message: &Value) -> Value {
     }
 }
 fn request_from(browser: &str, copy: &str, message: &Value) -> Value {
-    let version = message.get("extVersion").and_then(Value::as_str).unwrap_or("");
-    json!({ "browser": browser, "copy": copy, "version": version, "request": message })
+    let said = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("");
+    json!({ "browser": browser, "copy": copy, "version": said("extVersion"), "keys": said("extKeys"), "request": message })
 }
 /// Whether the host starts MYLE for this request when it is closed: passkeys
 /// only. A passkey request means the user is reaching for MYLE (a sign-in with
@@ -797,6 +844,9 @@ fn open_link() -> bool {
 /// `myle:` links start MYLE (`browser_exe`) on the Password Manager (for
 /// this user only). Whatever the link says after the scheme is not passed on.
 pub fn register_protocol() -> Result<(), String> {
+    if crate::one_copy::trial().is_some() {
+        return Ok(());
+    }
     let exe = browser_exe()?;
     let command = format!("\"{}\" {OPEN_FLAG}", exe.display());
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
@@ -889,7 +939,7 @@ fn ask_app_on(name: &str, message: &Value) -> Result<Value, AppError> {
     let pipe = open_app_pipe(name, PIPE_BUSY_WAIT).map_err(|error| open_error(&error))?;
     let mut server = 0u32;
     let ok = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut server) };
-    if ok == 0 || !is_this_program(server) {
+    if ok == 0 || !crate::processes::is_this_program(server) {
         return Err(AppError::Failed);
     }
     if may_come_forward(message) {
@@ -1073,6 +1123,10 @@ pub fn serve(app: AppHandle, state: PasswordsState, filling: Result<bool, String
         Registration::Unregister => unregister_hosts(),
         Registration::Keep => {}
     });
+    // The browsers talk to the installed MYLE.
+    if crate::one_copy::trial().is_some() {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         let name = pipe_name();
         accept_loop(
@@ -1108,7 +1162,7 @@ async fn while_connected<T>(client: &mut (impl tokio::io::AsyncRead + Unpin), wo
 async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer) {
     let mut pid = 0u32;
     let ok = unsafe { GetNamedPipeClientProcessId(client.as_raw_handle() as HANDLE, &mut pid) };
-    let ours = ok != 0 && tauri::async_runtime::spawn_blocking(move || is_this_program(pid)).await.unwrap_or(false);
+    let ours = ok != 0 && tauri::async_runtime::spawn_blocking(move || crate::processes::is_this_program(pid)).await.unwrap_or(false);
     if !ours {
         return;
     }
@@ -1120,10 +1174,10 @@ async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer)
         _ => return,
     }
     let reply = match serde_json::from_str::<Envelope>(line.trim()) {
-        Ok(Envelope { browser, copy, version, request }) => {
-            let (who, which, ext) = (browser.clone(), copy.clone(), version);
-            if tauri::async_runtime::spawn_blocking(move || note_contact(&who, &which, &ext)).await.unwrap_or(false) {
-                let _ = app.emit(CONTACT_EVENT, last_contact());
+        Ok(Envelope { browser, copy, version, keys, request }) => {
+            let (who, which) = (browser.clone(), copy.clone());
+            if tauri::async_runtime::spawn_blocking(move || note_contact(&who, &which, &version, &keys)).await.unwrap_or(false) {
+                let _ = app.emit(CONTACT_EVENT, contacts().first());
             }
             if request.is_passkey() {
                 let work = passkey_reply(&app, &state, &browser, &copy, request);
@@ -1148,11 +1202,12 @@ async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer)
     let _ = client.get_mut().flush().await;
 }
 /// The bridge's version: what a newer extension can count on from this MYLE.
-const BRIDGE_PROTOCOL: u32 = 1;
+const BRIDGE_PROTOCOL: u32 = 2;
 /// Every request type this MYLE answers (`Request`).
-const KNOWN_TYPES: [&str; 18] = [
+const KNOWN_TYPES: [&str; 22] = [
     "status", "open", "logins", "fill", "totp", "saveTotp", "totpFromImage", "totpKnown", "totpFromPixels", "known",
-    "save", "copy", "generate", "passkeySites", "passkeyList", "passkeyCreate", "passkeyGet", "passkeyCancel",
+    "save", "never", "neverList", "neverRemove", "copy", "copyMade", "generate", "passkeySites", "passkeyList",
+    "passkeyCreate", "passkeyGet", "passkeyCancel",
 ];
 /// The answer to a line that is not a request this MYLE takes: a type it
 /// does not know (from a newer extension, which can then say MYLE needs an
@@ -1174,6 +1229,8 @@ struct Envelope {
     copy: String,
     #[serde(default)]
     version: String,
+    #[serde(default)]
+    keys: String,
     request: Request,
 }
 #[derive(Deserialize)]
@@ -1197,13 +1254,40 @@ enum Request {
     /// A picture on a page (grey levels, base64), read for a 2FA QR code.
     TotpFromPixels { width: usize, height: usize, pixels: String },
     Known { url: String, username: String, password: String },
-    Save { url: String, username: String, password: String },
+    Save {
+        url: String,
+        username: String,
+        password: String,
+        /// The login the user chose for it; its password is replaced.
+        #[serde(default)]
+        id: Option<String>,
+        /// What a new login is called; its website's name otherwise.
+        #[serde(default)]
+        title: String,
+        /// The user chose a new login: never one that is there already.
+        #[serde(default)]
+        fresh: bool,
+    },
+    /// "Never here": no offers to save logins on the page's website.
+    Never { url: String },
+    /// Those websites, for the toolbar popup.
+    NeverList,
+    NeverRemove { site: String },
     /// A login's user name, password or 2FA code onto the clipboard (marked
     /// secret and cleared after 30 seconds), from the toolbar popup at the
     /// user's click. The text itself never goes back to the browser.
     Copy { id: String, url: String, field: String },
-    /// A strong new password, for a sign-up or password-change form.
-    Generate,
+    /// Text the toolbar popup made (a new password), copied the same way.
+    CopyMade { text: String },
+    /// A strong new password: for a sign-up or password-change form, made the
+    /// way the user likes them; from the popup's generator, with `options`,
+    /// which `keep` makes the user's own from then on.
+    Generate {
+        #[serde(default)]
+        options: Option<super::generator::Options>,
+        #[serde(default)]
+        keep: bool,
+    },
     /// The sites (relying parties) the vault has passkeys for, never the
     /// passkeys: the extension remembers them (salted and hashed) so that a
     /// locked or closed MYLE can still be offered on those sites.
@@ -1350,25 +1434,34 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
         }
         return json!({ "ok": true });
     }
-    let opened = state.with_quiet(|vault| Ok((vault.prefs().browser_filling, vault.status())));
+    let opened = state.with_quiet(|vault| Ok((vault.prefs(), vault.status())));
     let app_version = app.package_info().version.to_string();
+    // How MYLE looks, and which version of the extension its folder has: the extension's own pages follow the one, a copy loaded from there the other.
+    let (theme, extension) = (crate::game_saves::notice::theme(), super::folder_extension_version(app));
     if let Request::Status = request {
         // `appVersion` tells the extension how old this MYLE is. A vault file that can't be read is said so, never taken for "no vault yet".
         return match opened {
-            Ok((enabled, status)) => json!({ "ok": true, "enabled": enabled, "state": status, "appVersion": app_version, "protocol": BRIDGE_PROTOCOL }),
+            Ok((prefs, status)) => json!({
+                "ok": true, "enabled": prefs.browser_filling, "state": status, "appVersion": app_version, "protocol": BRIDGE_PROTOCOL,
+                "theme": theme, "extension": extension, "generator": prefs.generator, "clipboardSeconds": prefs.clipboard_seconds,
+            }),
             Err(_) => json!({ "ok": false, "error": "vaultError", "appVersion": app_version }),
         };
     }
-    let Ok((enabled, status)) = opened else {
+    let Ok((prefs, status)) = opened else {
         return json!({ "ok": false, "error": "vaultError" });
     };
+    let enabled = prefs.browser_filling;
     if !enabled {
         return json!({ "ok": false, "error": "disabled" });
     }
     let within_limit = match request {
-        Request::Logins { .. } | Request::TotpKnown { .. } | Request::TotpFromPixels { .. } | Request::PasskeySites => {
-            allow(&LOOKUPS, LOOKUPS_PER_MINUTE)
-        }
+        Request::Logins { .. }
+        | Request::TotpKnown { .. }
+        | Request::TotpFromPixels { .. }
+        | Request::PasskeySites
+        | Request::NeverList => allow(&LOOKUPS, LOOKUPS_PER_MINUTE),
+        Request::Generate { .. } => allow(&MADE, MADE_PER_MINUTE),
         _ => allow(&SENSITIVE, SENSITIVE_PER_MINUTE),
     };
     if !within_limit {
@@ -1390,23 +1483,30 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             Err(error) => json!({ "ok": false, "error": "noQr", "detail": error }),
         };
     }
-    if let Request::Generate = request {
+    if let Request::Generate { options, keep } = request {
         // Asked at the user's click on a sign-up form: keep the vault open until the form is sent and the new login can be saved.
         let _ = state.with_quiet(|vault| {
             vault.touch();
             Ok(())
         });
-        let options = super::generator::Options {
-            length: 20,
-            lower: true,
-            upper: true,
-            digits: true,
-            symbols: true,
-            avoid_ambiguous: true,
-            ..Default::default()
-        };
+        if let Some(options) = options.clone().filter(|_| keep) {
+            let _ = state.with_quiet(|vault| vault.set_prefs(super::vault::Prefs { generator: Some(options), ..vault.prefs() }));
+        }
+        let options = options
+            .or(prefs.generator)
+            .unwrap_or_else(|| super::generator::Options { avoid_ambiguous: true, ..Default::default() });
         return match super::generator::generate(&options) {
-            Ok(password) => json!({ "ok": true, "password": password.as_str() }),
+            Ok(password) => {
+                let strength = super::strength::strength(&password);
+                json!({ "ok": true, "password": password.as_str(), "strength": strength })
+            }
+            Err(error) => json!({ "ok": false, "error": error }),
+        };
+    }
+    if let Request::CopyMade { text } = request {
+        let text = Zeroizing::new(text);
+        return match super::clipboard::copy_secret(&text, state.clipboard_time()) {
+            Ok(()) => json!({ "ok": true }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
     }
@@ -1416,41 +1516,34 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
     if let Request::Copy { id, url, field } = &request {
         // Read under the vault's lock; copied after it, so the clipboard's retries never hold the vault.
         let text = state.with_quiet(|vault| copy_text(vault, id, url, field));
-        return match text.and_then(|text| super::clipboard::copy_secret(&text)) {
+        return match text.and_then(|text| super::clipboard::copy_secret(&text, state.clipboard_time())) {
             Ok(()) => json!({ "ok": true }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
     }
-    let result = state.with_quiet(|vault| match &request {
+    let changes = matches!(request, Request::Save { .. } | Request::SaveTotp { .. } | Request::Never { .. } | Request::NeverRemove { .. });
+    let result = state.with_quiet(|vault| from_vault(vault, &request));
+    if changes && result.is_ok() {
+        let _ = app.emit(super::CHANGED_EVENT, ());
+    }
+    match result {
+        Ok(mut answer) => {
+            // A page asks for its logins far more often than for the state of MYLE.
+            if let (Request::Logins { .. }, Some(fields)) = (&request, answer.as_object_mut()) {
+                fields.insert("theme".into(), json!(theme));
+                fields.insert("extension".into(), json!(extension));
+            }
+            answer
+        }
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
+}
+/// What an open vault answers.
+fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Value, String> {
+    match request {
         Request::Logins { url } => {
             let page = page_address(url).ok_or("insecure")?;
-            let mut logins: Vec<Login> = vault
-                .summaries()?
-                .into_iter()
-                .filter_map(|entry| {
-                    let (exact, saved) = entry
-                        .urls
-                        .iter()
-                        .filter_map(|u| fits(u, &page).map(|exact| (exact, u)))
-                        .max_by_key(|(exact, _)| *exact)?;
-                    Some(Login {
-                        site: saved_host(saved).unwrap_or_default(),
-                        id: entry.id,
-                        title: entry.title,
-                        username: entry.username,
-                        exact,
-                        icon: None,
-                        totp: entry.has_totp,
-                        has_password: entry.has_password,
-                    })
-                })
-                .collect();
-            logins.sort_by(|a, b| {
-                b.exact
-                    .cmp(&a.exact)
-                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-                    .then_with(|| a.username.to_lowercase().cmp(&b.username.to_lowercase()))
-            });
+            let mut logins = logins_of(vault, &page)?;
             // Only what the app already has: the browser never makes it fetch.
             if vault.prefs().website_icons && let Some(cache) = vault.loaded_icons() {
                 let mut budget = ICONS_PER_ANSWER;
@@ -1469,9 +1562,8 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
         }
         Request::PasskeySites => {
             let mut sites: Vec<String> = vault
-                .summaries()?
-                .into_iter()
-                .flat_map(|entry| entry.passkeys.into_iter().map(|key| key.rp_id.trim().trim_end_matches('.').to_lowercase()))
+                .logins()?
+                .flat_map(|(_, entry)| entry.passkeys.iter().map(|key| key.rp_id.trim().trim_end_matches('.').to_lowercase()))
                 .filter(|site| !site.is_empty())
                 .collect();
             sites.sort();
@@ -1494,16 +1586,11 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             let Ok(key) = super::totp::Totp::parse(secret) else {
                 return Ok(json!({ "ok": true, "known": false }));
             };
-            let mut known = false;
-            for entry in vault.summaries()? {
-                if entry.has_totp
+            let known = vault.logins()?.any(|(_, entry)| {
+                !entry.totp.is_empty()
                     && entry.urls.iter().any(|u| fits(u, &page).is_some())
-                    && vault.totp(&entry.id).is_ok_and(|saved| saved.same_key(&key))
-                {
-                    known = true;
-                    break;
-                }
-            }
+                    && super::totp::Totp::parse(&entry.totp).is_ok_and(|saved| saved.same_key(&key))
+            });
             Ok(json!({ "ok": true, "known": known }))
         }
         Request::SaveTotp { url, id, secret } => {
@@ -1538,7 +1625,7 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
             }
             let code = vault.totp(id).map_err(|_| "noTotp".to_string())?.now();
             vault.touch();
-            Ok(json!({ "ok": true, "code": code.code, "remaining": code.remaining }))
+            Ok(json!({ "ok": true, "code": code.code, "remaining": code.remaining, "period": code.period }))
         }
         Request::Known { url, username, password } => {
             let page = page_address(url).ok_or("insecure")?;
@@ -1550,21 +1637,49 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
                     break;
                 }
             }
-            Ok(json!({ "ok": true, "known": known, "update": same.exact.is_some() && !known }))
+            if known {
+                return Ok(json!({ "ok": true, "known": true, "update": false }));
+            }
+            // For the card that offers to save it: whether this website is never asked about, its logins, and the one it most likely goes into.
+            let never = vault.never_sites()?.contains(&never_name(&page));
+            let logins = if never { Vec::new() } else { logins_of(vault, &page)? };
+            Ok(json!({ "ok": true, "known": false, "never": never, "update": same.exact.is_some(), "into": same.exact, "logins": logins }))
         }
-        Request::Save { url, username, password } => {
+        Request::Never { url } => {
+            let page = page_address(url).ok_or("insecure")?;
+            vault.set_never(&never_name(&page), true)?;
+            Ok(json!({ "ok": true }))
+        }
+        Request::NeverList => Ok(json!({ "ok": true, "sites": vault.never_sites()? })),
+        Request::NeverRemove { site } => {
+            vault.set_never(site, false)?;
+            Ok(json!({ "ok": true }))
+        }
+        Request::Save { url, username, password, id, title, fresh } => {
             let page = page_address(url).ok_or("insecure")?;
             if password.is_empty() {
                 return Err("empty".into());
             }
-            let existing = same_login(vault, &page, username)?.exact;
+            let existing = match id {
+                // The one the user chose on the card: any login of this website.
+                Some(id) => {
+                    let entry = vault.summary(id)?.ok_or("notFound")?;
+                    if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
+                        return Err("wrongSite".into());
+                    }
+                    Some(id.clone())
+                }
+                None if *fresh => None,
+                None => same_login(vault, &page, username)?.exact,
+            };
             let input = match &existing {
                 Some(id) => {
                     let e = vault.summary(id)?.ok_or("notFound")?;
                     EntryInput {
                         id: Some(id.clone()),
                         title: e.title,
-                        username: e.username,
+                        // A login made without one (from a 2FA QR code, say) gets it now.
+                        username: if e.username.is_empty() { username.clone() } else { e.username },
                         password: Some(password.clone()),
                         urls: e.urls,
                         apps: e.apps,
@@ -1576,7 +1691,10 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
                 }
                 None => EntryInput {
                     id: None,
-                    title: page.host.trim_start_matches("www.").to_string(),
+                    title: match title.trim() {
+                        "" => page.host.trim_start_matches("www.").to_string(),
+                        title => title.to_string(),
+                    },
                     username: username.clone(),
                     password: Some(password.clone()),
                     urls: vec![page.login_url()],
@@ -1594,17 +1712,50 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
         Request::Status
         | Request::Open
         | Request::Copy { .. }
-        | Request::Generate
+        | Request::CopyMade { .. }
+        | Request::Generate { .. }
         | Request::TotpFromImage { .. }
         | Request::TotpFromPixels { .. } => unreachable!("answered above"),
         Request::PasskeyList { .. } | Request::PasskeyCreate { .. } | Request::PasskeyGet { .. } | Request::PasskeyCancel { .. } => {
             unreachable!("answered by passkey_reply")
         }
-    });
-    if matches!(request, Request::Save { .. } | Request::SaveTotp { .. }) && result.is_ok() {
-        let _ = app.emit(super::CHANGED_EVENT, ());
     }
-    result.unwrap_or_else(|error| json!({ "ok": false, "error": error }))
+}
+/// The logins saved for the page's website, those of its own host first, then
+/// by name.
+fn logins_of(vault: &mut super::vault::Vault, page: &PageAddress) -> Result<Vec<Login>, String> {
+    let mut logins: Vec<Login> = vault
+        .logins()?
+        .filter_map(|(id, entry)| {
+            let (exact, saved) = entry
+                .urls
+                .iter()
+                .filter_map(|u| fits(u, page).map(|exact| (exact, u)))
+                .max_by_key(|(exact, _)| *exact)?;
+            Some(Login {
+                site: saved_host(saved).unwrap_or_default(),
+                id: id.to_string(),
+                title: entry.title.clone(),
+                username: entry.username.clone(),
+                exact,
+                icon: None,
+                totp: !entry.totp.is_empty(),
+                has_password: !entry.password.is_empty(),
+            })
+        })
+        .collect();
+    logins.sort_by(|a, b| {
+        b.exact
+            .cmp(&a.exact)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            .then_with(|| a.username.to_lowercase().cmp(&b.username.to_lowercase()))
+    });
+    Ok(logins)
+}
+/// What the page's website is called in the list of those never asked about:
+/// all of one owner's hosts together, or an origin on this PC.
+fn never_name(page: &PageAddress) -> String {
+    page.loopback_origin.clone().unwrap_or_else(|| site(page.host.trim_start_matches("www.")))
 }
 /// What `Request::Copy` puts on the clipboard: only for a login saved for
 /// the page's site, by the same rule as filling it.
@@ -1911,12 +2062,8 @@ struct SameLogin {
     same_site: Vec<String>,
 }
 fn same_login(vault: &mut super::vault::Vault, page: &PageAddress, username: &str) -> Result<SameLogin, String> {
-    let summaries = vault.summaries()?;
-    Ok(same_login_in(
-        summaries.iter().map(|e| (e.id.as_str(), e.username.as_str(), e.urls.as_slice())),
-        page,
-        username,
-    ))
+    let logins = vault.logins()?.map(|(id, e)| (id, e.username.as_str(), e.urls.as_slice()));
+    Ok(same_login_in(logins, page, username))
 }
 fn same_login_in<'a>(
     entries: impl IntoIterator<Item = (&'a str, &'a str, &'a [String])>,
@@ -1964,11 +2111,8 @@ pub fn ask_to_unlock(app: &AppHandle) {
 }
 pub fn open_vault(app: &AppHandle) {
     // Still starting: the splash hands over to the vault by itself.
-    let starting = app.get_webview_window("splash").is_some();
-    if let Some(window) = app.get_webview_window("main").filter(|_| !starting) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+    if crate::opening::is_open() {
+        crate::tray::show_window(app);
     }
     crate::boot::navigate(app, "password-manager");
 }
@@ -2311,6 +2455,88 @@ mod tests {
         let page = page_address("https://two.example.com").unwrap();
         assert_eq!(same_login_in(two, &page, "").exact, None, "which of the two is unclear");
     }
+    fn browser_vault() -> (PathBuf, super::super::vault::Vault) {
+        let path = std::env::temp_dir().join(format!("myle-browser-vault-{}.json", uuid::Uuid::new_v4()));
+        let mut vault = super::super::vault::Vault::open(path.clone()).unwrap();
+        let quick = myle_vault::crypto::KdfParams { memory: 256, iterations: 1, ..myle_vault::crypto::KdfParams::new() };
+        vault.create("made only for this test", quick).unwrap();
+        (path, vault)
+    }
+    fn asked(vault: &mut super::super::vault::Vault, request: Value) -> Value {
+        let request: Request = serde_json::from_value(request).expect("a request MYLE knows");
+        from_vault(vault, &request).unwrap_or_else(|error| json!({ "ok": false, "error": error }))
+    }
+    #[test]
+    fn a_new_password_goes_into_the_login_the_user_chose() {
+        let (path, mut vault) = browser_vault();
+        let url = "https://accounts.example.com/change";
+        for (user, password) in [("ana", "first"), ("ben", "second")] {
+            let saved = asked(&mut vault, json!({ "type": "save", "url": "https://example.com/", "username": user, "password": password }));
+            assert_eq!(saved["updated"], false);
+        }
+        // A password-change form names nobody: MYLE says which logins there are, and picks none.
+        let known = asked(&mut vault, json!({ "type": "known", "url": url, "username": "", "password": "new one" }));
+        assert_eq!((&known["known"], &known["into"]), (&json!(false), &Value::Null));
+        let logins = known["logins"].as_array().unwrap();
+        assert_eq!(logins.len(), 2);
+        assert!(known.to_string().find("second").is_none(), "never a password");
+        let ben = logins.iter().find(|login| login["username"] == "ben").unwrap()["id"].as_str().unwrap().to_string();
+        let saved = asked(&mut vault, json!({ "type": "save", "url": url, "username": "", "password": "new one", "id": ben }));
+        assert_eq!(saved["updated"], true);
+        assert_eq!(vault.password(&ben).unwrap().as_str(), "new one");
+        assert_eq!(vault.username(&ben).unwrap(), "ben", "his name stays");
+        assert_eq!(vault.history(&ben).unwrap()[0].password, "second", "and what he had is kept");
+        assert_eq!(vault.summaries().unwrap().len(), 2, "no third login");
+        // Never one of another website, whatever the browser says.
+        let stolen = asked(&mut vault, json!({ "type": "save", "url": "https://evil.io/", "username": "", "password": "x", "id": ben }));
+        assert_eq!(stolen["error"], "wrongSite");
+        // "A new login" is one, even with a user name that is there already.
+        let fresh = asked(&mut vault, json!({ "type": "save", "url": "https://example.com/", "username": "ana", "password": "third", "title": "Ana at work", "fresh": true }));
+        assert_eq!(fresh["updated"], false);
+        assert!(vault.summaries().unwrap().iter().any(|login| login.title == "Ana at work"));
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn a_website_the_user_said_never_to_is_not_asked_about() {
+        let (path, mut vault) = browser_vault();
+        let sent = json!({ "type": "known", "url": "https://login.shop.co.uk/", "username": "ana", "password": "p" });
+        assert_eq!(asked(&mut vault, sent.clone())["never"], false);
+        assert_eq!(asked(&mut vault, json!({ "type": "never", "url": "https://www.shop.co.uk/basket" }))["ok"], true);
+        assert_eq!(asked(&mut vault, sent.clone())["never"], true, "all of the owner's hosts together");
+        assert_eq!(asked(&mut vault, json!({ "type": "neverList" }))["sites"], json!(["shop.co.uk"]));
+        assert_eq!(asked(&mut vault, json!({ "type": "known", "url": "https://bank.co.uk/", "username": "ana", "password": "p" }))["never"], false);
+        assert!(vault.summaries().unwrap().is_empty(), "the list is not a login");
+        asked(&mut vault, json!({ "type": "neverRemove", "site": "shop.co.uk" }));
+        assert_eq!(asked(&mut vault, sent)["never"], false);
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn requests_of_an_older_extension_are_still_understood() {
+        for request in [
+            json!({ "type": "save", "url": "https://a.com", "username": "u", "password": "p" }),
+            json!({ "type": "generate" }),
+            json!({ "type": "known", "url": "https://a.com", "username": "u", "password": "p" }),
+        ] {
+            assert!(serde_json::from_value::<Request>(request.clone()).is_ok(), "{request}");
+        }
+        for kind in KNOWN_TYPES {
+            let error = serde_json::from_value::<Request>(json!({ "type": kind })).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(!error.contains("unknown variant"), "{kind} is a request");
+        }
+        assert_eq!(refusal(r#"{"request":{"type":"fromTheFuture"}}"#)["error"], "unknownType");
+    }
+    #[test]
+    fn each_browser_keeps_its_own_last_contact() {
+        let contact = |browser: &str, at: u64, version: &str| Contact {
+            browser: browser.into(), at, copy: "store".into(), version: version.into(), keys: String::new(),
+        };
+        let mut all = Vec::new();
+        assert!(take_contact(&mut all, contact("Chrome", 100, "12.0.0")));
+        assert!(take_contact(&mut all, contact("Firefox", 110, "12.0.0")));
+        assert!(!take_contact(&mut all, contact("Chrome", 130, "12.0.0")), "the same one, a moment later");
+        assert!(take_contact(&mut all, contact("Chrome", 140, "12.1.0")), "it was updated");
+        assert_eq!(all.iter().map(|c| (c.browser.as_str(), c.at)).collect::<Vec<_>>(), [("Chrome", 140), ("Firefox", 110)]);
+    }
     #[test]
     fn loopback_login_updates_use_the_origin_of_the_submission() {
         let other = ["http://localhost:8180".to_string()];
@@ -2372,10 +2598,9 @@ mod tests {
     }
     #[test]
     fn a_registration_that_lost_its_manifest_or_points_elsewhere_is_found() {
-        let id = std::process::id();
-        let root = format!(r"Software\MYLE-tests-{id}");
-        let dir = std::env::temp_dir().join(format!("myle-hosts-{id}"));
-        let hosts = Hosts { root: format!(r"{root}\"), dir: dir.clone(), exe: PathBuf::from(r"C:\Apps\MYLE\MYLE.exe") };
+        let key = crate::test_dirs::TestKey::new("hosts");
+        let dir = crate::test_dirs::temp_dir("hosts").join("native-messaging");
+        let hosts = Hosts { root: format!(r"{}\", key.path()), dir: dir.clone(), exe: PathBuf::from(r"C:\Apps\MYLE\MYLE.exe") };
         assert!(hosts.check().unwrap_err().contains("not been told"), "nothing yet");
         hosts.write().unwrap();
         hosts.check().unwrap();
@@ -2392,7 +2617,6 @@ mod tests {
         moved.remove();
         assert!(!dir.exists());
         assert!(moved.check().is_err());
-        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&root);
     }
     #[test]
     fn browsers_start_the_installed_myle_rather_than_a_dev_build() {

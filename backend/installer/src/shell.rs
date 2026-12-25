@@ -580,7 +580,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
 
 /// The argument the app reads as "an update just put me here": its splash
 /// then skips asking the network for a newer version, and opens sooner
-/// (`JUST_UPDATED_ARG` in the app's `updater.rs`).
+/// (`JUST_UPDATED_ARG` in the app's `updater`).
 pub const JUST_UPDATED_ARG: &str = "--just-updated";
 pub const PIN_TASKBAR_ARG: &str = "--pin-taskbar";
 

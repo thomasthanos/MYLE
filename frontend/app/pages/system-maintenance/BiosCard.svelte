@@ -16,7 +16,7 @@
     : !bios.snapshot ? "Checking this PC…"
     : bios.externallyLocked ? "Another app task is running"
     : "Restart straight into it"}
-  description={blocked ?? "Restarts this PC directly into its UEFI firmware settings—no startup key required."}
+  description={blocked ?? "Restarts this PC straight into its firmware settings, without a key to press as it starts."}
   tone={bios.busy ? "working" : blocked || bios.externallyLocked ? "warn" : "idle"}
 >
   {#snippet icon()}<Cpu size={18} strokeWidth={1.7} />{/snippet}

@@ -96,6 +96,9 @@ enum ActivateAction {
 static CATALOG: LazyLock<Vec<CustomApp>> = LazyLock::new(|| {
     serde_json::from_str(CATALOG_JSON).expect("catalog/custom-apps.json is invalid")
 });
+pub(super) fn app_name(id: &str) -> Option<String> {
+    find(id).ok().map(|app| app.name.to_string())
+}
 fn find(id: &str) -> Result<&'static CustomApp, String> {
     CATALOG
         .iter()
@@ -685,9 +688,20 @@ async fn install_package(
             }
             InstallKind::Zip { dir, run } => {
                 let target = programs_dir(dir);
+                let _ = on_event.send(JobEvent::Stage {
+                    stage: Stage::Extracting,
+                });
                 let (zip, dest) = (file.clone(), target.clone());
+                let (progress, cancelled) = (unpack_progress(on_event.clone()), job.cancel_switch());
                 tauri::async_runtime::spawn_blocking(move || {
-                    extract_zip(&zip, &dest, None, |_, _| {})
+                    // Beside the installed one first: an update that is stopped, or whose package is damaged, leaves that as it was.
+                    let mut fresh = dest.clone().into_os_string();
+                    fresh.push(".myle-new");
+                    let fresh = PathBuf::from(fresh);
+                    let _ = std::fs::remove_dir_all(&fresh);
+                    let done = extract_zip(&zip, &fresh, None, progress, cancelled).and_then(|()| move_over(&fresh, &dest));
+                    let _ = std::fs::remove_dir_all(&fresh);
+                    done
                 })
                 .await
                 .map_err(err)??;
@@ -994,6 +1008,7 @@ pub(super) fn extract_zip_entry(
     dest: &Path,
     password: Option<&str>,
     mut on_progress: impl FnMut(u64, u64),
+    cancelled: impl Fn() -> bool,
 ) -> Result<PathBuf, String> {
     let file = std::fs::File::open(zip_path).map_err(err)?;
     let mut archive = zip::ZipArchive::new(file).map_err(err)?;
@@ -1021,7 +1036,7 @@ pub(super) fn extract_zip_entry(
         std::fs::create_dir_all(parent).map_err(err)?;
     }
     let mut target = std::fs::File::create(&out).map_err(err)?;
-    copy_with_progress(&mut entry, &mut target, total, &mut on_progress)?;
+    copy_with_progress(&mut entry, &mut target, total, &mut on_progress, &cancelled)?;
     Ok(out)
 }
 /// A "no such file" message that also shows what the package does contain, so a
@@ -1059,10 +1074,14 @@ fn copy_with_progress(
     writer: &mut impl std::io::Write,
     total: u64,
     on_progress: &mut impl FnMut(u64, u64),
+    cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
     let mut buffer = vec![0u8; 256 * 1024];
     let mut done = 0u64;
     loop {
+        if cancelled() {
+            return Err(CANCELLED.into());
+        }
         let read = reader.read(&mut buffer).map_err(err)?;
         if read == 0 {
             break;
@@ -1081,6 +1100,7 @@ pub(super) fn extract_zip(
     dest: &Path,
     password: Option<&str>,
     mut on_progress: impl FnMut(u64, u64),
+    cancelled: impl Fn() -> bool,
 ) -> Result<(), String> {
     let file = std::fs::File::open(zip_path).map_err(err)?;
     let mut archive = zip::ZipArchive::new(file).map_err(err)?;
@@ -1109,7 +1129,54 @@ pub(super) fn extract_zip(
         copy_with_progress(&mut entry, &mut target, size, &mut |written, _| {
             done = before + written;
             on_progress(done, total.max(done));
-        })?;
+        }, &cancelled)?;
+    }
+    Ok(())
+}
+/// Reports unpack progress, at most once per percent.
+pub(super) fn unpack_progress(events: Channel<JobEvent>) -> impl FnMut(u64, u64) {
+    let mut last = -1.0f64;
+    move |done, total| {
+        if total == 0 {
+            return;
+        }
+        let fraction = (done as f64 / total as f64).min(1.0);
+        if fraction - last >= 0.01 || fraction >= 1.0 {
+            last = fraction;
+            let _ = events.send(JobEvent::Progress {
+                fraction,
+                downloaded: Some(done),
+                total: Some(total),
+            });
+        }
+    }
+}
+/// Moves every file under `from` to the same place under `to`, over the ones
+/// there; what `to` has besides (an app's own settings) stays. Nothing moves
+/// while a program of `to` is running.
+fn move_over(from: &Path, to: &Path) -> Result<(), String> {
+    fn files(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() { files(&entry.path(), found)? } else { found.push(entry.path()) }
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
+    files(from, &mut found).map_err(err)?;
+    let places: Vec<(PathBuf, PathBuf)> =
+        found.into_iter().filter_map(|file| Some((to.join(file.strip_prefix(from).ok()?), file))).collect();
+    for (place, _) in &places {
+        let running = std::fs::File::options().write(true).open(place).err().filter(|error| error.kind() != std::io::ErrorKind::NotFound);
+        if running.is_some() {
+            return Err(format!("{} is in use. Close the app and try again.", place.file_name().unwrap_or_default().to_string_lossy()));
+        }
+    }
+    for (place, file) in places {
+        if let Some(folder) = place.parent() {
+            std::fs::create_dir_all(folder).map_err(err)?;
+        }
+        std::fs::rename(&file, &place).map_err(err)?;
     }
     Ok(())
 }
@@ -1768,6 +1835,7 @@ mod tests {
             &dest,
             Some("123"),
             |done, total| seen = (done, total),
+            || false,
         )
         .unwrap();
         assert_eq!(picked, dest.join("release").join("App 2.0.0.exe"));
@@ -1776,7 +1844,7 @@ mod tests {
         assert!(!dest.join("node_modules").exists());
         // A wrong name says what the package actually holds.
         let message =
-            extract_zip_entry(&zip_path, "setup.exe", &dest, Some("123"), |_, _| {}).unwrap_err();
+            extract_zip_entry(&zip_path, "setup.exe", &dest, Some("123"), |_, _| {}, || false).unwrap_err();
         assert!(message.contains("release/App 2.0.0.exe"), "{message}");
         assert!(
             extract_zip_entry(
@@ -1784,15 +1852,20 @@ mod tests {
                 "release/App 2.0.0.exe",
                 &dest,
                 Some("wrong"),
-                |_, _| {}
+                |_, _| {},
+                || false
             )
             .is_err()
         );
-        assert!(extract_zip_entry(&zip_path, "nope.exe", &dest, Some("123"), |_, _| {}).is_err());
+        assert!(extract_zip_entry(&zip_path, "nope.exe", &dest, Some("123"), |_, _| {}, || false).is_err());
         // The whole archive still unpacks with the password.
         let all = dir.join("all");
-        extract_zip(&zip_path, &all, Some("123"), |_, _| {}).unwrap();
+        extract_zip(&zip_path, &all, Some("123"), |_, _| {}, || false).unwrap();
         assert!(all.join("node_modules").join("big.js").exists());
+        // Stopped: nothing more is written.
+        let stopped = dir.join("stopped");
+        assert_eq!(extract_zip(&zip_path, &stopped, Some("123"), |_, _| {}, || true).unwrap_err(), CANCELLED);
+        assert!(!stopped.join("node_modules").join("big.js").metadata().is_ok_and(|meta| meta.len() > 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
@@ -1814,12 +1887,30 @@ mod tests {
             w.finish().unwrap();
         }
         let dest = dir.join("out");
-        extract_zip(&zip_path, &dest, None, |_, _| {}).unwrap();
+        extract_zip(&zip_path, &dest, None, |_, _| {}, || false).unwrap();
         assert_eq!(
             std::fs::read(dest.join("app").join("tool.exe")).unwrap(),
             b"MZ"
         );
         assert!(!dir.join("escape.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_new_version_goes_over_the_old_one_and_keeps_the_apps_own_files() {
+        let dir = crate::test_dirs::temp_dir("zip-move-over");
+        let (fresh, app) = (dir.join("app.myle-new"), dir.join("app"));
+        for (path, text) in [("app/app.exe", "old"), ("app/settings.ini", "mine"), ("app.myle-new/app.exe", "new"), ("app.myle-new/lib/a.dll", "lib")] {
+            std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        let text = |path: &str| std::fs::read_to_string(app.join(path)).unwrap();
+        // Running: nothing moves, not even the files that could.
+        use std::os::windows::fs::OpenOptionsExt;
+        let running = std::fs::File::options().read(true).share_mode(1).open(app.join("app.exe")).unwrap();
+        assert!(move_over(&fresh, &app).unwrap_err().contains("app.exe is in use"));
+        assert!(!app.join("lib").exists());
+        drop(running);
+        move_over(&fresh, &app).unwrap();
+        assert_eq!((text("app.exe"), text("settings.ini"), text("lib/a.dll")), ("new".into(), "mine".into(), "lib".into()));
     }
 }

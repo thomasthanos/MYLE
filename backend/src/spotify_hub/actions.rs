@@ -625,7 +625,10 @@ pub async fn purge(
             return Ok(partial_or_cancelled(reporter.job_id, changed));
         }
         let existed = target.exists() || std::fs::symlink_metadata(target).is_ok();
-        match remove_allowlisted(target, &allowlist) {
+        // Its caches can hold tens of thousands of files.
+        let (place, allowed) = (target.clone(), allowlist.clone());
+        let removed = tauri::async_runtime::spawn_blocking(move || remove_allowlisted(&place, &allowed)).await.map_err(err)?;
+        match removed {
             Ok(()) => {
                 if existed {
                     changed = true;

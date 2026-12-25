@@ -68,31 +68,54 @@
 </article>
 
 <style>
-  .tile { min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 136px auto 204px; }
+  .tile { min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 140px auto 210px; }
+
   .tile.muted .art { opacity: 0.45; }
-  .art { position: relative; aspect-ratio: 2 / 3; overflow: hidden; border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--surface-fill); transition: opacity 120ms ease; }
-  .art:hover, .art:focus-within { border-color: rgb(var(--accent-rgb) / 0.55); }
+
+  .art { position: relative; aspect-ratio: 2 / 3; overflow: hidden; border: 1px solid var(--panel-border); border-radius: var(--radius-md); background: var(--well); transition: opacity var(--dur-fast); }
+
   .art.running { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
-  img, .blank { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .blank { display: grid; place-items: center; color: var(--text-3); background: var(--input-fill); }
-  .shade { position: absolute; inset: 52% 0 0; background: linear-gradient(transparent, var(--scrim)); pointer-events: none; }
-  .badge { position: absolute; top: 6px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 7px; background: var(--scrim); color: var(--text-1); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .badge.left { left: 6px; }
-  .badge.right { right: 6px; }
+
+  img,
+  .blank { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+  .blank { display: grid; place-items: center; color: var(--text-3); }
+
+  .shade { position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, rgb(0 0 0 / 0.86)); pointer-events: none; }
+
+  /* On the art, whatever it shows: light letters on black. */
+  .badge { position: absolute; top: 7px; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: var(--radius-xs); background: rgb(0 0 0 / 0.72); color: #fff; font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .badge.left { left: 7px; }
+
+  .badge.right { right: 7px; }
+
   .badge.gold { color: var(--warn); }
-  .foot { position: absolute; left: 9px; right: 9px; bottom: 8px; display: grid; justify-items: start; gap: 3px; }
-  .state { padding: 0 6px; border-radius: 5px; background: var(--ok); color: var(--bg-solid-panel); font-size: 10.5px; font-weight: 700; }
-  .family { padding: 0 5px; border-radius: 5px; background: var(--scrim); color: var(--text-2); font-size: 10.5px; }
-  h3 { display: -webkit-box; overflow: hidden; margin: 0; color: var(--text-1); font-size: 12.5px; font-weight: 700; line-height: 1.18; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
-  h3 :global(.star) { margin-right: 4px; vertical-align: -1px; color: var(--warn); fill: var(--warn); }
-  .actions { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; background: var(--scrim); opacity: 0; transition: opacity 120ms ease; }
-  .art:hover .actions, .art:focus-within .actions { opacity: 1; }
-  .actions :global(button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; min-width: 34px; padding: 0 12px; border: 1px solid var(--btn-border); border-radius: 17px; background: var(--btn-primary); color: var(--on-ink, var(--text-1)); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
-  .actions :global(button.quiet) { padding: 0; background: var(--scrim); }
-  .actions :global(button.quiet.on) { color: var(--warn); }
-  .actions :global(button.stop) { background: var(--danger); }
-  .actions :global(button:hover:not(:disabled)), .actions :global(button:focus-visible) { border-color: var(--text-1); }
-  .caption { display: flex; align-items: center; min-height: 26px; padding: 4px 2px 0; color: var(--text-2); font-size: 12px; }
-  .caption :global(label) { display: flex; align-items: center; gap: 7px; min-width: 0; cursor: pointer; }
-  @media (prefers-reduced-motion: reduce) { .art, .actions { transition: none; } }
+
+  .foot { position: absolute; right: 10px; bottom: 9px; left: 10px; display: grid; justify-items: start; gap: 4px; }
+
+  .state,
+  .family { padding: 1px 7px; border-radius: var(--radius-xs); font-size: var(--fs-xs); }
+
+  .state { background: var(--ok); color: #10261a; font-weight: 700; }
+
+  .family { background: rgb(0 0 0 / 0.72); color: #e6e6e8; }
+
+  h3 { display: -webkit-box; overflow: hidden; color: #fff; font-size: var(--fs-md); font-weight: 700; line-height: 1.2; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+
+  h3 :global(.star) { margin-right: 5px; vertical-align: -1px; color: var(--warn); fill: var(--warn); }
+
+  .actions { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgb(0 0 0 / 0.62); opacity: 0; transition: opacity var(--dur-fast); }
+
+  .art:hover .actions,
+  .art:focus-within .actions { opacity: 1; }
+
+  .caption { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 2px 0; font-size: var(--fs-sm); }
+
+  .caption :global(label) { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .art,
+    .actions { transition: none; }
+  }
 </style>

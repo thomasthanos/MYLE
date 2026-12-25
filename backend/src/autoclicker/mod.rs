@@ -107,6 +107,8 @@ struct Inner {
     profile_io: Mutex<()>,
     notify: OnceLock<Box<dyn Fn(Status) + Send + Sync>>,
     initialized: AtomicBool,
+    /// The Auto Clicker page is the open one.
+    page_open: AtomicBool,
     exiting: AtomicBool,
     hotkey_thread: AtomicU32,
 }
@@ -196,6 +198,7 @@ impl AutoClickerState {
             };
             (run.status.run_id, run.cancel.clone(), run.status.clone())
         };
+        self.look_at_hotkey();
         self.emit(initial);
         let state = self.clone();
         let result = std::thread::Builder::new()
@@ -281,6 +284,7 @@ impl AutoClickerState {
                 run.status.countdown = 0;
             }
         });
+        self.look_at_hotkey();
     }
     pub fn stop(&self) -> Status {
         self.stop_request(None)
@@ -362,6 +366,17 @@ impl AutoClickerState {
     fn set_hotkey_thread(&self, id: u32) {
         self.0.hotkey_thread.store(id, Ordering::Release);
     }
+    /// F6 is held while the page is open, and until a run has ended: it is how
+    /// that one is stopped from anywhere.
+    fn wants_hotkey(&self) -> bool {
+        self.0.page_open.load(Ordering::Acquire) || self.status().busy()
+    }
+    fn look_at_hotkey(&self) {
+        let thread = self.0.hotkey_thread.load(Ordering::Acquire);
+        if thread != 0 {
+            native::look_again(thread);
+        }
+    }
     pub fn shutdown(&self) {
         self.0.exiting.store(true, Ordering::Release);
         self.stop();
@@ -403,6 +418,13 @@ pub fn autoclicker_configure(
 ) -> Result<(), String> {
     state.initialize(app);
     state.configure(config)
+}
+/// The page is on screen, or has just been left: F6 goes with it.
+#[tauri::command]
+pub fn autoclicker_page(open: bool, state: State<'_, AutoClickerState>, app: AppHandle) {
+    state.0.page_open.store(open, Ordering::Release);
+    state.initialize(app);
+    state.look_at_hotkey();
 }
 #[tauri::command]
 pub fn autoclicker_get_status(state: State<'_, AutoClickerState>, app: AppHandle) -> Status {

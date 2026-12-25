@@ -32,7 +32,7 @@ pub(crate) fn fingerprint(settings: &GameSavesSettings) -> String {
         hash.update([0]);
     }
     hash.update([1]);
-    for game in &settings.custom_games {
+    for game in settings.custom_games.iter().filter(|game| game.is_here()) {
         hash.update(game.name.as_bytes());
         for path in &game.paths {
             hash.update([0]);
@@ -58,7 +58,7 @@ pub(crate) fn load(root: &Path) -> Option<CachedScan> {
 pub(crate) fn validate_destination(scan: &mut GameSavesScan, settings: &GameSavesSettings) {
     let matches = scan.backup_folder.as_deref().zip(settings.backup_folder.as_deref())
         .is_some_and(|(scanned, selected)| !scanned.is_empty() && !selected.is_empty()
-            && super::settings::same_location(Path::new(scanned), Path::new(selected)));
+            && crate::paths::same(Path::new(scanned), Path::new(selected)));
     if matches { return; }
     scan.backup_folder = None;
     scan.in_backup.clear();
@@ -91,7 +91,7 @@ pub(crate) fn known_titles(scan: &GameSavesScan, settings: &GameSavesSettings) -
         .iter()
         .chain(&scan.in_backup)
         .map(|game| game.title.as_str())
-        .chain(settings.custom_games.iter().map(|game| game.name.as_str()))
+        .chain(settings.custom_games.iter().filter(|game| game.is_here()).map(|game| game.name.as_str()))
         .filter(|title| seen.insert(title.to_lowercase()))
         .map(str::to_string)
         .collect()
@@ -232,6 +232,7 @@ mod tests {
             paths: vec![r"C:\Saves".into()],
             install_path: None,
             auto_backup: true,
+            elsewhere: Vec::new(),
         });
         assert!(discovery_due(&cached, &custom, 1_000 + 60));
         // Only the backup folder changed: a quick refresh covers it.
@@ -248,6 +249,7 @@ mod tests {
             paths: vec![r"C:\Saves".into()],
             install_path: None,
             auto_backup: true,
+            elsewhere: Vec::new(),
         });
         let scan = GameSavesScan {
             on_this_pc: vec![entry("Alpha"), entry("Mine")],

@@ -1,24 +1,7 @@
-// How the page script (content.js) finds fields, fills them and offers its menu: its functions, each run on its own with what it needs stubbed.
+// How the page script finds fields, fills them and offers its menu: its functions, each run on its own with what it needs stubbed.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
-import vm from "node:vm";
-const source = (await readFile(new URL("../../extension/content.js", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
-/** One function of content.js, by name, with `context` as its world. */
-function pick(name, context = {}) {
-  let start = source.indexOf(`  function ${name}(`);
-  if (start < 0) start = source.indexOf(`  async function ${name}(`);
-  assert.ok(start >= 0, `${name} is in content.js`);
-  const end = source.indexOf("\n  }\n", start);
-  return vm.runInNewContext(`(${source.slice(start, end + 4).trim()})`, context);
-}
-/** A constant of content.js, by name (a regular expression, say). */
-function constant(name) {
-  const start = source.indexOf(`  const ${name} = `);
-  assert.ok(start >= 0, `${name} is in content.js`);
-  const end = source.indexOf(";\n", start);
-  return vm.runInNewContext(source.slice(start + `  const ${name} = `.length, end));
-}
+import { constant, pick } from "./extension-files.mjs";
 test("a fill types the way a person does: key, beforeinput, the browser's setter, input, key, change", () => {
   const seen = [];
   class Event {
@@ -105,7 +88,7 @@ test("a code about to change is waited for, and asked for once more", async () =
 test("a menu with only a note shows once per field, unless asked from the badge", () => {
   const rendered = [];
   let hidden = 0;
-  const offer = pick("offer", {
+  const offer = pick("offerItems", {
     noted: new WeakSet(),
     render: (field, items) => rendered.push(items.length),
     hidePanel: () => hidden++,
@@ -159,10 +142,11 @@ test("the badge sits at the field's right end, or just left of the page's own ic
 test("no save offer while the sign-in form is still shown (the password was refused)", async () => {
   const sent = [];
   const offerSave = pick("offerSave", {
-    prompted: null,
+    settings: { offers: true },
+    question: () => null,
     passwordFields: () => [{}],
     send: async (message) => sent.push(message.type),
   });
-  await offerSave();
+  assert.equal(await offerSave(), false, "looked at again a moment later");
   assert.deepEqual(sent, [], "not even asked: the login waits for the next page");
 });

@@ -5,11 +5,10 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import FileDown from "@lucide/svelte/icons/file-down";
   import FileUp from "@lucide/svelte/icons/file-up";
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
   import Popover from "../../../lib/components/Popover.svelte";
+  import SearchField from "../../../lib/components/SearchField.svelte";
   import { appsState, type Filter, type Sort } from "./state.svelte";
 
   let { waitingForApps }: { waitingForApps: boolean } = $props();
@@ -31,28 +30,13 @@
   const count = (f: Filter) => (f === "all" ? c.all : f === "installed" ? c.installed : f === "updates" ? c.updates : c.missing);
   const sortLabel = $derived(sorts.find((s) => s.id === appsState.sort)?.label);
   const activePack = $derived(appsState.packs.find((p) => p.id === appsState.activePack));
-  const total = $derived(appsState.shownCount);
 </script>
 
 <div class="toolbar">
   <div class="row">
-    <label class="search">
-      <span class="search-icon"><Search size={15} /></span>
-      <input
-        class="input"
-        type="search"
-        placeholder="Search apps or the winget catalog…"
-        spellcheck="false"
-        autocomplete="off"
-        value={appsState.query}
-        oninput={(e) => appsState.setQuery(e.currentTarget.value)}
-      />
-      {#if appsState.query}
-        <button class="clear icon-btn" aria-label="Clear search" onclick={() => appsState.setQuery("")}>
-          <X size={14} />
-        </button>
-      {/if}
-    </label>
+    <div class="search">
+      <SearchField main label="Search apps" placeholder="Search apps or the winget catalog" bind:value={() => appsState.query, (query) => appsState.setQuery(query)} />
+    </div>
 
     <Popover align="end">
       {#snippet trigger({ toggle, open })}
@@ -145,8 +129,7 @@
     </Popover>
   </div>
 
-  <div class="row">
-    <div class="chips" role="group" aria-label="Filter">
+  <div class="chips" role="group" aria-label="Filter">
       {#each filters as f (f.id)}
         <button class="chip" class:active={appsState.filter === f.id} aria-pressed={appsState.filter === f.id} onclick={() => appsState.setFilter(f.id)}>
           {#if f.dot}<span class="dot {f.dot}"></span>{/if}
@@ -160,16 +143,6 @@
           <X size={12} />
         </button>
       {/if}
-    </div>
-
-    {#if !waitingForApps}
-      <div class="meta">
-        {#if appsState.checking}
-          <span class="checking"><LoaderCircle size={14} class="spin" /> Checking installed apps…</span>
-        {/if}
-        <span class="badge">{total} {total === 1 ? "app" : "apps"}</span>
-      </div>
-    {/if}
   </div>
 </div>
 
@@ -178,25 +151,11 @@
 
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-  .search { position: relative; flex: 1 1 260px; display: flex; align-items: center; }
-
-  .search .input { width: 100%; padding-left: 34px; padding-right: 34px; }
-
-  .search input::-webkit-search-cancel-button { display: none; }
-
-  .search-icon { position: absolute; left: 12px; display: grid; color: var(--text-3); pointer-events: none; }
-
-  .clear { position: absolute; right: 3px; width: 28px; height: 28px; }
+  .search { display: flex; flex: 1 1 260px; }
 
   .btn.open { background: rgb(255 255 255 / 0.1); }
 
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-
-  .meta { display: flex; align-items: center; gap: 12px; margin-left: auto; }
-
-  .checking { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 12px; }
-
-  .badge { padding: 3px 10px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 999px; background: rgb(255 255 255 / 0.04); color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 
   .packs { min-width: 260px; }
 
@@ -204,5 +163,5 @@
 
   .pack-name { font-weight: 600; }
 
-  .pack-desc { color: var(--text-3); font-size: 12px; }
+  .pack-desc { color: var(--text-3); font-size: var(--fs-sm); }
 </style>

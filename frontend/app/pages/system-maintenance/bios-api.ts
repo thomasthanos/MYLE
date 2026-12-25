@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-export type FirmwareType = "uefi" | "legacyBios" | "unknown";
-export type FirmwareRestartResult =
+type FirmwareType = "uefi" | "legacyBios" | "unknown";
+type FirmwareRestartResult =
   | "scheduled"
   | "cancelled"
   | "needsAdmin"

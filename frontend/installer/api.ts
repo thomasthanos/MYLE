@@ -1,6 +1,6 @@
 // Typed bridge to the setup crate (backend/installer/src/ui.rs).
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
-export interface NoticeInfo {
+interface NoticeInfo {
   title: string;
   message: string;
   kind: "warning" | "error" | "info";
@@ -40,7 +40,7 @@ export type Stage =
 export type Progress =
   | { event: "stage"; data: { stage: Stage } }
   | { event: "files"; data: { done: number; total: number; file: string } };
-export interface InstallRequest {
+interface InstallRequest {
   desktop: boolean;
   startMenu: boolean;
   startup: boolean;
@@ -48,7 +48,7 @@ export interface InstallRequest {
   /** Started by Windows at sign-in: minimized to the taskbar, or on screen. */
   startMinimized: boolean;
 }
-export interface InstallDone {
+interface InstallDone {
   /** The install folder. */
   dir: string;
   /** Shortcuts Windows would not take; the app itself is installed. */

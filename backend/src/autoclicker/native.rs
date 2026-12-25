@@ -25,8 +25,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             CallNextHookEx, DispatchMessageW, GA_ROOT, GetAncestor, GetCursorPos, GetMessageW,
             GetWindowThreadProcessId, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PM_REMOVE,
-            PeekMessageW, SetCursorPos, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL,
-            WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WindowFromPoint,
+            PeekMessageW, PostThreadMessageW, SetCursorPos, SetWindowsHookExW, UnhookWindowsHookEx,
+            WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WindowFromPoint,
         },
     },
 };
@@ -256,27 +256,47 @@ pub fn pick(cancel: &Cancel) -> Result<Option<Point>, String> {
         }
     }
 }
+/// Asks the hotkey thread to look again at whether F6 is wanted.
+const LOOK: u32 = WM_APP + 1;
+pub fn look_again(thread: u32) {
+    // SAFETY: posts a message without pointers; a thread that is gone makes it fail.
+    unsafe { PostThreadMessageW(thread, LOOK, 0, 0) };
+}
+/// Holds F6 for as long as the clicker wants it (`wants_hotkey`): a hotkey is
+/// taken from every other program, and belongs to the thread that asked for it.
 pub fn hotkeys(state: AutoClickerState) {
     const ID: i32 = 0x4d43;
     let mut message = MSG::default();
-    // Create the queue before publishing the thread ID used by shutdown.
+    // Create the queue before publishing the thread ID others post to.
     unsafe {
         PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
     }
     state.set_hotkey_thread(unsafe { GetCurrentThreadId() });
-    if unsafe { RegisterHotKey(null_mut(), ID, MOD_NOREPEAT, VK_F6 as u32) } == 0 {
-        state.hotkey_result(Err("F6 is already in use or unavailable. Close the other hotkey app, then reopen MYLE. Start and Stop still work here.".into()));
-        state.set_hotkey_thread(0);
-        return;
-    }
-    state.hotkey_result(Ok(()));
+    let mut held = false;
+    let look = |held: &mut bool| {
+        let wanted = state.wants_hotkey();
+        if wanted && !*held {
+            *held = unsafe { RegisterHotKey(null_mut(), ID, MOD_NOREPEAT, VK_F6 as u32) } != 0;
+            state.hotkey_result(if *held {
+                Ok(())
+            } else {
+                Err("Another program uses F6. Close it and open this page again. Start and Stop still work here.".into())
+            });
+        } else if !wanted && *held {
+            unsafe { UnregisterHotKey(null_mut(), ID) };
+            *held = false;
+        }
+    };
+    look(&mut held);
     while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
-        if message.message == WM_HOTKEY && message.wParam == ID as usize {
-            state.toggle();
+        match message.message {
+            WM_HOTKEY if message.wParam == ID as usize => state.toggle(),
+            LOOK => look(&mut held),
+            _ => {}
         }
     }
-    unsafe {
-        UnregisterHotKey(null_mut(), ID);
+    if held {
+        unsafe { UnregisterHotKey(null_mut(), ID) };
     }
     state.set_hotkey_thread(0);
 }

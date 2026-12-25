@@ -18,7 +18,7 @@ export interface NoticeData {
   navy?: boolean;
 }
 
-export interface NoticeView {
+interface NoticeView {
   /** The page it is about, which a click opens. */
   page: "Game Saves" | "Steam Game Helper" | "Discord Quests";
   tone: "good" | "bad" | "calm";

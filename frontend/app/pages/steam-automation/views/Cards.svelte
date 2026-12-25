@@ -1,13 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Layers from "@lucide/svelte/icons/layers";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import Banner from "../../../../lib/components/Banner.svelte";
+  import EmptyState from "../../../../lib/components/EmptyState.svelte";
   import type { BadgeGame, LibraryGame } from "../api";
   import FeaturePanel from "../FeaturePanel.svelte";
   import GameTile from "../GameTile.svelte";
   import { farmPanel, plural, untilText } from "../model";
   import StartButton from "../StartButton.svelte";
   import { steamAutomationState as page } from "../state.svelte";
+  import Skeleton from "../../../../lib/components/Skeleton.svelte";
 
   type CardGame = LibraryGame & { drops: number };
   let now = $state(Date.now() / 1000);
@@ -51,10 +55,8 @@
 {/if}
 
 <div class="row">
-  <h3>Games with card drops left</h3>
-  <span class="count">{games.length}</span>
-  <span class="grow"></span>
-  <button class="icon-btn" type="button" aria-label="Look for cards again" title="Look for cards again" disabled={page.dropsLoading} onclick={() => void page.loadDrops(true)}><RefreshCw size={15} /></button>
+  <h2 class="section-title">Games with cards left <span class="count">{games.length}</span></h2>
+  <button class="icon-btn" type="button" aria-label="Look for cards again" title="Look for cards again" disabled={page.dropsLoading} onclick={() => void page.loadDrops(true)}><RefreshCw size={15} class={page.dropsLoading ? "spin" : ""} /></button>
 </div>
 
 {#if games.length > 0}
@@ -69,37 +71,24 @@
     {/each}
   </div>
 {:else if page.dropsLoading}
-  <p class="empty" aria-busy="true">Looking for cards…</p>
+  <Skeleton shape="cards" label="Looking for cards" />
 {:else if page.dropsError}
-  <div class="empty" role="alert">
-    <p>{page.dropsError === "Sign in to Steam first." ? "Sign in to Steam to look for card drops." : page.dropsError}</p>
-    <button class="btn small" class:primary={!page.status?.communityOk} type="button" onclick={() => void (page.status?.communityOk ? page.loadDrops(true) : page.signIn())}>
-      {page.status?.communityOk ? "Try again" : "Sign in to Steam"}
-    </button>
-  </div>
+  <Banner tone={page.status?.communityOk ? "bad" : "info"}>
+    {page.dropsError === "Sign in to Steam first." ? "Sign in to Steam to look for card drops." : page.dropsError}
+    {#snippet actions()}<button class="btn small" type="button" onclick={() => void (page.status?.communityOk ? page.loadDrops(true) : page.signIn())}>{page.status?.communityOk ? "Try again" : "Sign in to Steam"}</button>{/snippet}
+  </Banner>
 {:else}
-  <div class="empty">
-    <p>
-      {#if status?.steamAccount}
-        Steam says <strong>{status.steamAccount}</strong> has no card drops left.
-      {:else}
-        Steam says there are no card drops left.
-      {/if}
-    </p>
-    <p class="hint">
-      Steam drops only about half of a card set. The “trading cards left to collect” count on a game's store page is the rest of the set, and those cards come from trading or the Market, never from playing. Cards you have already earned are on the Inventory tab. {#if shared}{shared} of your {total} games {shared === 1 ? "comes" : "come"} through Steam Family, which never drops cards. {/if}Free promotional copies do not drop cards either, and Steam can take a while to list a newly added game here.
-    </p>
-    <button class="btn small" type="button" onclick={() => void openUrl("https://steamcommunity.com/my/badges/")}>Open Steam's badges page</button>
-  </div>
+  <EmptyState icon={Layers} title="No card drops left">
+    {status?.steamAccount ? `Steam says ${status.steamAccount} has none left. ` : ""}Playing gives only about half of each card set; a store page that still counts cards to collect means the other half, which comes from trading or the Market.
+    {#if shared}{shared} of your {total} games {shared === 1 ? "comes" : "come"} through Steam Family, which never drops cards.{/if}
+    {#snippet actions()}<button class="btn" type="button" onclick={() => void openUrl("https://steamcommunity.com/my/badges/")}>Open Steam's badges page</button>{/snippet}
+  </EmptyState>
 {/if}
 
 <style>
-  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-  h3 { margin: 0; font-size: 13.5px; font-weight: 700; }
-  .grow { flex: 1 1 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 12px; }
-  .empty { margin: 40px auto; color: var(--text-3); font-size: 13px; text-align: center; }
-  .empty p { margin: 0 0 10px; }
-  .empty .hint { max-width: 540px; margin: 6px auto 14px; font-size: 12px; line-height: 1.55; }
-  .empty strong { color: var(--text-2); font-weight: 600; }
+  .row { display: flex; align-items: center; justify-content: space-between; }
+
+  .section-title { margin: 0; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
 </style>

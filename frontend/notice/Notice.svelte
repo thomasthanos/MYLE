@@ -87,7 +87,8 @@
   .card.good { --tone: var(--ok); }
   .card.bad { --tone: var(--danger); }
   .card.leaving { transform: translateX(28px); opacity: 0; }
-  @keyframes enter { from { transform: translateX(36px); opacity: 0; } }
+  /* Not from 0: Chromium holds a page's first paint back for half a second while nothing in it can be seen, and this would be over before it. */
+  @keyframes enter { from { transform: translateX(36px); opacity: 0.01; } }
 
   .picture { position: relative; flex: none; display: grid; place-items: center; width: 98px; border-radius: 14px; background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--tone) 16%, transparent), transparent 68%), var(--well); box-shadow: var(--sunk); color: var(--tone); }
   .picture > :global(svg) { animation: arrive 460ms 120ms var(--ease-out) both; }
@@ -100,7 +101,6 @@
 
   .body { flex: 1; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 2px 2px 1px 0; }
   .from { display: flex; align-items: center; gap: 6px; max-width: calc(100% - 32px); height: 22px; margin-bottom: 4px; color: var(--text-3); font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .from > :global(svg) { flex: none; }
   .from span { overflow: hidden; text-overflow: ellipsis; }
   time { flex: none; font-weight: 500; }
   time::before { content: "·"; margin-right: 6px; }

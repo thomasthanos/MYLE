@@ -28,7 +28,7 @@ const PENDING_FILE: &str = "sign-in.json";
 /// A sign-in older than this is not finished by a late return.
 const PENDING_LIFETIME_SECS: u64 = 10 * 60;
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const USER_AGENT: &str = "MYLE-Passwords";
+pub(crate) const USER_AGENT: &str = "MYLE-Passwords";
 /// A sign-in finished with no page waiting for it (the browser's return
 /// started the app again).
 const SIGNED_IN_EVENT: &str = "account-signed-in";

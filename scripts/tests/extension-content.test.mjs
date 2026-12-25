@@ -1,44 +1,39 @@
-// Pieces of the extension's page script (content.js) that need no page: `node --test scripts/tests/`.
+// Pieces of the extension's page script that need no page: `node --test scripts/tests/`.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-// A Windows checkout may have CRLF line endings: read it as LF.
-const source = (await readFile(new URL("../../extension/content.js", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+import { content as source, pick, textOf } from "./extension-files.mjs";
 test("an RP mismatch leaves related-origin validation to the browser without asking MYLE to sign", async () => {
-  const start = source.indexOf("  async function passkeysHere(");
-  const end = source.indexOf("\n  }\n", start);
   const answers = [];
   const calls = [];
+  let asked = "request";
   const scope = vm.createContext({
-    prompted: "request", siteName: "example.com", debug() {},
+    question: () => asked, claim: (id) => (asked = id), siteName: "example.com", debug() {},
     send: async (message) => { calls.push(message); return { ok: false, error: "rpMismatch" }; },
     answerPage: (id, answer) => answers.push({ id, ...answer }),
     refuse: (id, error) => answers.push({ id, result: "error", error }),
   });
-  const passkeysHere = vm.runInContext(`(${source.slice(start, end + 4).trim()})`, scope);
+  const passkeysHere = vm.runInContext(`(${textOf("passkeysHere")})`, scope);
   assert.equal(await passkeysHere("request", { rpId: "related.example", allow: [] }, () => assert.fail("must not retry")), null);
   assert.deepEqual(answers, [{ id: "request", result: "native" }]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].type, "passkeyList");
   assert.equal(calls[0].rpId, "related.example");
-  assert.equal(scope.prompted, null);
+  assert.equal(asked, null);
 });
 /** `passkeysHere` with MYLE locked, on a page the user did (or did not) just act on: what it sends and whether it waits for the unlock by itself. */
 async function lockedPasskeysHere(activated) {
-  const start = source.indexOf("  async function passkeysHere(");
-  const end = source.indexOf("\n  }\n", start);
   const calls = [];
   let waited = 0;
   const scope = vm.createContext({
-    prompted: "request", siteName: "example.com", debug() {},
+    question: () => "request", claim() {}, siteName: "example.com", debug() {},
     navigator: { userActivation: { isActive: activated } },
     send: async (message) => { calls.push(message); return { ok: false, error: "locked", known: true }; },
-    prompt: () => ({ textContent: "" }),
+    ask: () => ({ textContent: "" }),
     anotherDevice: () => [], answerPage() {}, refuse() {},
     carryOnWhenUnlocked: () => { waited += 1; },
   });
-  const passkeysHere = vm.runInContext(`(${source.slice(start, end + 4).trim()})`, scope);
+  const passkeysHere = vm.runInContext(`(${textOf("passkeysHere")})`, scope);
   await passkeysHere("request", { rpId: "example.com", allow: [] }, () => {});
   return { calls, waited };
 }
@@ -54,21 +49,11 @@ test("after the user's own click, MYLE is brought forward and the sign-in waits 
   assert.ok(calls.some((call) => call.type === "open"));
   assert.equal(waited, 1);
 });
-/** One function of content.js, by name, run on its own. */
-function pick(name) {
-  const start = source.indexOf(`  function ${name}(`);
-  assert.ok(start >= 0, `${name} is in content.js`);
-  const end = source.indexOf("\n  }\n", start);
-  return vm.runInNewContext(`(${source.slice(start, end + 4).trim()})`);
-}
 function unlockWait(context) {
-  const start = source.indexOf("  async function carryOnWhenUnlocked(");
-  assert.ok(start >= 0);
-  const end = source.indexOf("\n  }\n", start);
   const scope = vm.createContext({
-    prompted: "request", promptToken: {}, UNLOCK_WAIT: 180, problems: {}, debug() {}, ...context,
+    drawn: {}, question: () => "request", drawing: () => scope.drawn, UNLOCK_WAIT: 180, WAIT_ENDINGS: {}, problems: {}, debug() {}, ...context,
   });
-  const wait = vm.runInContext(`(${source.slice(start, end + 4).trim()})`, scope);
+  const wait = vm.runInContext(`(${textOf("carryOnWhenUnlocked")})`, scope);
   wait.scope = scope;
   return wait;
 }
@@ -127,14 +112,14 @@ test("a prompt drawn again ends the earlier wait, so the sign-in is carried on o
   let retries = 0;
   const waiting = wait("request", shown, () => retries++);
   // "Try again" draws the prompt again while the first wait is with MYLE.
-  wait.scope.promptToken = {};
+  wait.scope.drawn = {};
   release({ ok: true, state: "unlocked", unlocked: true });
   await waiting;
   assert.equal(retries, 0, "only the wait of the prompt on screen carries the sign-in on");
 });
 test("a copy left behind by an extension update answers instead of throwing", async () => {
   const removed = [];
-  const send = vm.runInNewContext(`(${source.slice(source.indexOf("  function send("), source.indexOf("\n  }\n", source.indexOf("  function send(")) + 4).trim()})`, {
+  const send = pick("send", {
     ext: { runtime: { sendMessage() { throw new Error("Extension context invalidated."); } } },
     lost: () => ({ ok: false, error: "noHost" }),
     orphaned: () => removed.push(true),
@@ -152,9 +137,9 @@ test("a rejected message is a missing host while the extension lives, and reload
   assert.equal(gone().error, "reloaded");
 });
 test("the 2FA key prompt closes only itself", () => {
-  const settleKey = vm.runInNewContext(`(${source.slice(source.indexOf("  function settleKey("), source.indexOf("\n  }\n", source.indexOf("  function settleKey(")) + 4).trim()})`, {
-    get prompted() { return "passkey-request"; },
-    closePrompt: () => assert.fail("a passkey prompt that replaced the key prompt must stay"),
+  const settleKey = pick("settleKey", {
+    question: () => "passkey-request",
+    closeQuestion: () => assert.fail("a passkey prompt that replaced the key prompt must stay"),
     setTimeout: (run) => run(),
   });
   settleKey({ textContent: "" }, "Saved.", "totp-1");
@@ -190,12 +175,13 @@ function qrLoading({ reply = { ok: true, link: "otpauth://totp/Fixture?secret=FI
     MutationObserver: class { observe() {} disconnect() {} },
     setTimeout: (run) => { timers.set(++nextTimer, run); return nextTimer; }, clearTimeout: (id) => timers.delete(id),
     addEventListener: (kind, listener) => events.set(kind, listener),
-    prompted: null, bar: { hidden: true }, offerKey: async (key) => offered.push(key),
+    question: () => null, cardOpen: () => false, offerKey: async (key) => offered.push(key),
+    location: { href: "https://example.com/security" }, offeredKeys: new Set(), keyTimer: 0, Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, my: {}, watchForCode() {},
   });
-  const start = source.indexOf("  const SCAN_WORDS = ");
+  const start = source.indexOf("  /** Pictures read already");
   const end = source.indexOf("  /* A 2FA setup is a QR code", start);
   const watcher = source.indexOf("  let scanning = false;");
-  vm.runInContext(source.slice(start, end) + "\nasync function findSetupKey() { return linkInQr(); }\n" + source.slice(watcher, source.lastIndexOf("})();")) + "\nglobalThis.rescan = scanForKey;", context);
+  vm.runInContext("const SCAN_WORDS = /scan/i;\n" + source.slice(start, end) + "\nasync function findSetupKey() { return linkInQr(); }\n" + source.slice(watcher, source.lastIndexOf("  Object.assign(my")) + "\nglobalThis.rescan = scanForKey;", context);
   return {
     picture, timers, events, offered, rescan: context.rescan, decodes: () => decodes,
     async tick() {

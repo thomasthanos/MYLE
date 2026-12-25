@@ -23,7 +23,7 @@ pub fn note_previous_install() {
     let _ = PREVIOUS_INSTALL.set(detect_previous_install());
 }
 fn detect_previous_install() -> bool {
-    if std::env::args().any(|arg| arg == "--just-updated") {
+    if crate::arguments().any(|arg| arg == "--just-updated") {
         return true;
     }
     let profile = crate::storage::webview_dir().map(|dir| dir.join("EBWebView"));
@@ -270,12 +270,13 @@ fn assemble(
     }
     versions
 }
-async fn collect(after: Option<Version>, current: &Version) -> WhatsNew {
+/// `bundled`: the notes of `current` that this build carries, if it is this build.
+async fn collect(after: Option<Version>, current: &Version, bundled: &str) -> WhatsNew {
     let fetched = fetch(after.as_ref(), current).await.ok();
     let offline = fetched.is_none();
     let mut cache: BTreeMap<String, Cached> = read_json(cache_path());
     let before = cache.len();
-    let versions = assemble(fetched, &mut cache, after.as_ref(), current, BUNDLED);
+    let versions = assemble(fetched, &mut cache, after.as_ref(), current, bundled);
     if !offline || cache.len() != before {
         let _ = write_json(cache_path(), &cache);
     }
@@ -289,10 +290,17 @@ async fn collect(after: Option<Version>, current: &Version) -> WhatsNew {
 fn current_version(app: &AppHandle) -> Version {
     app.package_info().version.clone()
 }
-/// What's new since the version last shown, once per version; `None` when
-/// there is nothing to show (shown already, or a first install).
+/// A version this PC runs for the first time.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Updated {
+    version: String,
+    /// The version it came from, when known.
+    previous: Option<String>,
+}
+/// Whether this version is new here: once per version, and never on a first
+/// install. Its notes are only fetched if the user wants to see them.
 #[tauri::command]
-pub async fn whats_new_pending(app: AppHandle) -> Result<Option<WhatsNew>, String> {
+pub async fn whats_new_pending(app: AppHandle) -> Result<Option<Updated>, String> {
     let current = current_version(&app);
     let state: SeenState = read_json(state_path());
     let previous_install = *PREVIOUS_INSTALL.get_or_init(detect_previous_install);
@@ -302,7 +310,10 @@ pub async fn whats_new_pending(app: AppHandle) -> Result<Option<WhatsNew>, Strin
             remember(&current)?;
             Ok(None)
         }
-        Pending::Show { after } => Ok(Some(collect(after, &current).await)),
+        Pending::Show { after } => {
+            remember(&current)?;
+            Ok(Some(Updated { version: current.to_string(), previous: after.map(|version| version.to_string()) }))
+        }
     }
 }
 fn remember(version: &Version) -> Result<(), String> {
@@ -313,15 +324,16 @@ fn remember(version: &Version) -> Result<(), String> {
         },
     )
 }
-/// The dialog was shown: not again for this version.
+/// The notes of this version, of every version after `after` up to it, or of
+/// those an update to `upcoming` would bring.
 #[tauri::command]
-pub fn whats_new_seen(app: AppHandle) -> Result<(), String> {
-    remember(&current_version(&app))
-}
-/// This version's notes, for Settings.
-#[tauri::command]
-pub async fn whats_new_current(app: AppHandle) -> Result<WhatsNew, String> {
-    Ok(collect(None, &current_version(&app)).await)
+pub async fn whats_new_notes(app: AppHandle, after: Option<String>, upcoming: Option<String>) -> Result<WhatsNew, String> {
+    let current = current_version(&app);
+    let version = |text: Option<String>| text.as_deref().map(|text| version_of(text).ok_or("That is not a version.")).transpose();
+    Ok(match version(upcoming)? {
+        Some(upcoming) => collect(Some(current), &upcoming, "").await,
+        None => collect(version(after)?, &current, BUNDLED).await,
+    })
 }
 #[cfg(test)]
 mod tests {

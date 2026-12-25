@@ -34,9 +34,9 @@ impl Default for Settings {
         }
     }
 }
-/// Anything unreadable means everything off, the safe state.
-pub(crate) fn load(path: &Path) -> Settings {
-    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+/// Everything off until something was saved.
+pub(crate) fn load(path: &Path) -> Result<Settings, String> {
+    crate::storage::read_json(path).map(Option::unwrap_or_default)
 }
 pub(crate) fn save(path: &Path, settings: &Settings) -> Result<(), String> {
     if let Some(folder) = path.parent() {
@@ -98,19 +98,26 @@ mod tests {
         let path = temp("settings.json");
         let settings = Settings { farm_on: true, idle_games: vec![620], minimum_cents: 9, ..Settings::default() };
         save(&path, &settings).unwrap();
-        assert_eq!(load(&path), settings);
+        assert_eq!(load(&path).unwrap(), settings);
     }
     #[test]
     fn corrupt_settings_mean_everything_off() {
         let path = temp("settings.json");
         std::fs::write(&path, "not json").unwrap();
-        assert_eq!(load(&path), Settings::default());
+        assert_eq!(load(&path).unwrap(), Settings::default());
+        // Put aside, not written over by the next save.
+        let folder = path.parent().unwrap();
+        let aside = std::fs::read_dir(folder).unwrap().flatten().find(|entry| entry.file_name().to_string_lossy().contains(".damaged-")).unwrap();
+        assert_eq!(std::fs::read_to_string(aside.path()).unwrap(), "not json");
+        // One that cannot be read right now is an error, and stays where it is.
+        std::fs::create_dir(&path).unwrap();
+        assert!(load(&path).is_err() && path.is_dir());
     }
     #[test]
     fn a_setting_from_an_older_version_is_not_lost() {
         let path = temp("settings.json");
         std::fs::write(&path, r#"{"farmOn":true}"#).unwrap();
-        let settings = load(&path);
+        let settings = load(&path).unwrap();
         assert!(settings.farm_on);
         assert_eq!(settings.minimum_cents, 5);
     }
@@ -118,7 +125,7 @@ mod tests {
     fn older_settings_have_empty_lists() {
         let path = temp("settings.json");
         std::fs::write(&path, r#"{"farmOn":true,"idleGames":[7]}"#).unwrap();
-        let settings = load(&path);
+        let settings = load(&path).unwrap();
         assert_eq!(settings.idle_games, vec![7]);
         assert!(settings.favorites.is_empty() && settings.card_blacklist.is_empty() && settings.locked_assets.is_empty());
     }
@@ -127,7 +134,7 @@ mod tests {
         let path = temp("settings.json");
         let settings = Settings { favorites: vec![1], card_blacklist: vec![3], locked_assets: vec!["9".to_string()], ..Settings::default() };
         save(&path, &settings).unwrap();
-        assert_eq!(load(&path), settings);
+        assert_eq!(load(&path).unwrap(), settings);
     }
     #[test]
     fn pause_is_remembered_and_starts_off() {
@@ -135,7 +142,7 @@ mod tests {
         let path = temp("settings.json");
         let settings = Settings { paused: true, ..Settings::default() };
         save(&path, &settings).unwrap();
-        assert!(load(&path).paused);
+        assert!(load(&path).unwrap().paused);
     }
     #[test]
     fn activity_knows_when_it_has_something_new() {

@@ -145,7 +145,7 @@ unsafe fn storage_page(automation: &IUIAutomation) -> windows::core::Result<Opti
 }
 /// Whether the process runs `GoogleDriveFS.exe`.
 fn is_google_drive(pid: u32) -> bool {
-    crate::elevated_pipe::process_path(pid)
+    crate::processes::program_of(pid)
         .is_some_and(|path| path.to_string_lossy().to_lowercase().ends_with(r"\googledrivefs.exe"))
 }
 /// Whether "Online only" is on for a folder of Google Drive.

@@ -1,14 +1,14 @@
 // Typed bridge to the Rust commands in backend/src/apps/.
 import { invoke } from "@tauri-apps/api/core";
 import { channel } from "../../../lib/ipc";
-export interface InstalledPackage {
+interface InstalledPackage {
   id: string;
   name: string;
   version: string;
   available: string | null;
 }
 /** One package `winget upgrade` reports an update for. */
-export interface UpgradePackage {
+interface UpgradePackage {
   id: string;
   name: string;
   /** Installed version; "Unknown" when winget cannot read it. */
@@ -16,7 +16,7 @@ export interface UpgradePackage {
   /** Newer version offered by winget. */
   available: string;
 }
-export interface CustomStatus {
+interface CustomStatus {
   id: string;
   installed: boolean;
   version: string | null;
@@ -26,14 +26,14 @@ export interface CustomStatus {
   ptbAvailable: boolean;
   ptbPatched: boolean;
 }
-export interface InstalledReport {
+interface InstalledReport {
   winget: InstalledPackage[];
   /** Every package winget offers an update for, catalog or not. */
   updates: UpgradePackage[];
   wingetError: string | null;
   custom: CustomStatus[];
 }
-export interface CustomAppInfo {
+interface CustomAppInfo {
   id: string;
   name: string;
   site: string | null;
@@ -48,7 +48,7 @@ export interface PackageLinks {
   homepage: string | null;
   iconDomain: string | null;
 }
-export interface SearchHit {
+interface SearchHit {
   id: string;
   name: string;
   version: string;
@@ -67,6 +67,8 @@ export type JobOutcome =
 export type Mode = "install" | "upgrade";
 export type BetterDiscordChannel = "stable" | "ptb";
 export const api = {
+  /** Changes when something is installed, updated or removed. Read in a few milliseconds. */
+  installedMark: () => invoke<string>("apps_installed_mark"),
   installed: () => invoke<InstalledReport>("apps_installed"),
   customCatalog: () => invoke<CustomAppInfo[]>("apps_custom_catalog"),
   search: (query: string) => invoke<SearchHit[]>("apps_search", { query }),

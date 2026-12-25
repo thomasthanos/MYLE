@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { waitingText, euros, validMinimum, untilText, farmPanel, plural, playtimeText, achievementsText, sortGames, searchGames, toggleInList, addAll, canQueueIdle, duplicateIds, listable, filterItems, sortItems, parseEuros, priceText, requestedPrice, runningSource, listEach, kindLabel, sellable, freshLowest } from "../../frontend/app/pages/steam-automation/model.ts";
+import { waitingText, euros, validMinimum, untilText, farmPanel, plural, playtimeText, achievementsText, sortGames, searchGames, toggleInList, addAll, duplicateIds, listable, filterItems, sortItems, parseEuros, priceText, requestedPrice, listEach, kindLabel, sellable, freshLowest } from "../../frontend/app/pages/steam-automation/model.ts";
 test("the banner says why things are waiting", () => {
   assert.equal(waitingText({ kind: "realGame", appid: 9 }), "Paused while you play. Everything picks up again when you close your game.");
   assert.equal(waitingText({ kind: "noSteam", appid: null }), "Steam is not running.");
@@ -61,12 +61,6 @@ test("a list gains what it does not have and loses what it has", () => {
 });
 test("add all takes only games that can be unlocked and keeps the queue's order", () => {
   assert.deepEqual(addAll([4], library), [4, 1, 2]);
-});
-test("the idler's queue stops at thirty-two", () => {
-  const full = Array.from({ length: 32 }, (_, i) => i);
-  assert.equal(canQueueIdle(full, 99), false);
-  assert.equal(canQueueIdle(full, 5), true, "one already there can still be taken off");
-  assert.equal(canQueueIdle([], 99), true);
 });
 const item = (assetId, hashName, kind = "card", marketable = true, name = hashName, game = "G") => ({ assetId, hashName, kind, marketable, name, game, iconUrl: null, amount: 1 });
 const items = [item("1", "A"), item("2", "A"), item("3", "A"), item("4", "B", "foil"), item("5", "C", "background"), item("6", "D", "emoticon"), item("7", "E", "booster"), item("8", "F", "card", false), item("9", "F", "card", false)];
@@ -141,15 +135,6 @@ test("each kind of item has a plain name", () => {
   assert.equal(kindLabel("foil"), "Foil card");
   assert.equal(kindLabel("booster"), "Booster pack");
   assert.equal(kindLabel("other"), "Item");
-});
-const status = (over = {}) => ({ manual: [], started: { farm: false, idle: false, achievements: false }, farm: { phase: "done" }, ...over });
-test("a running game says what started it", () => {
-  assert.equal(runningSource(7, status({ manual: [7] }), { idleGames: [] }), "hand");
-  assert.equal(runningSource(7, status({ started: { farm: false, idle: true, achievements: false } }), { idleGames: [7] }), "idler");
-  assert.equal(runningSource(7, status({ started: { farm: true, idle: false, achievements: false }, farm: { phase: "solo" } }), { idleGames: [] }), "farming");
-});
-test("a game both queued and being farmed counts as farming until the cards are done", () => {
-  assert.equal(runningSource(7, status({ started: { farm: true, idle: true, achievements: false }, farm: { phase: "solo" } }), { idleGames: [7] }), "farming");
 });
 test("a bulk run goes one at a time and adds up what happened", async () => {
   const seen = [];

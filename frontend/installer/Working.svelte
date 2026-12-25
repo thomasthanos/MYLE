@@ -6,6 +6,10 @@
 </script>
 
 <script lang="ts">
+  import Check from "@lucide/svelte/icons/check";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import ProgressBar from "../lib/components/ProgressBar.svelte";
+
   let {
     title,
     percent,
@@ -23,9 +27,7 @@
     <span class="pct" aria-live="polite">{shown}<small>%</small></span>
   </div>
 
-  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={shown}>
-    <div class="fill" style:transform="scaleX({Math.max(0.004, percent / 100)})"><i></i></div>
-  </div>
+  <ProgressBar value={percent / 100} label={title} />
 
   <div class="now">
     <span class="action">{action}</span>
@@ -37,9 +39,9 @@
       <li class={step.state}>
         <span class="mark" aria-hidden="true">
           {#if step.state === "done"}
-            <svg viewBox="0 0 16 16"><path d="M3.5 8.4l3 3 6-6.6" /></svg>
+            <Check size={13} strokeWidth={2.6} />
           {:else if step.state === "active"}
-            <span class="spinner"></span>
+            <LoaderCircle size={18} class="spin" />
           {/if}
         </span>
         {step.label}
@@ -49,174 +51,33 @@
 </section>
 
 <style>
-  .working {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
+  .working { display: flex; flex-direction: column; height: 100%; }
 
-  .head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-  }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
 
-  h2 {
-    font-size: 20px;
-  }
+  h2 { font-size: var(--fs-2xl); }
 
-  .pct {
-    font-family: var(--font-display);
-    font-size: 30px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    font-variant-numeric: tabular-nums;
-    background: var(--accent-grad);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
+  .pct { font-size: var(--fs-3xl); font-weight: 700; font-variant-numeric: tabular-nums; }
 
-  .pct small {
-    font-size: 16px;
-    margin-left: 1px;
-  }
+  .pct small { margin-left: 1px; font-size: var(--fs-xl); }
 
-  .bar {
-    position: relative;
-    height: 8px;
-    margin-top: 14px;
-    overflow: hidden;
-    border-radius: 999px;
-    background: rgb(255 255 255 / 0.07);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.4);
-  }
+  .now { display: grid; gap: 2px; min-width: 0; margin-top: 12px; }
 
-  .fill {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    border-radius: inherit;
-    background: var(--accent-grad);
-    box-shadow: 0 0 14px var(--accent-glow);
-    transform-origin: left center;
-    transition: transform 240ms var(--ease-out);
-  }
+  .action { color: var(--text-2); font-size: var(--fs-md); }
 
-  /* A glint running along the filled part; scaled with it, never past it. */
-  .fill i {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 35%;
-    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.5), transparent);
-  }
+  .detail { overflow: hidden; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .fill i {
-      animation: shine 1.7s var(--ease-in-out) infinite;
-    }
-  }
+  .steps { display: grid; gap: 10px; margin: auto 0 0; padding: 16px 18px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); list-style: none; }
 
-  @keyframes shine {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(300%);
-    }
-  }
+  li { display: flex; align-items: center; gap: 12px; color: var(--text-3); font-size: var(--fs-md); transition: color var(--dur-med); }
 
-  .now {
-    display: grid;
-    gap: 2px;
-    margin-top: 10px;
-    min-width: 0;
-  }
+  li.active { color: var(--text-1); font-weight: 700; }
 
-  .action {
-    font-size: 13px;
-    color: var(--text-2);
-  }
+  li.done { color: var(--text-2); }
 
-  .detail {
-    overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    color: var(--text-3);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
+  .mark { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; }
 
-  .steps {
-    display: grid;
-    gap: 9px;
-    margin: auto 0 0;
-    padding: 16px 16px 4px;
-    list-style: none;
-    border-radius: 14px;
-    background: rgb(255 255 255 / 0.025);
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
-  }
+  li:not(.done, .active) .mark { box-shadow: inset 0 0 0 1.5px var(--btn-border); }
 
-  li {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    font-size: 13px;
-    color: var(--text-3);
-    transition: color var(--dur-med);
-  }
-
-  li:last-child {
-    margin-bottom: 12px;
-  }
-
-  li.active {
-    color: var(--text-1);
-  }
-
-  li.done {
-    color: var(--text-2);
-  }
-
-  .mark {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    flex: none;
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.14);
-  }
-
-  .done .mark {
-    background: var(--accent-grad);
-    box-shadow: 0 0 10px -2px var(--accent-glow);
-  }
-
-  .mark svg {
-    width: 13px;
-    height: 13px;
-    fill: none;
-    stroke: #fff;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .spinner {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    border: 2px solid rgb(var(--accent-rgb) / 0.2);
-    border-top-color: var(--accent);
-    border-right-color: var(--accent-2);
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(1turn);
-    }
-  }
+  .done .mark { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 </style>

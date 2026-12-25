@@ -3,16 +3,19 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount, tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
-  import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Film from "@lucide/svelte/icons/film";
   import Folder from "@lucide/svelte/icons/folder";
-  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import Languages from "@lucide/svelte/icons/languages";
   import Play from "@lucide/svelte/icons/play";
   import ScanText from "@lucide/svelte/icons/scan-text";
+  import Sparkles from "@lucide/svelte/icons/sparkles";
   import X from "@lucide/svelte/icons/x";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import EmptyState from "../../../lib/components/EmptyState.svelte";
+  import NumberField from "../../../lib/components/NumberField.svelte";
+  import PageHeader from "../../../lib/components/PageHeader.svelte";
   import ProgressBar from "../../../lib/components/ProgressBar.svelte";
   import Select, { type SelectOption } from "../../../lib/components/Select.svelte";
   import { confirm } from "../../../lib/confirm.svelte";
@@ -22,7 +25,9 @@
   import PlayerDialog, { type PlayerSelection, type PlayerStart } from "./PlayerDialog.svelte";
   import { dropFinished, enhanceQueue, unfinished } from "./episode-queue";
   import { spokenQuestion, type SpokenVideo } from "./spoken";
-  import { bringEarlierProgress, clock, nextEpisode, WATCH_EVENT, watchApi, type Watch } from "./watched";
+  import { bringEarlierProgress, nextEpisode, WATCH_EVENT, watchApi, type Watch } from "./watched";
+  import { formatClock } from "../../../lib/format";
+  import { errorMessage } from "../../../lib/errors";
 
   type Track = {
     index: number; title: string; language: string; codec: string;
@@ -53,7 +58,7 @@
 
   let view = $state<View>();
   let track = $state<number | null>(null);
-  let budget = $state<number | undefined>(0.05);
+  let budget = $state(0.05);
   let useGpu = $state(true);
   let offPeakOnly = $state(false);
   let russianFallback = $state(true);
@@ -89,7 +94,7 @@
   /** The checked episodes an enhancement would take, and those it leaves out as enhanced already. */
   const toEnhance = $derived(enhanceQueue(folder?.episodes ?? [], included));
   const enhanceLabel = $derived(toEnhance.length < included.size ? `Enhance remaining (${toEnhance.length})`
-    : toEnhance.length && toEnhance.every((index) => folder?.episodes[index]?.enhanced) ? "Enhance again" : "Enhance checked episodes");
+    : toEnhance.length && toEnhance.every((index) => folder?.episodes[index]?.enhanced) ? "Enhance again" : "Enhance checked");
   const enhancementQueue = $derived(enhancementSelection && !view?.progress
     ? enhanceQueue(folder?.episodes ?? [], enhancementSelection) : enhancementSelection);
   const doneCount = $derived(folder?.episodes.filter((episode) => episode.stage === "done").length ?? 0);
@@ -106,7 +111,7 @@
   const sourcePath = $derived(folder?.path ?? source?.path);
   const selectedEpisode = $derived(folder?.selected == null ? null : folder.episodes[folder.selected]);
   const canRetry = $derived(folder?.episodes.some((episode) => episode.stage === "failed" || episode.stage === "skipped"));
-  const cents = $derived(budget === undefined ? -1 : Math.round(budget * 100));
+  const cents = $derived(Math.round(budget * 100));
   const validBudget = $derived(cents >= 0 && cents <= 10_000);
   const visibleCues = $derived(onlyFlagged ? cues.filter((cue) => cue.flag) : cues);
   const flaggedCount = $derived(cues.filter((cue) => cue.flag).length);
@@ -119,16 +124,16 @@
   const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
   const localTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeStyle: "short" });
   const statusHeading = $derived.by(() => {
-    if (active?.cancelling) return "Canceling…";
+    if (active?.cancelling) return "Stopping…";
     if (active?.waitingUntil) return "Waiting for off-peak pricing";
     if (active) return active.label;
     if (checkingAudio) return "Checking the audio language…";
     if (importing) return importing === "folder" ? "Choosing a folder…" : "Choosing a video…";
-    if (problem) return "Action needed";
+    if (problem) return "It needs you";
     if (!view) return "Loading translator…";
     if (view.notice === "Enhanced video ready." || view.notice === "Enhancement preview ready.") return view.notice.replace(/\.$/, "");
     if (folder && doneCount === folder.episodes.length) return "All episodes translated";
-    if (folder) return canRetry ? "Ready to retry" : "Ready to translate folder";
+    if (folder) return canRetry ? "Ready to try again" : "Ready to translate";
     if (result?.burned) return "Video export ready";
     if (result) return "Subtitles ready";
     if (source && !supported) return "No compatible subtitle track";
@@ -146,7 +151,7 @@
   });
 
   function message(text: string) {
-    if (text.startsWith("Add a DeepSeek key")) return "Add a DeepSeek key under Manage API keys to translate new lines.";
+    if (text.startsWith("Add a DeepSeek key")) return "Add a DeepSeek key under API keys to translate new lines.";
     if (text.startsWith("DeepSeek could not complete the subtitle at ")) return `${text} Retry to continue with the lines that are still missing.`;
     return text;
   }
@@ -203,7 +208,7 @@
         apply(next);
         if (finished) await finishJob(next);
       } catch (failure) {
-        if (alive) error = String(failure);
+        if (alive) error = errorMessage(failure);
       } finally {
         polling = false;
       }
@@ -226,7 +231,7 @@
     pending = true;
     error = "";
     try { await run(); }
-    catch (failure) { error = String(failure); }
+    catch (failure) { error = errorMessage(failure); }
     finally { pending = false; }
   }
 
@@ -358,7 +363,7 @@
       const current = await invoke<View>("subtitle_translator_status");
       if (view) view.hasKey = current.hasKey;
     } catch (failure) {
-      error = String(failure);
+      error = errorMessage(failure);
     }
   }
 
@@ -401,366 +406,265 @@
     { value: "reviewed", label: "Reviewed translation" },
   ];
 
-  const episodeStages: Record<Episode["stage"], string> = {
-    pending: "Queued",
-    running: "Processing",
-    done: "Translated",
-    skipped: "Skipped",
-    failed: "Failed",
-  };
+  /** How an episode stands, in a word, and how it is coloured. */
+  function stageOf(episode: Episode): { text: string; tone: "plain" | "good" | "warn" | "bad" | "info" } {
+    switch (episode.stage) {
+      case "running": return { text: "Translating", tone: "info" };
+      case "done": return { text: "Translated", tone: "good" };
+      case "skipped": return { text: "Skipped", tone: "warn" };
+      case "failed": return { text: "Failed", tone: "bad" };
+      default: return { text: active ? "Waiting" : "Not translated", tone: "plain" };
+    }
+  }
+
+  const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 </script>
 
+<PageHeader title="AI Subtitle Translator" subtitle="Turns the English or Russian subtitles of a video, or of a whole folder, into Greek.">
+  <span class="page-status"><span class="light" class:on={view?.hasKey} class:off={view && !view.hasKey}></span>{view ? (view.hasKey ? "DeepSeek is ready" : "DeepSeek needs a key") : "Checking the key…"}</span>
+  <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={openAiSettings}><KeyRound size={14} /> API keys</button>
+</PageHeader>
+
 <div class="translator" lang="en">
-  <header class="translator-heading">
-    <span class="heading-icon" aria-hidden="true"><Languages size={24} strokeWidth={1.7} /></span>
-    <div>
-      <h1>AI Subtitle Translator</h1>
-      <p class="language-pair">English or Russian <ArrowRight size={13} aria-hidden="true" /> Greek</p>
-    </div>
-  </header>
-
-  <div class="workspace">
-    <section class="panel source-panel" aria-labelledby="subtitle-source">
-      <div class="section-head">
-        <h2 id="subtitle-source">Source</h2>
-        <div class="actions">
-          <button type="button" class="btn pill" disabled={locked} onclick={() => command("import")}>
-            <Film size={16} /> Choose video
-          </button>
-          <button type="button" class="btn pill" disabled={locked} onclick={() => command("import_folder")}>
-            <Folder size={16} /> Choose folder
-          </button>
+  <section class="card surface source" aria-label="What is translated">
+    {#if sourcePath}
+      <div class="head">
+        <span class="tile" aria-hidden="true">{#if folder}<Folder size={19} />{:else}<Film size={19} />{/if}</span>
+        <div class="file">
+          <strong title={sourcePath}>{filename(sourcePath) || sourcePath}</strong>
+          <span title={sourcePath}>{folder ? `${plural(folder.episodes.length, "episode")}, one after the other` : sourcePath}</span>
         </div>
+        <button type="button" class="btn small" disabled={locked} onclick={() => command("import")}>Another video</button>
+        <button type="button" class="btn small" disabled={locked} onclick={() => command("import_folder")}>Another folder</button>
       </div>
+    {:else}
+      <EmptyState icon={Film} title="Choose what to translate">
+        A video (MKV) with English or Russian subtitles inside, or a folder with episodes.
+        {#snippet actions()}
+          <button type="button" class="btn primary" disabled={locked} onclick={() => command("import")}><Film size={15} /> Choose a video</button>
+          <button type="button" class="btn" disabled={locked} onclick={() => command("import_folder")}><Folder size={15} /> Choose a folder</button>
+        {/snippet}
+      </EmptyState>
+    {/if}
 
-      {#if sourcePath}
-        <div class="source-selection">
-          <span class="source-icon" aria-hidden="true">
-            {#if folder}<Folder size={19} />{:else}<Film size={19} />{/if}
-          </span>
-          <div class="file-info">
-            <strong class="one-line" title={sourcePath}>{filename(sourcePath) || sourcePath}</strong>
-            <span class="meta one-line" title={sourcePath}>{folder ? folder.episodes.length + " episodes in order" : sourcePath}</span>
-          </div>
+    {#if source}
+      <div class="track">
+        <div class="file">
+          <strong id="subtitle-track">Subtitles to translate</strong>
+          {#if selectedEpisode}<span title={selectedEpisode.name}>{selectedEpisode.name}</span>{/if}
         </div>
-      {:else}
-        <p class="empty-source">Choose an MKV with English or Russian subtitles, or a folder of episodes to translate in order.</p>
-      {/if}
+        <Select
+          value={track === null ? "" : String(track)}
+          options={trackOptions}
+          disabled={locked || !supported}
+          fullWidth
+          ariaLabel="Subtitles to translate"
+          onchange={(next) => selectTrack(next === "" ? null : Number(next))}
+        />
+      </div>
+    {/if}
 
-      {#if source}
-        <div class="track-row">
-          <div class="file-info">
-            <label for="subtitle-track">Source subtitle track</label>
-            {#if selectedEpisode}<span class="meta one-line" title={selectedEpisode.name}>{selectedEpisode.name}</span>{/if}
-          </div>
-          <span class="select-field">
-            <Select
-              value={track === null ? "" : String(track)}
-              options={trackOptions}
-              disabled={locked || !supported}
-              fullWidth
-              ariaLabel="Source subtitle track"
-              onchange={(next) => selectTrack(next === "" ? null : Number(next))}
-            />
-          </span>
-        </div>
-      {/if}
+    {#if view?.interrupted}
+      <Banner title="An enhancement stopped when MYLE closed">
+        {view.interrupted} {view.interrupted === 1 ? "episode is" : "episodes are"} left.
+        {#snippet actions()}
+          <button type="button" class="btn small" disabled={locked} onclick={() => command("forget_enhancement")}>Forget it</button>
+          <button type="button" class="btn small" disabled={locked} onclick={() => command("resume_enhancement")}><Play size={13} /> Continue</button>
+        {/snippet}
+      </Banner>
+    {/if}
 
-      {#if view?.outputFolder}
-        <div class="output-location">
-          <FolderOpen size={18} aria-hidden="true" />
-          <div class="file-info">
-            <strong>Output folder</strong>
-            <span class="meta one-line" title={view.outputFolder}>{view.outputFolder}</span>
-          </div>
-          <button type="button" class="btn pill" disabled={pending}
-            onclick={() => action(() => invoke<void>("subtitle_translator_open_output"))}>Open folder</button>
-        </div>
-      {/if}
+    {#if problem}
+      <Banner tone="bad">{problem}{#snippet actions()}{#if view && !view.hasKey}<button type="button" class="btn small" disabled={locked} onclick={openAiSettings}>API keys</button>{/if}{/snippet}</Banner>
+    {/if}
 
-      {#if statusHeading}
-        <div class="task-status" class:working={!!active}>
-          <div class="section-head status-line">
-            <strong role="status">{statusHeading}</strong>
-            {#if progressValue !== null}
-              <span class="meta metric">{Math.round(progressValue * 100)}%</span>
-            {/if}
-          </div>
-          {#if folder && runningEpisode >= 0}
-            <p class="meta one-line" title={folder.episodes[runningEpisode].name}>
-              {runningEpisode + 1} of {folder.episodes.length} · {folder.episodes[runningEpisode].name}
-            </p>
-          {:else if active?.api && active.total}
-            <p class="meta">{active.done} of {active.total} lines</p>
-          {/if}
-          {#if active}<ProgressBar value={progressValue} label={statusHeading} />{/if}
-          {#if problem}
-            <p class="problem" role="alert">{problem}</p>
-          {:else if statusNote}
-            <p class="meta">{statusNote}</p>
-          {/if}
-        </div>
-      {/if}
-
-      {#if view?.interrupted}
-        <div class="interrupted" role="status">
-          <p><strong>Enhancement stopped when MYLE closed.</strong> {view.interrupted} {view.interrupted === 1 ? "episode is" : "episodes are"} left.</p>
-          <div class="actions">
-            <button type="button" class="btn primary pill" disabled={locked} onclick={() => command("resume_enhancement")}><Play size={16} /> Continue</button>
-            <button type="button" class="btn pill" disabled={locked} onclick={() => command("forget_enhancement")}>Dismiss</button>
-          </div>
-        </div>
-      {/if}
-
-      {#if sourcePath || active}
-        <div class="actions primary-actions">
-          {#if active}
-            <button type="button" class="btn danger pill" disabled={pending || active.cancelling} onclick={() => command("cancel")}>
-              <X size={17} /> {active.cancelling ? "Canceling…" : "Cancel"}
-            </button>
-            {#if sourcePath}
-              <button type="button" class="btn pill" disabled={pending} aria-haspopup="dialog"
-                onclick={() => showPlayer(undefined, enhancedCount ? "enhanced" : "continue")}>
-                <Play size={16} /> {enhancedCount ? `Watch enhanced episodes (${enhancedCount})` : "Open player"}
-              </button>
-            {/if}
-          {:else}
-            {#if sourcePath && next !== null}
-              <button type="button" class="btn pill" class:primary={!folder || doneCount === folder.episodes.length} disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer(undefined, "continue")}>
-                <Play size={16} /> Continue{folder ? " " + filename(folder.episodes[next]?.name ?? "").replace(/\.[^.]+$/, "") : ""}{watches[next]?.resume ? " at " + clock(watches[next].resume) : ""}
-              </button>
-            {/if}
-            {#if !folder || doneCount < folder.episodes.length}
-              <button type="button" class="btn pill" class:primary={!!folder || !result} disabled={locked || !validBudget || (folder ? remainingIncluded === 0 : track === null)}
-                onclick={() => folder ? runFolder() : translate()}>
-                <Languages size={17} /> {folder ? included.size < folder.episodes.length ? "Translate checked episodes" : canRetry ? "Translate remaining" : "Translate folder" : result ? "Translate again" : problem ? "Retry translation" : "Translate episode"}
-              </button>
-            {/if}
-            {#if folder && source && supported && !result}
-              <button type="button" class="btn pill" disabled={locked || !validBudget || track === null} onclick={translate}>Translate selected episode</button>
-            {/if}
-            {#if folder}
-              <button type="button" class="btn pill" disabled={locked || !included.size} aria-haspopup="dialog" onclick={() => openEnhance([...included])}>
-                <Film size={16} /> {enhanceLabel}
-              </button>
-            {/if}
-            {#if source}
-              <button type="button" class="btn pill" disabled={locked} aria-haspopup="dialog" onclick={() => openEnhance(null)}>
-                <Film size={16} /> Enhance video
-              </button>
-            {/if}
-            {#if sourcePath && next === null}
-              <button type="button" class="btn pill" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer()}>
-                <Play size={16} /> Open player
-              </button>
-            {/if}
-          {/if}
-        </div>
-      {/if}
-
-      {#if view?.enhancements?.video}
-        <div class="result-file video-result">
-          <Film size={18} aria-hidden="true" />
-          <span class="one-line" title={view.enhancements.video}>{filename(view.enhancements.video)}</span>
-          <button type="button" class="btn pill" disabled={pending} onclick={() => openEnhancement("video")}><Play size={15} /> Play enhanced video</button>
-        </div>
-      {/if}
-    </section>
-
-    {#if result}
-      <section class="panel results-panel" aria-labelledby="subtitle-results">
-        <div class="section-head">
-          <h2 id="subtitle-results">Greek subtitles</h2>
-          <span class="meta">{result.cues} lines · From {result.sourceLanguage === "russian" ? "Russian" : "English"}</span>
-        </div>
-        <div class="result-file">
-          <ScanText size={18} aria-hidden="true" />
-          <span class="one-line" title={path ?? undefined}>{path ? filename(path) : ""}</span>
-          {#if result.reviewed}
-            <span class="select-field result-version">
-              <Select bind:value={version} options={versionOptions} disabled={locked} ariaLabel="Subtitle version" size="sm" align="end" />
-            </span>
-          {/if}
-        </div>
-        <div class="actions">
-          <button type="button" class="btn pill" class:primary={!result.burned} disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer(version)}><Play size={16} /> Play with Greek subtitles</button>
-          <button type="button" class="btn pill" disabled={locked} onclick={() => showSubtitle(version)}>Show subtitle file</button>
-          <button type="button" class="btn pill" disabled={locked} aria-expanded={reviewing}
-            onclick={() => reviewing ? reviewing = false : void action(() => loadCues(true))}>
-            <ScanText size={16} /> {reviewing ? "Close review" : "Review translation"}
-          </button>
-          <button type="button" class="btn pill" disabled={locked}
-            onclick={() => command("burn", { track, version, encoding: useGpu ? "auto" : "cpu" })}>
-            <Film size={16} /> Burn subtitles into video
-          </button>
-        </div>
-        {#if result.burned}
-          <div class="result-file video-result">
-            <Film size={18} aria-hidden="true" />
-            <span class="one-line" title={result.burned}>{filename(result.burned)}</span>
-            <button type="button" class="btn primary pill" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer("burned")}>
-              <Play size={15} /> Play export
-            </button>
-          </div>
+    {#if statusHeading && (sourcePath || active || importing)}
+      <div class="status" class:working={!!active}>
+        <div class="status-line"><strong role="status">{statusHeading}</strong>{#if progressValue !== null}<span>{Math.round(progressValue * 100)}%</span>{/if}</div>
+        {#if active}<ProgressBar value={progressValue} label={statusHeading} />{/if}
+        {#if folder && runningEpisode >= 0}
+          <p title={folder.episodes[runningEpisode].name}>{runningEpisode + 1} of {folder.episodes.length}: {folder.episodes[runningEpisode].name}</p>
+        {:else if active?.api && active.total}
+          <p>{active.done} of {plural(active.total, "line")}</p>
         {/if}
-      </section>
+        {#if statusNote}<p>{statusNote}</p>{/if}
+      </div>
     {/if}
 
-    <section class="panel settings-panel" aria-labelledby="subtitle-settings">
-      <h2 id="subtitle-settings">Translation settings</h2>
-      <div class="settings-group">
-        <div class="provider-summary">
-          <div class="file-info">
-            <strong>DeepSeek Flash</strong>
-            <span class="meta">Thinking disabled</span>
+    {#if sourcePath || active}
+      <div class="actions">
+        {#if active}
+          <button type="button" class="btn danger" disabled={pending || active.cancelling} onclick={() => command("cancel")}><X size={15} /> {active.cancelling ? "Stopping…" : "Cancel"}</button>
+          {#if sourcePath}
+            <button type="button" class="btn" disabled={pending} aria-haspopup="dialog" onclick={() => showPlayer(undefined, enhancedCount ? "enhanced" : "continue")}>
+              <Play size={15} /> {enhancedCount ? `Watch enhanced episodes (${enhancedCount})` : "Open player"}
+            </button>
+          {/if}
+        {:else}
+          {#if sourcePath && next !== null}
+            <button type="button" class="btn wrap" class:primary={!folder || doneCount === folder.episodes.length} disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer(undefined, "continue")}>
+              <Play size={15} /> Continue{folder ? " " + (folder.episodes[next]?.shortName ?? folder.episodes[next]?.name ?? "").replace(/\.[^.]+$/, "") : ""}{watches[next]?.resume ? " at " + formatClock(watches[next].resume / 1000) : ""}
+            </button>
+          {/if}
+          {#if !folder || doneCount < folder.episodes.length}
+            <button type="button" class="btn" class:primary={!!folder || !result} disabled={locked || !validBudget || (folder ? remainingIncluded === 0 : track === null)} onclick={() => folder ? runFolder() : translate()}>
+              <Languages size={15} /> {folder ? included.size < folder.episodes.length ? "Translate checked" : canRetry ? "Translate the rest" : "Translate the folder" : result ? "Translate again" : problem ? "Try again" : "Translate"}
+            </button>
+          {/if}
+          {#if folder && source && supported && !result}
+            <button type="button" class="btn" disabled={locked || !validBudget || track === null} onclick={translate}>Translate only this episode</button>
+          {/if}
+          {#if folder}
+            <button type="button" class="btn" disabled={locked || !included.size} aria-haspopup="dialog" onclick={() => openEnhance([...included])}><Sparkles size={15} /> {enhanceLabel}</button>
+          {/if}
+          {#if source}
+            <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={() => openEnhance(null)}><Sparkles size={15} /> {folder ? "Enhance only this episode" : "Enhance the video"}</button>
+          {/if}
+          {#if sourcePath && next === null}
+            <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer()}><Play size={15} /> Open player</button>
+          {/if}
+        {/if}
+      </div>
+    {/if}
+
+    {#if view?.enhancements?.video}
+      <div class="row">
+        <Sparkles size={16} aria-hidden="true" />
+        <span class="name" title={view.enhancements.video}>{filename(view.enhancements.video)}</span>
+        <button type="button" class="btn small" disabled={pending} onclick={() => openEnhancement("video")}><Play size={13} /> Play enhanced</button>
+      </div>
+    {/if}
+
+    {#if view?.outputFolder}
+      <div class="row quiet">
+        <Folder size={16} aria-hidden="true" />
+        <span class="name" title={view.outputFolder}>Saved in {view.outputFolder}</span>
+        <button type="button" class="btn small" disabled={pending} onclick={() => action(() => invoke<void>("subtitle_translator_open_output"))}>Open folder</button>
+      </div>
+    {/if}
+  </section>
+
+  {#if result}
+    <section class="card surface results" aria-labelledby="subtitle-results">
+      <h2 class="section-title" id="subtitle-results">Greek subtitles <small>{plural(result.cues, "line")}, from {result.sourceLanguage === "russian" ? "Russian" : "English"}</small></h2>
+      <div class="row">
+        <ScanText size={16} aria-hidden="true" />
+        <span class="name" title={path ?? undefined}>{path ? filename(path) : ""}</span>
+        {#if result.reviewed}<Select bind:value={version} options={versionOptions} disabled={locked} ariaLabel="Which translation" size="sm" align="end" />{/if}
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" class:primary={!folder && next === null && !result.burned} disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer(version)}><Play size={15} /> Play with Greek subtitles</button>
+        <button type="button" class="btn" disabled={locked} aria-expanded={reviewing} onclick={() => reviewing ? reviewing = false : void action(() => loadCues(true))}><ScanText size={15} /> {reviewing ? "Close the review" : "Review the lines"}</button>
+        <button type="button" class="btn" disabled={locked} title="Makes a video that always shows them" onclick={() => command("burn", { track, version, encoding: useGpu ? "auto" : "cpu" })}><Film size={15} /> Burn into the video</button>
+        <button type="button" class="btn" disabled={locked} onclick={() => showSubtitle(version)}>Show the file</button>
+      </div>
+      {#if result.burned}
+        <div class="row">
+          <Film size={16} aria-hidden="true" />
+          <span class="name" title={result.burned}>{filename(result.burned)}</span>
+          <button type="button" class="btn small primary" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer("burned")}><Play size={13} /> Play</button>
+        </div>
+      {/if}
+
+      {#if reviewing}
+        <div class="review" bind:this={reviewPanel}>
+          <div class="head">
+            <h3 class="section-title">Review <small>{chosen.size} of {cues.length} picked, {flaggedCount} may be wrong</small></h3>
+            <label class="opt"><input type="checkbox" class="check" bind:checked={onlyFlagged} /> Only those that may be wrong</label>
+            <button type="button" class="btn small primary" disabled={locked || chosen.size === 0 || !validBudget} onclick={() => command("recheck", { track, selected: [...chosen], budgetCents: cents, offPeakOnly })}>Translate {plural(chosen.size, "line")} again</button>
+          </div>
+          <div class="cues">
+            {#each visibleCues as cue (cue.id)}
+              <label class="cue">
+                <input type="checkbox" class="check" checked={chosen.has(cue.id)} disabled={locked} onchange={(event) => toggleCue(cue.id, event.currentTarget.checked)} />
+                <span class="lines">
+                  <span class="when">{cue.time}{#if cue.flag}<em>{cue.flag}</em>{/if}</span>
+                  <span class="from" lang={result.sourceLanguage === "russian" ? "ru" : "en"}>{cue.source}</span>
+                  <span lang="el">{cue.greek}</span>
+                </span>
+              </label>
+            {:else}
+              <p>No line looks wrong. Untick the filter to see all of them.</p>
+            {/each}
           </div>
         </div>
-        <div class="key-row">
-          <span class="key-state meta"><KeyRound size={15} aria-hidden="true" />
-            {view ? view.hasKey ? "API key ready" : "API key needed" : "Checking key…"}
-          </span>
-          <button type="button" class="btn pill" disabled={locked} aria-haspopup="dialog" onclick={openAiSettings}>Manage API keys</button>
-        </div>
-      </div>
-      <div class="settings-group budget-block">
-        <label for="subtitle-budget">Budget per episode</label>
-        <div class="budget" class:invalid={!validBudget}>
-          <input id="subtitle-budget" type="number" min="0" max="100" step="0.01" bind:value={budget}
-            disabled={locked} aria-invalid={!validBudget} aria-describedby="subtitle-usage" />
-          <span class="meta">USD</span>
-        </div>
-        <p id="subtitle-usage" class="meta">{validBudget ? "Estimated spend " + usd.format(view?.spentUsd ?? 0) : "Enter an amount from $0 to $100."}</p>
-      </div>
-      <details class="settings-group advanced">
-        <summary><span>More options</span><ChevronDown size={16} aria-hidden="true" /></summary>
-        <div class="option-list">
-          <label class="option">
-            <input type="checkbox" class="check" bind:checked={russianFallback} disabled={locked} />
-            <span><strong>Use Russian if English is missing</strong><small>For folder translation. Prefers full dialogue tracks.</small></span>
-          </label>
-          <label class="option">
-            <input type="checkbox" class="check" bind:checked={offPeakOnly} disabled={locked} />
-            <span><strong>Wait for off-peak rates</strong><small>Reuse cached lines at any time.</small></span>
-          </label>
-          <label class="option">
-            <input type="checkbox" class="check" bind:checked={offerReview} disabled={locked} />
-            <span><strong>Open review after translation</strong><small>Show flagged lines when one episode finishes.</small></span>
-          </label>
-          <label class="option">
-            <input type="checkbox" class="check" bind:checked={useGpu} disabled={locked} />
-            <span><strong>Use GPU for burn-in</strong><small>Use hardware encoding when available.</small></span>
-          </label>
-        </div>
-      </details>
-      {#if usageRows.length}
-        <dl class="settings-group usage">
-          {#each usageRows as usage (usage.recheck)}
-            <div>
-              <dt>{usage.recheck ? "Review usage" : "Translation usage"}</dt>
-              <dd class="meta">{usage.cached} cached lines, {usage.requests} API {usage.requests === 1 ? "call" : "calls"}</dd>
-              <dd class="meta">{usd.format(usage.costUsd)} estimated</dd>
-            </div>
-          {/each}
-        </dl>
       {/if}
     </section>
+  {/if}
 
-    {#if folder}
-      <section class="panel folder-panel" aria-labelledby="subtitle-folder-title">
-        <div class="section-head">
+  <section class="card surface settings" aria-labelledby="subtitle-settings">
+    <h2 class="section-title" id="subtitle-settings">Settings</h2>
+    <div class="budget">
+      <label for="subtitle-budget">Most to spend on an episode</label>
+      <NumberField id="subtitle-budget" label="Most to spend on an episode, in dollars" bind:value={budget} min={0} max={100} step={0.01} unit="$" disabled={locked} />
+      <p class:wrong={!validBudget}>{!validBudget ? "From 0 to 100 dollars." : sourcePath && view?.spentUsd ? `Spent on this one: ${usd.format(view.spentUsd)}` : "It stops there and keeps the lines it has."}</p>
+    </div>
+    <label class="option">
+      <span><strong>Use Russian when English is missing</strong><small>For folders. Tracks with the full dialogue come first.</small></span>
+      <input type="checkbox" class="switch" bind:checked={russianFallback} disabled={locked} />
+    </label>
+    <label class="option">
+      <span><strong>Wait for the cheaper hours</strong><small>Lines translated before are used at any time.</small></span>
+      <input type="checkbox" class="switch" bind:checked={offPeakOnly} disabled={locked} />
+    </label>
+    <label class="option">
+      <span><strong>Open the review when it finishes</strong><small>For one video, with the lines that may be wrong.</small></span>
+      <input type="checkbox" class="switch" bind:checked={offerReview} disabled={locked} />
+    </label>
+    <label class="option">
+      <span><strong>Use the graphics card</strong><small>To burn subtitles into a video, when it can.</small></span>
+      <input type="checkbox" class="switch" bind:checked={useGpu} disabled={locked} />
+    </label>
+    {#if usageRows.length}
+      <dl>
+        {#each usageRows as usage (usage.recheck)}
           <div>
-            <h2 id="subtitle-folder-title">Episodes</h2>
-            <p class="meta">{doneCount} of {folder.episodes.length} translated{watchedCount ? `, ${watchedCount} watched` : ""}{enhancedCount ? `, ${enhancedCount} enhanced` : ""}</p>
+            <dt>{usage.recheck ? "Last review" : "Last translation"}</dt>
+            <dd>{plural(usage.requests, "request")}, {plural(usage.cached, "line")} from before, about {usd.format(usage.costUsd)}</dd>
           </div>
-          <div class="actions">
-            <button type="button" class="btn pill" aria-expanded={renamePreview} disabled={locked || (!renameCount && !renamePreview)}
-              onclick={() => renamePreview = !renamePreview}>
-              {renamePreview ? "Close preview" : "Preview short names"}
-            </button>
-            {#if renamePreview && renameCount}
-              <button type="button" class="btn pill" disabled={locked} onclick={renameFolder}>
-                Rename {renameCount} {renameCount === 1 ? "episode" : "episodes"}
-              </button>
-            {/if}
-          </div>
-        </div>
-        <div class="episode-selection">
-          <label class="episode-check">
-            <input type="checkbox" class="batch-checkbox" checked={included.size === folder.episodes.length}
-              indeterminate={included.size > 0 && included.size < folder.episodes.length}
-              disabled={locked} onchange={(event) => included = new Set(event.currentTarget.checked ? folder.episodes.map((_, index) => index) : [])} />
-            <span class="batch-mark" aria-hidden="true"></span>
-            Select all
-          </label>
-          <span class="meta">{included.size} checked</span>
-        </div>
-        <ol class="episode-list">
-          {#each folder.episodes as episode, index (index)}
-            {@const watch = watches[index]}
-            <li class:current={folder.selected === index}>
-              <label class="episode-toggle">
-                <input type="checkbox" class="batch-checkbox" aria-label={"Include " + episode.name} checked={included.has(index)}
-                  disabled={locked} onchange={(event) => chooseEpisode(index, event.currentTarget.checked)} />
-                <span class="batch-mark" aria-hidden="true"></span>
-              </label>
-              <button type="button" class="episode-row" aria-pressed={folder.selected === index}
-                disabled={locked} onclick={() => command("pick_episode", { index })}>
-                <span class="episode-index metric" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-                <span class="episode-info">
-                  <span class="one-line" title={episode.name}>{episode.name}</span>
-                  {#if renamePreview && episode.shortName}<span class="proposed-name">{episode.shortName}</span>{/if}
-                  {#if watch?.watched || watch?.resume}
-                    <span class="meta watch-state">
-                      {#if watch.watched}<Check size={13} strokeWidth={2.6} aria-hidden="true" /> Watched{/if}
-                      {#if watch.resume}<span class="metric">{watch.watched ? "· " : ""}Left at {clock(watch.resume)}{watch.duration ? " of " + clock(watch.duration) : ""}</span>{/if}
-                    </span>
-                  {/if}
-                  {#if episode.detail}<span class="meta">{message(episode.detail)}</span>{/if}
-                  {#if episode.renameError}<span class="meta">{episode.renameError}</span>{/if}
-                  {#if episode.enhancementStatus}<span class="meta">{episode.enhancementStatus}</span>{/if}
-                </span>
-                <span class="episode-stage" class:running={episode.stage === "running"}>{episodeStages[episode.stage]}</span>
-              </button>
-              <button type="button" class="btn small pill episode-play" disabled={pending} aria-haspopup="dialog"
-                aria-label={(episode.enhanced ? "Play the enhanced version of " : "Play ") + episode.name} onclick={() => showPlayer(undefined, index)}>
-                <Play size={13} aria-hidden="true" /> {episode.enhanced ? "Enhanced" : "Play"}
-              </button>
-            </li>
-          {/each}
-        </ol>
-      </section>
-    {/if}
-  </div>
-
-  {#if reviewing && result}
-    <section class="panel review-panel" aria-labelledby="subtitle-review" bind:this={reviewPanel}>
-      <div class="section-head">
-        <div>
-          <h2 id="subtitle-review">Review translation</h2>
-          <p class="meta">{chosen.size} of {cues.length} selected, {flaggedCount} flagged</p>
-        </div>
-        <div class="actions">
-          <label class="filter"><input type="checkbox" class="check" bind:checked={onlyFlagged} /> Flagged only</label>
-          <button type="button" class="btn primary pill" disabled={locked || chosen.size === 0 || !validBudget}
-            onclick={() => command("recheck", { track, selected: [...chosen], budgetCents: cents, offPeakOnly })}>
-            <ScanText size={16} /> Recheck selected lines
-          </button>
-        </div>
-      </div>
-      <div class="cue-list">
-        {#each visibleCues as cue (cue.id)}
-          <label class="cue">
-            <input type="checkbox" class="check" checked={chosen.has(cue.id)} disabled={locked} onchange={(event) => toggleCue(cue.id, event.currentTarget.checked)} />
-            <span class="cue-text">
-              <span class="cue-meta"><span class="metric">{cue.time}</span>{#if cue.flag}<span class="flag">{cue.flag}</span>{/if}</span>
-              <span class="source-line" lang={result.sourceLanguage === "russian" ? "ru" : "en"}>{cue.source}</span>
-              <span lang="el">{cue.greek}</span>
-            </span>
-          </label>
-        {:else}
-          <p class="meta empty-review">No flagged lines. Turn off the filter to review other lines.</p>
         {/each}
+      </dl>
+    {/if}
+  </section>
+
+  {#if folder}
+    <section class="card surface episodes" aria-labelledby="subtitle-episodes">
+      <div class="head">
+        <h2 class="section-title" id="subtitle-episodes">Episodes <small>{doneCount} of {folder.episodes.length} translated{watchedCount ? `, ${watchedCount} watched` : ""}{enhancedCount ? `, ${enhancedCount} enhanced` : ""}</small></h2>
+        <button type="button" class="btn small" aria-expanded={renamePreview} disabled={locked || (!renameCount && !renamePreview)} title={renameCount ? "See shorter names for the files" : "The names are short already"} onclick={() => renamePreview = !renamePreview}>{renamePreview ? "Keep the names" : "Shorter names"}</button>
+        {#if renamePreview && renameCount}<button type="button" class="btn small primary" disabled={locked} onclick={renameFolder}>Rename {plural(renameCount, "episode")}</button>{/if}
       </div>
+      <label class="opt all">
+        <input type="checkbox" class="check" checked={included.size === folder.episodes.length} indeterminate={included.size > 0 && included.size < folder.episodes.length}
+          disabled={locked} aria-label="Check every episode" onchange={(event) => included = new Set(event.currentTarget.checked ? folder.episodes.map((_, index) => index) : [])} />
+        {included.size} of {folder.episodes.length} checked
+      </label>
+      <ol>
+        {#each folder.episodes as episode, index (index)}
+          {@const watch = watches[index]}
+          {@const stage = stageOf(episode)}
+          <li class:current={folder.selected === index}>
+            <input type="checkbox" class="check" aria-label={"Include " + episode.name} checked={included.has(index)} disabled={locked} onchange={(event) => chooseEpisode(index, event.currentTarget.checked)} />
+            <button type="button" class="episode" aria-pressed={folder.selected === index} disabled={locked} title={episode.name} onclick={() => command("pick_episode", { index })}>
+              <span class="number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+              <span class="about">
+                <span class="name">{episode.name}</span>
+                {#if renamePreview && episode.shortName}<span class="new-name">{episode.shortName}</span>{/if}
+                {#if watch?.watched || watch?.resume}
+                  <small>{#if watch.watched}<Check size={12} strokeWidth={2.6} aria-hidden="true" /> Watched{/if}{watch.watched && watch.resume ? ", left at " : watch.resume ? "Left at " : ""}{watch.resume ? formatClock(watch.resume / 1000) + (watch.duration ? " of " + formatClock(watch.duration / 1000) : "") : ""}</small>
+                {/if}
+                {#if episode.detail}<small>{message(episode.detail)}</small>{/if}
+                {#if episode.renameError}<small class="wrong">{episode.renameError}</small>{/if}
+                {#if episode.enhancementStatus}<small>{episode.enhancementStatus}</small>{/if}
+              </span>
+              <Badge tone={stage.tone}>{stage.text}</Badge>
+            </button>
+            <button type="button" class="btn small" disabled={pending} aria-haspopup="dialog" aria-label={(episode.enhanced ? "Play the enhanced version of " : "Play ") + episode.name} onclick={() => showPlayer(undefined, index)}>
+              {#if episode.enhanced}<Sparkles size={13} aria-hidden="true" /> Enhanced{:else}<Play size={13} aria-hidden="true" /> Play{/if}
+            </button>
+          </li>
+        {/each}
+      </ol>
     </section>
   {/if}
 </div>
@@ -784,209 +688,128 @@
 {/if}
 
 <style>
-  .translator {
-    container-type: inline-size;
-    width: 100%;
-    min-width: 0;
-    padding-bottom: 24px;
-    color: var(--text-1);
-  }
-  .translator-heading { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
-  .heading-icon, .source-icon { display: grid; place-items: center; flex-shrink: 0; color: var(--accent-2); }
-  .heading-icon { width: 48px; height: 48px; border-radius: var(--radius-md); background: var(--selected); }
-  h1, h2, p { margin: 0; }
-  h1 { font-family: var(--font-handwritten); font-size: clamp(24px, 3.2cqw, 34px); font-weight: 700; line-height: 1.14; }
-  h2 { font-size: 17px; line-height: 1.25; }
-  .language-pair { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 13px; margin-top: 3px; }
-  .workspace {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(270px, 26cqw, 460px);
-    grid-template-areas: "source settings" "results settings" "queue settings";
-    grid-template-rows: auto auto 1fr;
-    align-items: start;
-    column-gap: 16px;
-  }
-  .source-panel { grid-area: source; }
-  .results-panel { grid-area: results; margin-top: 16px; }
-  .folder-panel { grid-area: queue; margin-top: 16px; }
-  .panel {
-    display: grid;
-    gap: 15px;
-    min-width: 0;
-    padding: clamp(14px, 2cqw, 21px);
-    border: 1px solid var(--panel-rim);
-    border-radius: var(--radius-lg);
-    background: var(--bg-solid-panel);
-    box-shadow: var(--panel-edge);
-  }
-  .section-head, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-  .section-head { justify-content: space-between; gap: 10px 12px; }
-  .section-head > div > .meta { margin-top: 4px; }
-  .meta, small { color: var(--text-2); font-size: 13px; line-height: 1.35; }
-  .metric { font-variant-numeric: tabular-nums; }
-  .file-info { display: grid; gap: 3px; min-width: 0; }
-  .file-info strong, label, .settings-group dt { font-size: 14px; }
-  .one-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-  .empty-source, .source-selection {
-    min-height: 70px;
-    padding: 14px;
-    border-radius: var(--radius-md);
-    background: var(--input-fill);
-  }
-  .empty-source { display: grid; align-content: center; border: 1px dashed var(--glass-border); color: var(--text-2); font-size: 14px; }
-  .source-selection { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 11px; }
-  .source-icon { width: 34px; height: 34px; border-radius: var(--radius-md); background: var(--surface-fill); }
-  .track-row { display: grid; grid-template-columns: minmax(130px, 0.75fr) minmax(0, 1fr); align-items: center; gap: 10px; }
-  .track-row label, .budget-block label { font-weight: 700; }
-  .select-field { display: grid; position: relative; min-width: 0; }
-  .select-field :global(.select) { min-width: 0; width: 100%; }
-  .select-field :global(.select-btn) { min-height: 38px; font-size: 14px; }
-  .budget {
-    min-width: 0;
-    min-height: 38px;
-    border: 1px solid var(--glass-border);
-    border-radius: var(--radius-md);
-    background: var(--input-fill);
-    color: var(--text-1);
-    font-size: 14px;
-  }
-  .result-version :global(.select-btn) { min-height: 32px; font-size: 13px; }
+  .light { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
 
-  .output-location {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px 11px;
-    padding-block: 10px 2px;
-    border-top: 1px solid var(--glass-border);
-  }
-  .output-location > :global(svg), .result-file > :global(svg) { color: var(--text-2); }
-  .task-status { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
-  .task-status.working { background: var(--input-fill); border-radius: var(--radius-md); padding: 10px 12px; }
-  .status-line strong { font-size: 14px; }
-  .problem { color: var(--text-1); font-size: 14px; padding-left: 9px; border-left: 2px solid var(--accent-2); }
-  .interrupted { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 14px; border: 1px solid rgb(var(--accent-rgb) / 0.35); border-radius: var(--radius-md); background: var(--input-fill); }
-  .interrupted p { margin: 0; font-size: 14px; }
-  .primary-actions:not(:empty) .btn { min-height: 42px; }
-  .btn.pill { width: auto; min-height: 35px; height: auto; padding: 6px 12px; border-radius: 999px; line-height: 1.25; white-space: normal; }
-  .btn.pill :global(svg) { flex-shrink: 0; }
+  .light.on { background: var(--ok); }
 
-  .settings-panel { grid-area: settings; gap: 13px; }
-  .settings-group { min-width: 0; border-top: 1px solid var(--glass-border); padding-top: 12px; }
-  .provider-summary, .key-row, .key-state { display: flex; align-items: center; gap: 7px; }
-  .key-row { justify-content: space-between; flex-wrap: wrap; margin-top: 8px; gap: 7px 10px; }
-  .key-state :global(svg) { flex-shrink: 0; }
-  .budget-block { display: grid; gap: 6px; }
-  .budget { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 9px; }
-  .budget input { width: 100%; min-width: 0; min-height: 26px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-1); font: inherit; }
-  .budget.invalid { border-color: var(--accent-2); }
-  .advanced summary { display: flex; align-items: center; justify-content: space-between; gap: 9px; list-style: none; font-size: 14px; font-weight: 700; cursor: pointer; }
-  .advanced summary::-webkit-details-marker { display: none; }
-  .advanced[open] summary :global(svg) { transform: rotate(180deg); }
-  .option-list { display: grid; gap: 12px; margin-top: 12px; }
-  .option { display: flex; align-items: start; gap: 9px; cursor: pointer; }
-  .option strong, .option small { display: block; }
-  .check { flex: 0 0 auto; width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--btn-primary); cursor: inherit; }
-  .usage { display: grid; gap: 9px; margin: 0; }
-  .usage dt { font-weight: 700; }
-  .usage dd { margin: 2px 0 0; }
+  .light.off { background: var(--warn); }
 
-  .result-file {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px 10px;
-    min-height: 44px;
-    padding: 7px 10px;
-    border-radius: var(--radius-md);
-    background: var(--input-fill);
-    font-size: 14px;
-  }
-  .episode-list, .cue-list {
-    max-height: max(345px, 100vh - 560px);
-    overflow: auto;
-    border: 1px solid var(--glass-border);
-    border-radius: var(--radius-md);
-    background: var(--input-fill);
-  }
-  .episode-list { margin: 0; padding: 0; list-style: none; scrollbar-gutter: stable; overscroll-behavior: contain; }
-  .episode-list::-webkit-scrollbar { width: 10px; }
-  .episode-list::-webkit-scrollbar-thumb { border-width: 2px; background-color: var(--scroll-thumb-hover); }
-  .episode-selection { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px 0 15px; }
-  .episode-check { position: relative; display: flex; align-items: center; gap: 9px; min-height: 28px; color: var(--text-2); cursor: pointer; }
-  .episode-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: start; }
-  .btn.pill.episode-play { align-self: center; min-height: 28px; margin-right: 10px; padding: 3px 10px; font-size: 12px; }
-  .episode-toggle { position: relative; display: grid; place-items: center; height: 42px; cursor: pointer; }
-  .batch-checkbox { position: absolute; clip-path: inset(50%); opacity: 0; pointer-events: none; }
-  .batch-mark {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    border: 1px solid var(--text-3);
-    border-radius: 4px;
-    background: var(--input-fill);
-    color: var(--text-1);
-    cursor: inherit;
-  }
-  .batch-checkbox:is(:checked, :indeterminate) + .batch-mark { background: var(--selected); border-color: rgb(var(--accent-soft-rgb) / 0.7); }
-  .batch-checkbox:checked + .batch-mark::before { content: ""; box-sizing: border-box; width: 8px; height: 5px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(-45deg); }
-  .batch-checkbox:indeterminate + .batch-mark::before { content: ""; width: 7px; height: 1.5px; background: currentColor; }
-  .batch-checkbox:disabled + .batch-mark { opacity: 0.55; cursor: default; }
-  .batch-checkbox:focus-visible + .batch-mark { outline: 2px solid var(--accent-2); outline-offset: 3px; }
-  @media (forced-colors: active) {
-    .batch-mark { border-color: ButtonText; color: ButtonText; }
-  }
-  .episode-list li + li, .cue + .cue { border-top: 1px solid var(--glass-border); }
-  .episode-row {
-    display: grid;
-    grid-template-columns: 2ch minmax(0, 1fr) auto;
-    gap: 7px 11px;
-    width: 100%;
-    min-height: 42px;
-    padding: 10px 12px 10px 0;
-    line-height: 22px;
-    align-items: baseline;
-    text-align: left;
-  }
-  .episode-list li.current { background: var(--selected); }
-  .episode-list li:not(.current):hover, .cue:hover { background: var(--hover); }
-  .episode-index, .episode-stage { font-size: 12px; color: var(--text-2); }
-  .episode-info { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-  .watch-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-  .watch-state :global(svg) { color: rgb(var(--accent-soft-rgb)); }
-  .proposed-name, .running, .flag { color: var(--accent-2); font-size: 13px; }
-  .review-panel { margin-top: 16px; }
-  .filter { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 5px; }
-  .cue-list { max-height: max(440px, 100vh - 480px); }
-  .cue { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; cursor: pointer; }
-  .cue-text { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-  .cue-meta { display: flex; gap: 6px 12px; flex-wrap: wrap; color: var(--text-2); font-size: 12px; }
-  .source-line { color: var(--text-2); }
-  .empty-review { padding: 12px; }
+  .translator { display: grid; grid-template-areas: "source settings" "results settings" "episodes settings"; grid-template-columns: minmax(0, 1fr) minmax(270px, 340px); grid-template-rows: auto auto 1fr; align-items: start; gap: 12px; container-type: inline-size; }
 
-  .btn:focus-visible, .episode-row:focus-visible, .check:focus-visible,
-  summary:focus-visible, .budget input:focus-visible {
-    outline: 2px solid var(--accent-2);
-    outline-offset: 3px;
-  }
-  .episode-row:focus-visible { outline-offset: -3px; }
+  .card { display: grid; gap: 14px; min-width: 0; padding: 16px; }
 
-  @container (max-width: 720px) {
-    .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "source" "results" "settings" "queue"; grid-template-rows: auto; }
-    .settings-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
-    .settings-panel h2, .advanced, .usage { grid-column: 1 / -1; }
-  }
-  @container (max-width: 480px) {
-    .settings-panel { grid-template-columns: minmax(0, 1fr); }
-    .track-row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
-    .result-file { grid-template-columns: auto minmax(0, 1fr); }
-    .result-file .result-version, .result-file > .btn { grid-column: 2; justify-self: start; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .task-status :global(.fill), .task-status :global(.sheen) { animation: none; transition: none; }
+  .source { grid-area: source; }
+
+  .results { grid-area: results; }
+
+  .episodes { grid-area: episodes; }
+
+  /* Beside a long list of episodes it stays in sight. */
+  .settings { position: sticky; top: 0; grid-area: settings; gap: 16px; }
+
+  .section-title { margin: 0; }
+
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  .head .section-title { flex: 1; }
+
+  .tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; margin-right: 5px; border-radius: var(--tile-radius); background: var(--tile-fill); box-shadow: var(--tile-shadow); color: var(--text-2); }
+
+  .file { display: grid; flex: 1 1 200px; min-width: 0; }
+
+  .file > *,
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .file span,
+  small,
+  .card p { color: var(--text-3); font-size: var(--fs-sm); }
+
+  .track { display: grid; grid-template-columns: minmax(130px, 0.7fr) minmax(0, 1fr); align-items: center; gap: 12px; font-size: var(--fs-md); }
+
+  .status { display: grid; gap: 7px; min-width: 0; }
+
+  .status p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .status-line { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
+  .status.working { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .row { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 44px; padding: 7px 8px 7px 14px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); font-size: var(--fs-md); }
+
+  .row > :global(svg) { flex: none; color: var(--text-3); }
+
+  .row .name { flex: 1; min-width: 0; }
+
+  .row.quiet { min-height: 0; padding: 0 0 0 2px; background: none; box-shadow: none; color: var(--text-3); font-size: var(--fs-sm); }
+
+  .opt { display: flex; align-items: center; gap: 10px; font-size: var(--fs-md); cursor: pointer; }
+
+  /* Settings */
+  .budget { display: grid; gap: 7px; }
+
+  .budget label { font-size: var(--fs-md); font-weight: 700; }
+
+  .option { display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: pointer; }
+
+  .option strong,
+  .option small { display: block; }
+
+  .option strong { font-size: var(--fs-md); }
+
+  dl { display: grid; gap: 10px; margin: 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+
+  dt { font-weight: 700; }
+
+  dd { margin: 0; color: var(--text-3); }
+
+  .card .wrong { color: var(--danger); }
+
+  /* Episodes */
+  .all { padding-left: 12px; color: var(--text-3); font-size: var(--fs-sm); }
+
+  ol { display: grid; gap: 1px; margin: 0; padding: 6px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); list-style: none; }
+
+  li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 0 6px; border-radius: var(--radius-sm); }
+
+  li:hover { background: var(--hover); }
+
+  li.current { background: var(--selected); }
+
+  .episode { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; padding: 7px 8px; border-radius: var(--radius-sm); font-size: var(--fs-md); text-align: left; }
+
+  .number { flex: none; min-width: 2ch; color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
+  .about { display: grid; flex: 1; min-width: 0; }
+
+  .about small { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+  .about small :global(svg) { color: var(--ok); }
+
+  .new-name { color: var(--ok); font-size: var(--fs-sm); }
+
+  /* The lines of a translation */
+  .review { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+
+  .cues { max-height: max(380px, 100vh - 420px); padding: 6px; overflow: auto; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); }
+
+  .cues p { padding: 14px; }
+
+  .cue { display: flex; align-items: flex-start; gap: 12px; padding: 9px 10px; border-radius: var(--radius-sm); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 78px; }
+
+  .cue:hover { background: var(--hover); }
+
+  .lines { display: grid; gap: 2px; min-width: 0; color: var(--text-1); font-size: var(--fs-md); overflow-wrap: anywhere; }
+
+  .when { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
+  .when em { color: var(--warn); font-style: normal; }
+
+  .from { color: var(--text-2); }
+
+  @media (max-width: 1080px) {
+    .translator { grid-template-areas: "source" "results" "settings" "episodes"; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+    .settings { position: static; }
   }
 </style>
-

@@ -162,9 +162,9 @@
   .select.full,
   .select :global(.popover) { width: 100%; }
 
-  .select-btn { justify-content: space-between; width: 100%; height: 34px; padding: 0 11px; border-radius: var(--btn-radius); font-size: 12.5px; background: var(--input-fill); box-shadow: var(--sunk); transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast); }
+  .select-btn { justify-content: space-between; width: 100%; height: var(--field-h); padding: 0 11px; font-size: var(--fs-md); background: var(--input-fill); box-shadow: var(--sunk); transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast); }
 
-  .select-btn.small { height: 28px; padding: 0 9px; font-size: 12px; border-radius: 8px; }
+  .select-btn.small { height: var(--btn-h-small); padding: 0 9px; font-size: var(--fs-sm); }
 
   .select-btn:hover:not(:disabled) { border-color: rgb(var(--accent-rgb) / 0.45); background: var(--hover); }
 
@@ -181,7 +181,7 @@
 
   .select-btn.open :global(.chevron) { transform: rotate(180deg); color: rgb(var(--accent-soft-rgb)); }
 
-  .select-menu { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 100%; max-height: 240px; overflow-y: auto; gap: 4px; padding: 8px; border: 1px solid var(--glass-border); border-radius: 10px; background: var(--float-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 28px -6px rgb(0 0 0 / 0.75); }
+  .select-menu { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 100%; max-height: 240px; overflow-y: auto; gap: 4px; padding: 8px; border: 1px solid var(--glass-border); border-radius: var(--radius-sm); background: var(--float-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 10px 28px -6px rgb(0 0 0 / 0.75); }
 
   .select-menu :global(.menu-item) { min-height: 38px; padding: 8px 12px; }
   .select-menu .label { white-space: normal; overflow-wrap: anywhere; }

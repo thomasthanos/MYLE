@@ -40,9 +40,9 @@
     min-width: 0;
     min-height: 52px;
     padding: 9px 14px;
-    border-radius: 16px;
+    border-radius: var(--radius-md);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: var(--fs-md);
     font-weight: 600;
     text-align: left;
     overflow-wrap: anywhere;
@@ -66,7 +66,7 @@
     box-shadow: inset 0 1px 0 rgb(255 255 255 / .05);
   }
 
-  .provider-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; background: rgb(255 255 255 / .12); }
+  .provider-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: var(--radius-sm); background: rgb(255 255 255 / .12); }
   .google .provider-icon { background: #fff; }
   .provider:hover:not(:disabled) { filter: brightness(1.08); }
   .provider:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -79,7 +79,7 @@
     gap: 12px;
     padding: 12px 14px;
     border: 1px solid rgb(var(--accent-rgb) / 0.22);
-    border-radius: 12px;
+    border-radius: var(--radius-sm);
     background: rgb(var(--accent-rgb) / 0.08);
   }
 
@@ -92,7 +92,7 @@
 
   .waiting small {
     color: var(--text-2);
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
   }
   .waiting .btn { grid-column: 2; justify-self: start; min-height: 36px; }
 </style>

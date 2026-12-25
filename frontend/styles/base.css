@@ -24,10 +24,10 @@ h2,
 h3,
 p { margin: 0; }
 
-h1 { font-family: var(--font-handwritten); font-weight: 700; letter-spacing: 0; background: linear-gradient(180deg, var(--text-1) 15%, var(--text-2) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; display: inline-block; filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.45)); }
+h1 { color: var(--text-1); font-family: var(--font-handwritten); font-size: var(--fs-3xl); font-weight: 700; font-synthesis: none; line-height: 1.25; letter-spacing: 0; }
 
 h2,
-h3 { font-family: var(--font-brand); font-weight: 700; letter-spacing: 0; }
+h3 { font-family: var(--font-sans); font-weight: 700; letter-spacing: 0; }
 
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
 
@@ -63,7 +63,8 @@ input[type="range"] { cursor: pointer; }
 
 ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 
-::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 999px; background: var(--scroll-thumb) padding-box; }
+/* Never smaller than what the mouse can take hold of, however long the list. */
+::-webkit-scrollbar-thumb { min-width: 40px; min-height: 40px; border: 4px solid transparent; border-radius: 999px; background: var(--scroll-thumb) padding-box; }
 
 ::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:active { background-color: var(--scroll-thumb-hover); }

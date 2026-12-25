@@ -1,7 +1,6 @@
 <script lang="ts">
   // The repository's uncommitted changes: pick what goes in, see each file's diff, write the message (or let AI), commit and push.
   import { onMount, untrack } from "svelte";
-  import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
@@ -18,6 +17,9 @@
   import { githubReleasesApi as api, messageOf, type ChangeKind, type FileChange, type FileDiff, type GitStatus } from "./api";
   import CleanOverview from "./CleanOverview.svelte";
   import { githubReleases as gr, type ListItem } from "./state.svelte";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import Tabs from "../../../lib/components/Tabs.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
   let { item }: { item: ListItem } = $props();
   const repoId = $derived(item.repo.id);
   const entry = $derived(item.entry);
@@ -180,6 +182,10 @@
       stillInSource: false,
     };
   });
+  const MODES = [
+    { id: "unified", label: "One column", icon: Rows2, bare: true },
+    { id: "split", label: "Side by side", icon: Columns2, bare: true },
+  ] as const;
   function setMode(next: "split" | "unified") {
     mode = next;
     writeJson(MODE_KEY, next);
@@ -202,13 +208,10 @@
 </script>
 <div class="changes">
   {#if status && status.branch.behind > 0}
-    <div class="notice">
-      <ArrowDown size={15} />
-      <span>GitHub has <strong>{status.branch.behind}</strong> newer {status.branch.behind === 1 ? "commit" : "commits"}. Pull them before you push (your changes are kept).</span>
-      <button class="btn small primary" disabled={!!busy} onclick={() => void gr.pull(repoId)}>
-        {#if busy === "pull"}<LoaderCircle size={13} class="spin" />{/if} Pull (rebase)
-      </button>
-    </div>
+    <Banner>
+      GitHub has {status.branch.behind} newer {status.branch.behind === 1 ? "commit" : "commits"}. Pull before you push; your changes are kept.
+      {#snippet actions()}<button class="btn small primary" disabled={!!busy} onclick={() => void gr.pull(repoId)}>{#if busy === "pull"}<LoaderCircle size={13} class="spin" />{/if} Pull</button>{/snippet}
+    </Banner>
   {/if}
   {#if git && !loadError && !changes.length}
     <CleanOverview {item} {hidden} onShowHidden={entry?.monorepo ? () => (onlyApp = false) : undefined} />
@@ -307,7 +310,7 @@
             onclick={() => void commit(true)}
           >
             {#if busy === "commit-push"}<LoaderCircle size={14} class="spin" />{:else}<ArrowUp size={14} />{/if}
-            Commit & Push
+            Commit and push
           </button>
         </div>
       </div>
@@ -316,16 +319,13 @@
       {#if selected}
         <div class="diff-head">
           <code title={selected.path}>{selected.origPath ? `${selected.origPath} → ` : ""}{selected.path}</code>
-          <div class="modes">
-            <button class="icon-btn" class:active={mode === "unified"} title="One column" aria-label="One column" onclick={() => setMode("unified")}><Rows2 size={14} /></button>
-            <button class="icon-btn" class:active={mode === "split"} title="Side by side" aria-label="Side by side" onclick={() => setMode("split")}><Columns2 size={14} /></button>
-          </div>
+          <Tabs small tabs={MODES} value={mode} label="How to show it" onchange={setMode} />
         </div>
         <div class="diff-body">
           {#if diffError}
             <p class="error">{diffError}</p>
           {:else if diffLoading || !diff || !change}
-            <div class="quiet"><LoaderCircle size={16} class="spin" /></div>
+            <div class="reading"><Skeleton shape="text" count={8} label="Reading the changes" /></div>
           {:else}
             {#key `${selected.path}|${selected.staged}`}
               <DiffView {change} {diff} {mode} />
@@ -356,70 +356,93 @@
   {/if}
 </div>
 <style>
-  .changes { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 14px 18px; overflow-y: auto; container: changes / inline-size; }
-  .notice,
-  .output { flex: none; }
-  .notice { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border: 1px solid rgb(var(--info-rgb, 127 216 255) / 0.28); border-radius: 10px; background: rgb(var(--info-rgb, 127 216 255) / 0.07); color: var(--info, #9fdcff); font-size: 12.5px; }
-  .notice span { flex: 1; color: var(--text-2); }
+  .changes { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 14px 18px 18px; overflow-y: auto; container: changes / inline-size; }
+
   .grid { display: grid; flex: 1; grid-template-columns: minmax(290px, 380px) minmax(0, 1fr); gap: 12px; min-height: 0; }
+
+  section { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); }
+
+  .files-head { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: var(--fs-md); font-weight: 600; }
+
+  .all { display: flex; flex: 1; align-items: center; gap: 10px; }
+
+  .picked { color: var(--text-3); font-size: var(--fs-sm); font-weight: 400; }
+
+  .only { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: var(--fs-sm); }
+
+  .file-list { display: flex; flex: 1; flex-direction: column; gap: 2px; min-height: 120px; padding: 6px; overflow: auto; }
+
+  .file { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--radius-sm); }
+
+  .file:hover { background: var(--hover); }
+
+  .file.selected { background: var(--selected); }
+
+  .file-name { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 0; overflow: hidden; text-align: left; white-space: nowrap; }
+
+  .name { flex: none; max-width: 100%; overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; }
+
+  .dir { min-width: 0; overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); text-overflow: ellipsis; }
+
+  .kind { flex: none; min-width: 18px; color: var(--info); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; text-align: center; }
+
+  .k-added,
+  .k-untracked { color: var(--ok); }
+
+  .k-modified,
+  .k-typeChanged { color: var(--warn); }
+
+  .k-deleted,
+  .k-conflicted { color: var(--danger); }
+
+  .composer { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--line); }
+
+  textarea { min-height: 78px; padding: 10px 12px; line-height: 1.45; resize: vertical; }
+
+  .ai-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+  .ai-note { overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+
+  .subject-len { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+
+  .subject-len.warn { color: var(--warn); }
+
+  .commit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .diff-head { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 8px 6px 16px; border-bottom: 1px solid var(--line); }
+
+  .diff-head code { flex: 1; overflow: hidden; font-family: var(--font-mono); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+
+  .diff-body { flex: 1; min-height: 0; padding: 12px; overflow: auto; }
+
+  .reading { padding: 16px; }
+
+  .quiet { display: grid; place-items: center; align-content: center; gap: 6px; height: 100%; min-height: 140px; color: var(--text-3); font-size: var(--fs-md); text-align: center; }
+
+  .clean { color: var(--ok); }
+
+  .clean strong { color: var(--text-1); }
+
+  .clean span { max-width: 30ch; color: var(--text-3); }
+
+  .error { margin: 8px; color: var(--danger); font-size: var(--fs-sm); }
+
+  .output { position: relative; flex: none; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); }
+
+  .output-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-sm); }
+
+  .grow { flex: 1; }
+
+  .output:not(.open) :global(.chev) { transform: rotate(-90deg); }
+
+  .output pre { max-height: 180px; margin: 0; padding: 0 12px 10px; overflow: auto; color: var(--text-2); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.55; white-space: pre-wrap; }
+
+  .close { position: absolute; top: 2px; right: 34px; }
+
   /* Too narrow for side by side: the files, then the diff, and the tab scrolls. */
   @container changes (max-width: 760px) {
-    .grid {
-      display: flex;
-      flex: none;
-      flex-direction: column;
-    }
-    .file-list {
-      max-height: 240px;
-    }
-    .diff {
-      flex: none;
-      min-height: 320px;
-    }
+    .grid { display: flex; flex: none; flex-direction: column; }
+    .file-list { max-height: 240px; }
+    .diff { flex: none; min-height: 320px; }
   }
-  section { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 12px; background: rgb(0 0 0 / 0.15); }
-  .files-head { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid rgb(255 255 255 / 0.06); font-size: 12.5px; font-weight: 550; }
-  .all { display: flex; flex: 1; align-items: center; gap: 10px; }
-  .picked { color: var(--text-3); font-size: 11.5px; font-weight: 400; }
-  .only { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid rgb(255 255 255 / 0.06); color: var(--text-2); font-size: 11.8px; }
-  .file-list { flex: 1; min-height: 120px; padding: 6px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-  .file { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; transition: background 0.15s ease; }
-  .file:hover { background: var(--hover); }
-  .file.selected { background: rgb(var(--accent-rgb) / 0.18); }
-  .file-name { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 0; overflow: hidden; text-align: left; white-space: nowrap; background: none; border: none; cursor: pointer; }
-  .name { flex: none; max-width: 100%; overflow: hidden; color: var(--text-1); font-size: 12.8px; font-weight: 500; text-overflow: ellipsis; }
-  .dir { min-width: 0; overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; direction: ltr; text-align: left; opacity: 0.8; }
-  .kind { flex: none; padding: 1px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; text-align: center; line-height: 1.4; }
-  .k-added,
-  .k-untracked { background: rgb(var(--good-rgb, 111 219 165) / 0.14); color: var(--good, #6fdba5); }
-  .k-modified,
-  .k-typeChanged { background: rgb(var(--notice-rgb, 255 198 107) / 0.14); color: var(--notice, #ffc66b); }
-  .k-deleted { background: rgb(var(--bad-rgb, 255 143 143) / 0.14); color: var(--bad, #ff8f8f); }
-  .k-renamed,
-  .k-copied { background: rgb(var(--info-rgb, 159 180 255) / 0.14); color: var(--info, #9fb4ff); }
-  .k-conflicted { background: rgb(var(--bad-rgb, 255 107 107) / 0.2); color: var(--bad, #ff6b6b); }
-  .composer { display: grid; gap: 10px; padding: 12px; border-top: 1px solid rgb(255 255 255 / 0.07); background: rgb(0 0 0 / 0.1); border-radius: 0 0 12px 12px; }
-  textarea { min-height: 78px; resize: vertical; font-size: 12.5px; line-height: 1.45; padding: 10px 12px; border-radius: 8px; }
-  .ai-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .ai-note { overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-  .subject-len { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .subject-len.warn { color: var(--bad, #ff9d9d); font-weight: 600; }
-  .commit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .commit-row .btn { height: 36px; font-weight: 550; border-radius: 8px; }
-  .diff-head { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid rgb(255 255 255 / 0.07); background: rgb(0 0 0 / 0.1); border-radius: 12px 12px 0 0; }
-  .diff-head code { flex: 1; overflow: hidden; color: var(--text-1); font-family: var(--font-mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border-radius: 6px; background: rgb(255 255 255 / 0.04); }
-  .modes { display: flex; gap: 3px; }
-  .modes .icon-btn { width: 28px; height: 28px; }
-  .diff-body { flex: 1; min-height: 0; padding: 12px; overflow: auto; }
-  .quiet { display: grid; place-items: center; align-content: center; gap: 6px; min-height: 140px; height: 100%; color: var(--text-3); font-size: 12.3px; text-align: center; }
-  .clean { color: var(--good, #7fe0b0); }
-  .clean strong { color: var(--text-1); font-size: 13px; }
-  .clean span { max-width: 30ch; color: var(--text-3); }
-  .error { margin: 8px; color: var(--bad, #ff9d9d); font-size: 12px; }
-  .output { position: relative; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 10px; background: rgb(0 0 0 / 0.2); }
-  .output-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 11px; color: var(--text-2); font-size: 12px; }
-  .grow { flex: 1; }
-  .output:not(.open) :global(.chev) { transform: rotate(-90deg); }
-  .output pre { max-height: 180px; margin: 0; padding: 0 12px 10px; overflow: auto; color: var(--text-2); font-family: var(--font-mono); font-size: 11px; line-height: 1.5; white-space: pre-wrap; }
-  .close { position: absolute; right: 34px; top: 4px; width: 24px; height: 24px; }
 </style>

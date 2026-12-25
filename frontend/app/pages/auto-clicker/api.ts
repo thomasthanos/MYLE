@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 export type Mode = "simple" | "sequence";
-export type MouseButton = "left" | "right" | "middle";
-export type ClickType = "single" | "double";
+type MouseButton = "left" | "right" | "middle";
+type ClickType = "single" | "double";
 export interface Point { x: number; y: number }
 export interface Step extends Point { id: string; clicks: number; button: MouseButton; clickType: ClickType; intervalMs: number; delayMs: number }
 export interface Config { mode: Mode; button: MouseButton; clickType: ClickType; intervalMs: number; steps: Step[]; loops: number | null }
@@ -20,6 +20,8 @@ export const clickerApi = {
   save: (profiles: Profiles) => invoke<void>("autoclicker_save_profiles", { profiles }),
   configure: (config: Config | null) => invoke<void>("autoclicker_configure", { config }),
   status: () => invoke<Status>("autoclicker_get_status"),
+  /** F6 is the clicker's while the page is open, or while it runs. */
+  page: (open: boolean) => invoke<void>("autoclicker_page", { open }),
   start: (config: Config) => invoke<Status>("autoclicker_start", { config }),
   stop: (pickRequestId?: string) => invoke<Status>("autoclicker_stop", { pickRequestId: pickRequestId ?? null }),
   pick: (requestId: string) => invoke<Point | null>("autoclicker_pick_location", { requestId }),

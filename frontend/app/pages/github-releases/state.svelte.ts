@@ -32,14 +32,13 @@ import {
   type StepState,
   type WorkflowJob,
 } from "./api";
-export { formatBytes, formatDate, formatRelative } from "../../../lib/format";
 export { stageIsStep, stepReached } from "./pipeline";
 export type Tab = "changes" | "build" | "release" | "history";
 const SELECTED_KEY = "myle.githubReleases.selected";
 const TAB_KEY = "myle.githubReleases.tab";
 const tabs: Tab[] = ["changes", "build", "release", "history"];
 /** Lines a build log keeps on screen; the whole log is in its file. */
-export const LOG_LIMIT = 20_000;
+const LOG_LIMIT = 20_000;
 /** Room made at once when the log is full. */
 const LOG_TRIM = 1_000;
 /** Matches the native outcome limit; the full build log remains on disk. */
@@ -255,7 +254,7 @@ export function failureKey(job: FailedJob): string {
   return `${job.url ?? ""}\n${job.job}`;
 }
 /** Output of a push or pull, shown under the commit box. */
-export interface GitOutput {
+interface GitOutput {
   action: string;
   lines: string[];
   running: boolean;
@@ -290,7 +289,6 @@ class GithubReleasesState {
   scanning = $state(false);
   /** The list on a narrow page: shown instead of the project. */
   showList = $state(true);
-  clock = $state(Date.now());
   /** Commit messages being written, by repository (not reactive). */
   drafts: Record<string, string> = {};
   builds = new SvelteMap<string, BuildSession>();
@@ -561,6 +559,10 @@ class GithubReleasesState {
       this.scanning = false;
     }
   }
+  /** What was found until now is offered. */
+  cancelScan() {
+    void api.cancelScan().catch(() => {});
+  }
   async addRepos(paths: string[]) {
     const before = new Set(this.repos.map((r) => r.id));
     this.page = await api.addRepos(paths);
@@ -741,11 +743,6 @@ export async function installTool(tool: "gh" | "git") {
   }
 }
 export const githubReleases = new GithubReleasesState();
-/** "42s", "3m 5s". */
-export function duration(ms: number): string {
-  const s = Math.round(ms / 1000);
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
-}
 /** "main ↑2 ↓1" pieces. */
 export function syncText(status: RepoStatus | null): string {
   if (!status) return "";

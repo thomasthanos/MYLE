@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Banner from "../../../lib/components/Banner.svelte";
   import PageHeader from "../../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
   import { DEVICE, MOBILE } from "../../../lib/platform";
+  import LockNotice from "./LockNotice.svelte";
   import SetupVault from "./SetupVault.svelte";
   import { passwords as p } from "./state.svelte";
   import UnlockVault from "./UnlockVault.svelte";
@@ -16,39 +18,35 @@
   });
 </script>
 
+<!-- Only the user's own hand on this page keeps the vault open. -->
+<svelte:window onpointerdown={p.used} onkeydown={p.used} onwheel={p.used} />
+
 {#if !MOBILE}
   <PageHeader title="Password Manager" subtitle="Your logins, encrypted on this {DEVICE} before they are saved or synced." />
 {/if}
 
 {#if p.status === null && p.error}
-  <div class="loading" role="alert">
-    <span>{p.error}</span>
-    <button class="btn" onclick={() => { p.error = null; void p.load(); }}>Try again</button>
-  </div>
+  <Banner tone="bad" title="The vault could not be opened">
+    {p.error}
+    {#snippet actions()}<button class="btn small" onclick={() => { p.error = null; void p.load(); }}>Try again</button>{/snippet}
+  </Banner>
 {:else if p.status === null || (p.status === "new" && (!p.checkedAccount || p.sync.kind === "syncing"))}
-  <div class="loading">
-    <LoaderCircle size={20} class="spin" />
-    {#if p.status === "new"}<span>Checking your account for a vault…</span>{/if}
-  </div>
+  <Skeleton shape="panes" label={p.status === "new" ? "Checking your account for a vault" : "Opening the vault"} />
 {:else if p.status === "new"}
+  {#if p.mishap?.kind === "lost"}
+    <Banner tone="bad" title="The vault on this {DEVICE} was damaged and could not be put back">
+      MYLE keeps the damaged file beside the new one.
+      {MOBILE ? "Sign in, and your vault comes back from your account." : "Sign in on the Settings page to get your vault back from your account, or make a new one here and import a backup into it."}
+    </Banner>
+  {/if}
   <SetupVault />
 {:else if p.status === "locked"}
   <UnlockVault />
 {:else}
   <VaultView />
 {/if}
+<LockNotice />
 
 <!-- Passkeys sign in through the browser extension, on Windows only. -->
 {#if !MOBILE}<VerifyPasskey />{/if}
 
-<style>
-  .loading {
-    display: grid;
-    place-items: center;
-    align-content: center;
-    gap: 10px;
-    height: 200px;
-    color: var(--text-3);
-    font-size: 12.5px;
-  }
-</style>

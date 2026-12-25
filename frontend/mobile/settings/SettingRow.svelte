@@ -42,23 +42,23 @@
 
 <style>
   /* At least 52 px tall: a finger's target, the whole row. */
-  .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 12px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 13px; background: rgb(255 255 255 / 0.03); color: var(--text-1); text-align: left; transition: background 140ms var(--ease-out); }
+  .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 12px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: var(--radius-md); background: rgb(255 255 255 / 0.03); color: var(--text-1); text-align: left; transition: background 140ms var(--ease-out); }
 
   button.row:active:not(:disabled),
   label.row:not(.disabled):active { background: rgb(255 255 255 / 0.08); }
 
   .text { display: grid; flex: 1; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 
-  b { font-size: 14px; font-weight: 600; }
+  b { font-size: var(--fs-md); font-weight: 600; }
 
-  small { color: var(--text-2); font-size: 12.5px; line-height: 1.4; }
+  small { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.4; }
 
   .row:disabled b,
   .row.disabled b { color: var(--text-2); }
 
-  .badge { flex: none; padding: 4px 10px; border: 1px solid var(--glass-border); border-radius: 999px; background: rgb(255 255 255 / 0.04); color: var(--text-3); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .badge { flex: none; padding: 4px 10px; border: 1px solid var(--glass-border); border-radius: 999px; background: rgb(255 255 255 / 0.04); color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 
-  .badge.on { border-color: rgb(var(--good-rgb, 16 185 129) / 0.45); background: rgb(var(--good-rgb, 16 185 129) / 0.14); color: var(--good, #8fe3b6); }
+  .badge.on { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 
   .go { display: grid; flex: none; place-items: center; color: var(--text-3); }
 

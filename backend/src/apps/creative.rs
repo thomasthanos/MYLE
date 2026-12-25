@@ -66,9 +66,8 @@ enum Setup {
 impl Setup {
     fn action_label(&self) -> &'static str {
         match self {
-            Setup::Extract { .. } => "Download & Extract",
-            Setup::GithubTool => "Download & Setup",
-            _ => "Download & Setup",
+            Setup::Extract { .. } => "Download and unpack",
+            _ => "Download and set up",
         }
     }
 }
@@ -123,7 +122,7 @@ pub struct CreativeAppInfo {
     action_label: String,
     disabled_reason: Option<String>,
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn creative_catalog() -> Vec<CreativeAppInfo> {
     catalog()
         .into_iter()
@@ -186,7 +185,7 @@ fn icon_data_url(path: &Path) -> Option<String> {
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
     ))
 }
-// --------------------------------------------------------------------------- Download & setup
+// --------------------------------------------------------------------------- Download and setup
 #[tauri::command]
 pub async fn creative_install(
     app: AppHandle,
@@ -313,17 +312,9 @@ async fn run(
                 stage: Stage::Extracting,
             });
             let dest = extract_destination(to.as_deref(), &entry.name);
-            let (zip, out, pw, events) = (
-                file.clone(),
-                dest.clone(),
-                password.clone(),
-                on_event.clone(),
-            );
-            tauri::async_runtime::spawn_blocking(move || {
-                super::custom::extract_zip(&zip, &out, pw.as_deref(), unpack_progress(events))
-            })
-            .await
-            .map_err(err)??;
+            let (zip, out, pw) = (file.clone(), dest.clone(), password.clone());
+            let (progress, cancelled) = (super::custom::unpack_progress(on_event.clone()), job.cancel_switch());
+            unpack(&dest, move || super::custom::extract_zip(&zip, &out, pw.as_deref(), progress, cancelled)).await?;
             // Show the user where it landed.
             let _ = hidden(super::process::explorer()).arg(&dest).spawn();
             return Ok(JobOutcome::Done {
@@ -354,31 +345,13 @@ async fn run(
             // A self-contained installer inside a big archive: pull out that one file instead of unpacking thousands.
             let target = match (only_run, run) {
                 (true, Some(name)) => {
-                    let (name, pw, events) = (name.clone(), pw.clone(), on_event.clone());
-                    tauri::async_runtime::spawn_blocking(move || {
-                        super::custom::extract_zip_entry(
-                            &zip,
-                            &name,
-                            &dest,
-                            pw.as_deref(),
-                            unpack_progress(events),
-                        )
-                    })
-                    .await
-                    .map_err(err)??
+                    let name = name.clone();
+                    let (progress, cancelled) = (super::custom::unpack_progress(on_event.clone()), job.cancel_switch());
+                    unpack(&unpacked, move || super::custom::extract_zip_entry(&zip, &name, &dest, pw.as_deref(), progress, cancelled)).await?
                 }
                 (_, run) => {
-                    let events = on_event.clone();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        super::custom::extract_zip(
-                            &zip,
-                            &dest,
-                            pw.as_deref(),
-                            unpack_progress(events),
-                        )
-                    })
-                    .await
-                    .map_err(err)??;
+                    let (progress, cancelled) = (super::custom::unpack_progress(on_event.clone()), job.cancel_switch());
+                    unpack(&unpacked, move || super::custom::extract_zip(&zip, &dest, pw.as_deref(), progress, cancelled)).await?;
                     match run {
                         Some(name) => unpacked.join(name),
                         None => find_setup(&unpacked)
@@ -499,23 +472,15 @@ fn find_setup(dir: &Path) -> Option<PathBuf> {
     });
     found.into_iter().next()
 }
-/// Reports unpack progress, at most once per percent.
-fn unpack_progress(events: Channel<JobEvent>) -> impl FnMut(u64, u64) {
-    let mut last = -1.0f64;
-    move |done, total| {
-        if total == 0 {
-            return;
-        }
-        let fraction = (done as f64 / total as f64).min(1.0);
-        if fraction - last >= 0.01 || fraction >= 1.0 {
-            last = fraction;
-            let _ = events.send(JobEvent::Progress {
-                fraction,
-                downloaded: Some(done),
-                total: Some(total),
-            });
-        }
+/// Unpacks on a worker thread. A folder it made goes again when it is stopped
+/// or fails; one that was there before is never touched.
+async fn unpack<T: Send + 'static>(folder: &Path, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let existed = folder.exists();
+    let unpacked = tauri::async_runtime::spawn_blocking(work).await.map_err(err)?;
+    if unpacked.is_err() && !existed {
+        let _ = tokio::fs::remove_dir_all(folder).await;
     }
+    unpacked
 }
 /// `dir\name`, or `dir\stem (n).ext` when that is taken (by the user's own
 /// file, or a package left from an earlier run).
@@ -633,12 +598,6 @@ fn clip_studio_restore_source() -> Option<PathBuf> {
     }
     plain
 }
-/// Returns `true` when the restore exe (extracted by `creative_install`) is
-/// present in Downloads and the swap button should be shown.
-#[tauri::command]
-pub fn creative_clip_studio_restore_available() -> bool {
-    clip_studio_restore_source().is_some()
-}
 /// What the page needs to say about Clip Studio: whether it is installed at all,
 /// and whether the 5.1.4 copy a revert needs is still in Downloads.
 #[derive(serde::Serialize)]
@@ -649,7 +608,7 @@ pub struct ClipStudioStatus {
     /// The folder the revert would copy from, so the page can name it.
     pub restore_folder: Option<String>,
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn creative_clip_studio_status() -> ClipStudioStatus {
     let source = clip_studio_restore_source();
     ClipStudioStatus {
@@ -664,7 +623,7 @@ pub fn creative_clip_studio_status() -> ClipStudioStatus {
 /// Swaps the live `CLIPStudioPaint.exe` with the bundled restore version.
 ///
 /// The source exe is the one extracted into Downloads when the user ran
-/// "Download & Setup" for Clip Studio. Elevation is required because the
+/// "Download and set up" for Clip Studio. Elevation is required because the
 /// target lives under `C:\Program Files`.
 #[tauri::command]
 pub async fn creative_clip_studio_swap_exe() -> Result<String, String> {
@@ -675,7 +634,7 @@ pub async fn creative_clip_studio_swap_exe() -> Result<String, String> {
     if !source.exists() {
         return Err(format!(
             "Restore exe not found at {:?}.\n\
-             Run \"Download & Setup\" for Clip Studio Paint first so the file \
+             Run \"Download and set up\" for Clip Studio Paint first so the file \
              is available in your Downloads folder.",
             source
         ));
@@ -888,12 +847,7 @@ fn remove_github_tool_exe(path: &Path) {
     unsafe { MoveFileExW(wide.as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
 }
 
-#[tauri::command]
-pub fn creative_github_tool_available(tools: State<'_, GithubTools>) -> bool {
-    tools.0.lock().unwrap_or_else(|p| p.into_inner()).installed_path().is_some()
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn creative_github_tool_launch(tools: State<'_, GithubTools>) -> Result<String, String> {
     let entry = find(GITHUB_TOOL_ID)?;
     ensure_enabled(&entry)?;
@@ -983,7 +937,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(apps.len(), 1);
-        assert_eq!(apps[0].setup.action_label(), "Download & Setup");
+        assert_eq!(apps[0].setup.action_label(), "Download and set up");
     }
     #[test]
     fn icons_can_be_urls_bundled_files_or_files_on_disk() {
@@ -1056,11 +1010,11 @@ mod tests {
                 password: None
             }
             .action_label(),
-            "Download & Extract"
+            "Download and unpack"
         );
         assert_eq!(
             Setup::Installer { args: vec![] }.action_label(),
-            "Download & Setup"
+            "Download and set up"
         );
         assert_eq!(
             Setup::Zip {
@@ -1070,11 +1024,11 @@ mod tests {
                 only_run: false
             }
             .action_label(),
-            "Download & Setup"
+            "Download and set up"
         );
         assert_eq!(
             Setup::GithubTool.action_label(),
-            "Download & Setup"
+            "Download and set up"
         );
     }
     #[test]

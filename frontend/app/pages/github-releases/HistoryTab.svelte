@@ -7,14 +7,22 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import Rocket from "@lucide/svelte/icons/rocket";
   import Tag from "@lucide/svelte/icons/tag";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import X from "@lucide/svelte/icons/x";
+  import Badge from "../../../lib/components/Badge.svelte";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import Dialog from "../../../lib/components/Dialog.svelte";
+  import EmptyState from "../../../lib/components/EmptyState.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
+  import Tabs from "../../../lib/components/Tabs.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { confirm } from "../../../lib/confirm.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import { githubReleasesApi as api, messageOf, type Deleted, type EntryStatus, type LoneTag, type Release } from "./api";
-  import { formatRelative, githubReleases as gr, type ListItem } from "./state.svelte";
+  import { githubReleases as gr, type ListItem } from "./state.svelte";
+  import { ago } from "../../../lib/format";
   let { item, entry }: { item: ListItem; entry: EntryStatus } = $props();
   const repoId = $derived(item.repo.id);
   let releases = $state<Release[] | null>(null);
@@ -29,8 +37,17 @@
   let tags = $state<LoneTag[] | null>(null);
   let tagsError = $state<string | null>(null);
   let pickedTags = $state<string[]>([]);
-  /** The release being edited (or the combined notes being saved). */
-  let editor = $state<{ id: number; title: string; notes: string; prerelease: boolean; combined: number[] | null } | null>(null);
+  /** The release being edited (or the combined notes being saved), and how it was. */
+  let editor = $state<{ id: number; title: string; notes: string; prerelease: boolean; combined: number[] | null; before: string } | null>(null);
+  const words = (title: string, notes: string) => JSON.stringify([title, notes]);
+  const editing = $derived(editor && (releases ?? []).find((r) => r.id === editor!.id)?.tagName);
+
+  async function leaveEditor() {
+    if (!editor) return;
+    const same = words(editor.title, editor.notes) === editor.before;
+    if (!same && !(await confirm({ title: "Leave without saving?", message: "What you wrote is not on GitHub yet.", confirmLabel: "Leave", cancelLabel: "Keep writing", danger: true }))) return;
+    editor = null;
+  }
   onMount(() => {
     void load();
   });
@@ -141,7 +158,8 @@
     }
   }
   function edit(release: Release) {
-    editor = { id: release.id, title: release.name ?? release.tagName, notes: release.body ?? "", prerelease: release.prerelease, combined: null };
+    const title = release.name ?? release.tagName, notes = release.body ?? "";
+    editor = { id: release.id, title, notes, prerelease: release.prerelease, combined: null, before: words(title, notes) };
   }
   async function save() {
     if (!editor) return;
@@ -249,191 +267,184 @@
     void gr.ai({
       run: (provider) => api.aiCombine(repoId, ids, provider),
       apply: (notes) => {
-        editor = { id: newest.id, title: notes.title ?? newest.name ?? newest.tagName, notes: notes.notes, prerelease: newest.prerelease, combined: ids };
+        editor = { id: newest.id, title: notes.title ?? newest.name ?? newest.tagName, notes: notes.notes, prerelease: newest.prerelease, combined: ids, before: "" };
       },
       setBusy: (value) => (combining = value),
     });
   }
+  const views = $derived([
+    { id: "releases", label: "Releases", count: releases && shown.length },
+    { id: "tags", label: "Tags without a release", icon: Tag, count: tags && shownTags.length, attention: true, title: "A failed or abandoned release leaves its tag behind" },
+  ] as const);
   const downloads = (r: Release) => r.assets.reduce((sum, a) => sum + a.downloadCount, 0);
 </script>
 <div class="history">
   <div class="bar">
-    <div class="views" role="tablist" aria-label="Show">
-      <button role="tab" aria-selected={view === "releases"} class:active={view === "releases"} onclick={() => (view = "releases")}>
-        Releases {#if releases}<span>{shown.length}</span>{/if}
-      </button>
-      <button role="tab" aria-selected={view === "tags"} class:active={view === "tags"} onclick={() => (view = "tags")} title="Tags no release uses (a failed or abandoned release leaves one)">
-        <Tag size={12} /> Tags without a release {#if tags}<span class:warn={shownTags.length > 0}>{shownTags.length}</span>{/if}
-      </button>
-    </div>
-    {#if entry.monorepo}
-      <label class="opt"><input type="checkbox" class="switch" bind:checked={all} /> All of {item.repo.name}</label>
-    {/if}
+    <Tabs small group="history" label="Show" tabs={views} value={view} onchange={(id) => (view = id)} />
+    {#if entry.monorepo}<label class="opt"><input type="checkbox" class="switch" bind:checked={all} /> All of {item.repo.name}</label>{/if}
     <span class="grow"></span>
-    <button class="icon-btn" aria-label="Refresh" title="Refresh" disabled={loading} onclick={() => void load()}>
-      <RefreshCw size={14} class={loading ? "spin" : ""} />
-    </button>
+    <button class="icon-btn" aria-label="Refresh" title="Refresh" disabled={loading} onclick={() => void load()}><RefreshCw size={15} class={loading ? "spin" : ""} /></button>
   </div>
-  {#if view === "tags"}
-    {#if tagsError}
-      <div class="quiet">
-        <span>{tagsError}</span>
-        {#if !gr.page?.account}<button class="btn small" onclick={() => (gr.settingsOpen = "account")}>Connect GitHub</button>{/if}
-      </div>
-    {:else if !tags}
-      <div class="quiet"><LoaderCircle size={16} class="spin" /></div>
-    {:else if !shownTags.length}
-      <div class="quiet">Every tag has a release.</div>
+
+  {#snippet problem(text: string)}
+    <Banner tone={gr.page?.account ? "bad" : "info"}>
+      {text}
+      {#snippet actions()}
+        {#if gr.page?.account}<button class="btn small" onclick={() => void load()}>Try again</button>
+        {:else}<button class="btn small primary" onclick={() => (gr.settingsOpen = "account")}>Connect GitHub</button>{/if}
+      {/snippet}
+    </Banner>
+  {/snippet}
+
+  <div class="view" id="history-{view}-panel" role="tabpanel" aria-labelledby="history-{view}-tab">
+    {#if view === "tags"}
+      {#if tagsError}
+        {@render problem(tagsError)}
+      {:else if !tags}
+        <Skeleton shape="list" label="Loading the tags" />
+      {:else if !shownTags.length}
+        <EmptyState icon={Tag} title="Every tag has a release" />
+      {:else}
+        <div class="picked-bar">
+          <label class="opt">
+            <input type="checkbox" class="check" checked={allTagsPicked} indeterminate={pickedLone.length > 0 && !allTagsPicked} onchange={() => (pickedTags = allTagsPicked ? [] : shownTags.map((t) => t.name))} aria-label="Pick all" />
+            {pickedLone.length ? `${pickedLone.length} of ${shownTags.length} picked` : `Pick all ${shownTags.length}`}
+          </label>
+          <span class="grow"></span>
+          <button class="btn small danger" disabled={working || !pickedLone.length} onclick={() => void removeTags(pickedLone.map((t) => t.name))}>
+            {#if working}<LoaderCircle size={13} class="spin" />{:else}<Trash2 size={13} />{/if} Delete {pickedLone.length || ""} {pickedLone.length === 1 ? "tag" : "tags"}
+          </button>
+        </div>
+        <ul class="list">
+          {#each shownTags as t (t.name)}
+            <li class:picked={pickedTags.includes(t.name)}>
+              <input type="checkbox" class="check" checked={pickedTags.includes(t.name)} onchange={() => toggleTag(t.name)} aria-label="Pick {t.name}" />
+              <div class="text">
+                <strong><code>{t.name}</code></strong>
+                <small>{where(t)}{t.date ? ` · ${ago(t.date)}` : ""}</small>
+              </div>
+              <button class="icon-btn" title="Delete this tag" aria-label="Delete {t.name}" disabled={working} onclick={() => void removeTags([t.name])}><Trash2 size={14} /></button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     {:else}
-      <div class="selection" class:idle={!pickedLone.length}>
-        <label class="opt">
-          <input type="checkbox" class="check" checked={allTagsPicked} indeterminate={pickedLone.length > 0 && !allTagsPicked} onchange={() => (pickedTags = allTagsPicked ? [] : shownTags.map((t) => t.name))} aria-label="Pick all" />
-          {pickedLone.length ? `${pickedLone.length} of ${shownTags.length} picked` : `Pick all ${shownTags.length}`}
-        </label>
-        <span class="grow"></span>
-        <button class="btn small danger" disabled={working || !pickedLone.length} onclick={() => void removeTags(pickedLone.map((t) => t.name))}>
-          {#if working}<LoaderCircle size={13} class="spin" />{:else}<Trash2 size={13} />{/if} Delete {pickedLone.length || ""} {pickedLone.length === 1 ? "tag" : "tags"}
-        </button>
-      </div>
-      <ul class="list">
-        {#each shownTags as t (t.name)}
-          <li class:picked={pickedTags.includes(t.name)}>
-            <input type="checkbox" class="check" checked={pickedTags.includes(t.name)} onchange={() => toggleTag(t.name)} aria-label="Pick {t.name}" />
-            <div class="text">
-              <strong><code class="tag-name">{t.name}</code></strong>
-              <small>{where(t)}{t.date ? ` · ${formatRelative(t.date)}` : ""}</small>
-            </div>
-            <button class="icon-btn danger" title="Delete this tag" aria-label="Delete {t.name}" disabled={working} onclick={() => void removeTags([t.name])}><Trash2 size={13} /></button>
-          </li>
-        {/each}
-      </ul>
+      {#if picked.length}
+        <div class="picked-bar">
+          <span>{pickedReleases.length} picked</span>
+          <label class="opt"><input type="checkbox" class="check" bind:checked={deleteTags} /> Delete their tags too</label>
+          <span class="grow"></span>
+          <button class="btn small" disabled={pickedReleases.length < 2 || combining || working} onclick={() => (gr.aiReady ? combine() : (gr.settingsOpen = "ai"))} title="One set of notes from the picked releases, on the newest one. The others and their tags are deleted then; you confirm first.">
+            {#if combining}<LoaderCircle size={13} class="spin" />{:else}<Combine size={13} />{/if} Combine
+          </button>
+          <button class="btn small danger" disabled={working} onclick={() => void remove(pickedReleases.map((r) => r.id))}><Trash2 size={13} /> Delete</button>
+          <button class="icon-btn" title="Pick none" aria-label="Pick none" onclick={() => (picked = [])}><X size={14} /></button>
+        </div>
+      {/if}
+
+      {#if leftovers}
+        <Banner tone="bad" title="Combining into {leftovers.targetTag} left some behind" ondismiss={() => (leftovers = null)}>
+          <ul class="left-behind">
+            {#each leftovers.failures as f (f.releaseId + f.tag)}<li><code>{f.tag || f.releaseId}</code> {f.error}</li>{/each}
+          </ul>
+          The notes are saved on {leftovers.targetTag}; its tag is never deleted.
+          {#snippet actions()}
+            <button class="btn small" disabled={retrying || working} onclick={() => void retryLeftovers()}>
+              {#if retrying}<LoaderCircle size={13} class="spin" />{:else}<RefreshCw size={13} />{/if} Try again
+            </button>
+          {/snippet}
+        </Banner>
+      {/if}
+
+      {#if error}
+        {@render problem(error)}
+      {:else if !releases}
+        <Skeleton shape="list" label="Loading the releases" />
+      {:else if !shown.length}
+        <EmptyState icon={Rocket} title="No releases yet">
+          {#snippet actions()}<button class="btn" onclick={() => gr.setTab("release")}>Make the first one</button>{/snippet}
+        </EmptyState>
+      {:else}
+        <ul class="list">
+          {#each shown as r (r.id)}
+            <li class:picked={picked.includes(r.id)}>
+              <input type="checkbox" class="check" checked={picked.includes(r.id)} onchange={() => toggle(r.id)} aria-label="Pick {r.tagName}" />
+              <div class="text">
+                <strong>
+                  <span>{r.name || r.tagName}</span>
+                  {#if r.draft}<Badge>Draft</Badge>{/if}
+                  {#if r.prerelease}<Badge tone="warn">Pre-release</Badge>{/if}
+                </strong>
+                <small>
+                  <code>{r.tagName}</code> · {ago(r.publishedAt ?? r.createdAt)} · {r.assets.length} {r.assets.length === 1 ? "file" : "files"}
+                  {#if r.assets.length}· <Download size={11} /> {downloads(r).toLocaleString("en-US")}{/if}
+                </small>
+              </div>
+              <button class="icon-btn" title="Edit" aria-label="Edit {r.tagName}" onclick={() => edit(r)}><Pencil size={14} /></button>
+              <button class="icon-btn" title="Open on GitHub" aria-label="Open {r.tagName} on GitHub" onclick={() => void openUrl(r.htmlUrl)}><ExternalLink size={14} /></button>
+              <button class="icon-btn" title="Delete" aria-label="Delete {r.tagName}" disabled={working} onclick={() => void remove([r.id])}><Trash2 size={14} /></button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     {/if}
-  {:else}
-  {#if picked.length}
-    <div class="selection">
-      <span>{pickedReleases.length} picked</span>
-      <label class="opt"><input type="checkbox" class="check" bind:checked={deleteTags} /> Delete their tags too</label>
-      <span class="grow"></span>
-      <button class="btn small" disabled={pickedReleases.length < 2 || combining || working} onclick={() => (gr.aiReady ? combine() : (gr.settingsOpen = "ai"))} title="One set of notes from the picked releases on the newest; the others and their tags are then deleted (you confirm first)">
-        {#if combining}<LoaderCircle size={13} class="spin" />{:else}<Combine size={13} />{/if} Combine notes
-      </button>
-      <button class="btn small danger" disabled={working} onclick={() => void remove(pickedReleases.map((r) => r.id))}><Trash2 size={13} /> Delete</button>
-      <button class="icon-btn" aria-label="Clear the selection" onclick={() => (picked = [])}><X size={13} /></button>
-    </div>
-  {/if}
-  {#if leftovers}
-    <div class="leftovers" role="alert">
-      <div class="leftovers-head">
-        <strong>The combine into {leftovers.targetTag} left some behind</strong>
-        <button class="icon-btn" aria-label="Dismiss" onclick={() => (leftovers = null)}><X size={13} /></button>
-      </div>
-      <ul>
-        {#each leftovers.failures as f (f.releaseId + f.tag)}
-          <li><code>{f.tag || f.releaseId}</code> {f.error}</li>
-        {/each}
-      </ul>
-      <div class="leftovers-foot">
-        <span class="hint">The notes are saved on {leftovers.targetTag}; its tag is never deleted.</span>
-        <span class="grow"></span>
-        <button class="btn small" disabled={retrying || working} onclick={() => void retryLeftovers()}>
-          {#if retrying}<LoaderCircle size={13} class="spin" />{:else}<RefreshCw size={13} />{/if} Try again
-        </button>
-      </div>
-    </div>
-  {/if}
-  {#if editor}
-    <div class="editor">
-      <div class="editor-head">
-        <strong>{editor.combined ? `Combined notes for ${(releases ?? []).find((r) => r.id === editor!.id)?.tagName}` : `Edit ${(releases ?? []).find((r) => r.id === editor!.id)?.tagName}`}</strong>
-        <button class="icon-btn" aria-label="Close" onclick={() => (editor = null)}><X size={14} /></button>
-      </div>
-      <input class="input" bind:value={editor.title} aria-label="Title" />
-      <textarea class="input notes" rows="10" bind:value={editor.notes} aria-label="Notes"></textarea>
-      <div class="editor-foot">
-        <label class="opt"><input type="checkbox" class="check" bind:checked={editor.prerelease} /> Pre-release</label>
-        <span class="grow"></span>
-        {#if editor.combined}<span class="hint">Saving deletes {combineOthers.map((r) => r.tagName).join(", ")} and their tags; you confirm first.</span>{/if}
-        <button class="btn small ghost" disabled={working} onclick={() => (editor = null)}>Cancel</button>
-        <button class="btn small primary" class:danger={!!editor.combined} disabled={working || !editor.title.trim() || (!!editor.combined && !editor.notes.trim())} onclick={() => void save()}>
-          {#if working}<LoaderCircle size={13} class="spin" />{/if} {editor.combined ? `Save and delete ${combineOthers.length}` : "Save on GitHub"}
-        </button>
-      </div>
-    </div>
-  {/if}
-  {#if error}
-    <div class="quiet">
-      <span>{error}</span>
-      {#if !gr.page?.account}<button class="btn small" onclick={() => (gr.settingsOpen = "account")}>Connect GitHub</button>{/if}
-    </div>
-  {:else if !releases}
-    <div class="quiet"><LoaderCircle size={16} class="spin" /></div>
-  {:else if !shown.length}
-    <div class="quiet">No releases yet.</div>
-  {:else}
-    <ul class="list">
-      {#each shown as r (r.id)}
-        <li class:picked={picked.includes(r.id)}>
-          <input type="checkbox" class="check" checked={picked.includes(r.id)} onchange={() => toggle(r.id)} aria-label="Pick {r.tagName}" />
-          <div class="text">
-            <strong>
-              {r.name || r.tagName}
-              {#if r.draft}<span class="badge draft">Draft</span>{/if}
-              {#if r.prerelease}<span class="badge pre">Pre-release</span>{/if}
-            </strong>
-            <small>
-              <code>{r.tagName}</code> · {formatRelative(r.publishedAt ?? r.createdAt)} · {r.assets.length} {r.assets.length === 1 ? "file" : "files"}
-              {#if r.assets.length}· <Download size={10} /> {downloads(r).toLocaleString()}{/if}
-            </small>
-          </div>
-          <button class="icon-btn" title="Edit" aria-label="Edit {r.tagName}" onclick={() => edit(r)}><Pencil size={13} /></button>
-          <button class="icon-btn" title="Open on GitHub" aria-label="Open {r.tagName} on GitHub" onclick={() => void openUrl(r.htmlUrl)}><ExternalLink size={13} /></button>
-          <button class="icon-btn danger" title="Delete" aria-label="Delete {r.tagName}" disabled={working} onclick={() => void remove([r.id])}><Trash2 size={13} /></button>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-  {/if}
+  </div>
 </div>
+
+{#if editor}
+  <Dialog title={editor.combined ? `Combined notes for ${editing}` : `Edit ${editing}`} width={720} busy={working} onclose={() => void leaveEditor()}>
+    <label class="field">Title <input class="input" bind:value={editor.title} data-autofocus /></label>
+    <label class="field">Notes (Markdown) <textarea class="input" rows="14" bind:value={editor.notes}></textarea></label>
+    {#if editor.combined}<p>Saving deletes {combineOthers.map((r) => r.tagName).join(", ")} and their tags. You confirm first.</p>{/if}
+    {#snippet actions()}
+      <label class="opt pre"><input type="checkbox" class="check" checked={editor?.prerelease} onchange={(event) => { if (editor) editor.prerelease = event.currentTarget.checked; }} /> Pre-release</label>
+      <button class="btn" disabled={working} onclick={() => void leaveEditor()}>Cancel</button>
+      <button class="btn primary" class:danger={!!editor?.combined} disabled={working || !editor?.title.trim() || (!!editor.combined && !editor.notes.trim())} onclick={() => void save()}>
+        {#if working}<LoaderCircle size={14} class="spin" />{/if} {editor?.combined ? `Save and delete ${combineOthers.length}` : "Save on GitHub"}
+      </button>
+    {/snippet}
+  </Dialog>
+{/if}
+
 <style>
-  .history { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 12px 16px 16px; overflow: auto; }
+  .history { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 18px 18px; }
+
   .bar,
-  .selection,
-  .editor-head,
-  .editor-foot { display: flex; align-items: center; gap: 9px; }
-  .editor-foot { flex-wrap: wrap; }
-  .editor-foot .opt { white-space: nowrap; }
+  .picked-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+
   .grow { flex: 1; }
-  .views { display: flex; gap: 2px; padding: 3px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 10px; background: rgb(255 255 255 / 0.03); }
-  .views button { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); font: inherit; font-size: 12.3px; cursor: pointer; }
-  .views button:hover { color: var(--text-1); }
-  .views button.active { background: rgb(var(--accent-rgb) / 0.16); color: var(--text-1); }
-  .views span { padding: 0 6px; border-radius: 99px; background: rgb(255 255 255 / 0.08); color: var(--text-2); font-size: 10.5px; font-variant-numeric: tabular-nums; }
-  .views span.warn { background: rgb(var(--notice-rgb, 255 196 92) / 0.16); color: var(--notice, #ffd08a); }
-  .selection.idle { border-color: rgb(255 255 255 / 0.06); background: rgb(255 255 255 / 0.03); }
-  .tag-name { font-size: 12.5px; }
-  .opt { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.3px; }
-  .selection { padding: 7px 10px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 10px; background: rgb(var(--accent-rgb) / 0.08); font-size: 12.3px; }
-  .editor { display: grid; gap: 8px; padding: 12px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: 12px; background: rgb(255 255 255 / 0.03); }
-  .editor-head strong { flex: 1; font-size: 13px; }
-  .notes { min-height: 160px; resize: vertical; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
-  .leftovers { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid rgb(var(--bad-rgb, 255 120 120) / 0.3); border-radius: 10px; background: rgb(var(--bad-rgb, 255 120 120) / 0.06); font-size: 12.3px; }
-  .leftovers-head,
-  .leftovers-foot { display: flex; align-items: center; gap: 9px; }
-  .leftovers-head strong { flex: 1; }
-  .leftovers ul { display: grid; gap: 3px; margin: 0; padding-left: 16px; color: var(--text-2); }
-  .hint { color: var(--text-3); font-size: 11.5px; }
-  .list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
-  .list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; }
+
+  .opt { display: flex; align-items: center; gap: 9px; color: var(--text-2); font-size: var(--fs-md); }
+
+  .view { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; margin: 0 -8px; padding: 0 8px; overflow: auto; }
+
+  .view > :global(.empty) { flex: 1; }
+
+  .picked-bar { position: sticky; top: 0; z-index: 1; min-height: 44px; padding: 7px 8px 7px 14px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); color: var(--text-2); font-size: var(--fs-md); }
+
+  .list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+
+  .list li { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 14px; border-radius: var(--radius-sm); }
+
   .list li:hover { background: var(--hover); }
-  .list li.picked { border-color: rgb(var(--accent-rgb) / 0.3); background: rgb(var(--accent-rgb) / 0.1); }
-  .text { display: grid; flex: 1; gap: 2px; min-width: 0; }
-  .text strong { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .text small { display: flex; align-items: center; gap: 4px; color: var(--text-3); font-size: 11.3px; }
-  code { font-family: var(--font-mono); font-size: 11px; }
-  .badge { margin-left: 6px; padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 600; }
-  .draft { background: rgb(255 255 255 / 0.1); color: var(--text-2); }
-  .pre { background: rgb(var(--notice-rgb, 255 196 92) / 0.16); color: var(--notice, #ffd08a); }
-  .list .icon-btn { width: 28px; height: 28px; }
-  .icon-btn.danger:hover { color: var(--bad, #ff9d9d); }
-  .quiet { display: grid; place-items: center; align-content: center; gap: 10px; min-height: 160px; color: var(--text-3); font-size: 12.5px; }
+
+  .list li.picked { background: var(--selected); }
+
+  .text { display: grid; flex: 1; gap: 2px; min-width: 0; padding-left: 10px; }
+
+  .text strong { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-md); }
+
+  .text strong > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .text small { display: flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-sm); }
+
+  code { font-family: var(--font-mono); font-size: var(--fs-sm); }
+
+  .left-behind { margin: 4px 0; padding-left: 16px; }
+
+  .field { display: grid; gap: 6px; color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
+
+  textarea { resize: vertical; font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 400; }
+
+  .pre { margin-right: auto; }
 </style>

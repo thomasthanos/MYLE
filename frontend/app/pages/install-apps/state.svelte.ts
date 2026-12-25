@@ -36,7 +36,7 @@ export interface AppEntry {
 export type Status = "installed" | "update" | "missing" | "unknown";
 export type Filter = "all" | "installed" | "updates" | "missing";
 export type Sort = "category" | "az" | "za" | "status";
-export interface AppStatus {
+interface AppStatus {
   installed: boolean;
   version?: string;
   available?: string;
@@ -69,6 +69,8 @@ const KEY = {
   selected: "myle.apps.selected",
   pinned: "myle.apps.pinned",
   statuses: "myle.apps.statuses",
+  updates: "myle.apps.updates",
+  checked: "myle.apps.checked",
   links: "myle.apps.links",
 };
 /** Parallel `winget show` lookups for catalog results' links. */
@@ -78,14 +80,19 @@ const SEARCH_DEBOUNCE_MS = 250;
 const RECHECK_AFTER_MS = 2 * 60 * 1000;
 /* Coming back to the window re-reads it after this long: apps installed or removed outside the app show up without a manual refresh. */
 const FOCUS_RECHECK_MS = 45 * 1000;
+/** With nothing installed or removed since, winget is asked again after this long: it may have updates to offer. */
+const ASK_WINGET_MS = 4 * 60 * 60 * 1000;
 /** Installers that hand off to a second process finish after winget returns. */
 const LATE_RECHECK_MS = 20 * 1000;
+/** What was installed at the last full check, and when that was. */
+interface Checked { mark: string; at: number }
 const STATUS_ORDER: Record<Status, number> = { update: 0, installed: 1, missing: 2, unknown: 3 };
 const key = (id: string) => id.toLowerCase();
 const oneOf = <T extends string>(...values: T[]) => (v: unknown) => values.includes(v as T);
 const isStringArray = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const isEntryArray = (v: unknown) =>
   Array.isArray(v) && v.every((x) => x && typeof x.id === "string" && typeof x.name === "string");
+const isChecked = (v: unknown) => isRecord(v) && typeof (v as Checked).mark === "string" && typeof (v as Checked).at === "number";
 const isRecord = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 function fromCatalog(a: (typeof catalog.apps)[number]): AppEntry {
   const category = "category" in a && isCategory(a.category) ? a.category : categorize(a.id);
@@ -121,8 +128,8 @@ class InstallAppsState {
   #searchSeq = 0;
   // Installed state (cached, then refreshed)
   statuses = $state<Record<string, AppStatus>>(readJson(KEY.statuses, {}, isRecord));
-  /** Packages winget reports an update for; empty until the first check. */
-  updates = $state<WingetUpgrade[]>([]);
+  /** Packages winget reports an update for, from the last check. */
+  updates = $state<WingetUpgrade[]>(readJson(KEY.updates, [], isEntryArray));
   /** Selected updates: they may only ever be upgraded, never installed fresh. */
   #updatePicked = new Set<string>();
   checking = $state(false);
@@ -307,7 +314,18 @@ class InstallAppsState {
     await whenShown();
     if (signal?.aborted || nav.current !== "install-apps" || document.visibilityState !== "visible") return;
     this.#watchFocus();
-    if (!this.busy && Date.now() - this.#lastCheck > RECHECK_AFTER_MS) await this.checkInstalled();
+    if (!this.busy && Date.now() - this.#lastCheck > RECHECK_AFTER_MS) await this.#checkIfChanged();
+  }
+  /** The last answer stands while nothing was installed or removed: two winget runs take seconds. */
+  async #checkIfChanged() {
+    const mark = await api.installedMark().catch(() => null);
+    const last = readJson<Checked | null>(KEY.checked, null, isChecked);
+    if (mark && last?.mark === mark && Date.now() - last.at < ASK_WINGET_MS && Date.now() >= last.at) {
+      this.checkedOnce = true;
+      this.#lastCheck = Date.now();
+      return;
+    }
+    await this.checkInstalled();
   }
   /** Re-reads installed apps when the user comes back to the window. */
   #watchFocus() {
@@ -316,7 +334,7 @@ class InstallAppsState {
     const recheck = () => {
       if (document.visibilityState !== "visible" || nav.current !== "install-apps") return;
       if (this.busy || this.checking || Date.now() - this.#lastCheck < FOCUS_RECHECK_MS) return;
-      void this.checkInstalled();
+      void this.#checkIfChanged();
     };
     window.addEventListener("focus", recheck);
     document.addEventListener("visibilitychange", recheck);
@@ -335,6 +353,8 @@ class InstallAppsState {
     if (!isTauri() || this.checking) return;
     this.checking = true;
     try {
+      // Read first: what is installed while winget answers counts as new.
+      const mark = await api.installedMark().catch(() => null);
       const report = await api.installed();
       const next: Record<string, AppStatus> = {};
       for (const p of report.winget) {
@@ -358,6 +378,8 @@ class InstallAppsState {
       this.checkedOnce = true;
       this.#lastCheck = Date.now();
       writeJson(KEY.statuses, next);
+      writeJson(KEY.updates, this.updates);
+      writeJson(KEY.checked, mark && !report.wingetError ? { mark, at: Date.now() } satisfies Checked : null);
       // Shown on the page itself, not as a toast: without winget (LTSC, Windows Sandbox) an error that stays would greet every start, on whatever page is open.
       this.wingetError = report.wingetError;
       if (announce) toast.info("Installed apps refreshed.");

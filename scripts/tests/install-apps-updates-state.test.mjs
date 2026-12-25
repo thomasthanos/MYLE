@@ -42,8 +42,8 @@ function report(updateCount = 20, custom = []) {
     custom,
   };
 }
-function harness(initial = report(), shown = Promise.resolve()) {
-  const current = { report: initial, checks: 0 };
+function harness(initial = report(), shown = Promise.resolve(), saved = new Map()) {
+  const current = { report: initial, checks: 0, mark: "as it was" };
   const installs = [];
   const successes = [];
   const ptbPatches = [];
@@ -57,9 +57,9 @@ function harness(initial = report(), shown = Promise.resolve()) {
     CATEGORIES,
     isCategory,
     autoUpdateCards,
-    readJson: (_key, fallback) => fallback,
+    readJson: (key, fallback, valid) => { const value = saved.has(key) ? JSON.parse(saved.get(key)) : undefined; return value !== undefined && valid(value) ? value : fallback; },
     onStorageRestored: () => () => {},
-    writeJson: () => {},
+    writeJson: (key, value) => saved.set(key, JSON.stringify(value)),
     toast: { info() {}, error() {}, success(content) { successes.push(content); } },
     confirm: async () => true,
     nav: { current: "install-apps" },
@@ -71,6 +71,7 @@ function harness(initial = report(), shown = Promise.resolve()) {
     setTimeout: () => 0,
     clearTimeout: () => {},
     api: {
+      installedMark: async () => current.mark,
       installed: async () => { current.checks++; return current.report; },
       customCatalog: async () => [],
       search: async () => [],
@@ -103,7 +104,7 @@ function harness(initial = report(), shown = Promise.resolve()) {
     },
   });
   vm.runInContext(code, context);
-  return { state: context.appsState, nav: context.nav, checks: () => current.checks, installs, successes, ptbPatches, betterDiscordPatches, report: () => current.report, dropUpdate(id) {
+  return { state: context.appsState, nav: context.nav, current, checks: () => current.checks, installs, successes, ptbPatches, betterDiscordPatches, report: () => current.report, dropUpdate(id) {
     current.report.updates = current.report.updates.filter((u) => u.id !== id);
     current.report.winget = current.report.winget.filter((p) => p.id !== id);
   } };
@@ -120,6 +121,33 @@ test("leaving Install Apps before startup completes skips the automatic WinGet c
   h.nav.current = "install-apps";
   await h.state.init();
   assert.equal(h.checks(), 1);
+});
+test("winget is asked again only after something was installed or removed, or hours later", async () => {
+  const saved = new Map();
+  await harness(report(), undefined, saved).state.init();
+  // The app is opened again: the last answer shows at once, with its updates.
+  const again = harness(report(3), undefined, saved);
+  assert.equal(again.state.updates.length, 20);
+  await again.state.init();
+  assert.deepEqual([again.checks(), again.state.checkedOnce, again.state.updates.length], [0, true, 20]);
+  const changed = harness(report(3), undefined, saved);
+  changed.current.mark = "one more program";
+  await changed.state.init();
+  assert.deepEqual([changed.checks(), changed.state.updates.length], [1, 3]);
+  // "Refresh" always asks.
+  await changed.state.checkInstalled(true);
+  assert.equal(changed.checks(), 2);
+  const at = JSON.parse(saved.get("myle.apps.checked"));
+  saved.set("myle.apps.checked", JSON.stringify({ ...at, at: at.at - 5 * 60 * 60 * 1000 }));
+  const later = harness(report(4), undefined, saved);
+  later.current.mark = "one more program";
+  await later.state.init();
+  assert.equal(later.checks(), 1, "there may be updates by now");
+  // An answer without winget is no answer to keep.
+  const failed = harness({ ...report(2), wingetError: "winget is not available" }, undefined, saved);
+  await failed.state.init();
+  assert.equal(failed.checks(), 1);
+  assert.equal(saved.get("myle.apps.checked"), "null");
 });
 test("repeated Discord PTB requests apply the patch only once", async () => {
   const h = harness(report(20, [{

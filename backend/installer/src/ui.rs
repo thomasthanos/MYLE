@@ -497,6 +497,7 @@ pub fn run(mode: Mode, cli: Cli) -> (i32, AfterExit) {
                 window.inner_size(720.0, 540.0).center().build()?
             };
             crate::webview_policy::harden(&window)?;
+            crate::shell_identity::set_window_icon(&window);
             Ok(())
         })
         .on_window_event(|window, event| {

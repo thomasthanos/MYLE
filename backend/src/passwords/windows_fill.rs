@@ -36,11 +36,6 @@ const HOTKEY_TAKEN: u8 = u8::MAX - 1;
 fn linked_exe(value: &str) -> &str {
     value.rsplit(['\\', '/']).next().unwrap_or(value).trim_matches('"')
 }
-fn same_path(left: &Path, right: &Path) -> bool {
-    let left = left.canonicalize().unwrap_or_else(|_| left.to_path_buf());
-    let right = right.canonicalize().unwrap_or_else(|_| right.to_path_buf());
-    left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
-}
 /// A folder named like a version: `1.2.3`, `v2.0`, `app-1.0.9172`.
 fn is_version(segment: &str) -> bool {
     let rest = segment
@@ -63,7 +58,7 @@ fn program_key(path: &Path) -> String {
 /// Whether a login's linked program is the program at `path`: the same
 /// file, or the same program in another version folder.
 fn same_program(linked: &Path, path: &Path) -> bool {
-    linked.is_absolute() && (same_path(linked, path) || program_key(linked) == program_key(path))
+    linked.is_absolute() && (crate::paths::same_file(linked, path) || program_key(linked) == program_key(path))
 }
 fn focused_control(thread: u32) -> Option<usize> {
     let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
@@ -141,13 +136,13 @@ fn store_app_inside(window: HWND, host: u32) -> Option<(u32, u32)> {
 fn program_of(window: HWND) -> Option<(u32, u32, PathBuf)> {
     let mut pid = 0;
     let mut thread = unsafe { GetWindowThreadProcessId(window, &mut pid) };
-    let mut path = browser::process_path(pid)?;
+    let mut path = crate::processes::program_of(pid)?;
     if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(STORE_APP_HOST))
         && let Some((app, app_thread)) = store_app_inside(window, pid)
     {
         pid = app;
         thread = app_thread;
-        path = browser::process_path(pid)?;
+        path = crate::processes::program_of(pid)?;
     }
     Some((pid, thread, path))
 }
@@ -209,7 +204,14 @@ pub fn start(app: AppHandle, target: WindowsFillState) {
             }
             let Some((pid, thread, path)) = program_of(window) else { continue };
             let Some(exe) = path.file_name().and_then(|name| name.to_str()).map(str::to_lowercase) else { continue };
-            if pid == std::process::id() || browser::browser_name(&exe).is_some() {
+            if pid == std::process::id() {
+                continue;
+            }
+            // In a browser the page's own fields are the extension's: it gets the keys, if it opens its menu with them.
+            if let Some(browser) = browser::browser_name(&exe) {
+                if browser::answers_to(browser, HOTKEYS[index].1) {
+                    hand_on(HOTKEYS[index].0);
+                }
                 continue;
             }
             let elevated = runs_above_us(pid);
@@ -233,6 +235,33 @@ pub fn start(app: AppHandle, target: WindowsFillState) {
         target.hotkey.store(HOTKEY_TAKEN, Ordering::Release);
         UnregisterHotKey(null_mut(), HOTKEY_ID);
     });
+}
+/// Types the hotkey again, for the program in front: Windows gave its L to MYLE
+/// alone. MYLE lets go of it for that moment.
+fn hand_on(modifiers: u32) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+    unsafe { UnregisterHotKey(null_mut(), HOTKEY_ID) };
+    let key = |code: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: code, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 },
+        },
+    };
+    // Those the user still holds are held for the program too.
+    let missing: Vec<u16> = [(MOD_CONTROL, VK_CONTROL), (MOD_SHIFT, VK_SHIFT), (MOD_ALT, VK_MENU)]
+        .into_iter()
+        .filter(|(modifier, code)| modifiers & modifier != 0 && unsafe { GetAsyncKeyState(i32::from(*code)) } >= 0)
+        .map(|(_, code)| code)
+        .collect();
+    let mut keys: Vec<INPUT> = missing.iter().map(|code| key(*code, false)).collect();
+    keys.extend([key(VK_L, false), key(VK_L, true)]);
+    keys.extend(missing.iter().rev().map(|code| key(*code, true)));
+    unsafe {
+        SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32);
+        // Once they have gone by, the hotkey is MYLE's again.
+        std::thread::sleep(Duration::from_millis(80));
+        RegisterHotKey(null_mut(), HOTKEY_ID, modifiers | MOD_NOREPEAT, VK_L as u32);
+    }
 }
 /// The hotkey in use ("Ctrl+Shift+L"), or `None` when other programs hold
 /// both. Waits a moment for a start that is still registering it.
@@ -318,7 +347,7 @@ pub fn passwords_windows_fill(
     let window = selected.window as HWND;
     let still_there = unsafe { IsWindow(window) } != 0
         && program_of(window).is_some_and(|(pid, thread, path)| {
-            pid == selected.pid && thread == selected.thread && same_path(&path, &selected.path)
+            pid == selected.pid && thread == selected.thread && crate::paths::same_file(&path, &selected.path)
         });
     if !still_there {
         return Err(format!("That program window has closed. Press {hotkey} again."));
@@ -457,10 +486,10 @@ fn select_all() -> Result<(), String> {
 /// field, `Some(false)` a text field that shows what is typed, `None` when
 /// the program does not say (many draw their own fields).
 fn focused_field_is_password() -> Option<bool> {
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_EditControlTypeId};
+    let _com = crate::com::Com::any();
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let element = automation.GetFocusedElement().ok()?;
         if element.CurrentControlType().ok()? != UIA_EditControlTypeId {

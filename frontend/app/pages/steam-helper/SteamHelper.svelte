@@ -4,24 +4,31 @@
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import BookOpen from "@lucide/svelte/icons/book-open";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
-  import UserPlus from "@lucide/svelte/icons/user-plus";
+  import User from "@lucide/svelte/icons/user";
   import Users from "@lucide/svelte/icons/users";
+  import Banner from "../../../lib/components/Banner.svelte";
   import PageHeader from "../../../lib/components/PageHeader.svelte";
+  import { now as clock } from "../../../lib/clock";
   import type { Game } from "./api";
   import GameCard from "./GameCard.svelte";
   import OfferCard from "./OfferCard.svelte";
-  import { isLive, updatedAgo } from "./model";
+  import { isLive } from "./model";
   import { steamHelperState as helper, type SectionState, type SeeAllSection } from "./state.svelte";
+  import { ago } from "../../../lib/format";
 
   const CARD_MIN = 165;
   const CARD_GAP = 10;
+  const FILTERS = [
+    { id: "onlineCoop", label: "Online co-op", icon: Users, tip: "Games to play with friends over the internet" },
+    { id: "singlePlayer", label: "Single-player too", icon: User, tip: "Co-op games you can also play alone" },
+    { id: "storyOnly", label: "With a story", icon: BookOpen, tip: "Only games with a story or a campaign" },
+  ] as const;
   const TITLES: Record<SeeAllSection, string> = { picks: "This week's picks", deals: "Deals", freeToPlay: "Free to play" };
 
-  let now = $state(Date.now() / 1000);
   let width = $state(1000);
   let sentinelVisible = $state(false);
 
+  const now = $derived(clock() / 1000);
   const columns = $derived(Math.max(1, Math.floor((width + CARD_GAP) / (CARD_MIN + CARD_GAP))));
   const offers = $derived(helper.free.items.filter((offer) => isLive(offer.endsAt, now)));
   const anyToKeep = $derived(offers.some((offer) => offer.kind === "freeToKeep"));
@@ -29,15 +36,13 @@
   const refreshing = $derived(sections.some((section) => section.loading));
   const updated = $derived.by(() => {
     const times = sections.map((section) => section.updatedAt).filter((time): time is number => time !== null);
-    return times.length ? updatedAgo(Math.min(...times), now) : "";
+    return times.length ? `Updated ${ago(Math.min(...times))}` : "";
   });
   const allGames = $derived(helper.seeAll === "picks" ? helper.picks.items : helper.moreGames);
   const allLoading = $derived(helper.seeAll === "picks" ? helper.picks.loading : helper.moreLoading);
 
   onMount(() => {
     helper.load();
-    const clock = setInterval(() => (now = Date.now() / 1000), 30_000);
-    return () => clearInterval(clock);
   });
 
   $effect(() => {
@@ -65,23 +70,25 @@
 {/snippet}
 
 {#snippet failed(message: string)}
-  <div class="empty surface">
-    <strong>This section could not be loaded</strong>
-    <p>{message}</p>
-    <button class="btn" type="button" onclick={() => helper.load(true)}>Try again</button>
-  </div>
+  <Banner tone="bad" title="This part could not be loaded">
+    {message}
+    {#snippet actions()}<button class="btn small" type="button" onclick={() => helper.load(true)}>Try again</button>{/snippet}
+  </Banner>
 {/snippet}
 
 {#snippet stale()}
-  <p class="note">Could not refresh, so this is the last saved list. <button class="link" type="button" onclick={() => helper.load(true)}>Try again</button></p>
+  <p class="note">Steam did not answer, so this is the last saved list.</p>
 {/snippet}
 
-{#snippet gameSection(section: SectionState<Game>, id: SeeAllSection, note: string, nothing: string)}
+{#snippet nothing(text: string)}
+  <p class="nothing surface">{text}</p>
+{/snippet}
+
+{#snippet gameSection(section: SectionState<Game>, id: SeeAllSection, note: string, none: string)}
   <section>
     <header class="head">
-      <h2>{TITLES[id]}</h2>
-      <small>{note}</small>
-      {#if section.items.length}<button class="link see-all" type="button" onclick={() => helper.openSeeAll(id)}>See all</button>{/if}
+      <h2 class="section-title">{TITLES[id]} <small>{note}</small></h2>
+      {#if section.items.length}<button class="btn small ghost" type="button" onclick={() => helper.openSeeAll(id)}>See all</button>{/if}
     </header>
     {#if section.items.length}
       <div class="grid">
@@ -95,70 +102,29 @@
     {:else if section.error}
       {@render failed(section.error)}
     {:else}
-      <div class="empty surface"><strong>{nothing}</strong></div>
+      {@render nothing(none)}
     {/if}
   </section>
 {/snippet}
 
 <div class="page" bind:clientWidth={width}>
-  <PageHeader title="Steam Game Helper" subtitle="Deals, free games and what's worth playing this week." />
+  <PageHeader title="Steam Game Helper" subtitle="Deals, free games and what's worth playing this week.">
+    {#if updated}<span class="page-status">{updated}</span>{/if}
+    <button class="btn" type="button" disabled={refreshing} onclick={() => helper.load(true)}><RefreshCw size={14} class={refreshing ? "spin" : undefined} /> Refresh</button>
+  </PageHeader>
 
-  <div class="filters" role="group" aria-label="Filter games">
-    <span class="group-label"><SlidersHorizontal size={12} /> Mode:</span>
-    <button
-      class="chip filter-btn"
-      class:active={helper.filters.onlineCoop}
-      type="button"
-      aria-pressed={helper.filters.onlineCoop}
-      title={helper.filters.onlineCoop ? "Online co-op is active (click to turn off)" : "Show co-op games to play with friends"}
-      onclick={() => helper.setFilter("onlineCoop", !helper.filters.onlineCoop)}
-    >
-      <span class="icon-wrap"><Users size={13} /></span>
-      <span class="btn-text">Online co-op</span>
-      <span class="state-pill">{helper.filters.onlineCoop ? "ON" : "OFF"}</span>
-    </button>
-
-    <button
-      class="chip filter-btn"
-      class:active={helper.filters.singlePlayer}
-      type="button"
-      aria-pressed={helper.filters.singlePlayer}
-      title={helper.filters.singlePlayer ? "Single-player co-op is active (click to turn off)" : "Show single-player & co-op games"}
-      onclick={() => helper.setFilter("singlePlayer", !helper.filters.singlePlayer)}
-    >
-      <span class="icon-wrap"><UserPlus size={13} /></span>
-      <span class="btn-text">Single-player co-op</span>
-      <span class="state-pill">{helper.filters.singlePlayer ? "ON" : "OFF"}</span>
-    </button>
-
-    <span class="divider" aria-hidden="true"></span>
-
-    <span class="group-label">Focus:</span>
-    <button
-      class="chip filter-btn"
-      class:active={helper.filters.storyOnly}
-      type="button"
-      aria-pressed={helper.filters.storyOnly}
-      title={helper.filters.storyOnly ? "Story mode is active (click to turn off)" : "Show story mode / campaign games (combine with Online co-op for story games with friends!)"}
-      onclick={() => helper.setFilter("storyOnly", !helper.filters.storyOnly)}
-    >
-      <span class="icon-wrap"><BookOpen size={13} /></span>
-      <span class="btn-text">Story only</span>
-      <span class="state-pill">{helper.filters.storyOnly ? "ON" : "OFF"}</span>
-    </button>
-
-    <span class="spacer"></span>
-    {#if updated}<span class="updated">{updated}</span>{/if}
-    <button class="btn refresh-btn" type="button" disabled={refreshing} onclick={() => helper.load(true)}>
-      <RefreshCw size={13} class={refreshing ? "spin" : ""} /> Refresh
-    </button>
+  <div class="filters" role="group" aria-label="Show games with">
+    {#each FILTERS as { id, label, icon: Icon, tip } (id)}
+      {@const on = helper.filters[id]}
+      <button class="chip" class:active={on} type="button" aria-pressed={on} title={tip} onclick={() => helper.setFilter(id, !on)}><Icon size={14} /> {label}</button>
+    {/each}
   </div>
 
   {#if helper.seeAll}
     <section>
       <header class="head">
-        <button class="btn back" type="button" onclick={() => helper.back()}><ArrowLeft size={14} /> Back</button>
-        <h2>{TITLES[helper.seeAll]}</h2>
+        <button class="btn small back" type="button" onclick={() => helper.back()}><ArrowLeft size={14} /> Back</button>
+        <h2 class="section-title">{TITLES[helper.seeAll]}</h2>
       </header>
       {#if allGames.length}
         <div class="grid">
@@ -167,17 +133,22 @@
           {/each}
         </div>
       {:else if !allLoading && !helper.moreError}
-        <div class="empty surface"><strong>Nothing matches these filters</strong></div>
+        {@render nothing("No games match these filters.")}
       {/if}
       {#if allLoading}<div class="more-gap">{@render skeletons()}</div>{/if}
       {#if helper.moreError}
-        <p class="note">{helper.moreError} <button class="link" type="button" onclick={() => void helper.loadMore()}>Try again</button></p>
+        <div class="more-gap">
+          <Banner tone="bad">
+            {helper.moreError}
+            {#snippet actions()}<button class="btn small" type="button" onclick={() => void helper.loadMore()}>Try again</button>{/snippet}
+          </Banner>
+        </div>
       {/if}
       {#if helper.seeAll !== "picks"}<div class="end" use:watchEnd></div>{/if}
     </section>
   {:else}
     <section>
-      <header class="head"><h2>Free right now</h2><small>ends soon first, not affected by filters</small></header>
+      <h2 class="section-title">Free right now <small>what ends first comes first</small></h2>
       {#if offers.length}
         <div class="offers">
           {#each offers as offer (offer.offerId)}<OfferCard {offer} {now} />{/each}
@@ -189,121 +160,41 @@
       {:else if helper.free.error}
         {@render failed(helper.free.error)}
       {:else}
-        <div class="empty surface"><strong>Nothing is free on Steam right now</strong></div>
+        {@render nothing("Nothing is free on Steam right now.")}
       {/if}
     </section>
 
-    {@render gameSection(helper.picks, "picks", "changes every Monday", "No picks for these filters this week")}
-    {@render gameSection(helper.deals, "deals", "best reviewed first", "No deals match these filters")}
-    {@render gameSection(helper.freeToPlay, "freeToPlay", "always free, best reviewed first", "No free games match these filters")}
+    {@render gameSection(helper.picks, "picks", "changes every Monday", "No picks for these filters this week.")}
+    {@render gameSection(helper.deals, "deals", "best reviewed first", "No deals match these filters.")}
+    {@render gameSection(helper.freeToPlay, "freeToPlay", "always free, best reviewed first", "No free games match these filters.")}
   {/if}
 </div>
 
 <style>
-  .page { min-width: 0; }
-  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 6px; }
-  .group-label { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; user-select: none; }
-  
-  /* Filter Toggle Buttons */
-  .filter-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    height: 32px;
-    padding: 0 8px 0 11px;
-    border: 1px solid var(--glass-border);
-    border-radius: 8px;
-    background: var(--surface-fill);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 5px rgba(0, 0, 0, 0.45);
-    color: var(--text-2);
-    font-size: 12px;
-    font-weight: 600;
-    font-family: inherit;
-    cursor: pointer;
-    user-select: none;
-    transition: transform 0.15s var(--ease-out),
-                border-color 0.15s var(--ease-out),
-                box-shadow 0.15s var(--ease-out),
-                background 0.15s var(--ease-out),
-                color 0.15s var(--ease-out);
-  }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; }
 
-  .filter-btn:hover {
-    transform: translateY(-1.5px);
-    border-color: rgba(255, 255, 255, 0.22);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 5px 12px rgba(0, 0, 0, 0.55);
-    color: var(--text-1);
-  }
+  section { margin-top: 20px; }
 
-  .filter-btn:active {
-    transform: translateY(0.5px);
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
-  }
+  .head { display: flex; align-items: baseline; gap: 12px; }
 
-  .icon-wrap {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-3);
-    transition: color 0.15s var(--ease-out);
-  }
+  /* Its words, not its padding, end where the page does. */
+  .head .btn { align-self: flex-start; margin: -5px calc(-1 * var(--side-room, 0px)) 0 auto; }
 
-  .state-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 30px;
-    height: 18px;
-    padding: 0 6px;
-    border-radius: 4px;
-    font-size: 10px;
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    background: rgba(0, 0, 0, 0.45);
-    color: var(--text-3);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    transition: all 0.15s var(--ease-out);
-  }
+  .head .back { margin: -5px 0 0; }
 
-  .filter-btn:hover .icon-wrap,
-  .filter-btn.active .icon-wrap {
-    color: rgb(var(--accent-soft-rgb));
-  }
-
-  .filter-btn.active {
-    background: linear-gradient(135deg, rgb(var(--accent-rgb) / 0.22), rgb(var(--accent-rgb) / 0.08));
-    border-color: rgb(var(--accent-rgb) / 0.55);
-    color: var(--text-1);
-    box-shadow: var(--btn-sheen), 0 0 14px var(--accent-glow);
-  }
-
-  .filter-btn.active .state-pill {
-    background: var(--btn-primary);
-    color: var(--btn-primary-text);
-    border-color: var(--btn-border);
-  }
-
-  .divider { width: 1px; height: 20px; margin: 0 4px; background: rgba(255, 255, 255, 0.12); }
-  :global(.spin) { animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .spacer { flex: 1; }
-  .updated { color: var(--text-3); font-size: 12px; white-space: nowrap; }
-  section { margin-top: 18px; }
-  .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-  .head:has(.back) { align-items: center; }
-  h2 { margin: 0; font-size: 14.5px; font-weight: 700; }
-  small { color: var(--text-3); font-size: 11.5px; }
-  .link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
-  .link:hover, .link:focus-visible { text-decoration: underline; }
-  .see-all { margin-left: auto; font-size: 12px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+
   .offers { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
-  .skeleton { aspect-ratio: 165 / 165; border-radius: var(--radius-md); }
-  .offer-skeleton { aspect-ratio: auto; height: 64px; border-radius: var(--radius-md); }
-  .note { margin: 8px 0 0; color: var(--text-3); font-size: 12px; }
+
+  .skeleton { aspect-ratio: 1; border-radius: var(--radius-md); }
+
+  .offer-skeleton { aspect-ratio: auto; height: 64px; }
+
+  .note { margin-top: 8px; color: var(--text-3); font-size: var(--fs-sm); }
+
+  .nothing { padding: 20px; color: var(--text-3); font-size: var(--fs-md); text-align: center; }
+
   .more-gap { margin-top: 10px; }
+
   .end { height: 1px; }
-  .empty { display: grid; justify-items: center; gap: 7px; padding: 28px 20px; text-align: center; }
-  .empty strong { font-size: 13.5px; }
-  .empty p { max-width: 440px; margin: 0; color: var(--text-3); font-size: 11.5px; }
 </style>

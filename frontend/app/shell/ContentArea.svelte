@@ -79,7 +79,7 @@
     padding: 14px 16px;
     border-radius: var(--radius-md);
     color: var(--text-1);
-    font-size: 13px;
+    font-size: var(--fs-md);
   }
 
   .error-detail {
@@ -101,7 +101,7 @@
     min-width: 0;
     min-height: 0;
     position: relative;
-    border-radius: var(--shell-panel-radius);
+    border-radius: var(--radius-lg);
   }
 
   /* Scrolling lives in a child so the glass rim is never clipped or scrolled. */
@@ -109,10 +109,12 @@
     position: absolute;
     inset: 0;
     --pad: clamp(14px, 1.2vw, 20px);
+    /* What is left at the right of a page: its own parts may reach into it, never past it. */
+    --side-room: calc(var(--pad) - 10px);
     overflow: auto;
     /* The scrollbar's 10px always stand inside the right padding, so both sides match. */
     scrollbar-gutter: stable;
-    padding: clamp(12px, 1.9vh, 20px) calc(var(--pad) - 10px) clamp(12px, 1.9vh, 20px) var(--pad);
+    padding: clamp(12px, 1.9vh, 20px) var(--side-room) clamp(12px, 1.9vh, 20px) var(--pad);
     border-radius: inherit;
     contain: strict;
   }

@@ -4,12 +4,16 @@
   import LockOpen from "@lucide/svelte/icons/lock-open";
   import Package from "@lucide/svelte/icons/package";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import Banner from "../../../../lib/components/Banner.svelte";
+  import EmptyState from "../../../../lib/components/EmptyState.svelte";
+  import SearchField from "../../../../lib/components/SearchField.svelte";
   import Select from "../../../../lib/components/Select.svelte";
   import { confirm } from "../../../../lib/confirm.svelte";
   import type { InventoryItem, Listing } from "../api";
   import FeaturePanel from "../FeaturePanel.svelte";
   import { euros, filterItems, ITEM_SORTS, kindLabel, parseEuros, plural, requestedPrice, untilText, validMinimum, type ItemFilter } from "../model";
   import { steamAutomationState as page, type BulkKind } from "../state.svelte";
+  import Skeleton from "../../../../lib/components/Skeleton.svelte";
 
   const FILTERS: { value: ItemFilter; label: string }[] = [
     { value: "all", label: "All" },
@@ -76,12 +80,10 @@
   </FeaturePanel>
 {/if}
 
-<div class="row">
-  <div class="chips" role="group" aria-label="Show">
+<div class="chips" role="group" aria-label="Show">
     {#each FILTERS as filter (filter.value)}
       <button class="chip" class:active={page.itemFilter === filter.value} type="button" aria-pressed={page.itemFilter === filter.value} onclick={() => (page.itemFilter = filter.value)}>{filter.label}<span class="count">{countOf(filter.value)}</span></button>
     {/each}
-  </div>
 </div>
 
 <div class="row">
@@ -89,7 +91,7 @@
     <span class="grow"></span>
     <button class="btn" type="button" disabled={busy || page.listings.length === 0} onclick={() => void removeAll()}>Remove all listings</button>
   {:else}
-    <input class="input search" type="search" placeholder="Search" aria-label="Search your inventory" bind:value={page.itemQuery} />
+    <span class="search"><SearchField main label="Search your inventory" bind:value={page.itemQuery} /></span>
     <Select bind:value={page.itemSort} options={ITEM_SORTS} ariaLabel="Sort by" />
     <span class="grow"></span>
     {#if selectedItems.length > 0}
@@ -102,16 +104,20 @@
 </div>
 
 {#if page.inventoryError}
-  <div class="empty" role="alert"><p>{page.inventoryError}</p><button class="btn small" type="button" onclick={() => void page.loadInventory(true)}>Try again</button></div>
+  <Banner tone="bad">{page.inventoryError}{#snippet actions()}<button class="btn small" type="button" onclick={() => void page.loadInventory(true)}>Try again</button>{/snippet}</Banner>
 {:else if page.inventoryLoading && all.length === 0}
-  <p class="empty" aria-busy="true">Reading your inventory from Steam…</p>
+  <Skeleton shape="cards" count={9} label="Reading your inventory from Steam" />
+{:else if onSaleView && page.listings.length === 0}
+  <EmptyState icon={Package} title="Nothing on sale">What MYLE lists on the Steam Market shows here until it is sold.</EmptyState>
 {:else if onSaleView}
   <div class="items">
-    {#each page.listings as listing (listing.listingId)}{@render forSale(listing)}{:else}<p class="empty">Nothing on sale.</p>{/each}
+    {#each page.listings as listing (listing.listingId)}{@render forSale(listing)}{/each}
   </div>
+{:else if page.shownItems.length === 0}
+  <EmptyState icon={Package} title={all.length ? "No item matches" : "Your inventory is empty"} />
 {:else}
   <div class="items">
-    {#each page.shownItems as item (item.assetId)}{@render entry(item)}{:else}<p class="empty">Nothing here.</p>{/each}
+    {#each page.shownItems as item (item.assetId)}{@render entry(item)}{/each}
   </div>
 {/if}
 
@@ -128,11 +134,11 @@
     <div class="top">
       <input class="check" type="checkbox" aria-label={`Select ${item.name}`} checked={page.selected.has(item.assetId)} disabled={!canPick} onchange={() => page.toggleSelected(item.assetId)} />
       {@render art(item.iconUrl)}
-      <div class="meta"><b title={item.name}>{item.name}</b><span title={item.game}>{item.game}</span><span class="type">{kindLabel(item.kind)}</span></div>
+      <div class="meta"><b title={item.name}>{item.name}</b><span title={item.game}>{item.game}</span><small>{kindLabel(item.kind)}</small></div>
       <button class="icon-btn" class:active={locked} type="button" aria-pressed={locked} aria-label={locked ? `Unlock ${item.name}` : `Lock ${item.name}`} title={locked ? "Locked: it will never be sold" : "Lock it so it is never sold"} onclick={() => page.toggleLocked(item.assetId)}>{#if locked}<Lock size={14} />{:else}<LockOpen size={14} />{/if}</button>
     </div>
     {#if sale}
-      <p class="state">On sale</p>
+      <p class="sale">On sale</p>
     {:else}
       <div class="price">
         <input class="input" class:bad={priceBad(item)} type="text" inputmode="decimal" placeholder={lowest && lowest.cents !== null ? euros(lowest.cents) : "Market price"} title="Leave empty to sell just under the cheapest listing" aria-label={`Price for ${item.name}, in euros`} aria-invalid={priceBad(item)} disabled={locked} bind:value={page.prices[item.assetId]} />
@@ -147,38 +153,59 @@
   <article class="item surface">
     <div class="top">
       {@render art(listing.iconUrl)}
-      <div class="meta"><b title={listing.name}>{listing.name || "Unknown item"}</b><span>{euros(listing.buyerCents)}</span><span class="type">{listing.waitingConfirmation ? "Waiting for Steam Guard" : "On sale"}</span></div>
+      <div class="meta"><b title={listing.name}>{listing.name || "Unknown item"}</b><span>{euros(listing.buyerCents)}</span><small class:waiting={listing.waitingConfirmation}>{listing.waitingConfirmation ? "Waiting for Steam Guard" : "On sale"}</small></div>
     </div>
     <div class="price end"><button class="btn small" type="button" disabled={busy} onclick={() => void page.removeListings([listing])}>Remove</button></div>
   </article>
 {/snippet}
 
 <style>
-  .floor { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.5px; }
-  .floor .input { width: 76px; height: 30px; text-align: right; }
-  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .floor { display: inline-flex; align-items: center; gap: 9px; color: var(--text-2); font-size: var(--fs-md); }
+
+  .floor .input { width: 76px; text-align: right; }
+
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
   .grow { flex: 1 1 0; }
-  .search { flex: 0 1 220px; min-width: 140px; }
-  .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(226px, 1fr)); gap: 10px; }
-  .item { padding: 10px; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 226px auto 132px; }
+
+  .search { display: flex; flex: 0 1 280px; min-width: 180px; }
+
+  .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 10px; }
+
+  .item { min-width: 0; padding: 12px; content-visibility: auto; contain-intrinsic-size: auto 236px auto 140px; }
+
   .item.picked { border-color: rgb(var(--accent-rgb) / 0.6); }
-  .top { display: flex; gap: 9px; align-items: center; }
-  img, .blank { flex: none; width: 54px; height: 62px; border-radius: 7px; object-fit: contain; background: var(--input-fill); }
+
+  .top { display: flex; gap: 11px; align-items: center; }
+
+  img,
+  .blank { flex: none; width: 54px; height: 62px; border-radius: var(--radius-xs); background: var(--well); object-fit: contain; }
+
   .blank { display: grid; place-items: center; color: var(--text-3); }
-  .meta { display: grid; flex: 1; min-width: 0; gap: 1px; }
-  .meta b, .meta span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .meta b { font-size: 13px; }
-  .meta span { color: var(--text-2); font-size: 11.5px; }
-  .meta .type { justify-self: start; max-width: 100%; margin-top: 2px; padding: 0 6px; border-radius: 5px; background: var(--chip-fill); }
-  .state { margin: 11px 0 3px; color: var(--ok); font-size: 12px; font-weight: 700; text-align: center; }
-  .price { display: flex; gap: 6px; align-items: center; margin-top: 9px; }
+
+  .meta { display: grid; flex: 1; min-width: 0; }
+
+  .meta > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+  .meta b { font-size: var(--fs-md); }
+
+  .meta span { color: var(--text-2); font-size: var(--fs-sm); }
+
+  .meta small { color: var(--text-3); font-size: var(--fs-sm); }
+
+  .meta .waiting { color: var(--warn); }
+
+  .sale { margin-top: 12px; color: var(--ok); font-size: var(--fs-sm); font-weight: 700; text-align: center; }
+
+  .price { display: flex; gap: 6px; align-items: center; margin-top: 11px; }
+
   .price.end { justify-content: flex-end; }
-  .price .input { flex: 1; min-width: 0; height: 28px; font-size: 12.5px; text-align: right; }
+
+  .price .input { flex: 1; min-width: 0; height: var(--btn-h-small); text-align: right; }
+
   .price .input.bad { border-color: var(--danger); }
-  .link { display: block; width: 100%; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; text-align: center; cursor: pointer; }
-  .link:hover:not(:disabled), .link:focus-visible { text-decoration: underline; }
-  .link:disabled { color: var(--text-3); cursor: progress; }
-  .empty { grid-column: 1 / -1; margin: 40px auto; color: var(--text-3); font-size: 13px; text-align: center; }
-  .empty p { margin: 0 0 10px; }
+
+  .item > .link { display: block; width: 100%; margin-top: 8px; font-size: var(--fs-sm); text-align: center; }
+
+  .item > .link:disabled { color: var(--text-3); cursor: progress; }
 </style>

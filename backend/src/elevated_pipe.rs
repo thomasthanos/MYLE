@@ -11,11 +11,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use crate::apps::process::{ERROR_CANCELLED, start_elevated};
 use crate::download::err;
+use crate::processes;
 /// One kind of helper.
 pub struct Helper {
     /// The command-line flag that starts this program as the helper.
@@ -137,8 +136,8 @@ async fn launch_scoped(executable: PathBuf, args: [String; 4]) -> Result<OwnedHa
     // A Windows approval dialog can outlive MYLE. Dropping the receiver
     // releases the pipe immediately without blocking the app's shutdown.
     std::thread::Builder::new().spawn(move || {
-        let _com = crate::disk_analyzer::delete::Com::init();
-        let _ = sender.send(start_with_prompt(&executable, &args, false));
+        let started = crate::com::Com::apartment().and_then(|_com| start_with_prompt(&executable, &args, false));
+        let _ = sender.send(started);
     }).map_err(err)?;
     match answer.await.map_err(err)?? {
         PromptOutcome::Started(process) => Ok(process),
@@ -265,16 +264,10 @@ pub(crate) fn create_private(options: &ServerOptions, name: &str) -> std::io::Re
     unsafe { LocalFree(descriptor) };
     server
 }
-/// Whether the pipe's client runs this same program, elevated. A process of
-/// the user's own could start this program unelevated as the helper and win
-/// the connection: its requests would then quietly run without
-/// administrator rights.
-#[allow(dead_code)]
-fn client_is_this_program(server: &NamedPipeServer) -> bool {
-    client_problem(server).is_ok()
-}
-
-/// Why the pipe's client is not an acceptable helper, or `Ok(())` when it is.
+/// Why the pipe's client is not an acceptable helper, or `Ok(())` when it
+/// runs this same program, elevated. A process of the user's own could start
+/// this program unelevated as the helper and win the connection: its requests
+/// would then quietly run without administrator rights.
 /// The reason is shown to the user: "could not be verified" alone never said
 /// whether the wrong program answered or the right one was not elevated.
 fn client_problem(server: &NamedPipeServer) -> Result<(), String> {
@@ -285,11 +278,11 @@ fn client_problem(server: &NamedPipeServer) -> Result<(), String> {
     if ok == 0 || client == 0 {
         return Err(format!("the pipe had no client ({}).", std::io::Error::last_os_error()));
     }
-    let Some(path) = process_path(client) else {
+    let Some(path) = processes::program_of(client) else {
         return Err(format!("what answered (process {client}) could not be read."));
     };
     let mine = std::env::current_exe().ok();
-    if !mine.as_deref().is_some_and(|mine| same_file(mine, &path)) {
+    if !mine.as_deref().is_some_and(|mine| crate::paths::same_file(mine, &path)) {
         return Err(format!(
             "another program answered (process {client} runs {}) instead of MYLE.",
             path.display()
@@ -329,22 +322,6 @@ pub fn is_elevated(pid: u32) -> bool {
         ) != 0;
         CloseHandle(token);
         read && elevation.TokenIsElevated != 0
-    }
-}
-/// The program file `pid` runs, if it can be asked (it can for elevated
-/// processes too: only limited information is needed).
-pub fn process_path(pid: u32) -> Option<PathBuf> {
-    // SAFETY: the handle is closed below; the buffer outlives the call.
-    unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() {
-            return None;
-        }
-        let mut buffer = [0u16; 1024];
-        let mut length = buffer.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut length);
-        CloseHandle(process);
-        (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize])))
     }
 }
 /// The SID of the account `pid` runs as ("S-1-5-21-..."): whose hive is the
@@ -401,19 +378,6 @@ pub(crate) fn process_account_for_event(pid: u32, event_time: Option<u64>) -> Op
         let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
         LocalFree(text.cast());
         sid.starts_with("S-1-").then_some(sid)
-    }
-}
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
-    }
-}
-/// Whether `pid` runs this very program.
-pub fn is_this_program(pid: u32) -> bool {
-    match (process_path(pid), std::env::current_exe()) {
-        (Some(other), Ok(mine)) => same_file(&other, &mine),
-        _ => false,
     }
 }
 /// Called before Tauri starts: the helper's arguments (`serve <pipe> <pid>`)
@@ -592,7 +556,7 @@ where
     // SAFETY: the handle is the open pipe; `server_pid` receives the id.
     let ok = unsafe { GetNamedPipeServerProcessId(file.as_raw_handle() as HANDLE, &mut server_pid) };
     // The process named on the command line, and running this same program: whoever started the helper cannot point it at a pipe of their own.
-    if ok == 0 || server_pid != app_pid || !is_this_program(server_pid) {
+    if ok == 0 || server_pid != app_pid || !processes::is_this_program(server_pid) {
         return Err(format!("The {} pipe does not belong to the app.", helper.what));
     }
     let owner = if lifetime {
@@ -891,11 +855,6 @@ pub mod tests {
         let high = String::from_utf8_lossy(&output.stdout).contains("S-1-16-12288");
         assert_eq!(elevated, high);
         assert!(!is_elevated(u32::MAX));
-    }
-    #[test]
-    fn this_process_is_this_program() {
-        assert!(is_this_program(std::process::id()));
-        assert!(!is_this_program(4), "the System process is not");
     }
     #[test]
     fn this_process_has_the_users_account() {

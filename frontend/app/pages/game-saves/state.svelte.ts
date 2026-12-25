@@ -33,7 +33,7 @@ import {
 } from "./api";
 import { errorMessage as message } from "../../../lib/errors";
 import type { Stage } from "../install-apps/api";
-import { formatBytes, formatDate, formatRelative } from "../../../lib/format";
+import { formatBytes } from "../../../lib/format";
 /** Windows paths, compared as Windows does: case and a trailing slash aside. */
 export function samePath(a: string, b: string) {
   const normal = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -48,7 +48,7 @@ interface OperationView {
   total: number;
   current: string | null;
   note: string | null;
-  /* A check the app started by itself (every ten minutes, on coming back to the window): a line in the toolbar, not the progress bar. */
+  /* A check the app started by itself (a save changed): a line in the toolbar, not the progress bar. */
   background?: boolean;
 }
 const KEY = {
@@ -60,11 +60,10 @@ const KEY = {
 const oneOf = <T extends string>(...values: T[]) => (value: unknown) => values.includes(value as T);
 /** The backup destination travels as a recovery hint; library/restore paths stay local. */
 const SYNCED_SETTINGS = new Set(["schedule", "customGame", "backupFolder"]);
-/** Background check for saves changed by playing, while the app is open. */
-const WATCH_EVERY_MS = 10 * 60 * 1000;
+/* While MYLE is open it asks this often whether a save changed (a look at the folders); only then is there a scan, never closer than `SCAN_APART_MS` to the last one, and never during a game. */
+const WATCH_EVERY_MS = 2 * 60 * 1000;
 const WATCH_FIRST_MS = 20 * 1000;
-/* Coming back to the window checks again, but not more often than this: every Alt+Tab back was one more scan. */
-const FOCUS_CHECK_MS = 10 * 60 * 1000;
+const SCAN_APART_MS = 10 * 60 * 1000;
 const emptySettings = (): GameSavesSettings => ({
   backupFolder: null,
   schedule: "off",
@@ -294,12 +293,16 @@ class GameSavesState {
       .filter((id) => !this.#coversAsked.has(id) || (online && !this.#coversAsked.get(id)));
     const unique = [...new Set(ids)];
     if (!unique.length) return;
+    const unseen = unique.filter((id) => !this.#coversAsked.has(id));
     for (const id of unique) this.#coversAsked.set(id, online);
     try {
-      const found = await gameSavesApi.covers(unique, online);
-      const next = { ...this.covers };
-      for (const [id, url] of Object.entries(found)) next[Number(id)] = url;
-      this.covers = next;
+      const take = (found: Record<string, string>) => {
+        this.covers = { ...this.covers, ...Object.fromEntries(Object.entries(found).map(([id, url]) => [Number(id), url])) };
+      };
+      // The ones on this PC show at once; Steam is asked for the rest only.
+      if (unseen.length) take(await gameSavesApi.covers(unseen, false));
+      const rest = unique.filter((id) => !this.covers[id]);
+      if (online && rest.length) take(await gameSavesApi.covers(rest, true));
     } catch {
       // Covers only decorate; the list works without them.
       for (const id of unique) this.#coversAsked.delete(id);
@@ -437,7 +440,7 @@ class GameSavesState {
     const revision = this.#settingsRevision;
     let discoveryDue = false;
     try {
-      const result = await gameSavesApi.scan("quick", this.onEvent);
+      const result = await gameSavesApi.scan("quick", this.onEvent, quiet);
       if (revision === this.#settingsRevision) {
         this.#applyScan(result);
         if (!quiet) this.#reloadPage();
@@ -466,7 +469,7 @@ class GameSavesState {
     this.#discovery = (async () => {
       try {
         const before = new Set((this.scanResult?.onThisPc ?? []).map((game) => game.id));
-        const result = await gameSavesApi.scan("full", () => {});
+        const result = await gameSavesApi.scan("full", () => {}, true);
         if (revision === this.#settingsRevision) {
           this.#applyScan(result);
           this.#reloadPage();
@@ -493,21 +496,20 @@ class GameSavesState {
     await gameSavesApi.cancel().catch(() => {});
     await running;
   }
-  /* Starts the background check that notices saves changed by playing: shortly after launch, every ten minutes, and on coming back to the window. */
+  /* Starts the background check that notices saves changed by playing: shortly after launch, every few minutes, and on coming back to the window. */
   startWatcher() {
     if (this.#watching || !isTauri()) return;
     this.#watching = true;
     const check = () => void this.#backgroundCheck();
-    const onFocus = () => { if (Date.now() - this.#lastRefresh > FOCUS_CHECK_MS) check() };
     const first = setTimeout(() => {
-      window.addEventListener("focus", onFocus);
+      window.addEventListener("focus", check);
       check();
     }, WATCH_FIRST_MS);
     const every = setInterval(check, WATCH_EVERY_MS);
     this.#stopWatching = () => {
       clearTimeout(first);
       clearInterval(every);
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focus", check);
       this.#watching = false;
     };
   }
@@ -525,7 +527,8 @@ class GameSavesState {
   }
   async #backgroundCheck() {
     // Never while the user is choosing: a check that started under an open question would make its answer do nothing.
-    if (this.busy || this.discovering || this.settingsBusy || confirmState.current || this.restoreDialogOpen || this.customDialogOpen) return;
+    const occupied = () => this.busy || this.discovering || this.settingsBusy || confirmState.current || this.restoreDialogOpen || this.customDialogOpen;
+    if (occupied() || Date.now() - this.#lastRefresh < SCAN_APART_MS) return;
     try {
       if (!this.scanResult) {
         // The page has not been opened yet: start from the saved list. With none, the user has not set Game Saves up, and nothing is scanned.
@@ -537,6 +540,8 @@ class GameSavesState {
           this.loading = false;
         }
       }
+      const { playing, changed } = await gameSavesApi.watch();
+      if (playing || !changed || occupied()) return;
       await this.refresh(true);
     } catch {
       // A background check never interrupts; the next one retries.
@@ -1092,4 +1097,3 @@ if (import.meta.hot) {
     void gameSavesState.stopDiscovery();
   });
 }
-export { formatBytes, formatDate, formatRelative };

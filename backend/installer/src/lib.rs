@@ -44,7 +44,7 @@ const ALREADY_RUNNING: i32 = 3;
 const STILL_RUNNING: i32 = 4;
 
 pub fn setup_main(payload: &'static [u8]) -> i32 {
-    let cli = cli::parse(std::env::args().skip(1));
+    let cli = cli::parse(std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()));
     let Some(_lock) = shell::SingleInstance::acquire() else {
         return already_running(cli.silent);
     };
@@ -161,7 +161,7 @@ fn silent_install(payload: &'static [u8], cli: &Cli) -> i32 {
 }
 
 pub fn uninstall_main() -> i32 {
-    let cli = cli::parse(std::env::args().skip(1));
+    let cli = cli::parse(std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()));
     // Read before the closure: `cli.parent` is moved out of `cli` further
     // down, which a closure holding `&cli` would make impossible.
     let silent_caller = cli.silent;

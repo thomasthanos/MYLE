@@ -70,6 +70,14 @@ pub struct AiSettings {
     pub ollama_url: Option<String>,
     /// Ollama (on this PC, no key) is used.
     pub ollama_enabled: bool,
+    /// Keys saved here that the account does not have yet: nobody was signed
+    /// in, the vault was locked, or the account could not be reached.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys_going_up: Vec<ProviderId>,
+    /// Keys removed here that the account may still have. They are not taken
+    /// back from it, and leave it once it can be reached.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys_leaving: Vec<ProviderId>,
 }
 impl Default for AiSettings {
     fn default() -> Self {
@@ -78,7 +86,21 @@ impl Default for AiSettings {
             models: BTreeMap::new(),
             ollama_url: None,
             ollama_enabled: false,
+            keys_going_up: Vec::new(),
+            keys_leaving: Vec::new(),
         }
+    }
+}
+impl AiSettings {
+    /// The key of `provider` was saved here, or removed: the account has to hear of it.
+    pub(crate) fn note_key(&mut self, provider: ProviderId, saved: bool) {
+        self.key_settled(provider);
+        if saved { &mut self.keys_going_up } else { &mut self.keys_leaving }.push(provider);
+    }
+    /// The account has heard.
+    pub(crate) fn key_settled(&mut self, provider: ProviderId) {
+        self.keys_going_up.retain(|other| *other != provider);
+        self.keys_leaving.retain(|other| *other != provider);
     }
 }
 /// What the one-time import from Github-Build-Release did.
@@ -134,7 +156,7 @@ impl Settings {
         if let Some(known) = self
             .repos
             .iter()
-            .find(|repo| same_path(Path::new(&repo.path), path))
+            .find(|repo| crate::paths::same(Path::new(&repo.path), path))
         {
             return Ok(known.id.clone());
         }
@@ -155,17 +177,6 @@ impl Settings {
         self.entries
             .retain(|key, _| key != id && !key.starts_with(&prefix));
     }
-}
-/// Windows paths: case and slashes don't matter.
-pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| {
-        p.display()
-            .to_string()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    norm(a) == norm(b)
 }
 fn settings_path() -> Result<PathBuf, String> {
     crate::storage::roaming_item(FILE_NAME)
@@ -216,6 +227,24 @@ pub(crate) fn edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_key_goes_up_or_leaves_the_account_never_both() {
+        let mut ai = AiSettings::default();
+        ai.note_key(ProviderId::Groq, true);
+        ai.note_key(ProviderId::Groq, true);
+        ai.note_key(ProviderId::Gemini, true);
+        assert_eq!((ai.keys_going_up.as_slice(), ai.keys_leaving.as_slice()), ([ProviderId::Groq, ProviderId::Gemini].as_slice(), [].as_slice()));
+        // Removed before the account heard of it, and then saved again.
+        ai.note_key(ProviderId::Groq, false);
+        assert_eq!((ai.keys_going_up.as_slice(), ai.keys_leaving.as_slice()), ([ProviderId::Gemini].as_slice(), [ProviderId::Groq].as_slice()));
+        ai.note_key(ProviderId::Groq, true);
+        assert!(ai.keys_leaving.is_empty());
+        ai.key_settled(ProviderId::Groq);
+        ai.key_settled(ProviderId::Gemini);
+        assert_eq!(ai, AiSettings::default());
+        // With nothing waiting, the file says nothing of it.
+        assert!(!serde_json::to_string(&ai).unwrap().contains("keys"));
+    }
     #[test]
     fn repos_are_added_once_and_removed_with_their_entries() {
         let mut settings = Settings::default();

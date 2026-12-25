@@ -40,7 +40,7 @@ const hooks = registerHooks({
     };
   },
 });
-const { squarify, worstRatio, layoutTreemap, hitTest, DEFAULT_LAYOUT } = await import("../../frontend/app/pages/disk-analyzer/treemap.ts");
+const { squarify, layoutTreemap, hitTest, DEFAULT_LAYOUT } = await import("../../frontend/app/pages/disk-analyzer/treemap.ts");
 const { CATEGORIES, categoryOf, categoryColor, extensionOf } = await import("../../frontend/app/pages/disk-analyzer/palette.ts");
 const { flatten, visibleRange } = await import("../../frontend/app/pages/disk-analyzer/rows.ts");
 const { diskState: state, recycleQuestion, KEY } = await import("../../frontend/app/pages/disk-analyzer/state.svelte.ts");
@@ -80,6 +80,9 @@ test("squarify fills the rectangle exactly, without overlaps, inside its bounds"
     for (let j = i + 1; j < rects.length; j++) assert.ok(!overlaps(r, rects[j]), `${i} and ${j} overlap`);
   });
 });
+/** The worst aspect ratio (≥ 1) among the rectangles. */
+const worstRatio = (rects) => Math.max(...rects.map(({ w, h }) => Math.max(w / h, h / w)));
+
 test("squarify gives squarer rectangles than slice-and-dice", () => {
   // The paper's example: 6, 6, 4, 3, 2, 2, 1 in a 6 × 4 rectangle.
   const values = [6, 6, 4, 3, 2, 2, 1];
@@ -229,7 +232,7 @@ function backend() {
   };
   diskApi.treemap = async (scanId, id, depth, minBytes, sizeMode) => {
     log("treemap", [scanId, id, depth, minBytes, sizeMode]);
-    return { scanId, ids: [id], parent: [-1], size: [nodes[id].size], kind: [0], ext: [0], names: [nodes[id].name], exts: [""], ranks: [255], truncated: false };
+    return { scanId, ids: [id], parent: [-1], size: [nodes[id].size], kind: [0], ext: [0], names: [nodes[id].name], exts: [""], truncated: false };
   };
   diskApi.topFiles = async (scanId, limit, sizeMode, filter) => {
     log("topFiles", [scanId, limit, sizeMode, filter]);

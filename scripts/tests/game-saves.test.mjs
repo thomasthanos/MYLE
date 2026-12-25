@@ -435,6 +435,46 @@ test("covers are asked once per game, and from Steam only when allowed", async (
   await state.loadCovers();
   assert.equal(state.covers[900003], undefined, "a failure leaves the monogram");
 });
+test("Steam is asked only for the covers this PC does not have", async () => {
+  state.scanResult = scan({ onThisPc: [entry("one", { steamId: 900021 }), entry("two", { steamId: 900022 })] });
+  state.covers = {}; state.steamCovers = true;
+  const calls = [];
+  api.covers = async (ids, online) => {
+    calls.push([ids, online]);
+    if (online) assert.ok(state.covers[900021], "the one on this PC shows already");
+    return online ? {} : { 900021: "data:image/jpeg;base64,AQ==" };
+  };
+  await state.loadCovers();
+  assert.deepEqual(calls, [[[900021, 900022], false], [[900022], true]]);
+});
+test("by itself it scans only after a save changed, and never during a game", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_800_000_000_000 });
+  const { window } = globalThis;
+  globalThis.isTauri = true;
+  globalThis.window = new EventTarget();
+  t.after(() => { state.stopWatcher(); delete globalThis.isTauri; globalThis.window = window; });
+  // Timers stand still here: what is on its way is let through by hand.
+  const pass = async (ms) => { t.mock.timers.tick(ms); for (let i = 0; i < 20; i++) await null; };
+  state.scanResult = scan({ onThisPc: [entry("a")] });
+  let answer = { playing: false, changed: false }, asked = 0;
+  const scans = [];
+  api.watch = async () => { asked++; return answer; };
+  api.scan = async (mode, _onEvent, background) => { scans.push([mode, background]); return scan({ onThisPc: [entry("a")] }); };
+  const minute = 60_000;
+  state.startWatcher();
+  await pass(20_000);
+  assert.deepEqual([asked, scans.length], [1, 0]);
+  answer = { playing: true, changed: false };
+  await pass(2 * minute);
+  assert.deepEqual([asked, scans.length], [2, 0], "a game runs");
+  answer = { playing: false, changed: true };
+  await pass(2 * minute);
+  assert.deepEqual(scans, [["quick", true]], "it is over, and a save changed");
+  await pass(8 * minute);
+  assert.deepEqual([asked, scans.length], [3, 1], "not again at once, however often a save is written");
+  await pass(4 * minute);
+  assert.equal(scans.length, 2);
+});
 test("the preload shows the saved list without running the engine, and its covers come after", async () => {
   state.scanResult = null;
   const calls = [];
@@ -445,6 +485,7 @@ test("the preload shows the saved list without running the engine, and its cover
   assert.deepEqual(calls, [], "no scan, and no covers while the splash shows");
   assert.equal(state.scanResult.onThisPc[0].id, "p");
   // The preload's second round, once the window is open.
+  state.steamCovers = false;
   await state.loadCovers();
   assert.deepEqual(calls, [["covers", [900010]]]);
   assert.equal(state.covers[900010], "data:image/jpeg;base64,AQ==");

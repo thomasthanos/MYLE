@@ -5,7 +5,7 @@
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import { badges } from "../../lib/badges.svelte";
   import { nav } from "../../lib/nav.svelte";
-  import { GROUP_LABELS, SIDEBAR_SHORTCUT, canOpen, nextFocus, sections, shortcutOf, tooltipPosition } from "../../lib/sidebar";
+  import { GROUP_LABELS, SIDEBAR_SHORTCUT, canOpen, nextFocus, sections, shortcutOf } from "../../lib/sidebar";
   import { account } from "../account/account.svelte";
   import { featureReadiness } from "../feature-readiness.svelte";
   import { pages, type PageDef } from "../pages/registry";
@@ -17,25 +17,13 @@
   const topSections = $derived(sections(shown));
   const bottomPages = $derived(shown.filter((p) => p.group === "bottom"));
 
-  /* Shown after a pause while the labels are visible; at once when collapsed (the tooltip is then the only place the name is) or on keyboard focus. */
-  const TIP_DELAY_MS = 550;
   const PRELOAD_DELAY_MS = 120;
   const OWNER_NOTE = "Only visible to the owner account.";
   const COLLAPSE = "collapse";
 
-  interface Tip { title: string; description?: string; shortcut?: string | null; owner?: boolean; x: number; y: number }
-
-  // Rendered outside the sidebar panel, so nothing in it can clip the tooltip.
-  let tip = $state<Tip | null>(null);
-  let tipTimer: ReturnType<typeof setTimeout> | undefined;
   let preloadTimer: ReturnType<typeof setTimeout> | undefined;
-  let tipTarget: HTMLElement | undefined;
   let sidebar = $state<HTMLElement>();
   let list = $state<HTMLElement>();
-  let tooltip = $state<HTMLDivElement>();
-  let tooltipHeight = $state(0);
-  let viewportHeight = $state(0);
-  const tipPlacement = $derived(tooltipPosition(tip?.y ?? 0, tooltipHeight, viewportHeight));
   /** Which ends of the page list have more pages scrolled out of view. */
   let more = $state({ above: false, below: false });
 
@@ -53,57 +41,26 @@
     return () => observer.disconnect();
   });
 
+  // The open page is never left out of sight in a list that scrolls (opened with its keys, or from another page).
   $effect(() => {
-    if (!tooltip) return;
-    const element = tooltip;
-    const measureTooltip = () => { tooltipHeight = element.offsetHeight; };
-    measureTooltip();
-    const observer = new ResizeObserver(measureTooltip);
-    observer.observe(element);
-    return () => observer.disconnect();
+    void nav.current;
+    if (list && topSections.length) list.querySelector(".item.active")?.scrollIntoView({ block: "nearest" });
   });
 
-  function place(target: HTMLElement): { x: number; y: number } {
-    const item = target.getBoundingClientRect();
-    // The 8px arrow reaches the button's edge in either sidebar mode.
-    return { x: item.right + 8, y: item.top + item.height / 2 };
-  }
-
-  function showTip(target: HTMLElement, content: Omit<Tip, "x" | "y">, immediate: boolean) {
-    clearTimeout(tipTimer);
-    const open = () => {
-      tipTarget = target;
-      tip = { ...content, ...place(target) };
-    };
-    if (immediate) open();
-    else {
-      tip = null;
-      tipTimer = setTimeout(open, TIP_DELAY_MS);
-    }
-  }
-
-  function hideTip() {
-    clearTimeout(tipTimer);
-    clearTimeout(preloadTimer);
-    tipTarget = undefined;
-    tip = null;
-  }
-
-  function repositionTip() {
-    if (tip && tipTarget?.isConnected) tip = { ...tip, ...place(tipTarget) };
-  }
-
-  /** The page's shortcut; the toggle's is App.svelte's Ctrl+B. */
-  function shortcutFor(page: PageDef): string | null {
+  /** What a row of the sidebar shows; the last one opens no page. */
+  type Entry = Omit<PageDef, "outline">;
+  function shortcutFor(page: Entry): string | null {
     return page.id === COLLAPSE ? SIDEBAR_SHORTCUT : shortcutOf(shown, page.id);
   }
 
-  function pageTip(page: PageDef) {
-    return { title: page.label, description: page.description, shortcut: shortcutFor(page), owner: page.ownerOnly ?? false };
+  /** Its name, its keys and what it does, for the tooltip. */
+  function tipOf(page: Entry): string {
+    const shortcut = shortcutFor(page);
+    return `${page.label}${shortcut ? ` (${shortcut})` : ""}\n${page.description}`;
   }
 
-  function previewPage(target: HTMLElement, page: PageDef, immediate: boolean) {
-    showTip(target, pageTip(page), immediate);
+  /** The pointer rests on it: its code is read before the click. */
+  function preload(page: Entry) {
     clearTimeout(preloadTimer);
     const { id, load } = page;
     if (!load || id === nav.current || modules.loaded[id]) return;
@@ -113,14 +70,11 @@
     }, PRELOAD_DELAY_MS);
   }
 
-  onDestroy(hideTip);
+  const stopPreload = () => clearTimeout(preloadTimer);
+  onDestroy(stopPreload);
 
   /** Up and Down (and Home, End) move between the sidebar's buttons. */
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      hideTip();
-      return;
-    }
     if (!sidebar || event.altKey || event.ctrlKey || event.metaKey) return;
     const items = [...sidebar.querySelectorAll<HTMLButtonElement>("button.item")];
     const next = nextFocus(items.indexOf(document.activeElement as HTMLButtonElement), items.length, event.key);
@@ -129,15 +83,9 @@
     items[next].focus();
   }
 
-  /** Keyboard focus shows the tooltip at once; a click's focus does not. */
-  function focusedByKeyboard(event: FocusEvent): boolean {
-    return (event.currentTarget as HTMLElement).matches(":focus-visible");
-  }
 </script>
 
-<svelte:window bind:innerHeight={viewportHeight} onresize={repositionTip} />
-
-{#snippet item(page: PageDef, active: boolean, onclick: () => void, badge = 0)}
+{#snippet item(page: Entry, active: boolean, onclick: () => void, badge = 0)}
   {@const shortcut = shortcutFor(page)}
   {@const setup = featureReadiness.setupLabel(page.id)}
   {@const badgeMax = nav.collapsed ? 9 : 99}
@@ -145,20 +93,19 @@
     class="item"
     class:active
     class:owner={page.ownerOnly}
-    data-no-tooltip
+    data-tip={tipOf(page)}
+    data-tip-note={page.ownerOnly ? OWNER_NOTE : undefined}
+    data-tip-side="right"
+    data-tip-now={nav.collapsed ? "" : undefined}
     aria-current={active ? "page" : undefined}
     aria-label={setup ? `${page.label} · ${setup}` : badge ? `${page.label} (${badge})` : page.label}
     aria-describedby="nav-about-{page.id}"
     aria-keyshortcuts={shortcut ? shortcut.replace("Ctrl", "Control") : undefined}
-    onclick={() => {
-      hideTip();
-      onclick();
-    }}
-    onpointerenter={(e) => e.pointerType !== "touch" && previewPage(e.currentTarget, page, nav.collapsed)}
-    onpointerleave={hideTip}
-    onpointerdown={hideTip}
-    onfocus={(e) => focusedByKeyboard(e) && previewPage(e.currentTarget, page, true)}
-    onblur={hideTip}
+    {onclick}
+    onpointerenter={(event) => event.pointerType !== "touch" && preload(page)}
+    onpointerleave={stopPreload}
+    onfocus={(event) => event.currentTarget.matches(":focus-visible") && preload(page)}
+    onblur={stopPreload}
   >
     <span class="icon">
       <span class="glyph"><page.icon size={24} strokeWidth={1.65} /></span>
@@ -177,10 +124,7 @@
     class:more-above={more.above}
     class:more-below={more.below}
     bind:this={list}
-    onscroll={() => {
-      hideTip();
-      measure();
-    }}
+    onscroll={measure}
   >
     {#each topSections as section (section.group)}
       <div class="section" class:owner-section={section.group === "owner"}>
@@ -210,26 +154,12 @@
   </div>
 </nav>
 
-{#if tip}
-  <div class="tooltip" role="tooltip" bind:this={tooltip} style:left="{tip.x}px" style:top="{tipPlacement.top}px" style:--tip-arrow-y="{tipPlacement.arrow}px">
-    <div class="tip-head">
-      <strong>{tip.title}</strong>
-      {#if tip.shortcut}
-        <span class="tip-shortcut" aria-label={tip.shortcut}>
-          {#each tip.shortcut.split("+") as key}<kbd>{key}</kbd>{/each}
-        </span>
-      {/if}
-    </div>
-    {#if tip.description}<p>{tip.description}</p>{/if}
-    {#if tip.owner}<p class="tip-owner"><ShieldCheck size={12} strokeWidth={2.25} /> {OWNER_NOTE}</p>{/if}
-  </div>
-{/if}
-
 <style>
   .setup { color: var(--text-3); font-size: 10px; white-space: nowrap; margin-left: auto; }
-  .sidebar { container: navigation / size; grid-area: side; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0; min-height: 0; padding: 12px 9px; border-radius: var(--shell-panel-radius); background: var(--sidebar-fill); }
+  .sidebar { container: navigation / size; grid-area: side; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0; min-height: 0; padding: 12px 9px; border-radius: var(--radius-lg); background: var(--sidebar-fill); }
   /* On a short window the page list scrolls; Settings and the toggle stay. */
   .top { min-height: 0; padding-top: clamp(0px, calc(3cqh - 15px), 12px); overflow-x: hidden; overflow-y: auto; --fade-top: 0px; --fade-bottom: 0px; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%); }
+  .top .item { scroll-margin-block: 26px; }
   .top.more-above { --fade-top: 22px; }
   .top.more-below { --fade-bottom: 22px; }
   /* The actual sidebar height sets the rhythm, including window scaling. */
@@ -246,11 +176,11 @@
   .collapsed .section .group { gap: clamp(0px, calc(1cqh - 5px), 2px); }
   .item { position: relative; display: flex; align-items: center; width: 100%; height: clamp(26px, 5cqh, 40px); border-radius: var(--radius-md); color: var(--nav-ink); overflow: hidden; transition: background var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast), scale 140ms var(--ease-out); }
   .sidebar:not(.collapsed) .item { height: clamp(32px, calc(4.8cqh + 4px), 38px); }
-  .item:hover { background: var(--control-face), var(--hover); color: var(--text-1); box-shadow: var(--nav-hover-shadow); }
+  .item:hover { background: var(--hover); color: var(--text-1); }
   .item:active { scale: 0.96; background: var(--control-face-press), var(--press); box-shadow: var(--btn-sheen-press); transition-duration: var(--dur-fast), var(--dur-fast), 50ms, 50ms; }
   /* Inside the rounded item, so the ring is never cut by the panel's edge. */
   .item:focus-visible { outline: 2px solid rgb(var(--accent-rgb) / 0.75); outline-offset: -2px; }
-  .item.active { background: var(--control-face), var(--nav-on); color: var(--text-1); font-weight: 600; box-shadow: var(--nav-on-shadow); }
+  .item.active { background: var(--nav-on); color: var(--text-1); font-weight: 600; box-shadow: var(--nav-on-shadow); }
   .item.active:hover { box-shadow: var(--nav-on-shadow); }
   .item.active:active { background: var(--control-face-press), var(--nav-on); box-shadow: var(--btn-sheen-press); }
   /* The icon column is exactly as wide as the collapsed item, so icons never move. */
@@ -269,20 +199,10 @@
   .item.active .label { font-weight: 600; }
   .collapsed .label { opacity: 0; transform: translateX(-6px); }
   .divider { height: 1px; margin: 6px 8px; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.08), transparent); }
-  .tooltip { position: fixed; z-index: 50; width: 312px; max-width: calc(100vw - 24px); padding: 12px 14px 14px; border: 1px solid rgb(255 255 255 / 0.1); border-radius: 14px; background: linear-gradient(180deg, rgb(255 255 255 / 0.035), transparent), var(--tooltip-bg); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 4px 10px rgb(0 0 0 / 0.24), 0 10px 24px -10px rgb(0 0 0 / 0.6); font-size: 13px; pointer-events: none; animation: tip-in var(--dur-fast) var(--ease-out); }
-  .tooltip::before { content: ""; position: absolute; left: -6px; top: var(--tip-arrow-y); width: 10px; height: 10px; transform: translateY(-50%) rotate(45deg); border-left: 1px solid rgb(255 255 255 / 0.1); border-bottom: 1px solid rgb(255 255 255 / 0.1); border-radius: 1px; background: linear-gradient(rgb(255 255 255 / 0.018), rgb(255 255 255 / 0.018)), var(--tooltip-bg); }
-  .tip-head { display: flex; align-items: center; gap: 9px; }
-  .tip-head strong { min-width: 0; color: var(--text-1); font-size: 14px; font-weight: 700; line-height: 1.25; }
-  .tip-shortcut { flex: none; display: flex; gap: 3px; margin-left: auto; padding-left: 3px; }
-  .tooltip kbd { display: grid; place-items: center; min-width: 19px; height: 22px; padding: 0 5px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 5px; background: rgb(255 255 255 / 0.035); box-shadow: 0 1px 0 rgb(0 0 0 / 0.3); color: var(--text-3); font-family: var(--font-sans); font-size: 10px; font-weight: 700; line-height: 1; }
-  .tooltip p { margin: 7px 0 0; color: var(--text-2); line-height: 1.5; text-wrap: pretty; }
-  .tooltip .tip-owner { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 9px 0 0; border-top: 1px solid rgb(255 255 255 / 0.06); color: var(--text-3); font-size: 11px; }
-  .tip-owner :global(svg) { flex: none; }
   @container navigation (max-height: 480px) {
     .section + .section { margin-top: 4px; }
     .section-heading { min-height: 18px; margin-bottom: 2px; }
     .bottom .divider { margin-block: 2px; }
   }
-  @keyframes tip-in { from { opacity: 0; transform: translateX(-4px); } }
-  @media (prefers-reduced-motion: reduce) { .tooltip { animation: none; } .badge { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .badge { transition: none; } }
 </style>

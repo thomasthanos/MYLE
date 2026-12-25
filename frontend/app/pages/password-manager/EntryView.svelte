@@ -3,6 +3,7 @@
   import Check from "@lucide/svelte/icons/check";
   import Copy from "@lucide/svelte/icons/copy";
   import ExternalLink from "@lucide/svelte/icons/external-link";
+  import Expand from "@lucide/svelte/icons/expand";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import History from "@lucide/svelte/icons/history";
@@ -14,11 +15,16 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { ANDROID } from "../../../lib/platform";
   import { onDestroy } from "svelte";
+  import { errorMessage } from "../../../lib/errors";
+  import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api, type OldPassword } from "./api";
   import Favicon from "./Favicon.svelte";
-  import { iconHost, passwords as p } from "./state.svelte";
+  import LargeType from "./LargeType.svelte";
+  import SecretText from "./SecretText.svelte";
+  import { iconHost, isPlainHttp, passwords as p, spanOf } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
   import TotpCode from "./TotpCode.svelte";
+  import { ago } from "../../../lib/format";
 
   let { id }: { id: string } = $props();
 
@@ -27,24 +33,37 @@
   let history = $state<OldPassword[] | null>(null);
   let hideHistory: ReturnType<typeof setTimeout> | undefined;
   const site = $derived(entry?.urls.map(iconHost).find(Boolean) ?? null);
+  /** The password in large letters. */
+  let large = $state<string | null>(null);
+  /** What is wrong with the password, the worst of it. */
+  const warning = $derived.by(() => {
+    if (!entry) return null;
+    const seen = p.leakOf(entry);
+    if (seen) return { bad: true, text: `This password is in a known leak: it was seen ${seen.toLocaleString()} ${seen === 1 ? "time" : "times"}. Change it now.` };
+    if (entry.reused) return { bad: false, text: "Another login has the same password. If one of the websites is broken into, the other opens with it." };
+    if (entry.strength === "weak") return { bad: false, text: "This password is easy to guess." };
+    return null;
+  });
 
-  onDestroy(() => clearTimeout(hideHistory));
+  onDestroy(() => {
+    clearTimeout(hideHistory);
+    large = null;
+  });
+  $effect(() => {
+    // Shown large, it goes with the vault like everything else.
+    if (p.status !== "unlocked") large = null;
+  });
 
   function when(seconds: number) {
     return new Date(seconds * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   }
 
-  /** "today", "3 days ago", "2 months ago"…, then the date itself after a year. */
-  function ago(seconds: number) {
-    const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
-    if (days < 1) return "today";
-    if (days < 2) return "yesterday";
-    if (days < 30) return `${days} days ago`;
-    if (days < 365) {
-      const months = Math.max(1, Math.round(days / 30));
-      return months === 1 ? "a month ago" : `${months} months ago`;
+  async function showLarge() {
+    try {
+      large = shown ?? (await api.reveal(id));
+    } catch (error) {
+      toast.error(errorMessage(error));
     }
-    return `on ${when(seconds)}`;
   }
 
   const copied = (field: string) => p.copied === `${id}:${field}`;
@@ -86,12 +105,8 @@
       >
     </header>
 
-    {#if entry.strength === "weak" || entry.reused}
-      <p class="warning">
-        <TriangleAlert size={13} />
-        {entry.reused ? "This password is used for other entries too." : "This password is easy to guess."}
-        Change it on the site, then here.
-      </p>
+    {#if warning}
+      <p class="warning" class:bad={warning.bad}><TriangleAlert size={14} aria-hidden="true" /> <span>{warning.text}</span></p>
     {/if}
 
     <dl class="fields">
@@ -99,7 +114,7 @@
         <div class="row">
           <dt>User name</dt>
           <dd class="selectable">{entry.username}</dd>
-          <button class="icon-btn" class:done={copied("username")} title="Copy" aria-label="Copy user name" onclick={() => p.copy(id, "username")}>
+          <button class="icon-btn last" class:done={copied("username")} title="Copy" aria-label="Copy user name" onclick={() => p.copy(id, "username")}>
             {#if copied("username")}<Check size={14} />{:else}<Copy size={14} />{/if}
           </button>
         </div>
@@ -107,11 +122,12 @@
       {#if entry.hasPassword}
         <div class="row">
           <dt>Password</dt>
-          <dd class="secret" class:selectable={shown !== undefined}>{shown ?? "••••••••••••"}</dd>
+          <dd class="secret" class:selectable={shown !== undefined} data-sensitive>{#if shown !== undefined}<SecretText text={shown} />{:else}••••••••••••{/if}</dd>
+          <button class="icon-btn" title="Show it large" aria-label="Show the password large" onclick={showLarge}><Expand size={14} /></button>
           <button class="icon-btn" title={shown ? "Hide" : "Show"} aria-label={shown ? "Hide password" : "Show password"} onclick={() => p.toggleReveal(id)}>
             {#if shown !== undefined}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
           </button>
-          <button class="icon-btn" class:done={copied("password")} title="Copy (the clipboard clears in 30 seconds)" aria-label="Copy password" onclick={() => p.copy(id, "password")}>
+          <button class="icon-btn last" class:done={copied("password")} title="Copy (the clipboard clears in {spanOf(p.clipboardSeconds)})" aria-label="Copy password" onclick={() => p.copy(id, "password")}>
             {#if copied("password")}<Check size={14} />{:else}<Copy size={14} />{/if}
           </button>
         </div>
@@ -126,8 +142,8 @@
       {#each entry.urls as url, i (i)}
         <div class="row">
           <dt>Website</dt>
-          <dd class="selectable link">{url}</dd>
-          <button class="icon-btn" title="Open" aria-label="Open website" onclick={() => open(url)}><ExternalLink size={14} /></button>
+          <dd class="selectable link">{url}{#if isPlainHttp(url)}<small title="Others on the same network could read what you send there">not encrypted</small>{/if}</dd>
+          <button class="icon-btn last" title="Open" aria-label="Open website" onclick={() => open(url)}><ExternalLink size={14} /></button>
         </div>
       {/each}
       {#if entry.apps.length}
@@ -168,7 +184,7 @@
       {#if history}
         <ul class="history" data-sensitive>
           {#each history as old, i (i)}
-            <li><code class="selectable">{old.password}</code><span>until {when(old.changedAt)}</span></li>
+            <li><span class="selectable"><SecretText text={old.password} /></span><small>until {when(old.changedAt)}</small></li>
           {/each}
         </ul>
       {/if}
@@ -176,17 +192,18 @@
 
     <footer>
       <span class="updated" title={when(entry.updatedAt)}>Changed {ago(entry.updatedAt)}</span>
-      <button class="btn ghost small danger-text" onclick={() => p.remove(id)}><Trash2 size={13} /> Delete</button>
-      <button class="btn small" onclick={() => (p.panel = { kind: "edit", id })}><Pencil size={13} /> Edit</button>
+      <button class="btn" onclick={() => p.remove([id])}><Trash2 size={14} /> Delete</button>
+      <button class="btn" onclick={() => p.show({ kind: "edit", id })}><Pencil size={14} /> Edit</button>
     </footer>
   </article>
+  {#if large !== null}<LargeType title={entry.title} text={large} onclose={() => (large = null)} />{/if}
 {/if}
 
 <style>
   .icon-btn.done { color: var(--ok); }
 
   /* Scale with the detail panel, including when the sidebar is expanded. */
-  .view { --entry-icon: 56px; --entry-title: 24px; --entry-value: 15px; --entry-label: 13px; --entry-row: 60px; --entry-gap: 20px; --entry-padding: 12px; --entry-label-width: 116px; --entry-action: 36px; display: grid; gap: var(--entry-gap); width: 100%; min-width: 0; container: entry / inline-size; }
+  .view { --entry-icon: 56px; --entry-title: 24px; --entry-value: 15px; --entry-label: 13px; --entry-row: 60px; --entry-gap: 20px; --entry-padding: 12px; --entry-label-width: 116px; --entry-action: 36px; display: grid; gap: var(--entry-gap); width: min(100%, 1080px); min-width: 0; margin-inline: auto; container: entry / inline-size; }
 
   header { display: flex; align-items: center; gap: 14px; }
   header :global(.favicon) { --size: var(--entry-icon) !important; }
@@ -206,20 +223,31 @@
 
   .site:hover { text-decoration: underline; }
 
-  .folder { flex: none; padding: 1px 8px; border-radius: 999px; background: rgb(255 255 255 / 0.06); color: var(--text-2); font-size: 11.5px; }
+  .folder { flex: none; padding: 1px 8px; border-radius: 999px; background: rgb(255 255 255 / 0.06); color: var(--text-2); font-size: var(--fs-sm); }
 
-  .star.on { color: var(--notice, #ffd166); }
+  .star.on { color: var(--warn); }
 
-  .warning { display: flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid rgb(var(--notice-rgb, 255 180 84) / 0.25); border-radius: 10px; background: rgb(var(--notice-rgb, 255 180 84) / 0.08); color: var(--notice, #ffd08a); font-size: var(--entry-label); }
+  .warning { --tone: var(--warn); display: flex; align-items: center; gap: 10px; padding: 9px 13px; border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--tone) 8%, transparent); color: var(--text-2); font-size: var(--entry-label); line-height: 1.45; }
 
-  .fields { display: grid; gap: 4px; margin: 0; padding: var(--entry-padding); border: 1px solid rgb(255 255 255 / 0.06); border-radius: 18px; background: rgb(0 0 0 / 0.14); }
+  .warning.bad { --tone: var(--danger); }
 
-  .row { display: grid; grid-template-columns: var(--entry-label-width) minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: var(--entry-row); padding: 4px 4px 4px 12px; border-radius: 10px; }
+  .warning > :global(svg) { flex: none; color: var(--tone); }
+
+  .fields { display: grid; gap: 4px; margin: 0; padding: var(--entry-padding); border: 1px solid rgb(255 255 255 / 0.06); border-radius: var(--radius-md); background: rgb(0 0 0 / 0.14); }
+
+  /* Three places for buttons; the one used most is always in the last, so they stand in one column. */
+  .row { display: grid; grid-template-columns: var(--entry-label-width) minmax(0, 1fr) repeat(3, auto); align-items: center; gap: 4px; min-height: var(--entry-row); padding: 4px 4px 4px 12px; border-radius: var(--radius-sm); }
+
+  .row > .last { grid-column: -2; }
+
+  .row > dd:last-child { grid-column: 2 / -1; }
 
   /* A narrow panel: each label above its value. */
   @container entry (max-width: 420px) {
+    .row > dd:last-child { grid-column: 1 / -1; }
+
     .row {
-      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-columns: minmax(0, 1fr) repeat(3, auto);
       row-gap: 0;
       padding-top: 6px;
       padding-bottom: 6px;
@@ -248,17 +276,19 @@
 
   .link { color: rgb(var(--accent-soft-rgb)); }
 
+  .link small { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: var(--fs-xs); }
+
   .notes { padding: 8px 0; white-space: pre-wrap; }
 
   .apps { display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
 
-  .app { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.12); font-size: 11.5px; }
+  .app { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.12); font-size: var(--fs-sm); }
 
   .passkeys { display: grid; gap: 4px; }
 
   .passkeys h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; color: var(--text-2); font-size: var(--entry-label); font-weight: 600; }
 
-  .passkey { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 4px 4px 12px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 10px; background: rgb(0 0 0 / 0.14); }
+  .passkey { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 4px 4px 12px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.14); }
 
   .passkey-text { display: grid; flex: 1; min-width: 0; }
 
@@ -275,17 +305,15 @@
 
   .history { display: grid; gap: 4px; margin: -6px 0 0; padding: 0; list-style: none; }
 
-  .history li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-radius: 8px; background: rgb(0 0 0 / 0.18); font-size: 12px; }
+  .history li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.18); font-size: var(--fs-sm); }
 
-  .history span { color: var(--text-3); }
+  .history small { flex: none; color: var(--text-3); }
 
   footer { display: flex; align-items: center; gap: 12px; padding-top: 16px; border-top: 1px solid rgb(255 255 255 / 0.06); }
-  footer .btn { min-height: var(--entry-action); padding-inline: 14px; font-size: var(--entry-label); }
+  footer .btn { min-height: 34px; padding-inline: 14px; }
   footer :global(svg) { width: 16px; height: 16px; }
 
   .updated { flex: 1; min-width: 0; color: var(--text-3); font-size: var(--entry-label); }
-
-  .danger-text { color: var(--bad, #ff9d9d); }
 
   @container entry-panel (min-width: 1100px) {
     .view {

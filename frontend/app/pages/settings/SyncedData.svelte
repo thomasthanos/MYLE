@@ -1,13 +1,12 @@
 <script lang="ts">
-  import FolderSync from "@lucide/svelte/icons/folder-sync";
   import Gamepad2 from "@lucide/svelte/icons/gamepad-2";
   import GitBranch from "@lucide/svelte/icons/git-branch";
   import HardDrive from "@lucide/svelte/icons/hard-drive";
-  import Info from "@lucide/svelte/icons/info";
   import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Monitor from "@lucide/svelte/icons/monitor";
   import PackagePlus from "@lucide/svelte/icons/package-plus";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
+  import Badge from "../../../lib/components/Badge.svelte";
   import { account } from "../../account/account.svelte";
 
   const saved = [
@@ -32,14 +31,14 @@
     {
       icon: GitBranch,
       title: "GitHub Releases",
-      detail: "Project paths on local drives.",
+      detail: "Project paths, and your AI keys sealed with your vault.",
       scope: "Account sync",
       ownerOnly: true,
     },
     {
       icon: LockKeyhole,
       title: "Password Manager",
-      detail: "Vault items use separate, encrypted account sync.",
+      detail: "Everything in the vault, readable only with your master password.",
       scope: "Vault sync",
     },
     {
@@ -57,83 +56,35 @@
   ] as const;
 </script>
 
-<section class="panel" aria-labelledby="synced-title">
-  <header class="head">
-    <div class="head-left">
-      <span class="card-icon"><FolderSync size={16} /></span>
-      <div>
-        <h2 id="synced-title">What's saved</h2>
-        <p class="sub">Account sync and local storage</p>
-      </div>
-    </div>
-    <span class="scope" class:on={account.signedIn}>
-      {account.signedIn ? "Account connected" : "Signed out"}
-    </span>
-  </header>
-
-  <ul>
-    {#each saved as item (item.title)}
-      {#if !("ownerOnly" in item) || account.owner}
-        <li class:local={item.scope === "This PC"}>
-          <span class="icon"><item.icon size={16} /></span>
-          <span class="text">
-            <strong>{item.title}</strong>
-            <small>{item.detail}</small>
-          </span>
-          <span class="storage-badge" class:account-scope={item.scope !== "This PC" && account.signedIn}>
-            {account.signedIn ? item.scope : "This PC"}
-          </span>
-        </li>
-      {/if}
-    {/each}
-  </ul>
-
-  <p class="note">
-    <Info size={13} />
-    <span>
-      For app settings, the most recent change wins. Game Saves imports custom games whose save folders exist on this PC.
-    </span>
-  </p>
-</section>
+<ul>
+  {#each saved as item (item.title)}
+    {#if !("ownerOnly" in item) || account.owner}
+      {@const here = item.scope === "This PC" || !account.signedIn}
+      <li>
+        <item.icon size={16} />
+        <span class="text"><strong>{item.title}</strong><small>{item.detail}</small></span>
+        <Badge tone={here ? "plain" : "good"}>{here ? "This PC" : item.scope === "Vault sync" ? "Account, encrypted" : "Account"}</Badge>
+      </li>
+    {/if}
+  {/each}
+</ul>
+<p>When two PCs changed the same setting, the newer change stays. Game Saves takes in custom games whose save folder is on this PC.</p>
 
 <style>
-  .panel { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--glass-border); border-radius: var(--radius-md); background: var(--surface-fill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04); }
+  ul { display: grid; margin: 0; padding: 4px 14px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); list-style: none; }
 
-  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  li { display: flex; align-items: center; gap: 13px; padding: 10px 0; color: var(--text-3); }
 
-  .head-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  li + li { border-top: 1px solid var(--line); }
 
-  .card-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid var(--tile-border); border-radius: 10px; background: var(--tile-fill); color: rgb(var(--accent-soft-rgb)); box-shadow: var(--tile-shadow); }
+  li > :global(svg) { flex: none; }
 
-  h2 { font-size: 14.5px; line-height: 1.2; }
+  .text { display: grid; flex: 1; min-width: 0; }
 
-  .sub { margin-top: 2px; color: var(--text-3); font-size: 11.5px; }
+  strong { color: var(--text-1); font-size: var(--fs-md); }
 
-  .scope { padding: 3px 10px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 999px; background: rgb(255 255 255 / 0.03); color: var(--text-3); font-size: 11px; font-weight: 500; }
+  small,
+  p { font-size: var(--fs-sm); line-height: 1.4; }
 
-  .scope.on { border-color: rgb(var(--accent-rgb) / 0.28); background: rgb(var(--accent-rgb) / 0.1); color: rgb(var(--accent-soft-rgb)); box-shadow: 0 0 8px rgb(var(--glow-rgb) / 0.18); }
-
-  ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-
-  li { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid var(--glass-border); border-radius: 11px; background: var(--input-fill); }
-
-  li.local { border-style: dashed; border-color: var(--glass-border); background: var(--input-fill); opacity: 0.85; }
-
-  .icon { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 1px solid var(--tile-border); border-radius: 9px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb) / 0.92); }
-
-  .local .icon { border-color: rgb(255 255 255 / 0.09); background: rgb(255 255 255 / 0.035); color: var(--text-3); }
-
-  .text { display: grid; gap: 1px; flex: 1; min-width: 0; }
-
-  strong { font-size: 12.5px; font-weight: 600; }
-
-  small { color: var(--text-3); font-size: 11.5px; line-height: 1.45; }
-
-  .storage-badge { flex: none; white-space: nowrap; padding: 2px 9px; border: 1px solid rgb(255 255 255 / 0.08); border-radius: 999px; color: var(--text-3); font-size: 10.5px; font-weight: 600; }
-
-  .storage-badge.account-scope { border-color: rgb(var(--good-rgb, 62 207 142) / 0.3); background: rgb(var(--good-rgb, 62 207 142) / 0.09); color: rgb(var(--good-rgb, 110 225 175)); box-shadow: 0 0 8px rgb(var(--good-rgb, 62 207 142) / 0.15); }
-
-  .note { display: flex; align-items: flex-start; gap: 8px; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 0.05); color: var(--text-3); font-size: 11px; line-height: 1.5; }
-
-  .note :global(svg) { flex: none; margin-top: 2px; color: var(--text-3); }
+  p { padding: 10px 14px 0; color: var(--text-3); }
 </style>

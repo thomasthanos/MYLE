@@ -1,7 +1,7 @@
 // Where an app's icon comes from, best first. Shared by the card and by the app's preload, so the preload warms exactly the addresses the card asks for.
 import type { AppEntry } from "./state.svelte";
 
-export const DOTNET_ICON = "/icons/installapps/Microsoft-DotNet.svg";
+const DOTNET_ICON = "/icons/installapps/Microsoft-DotNet.svg";
 export function bundledIconUrl(url: string): string {
   return url.startsWith("/icons/") && !url.includes("?") ? `${url}?v=9` : url;
 }

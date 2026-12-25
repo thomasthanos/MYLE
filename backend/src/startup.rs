@@ -22,7 +22,7 @@ fn key() -> String {
     format!(r"Software\{PUBLISHER}\{FOLDER}")
 }
 pub fn launched_at_sign_in() -> bool {
-    std::env::args().any(|arg| arg == "--autostart")
+    crate::arguments().any(|arg| arg == "--autostart")
 }
 /// What the user chose for starting with Windows, as Settings and the setup
 /// remember it; `None` on an install from before it was remembered.
@@ -102,7 +102,7 @@ fn target_exe() -> Option<std::path::PathBuf> {
         .or_else(crate::updater::installed_copy)
         .or_else(|| if cfg!(debug_assertions) { std::env::current_exe().ok() } else { None })
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn startup_get() -> StartupSettings {
     StartupSettings {
         enabled: !startup_links().is_empty(),
@@ -140,15 +140,13 @@ pub async fn startup_set_enabled(enabled: bool) -> Result<(), String> {
 /// shell's own COM object, in place: any path, Greek user names included,
 /// and no PowerShell to start.
 fn write_link(exe: &Path, link_path: &Path) -> Result<(), String> {
-    use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-        IPersistFile,
-    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     use windows::core::{HSTRING, Interface};
     let folder = exe.parent().unwrap_or(exe);
-    // SAFETY: balanced below when initialization succeeded (S_OK or S_FALSE).
-    let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    // On a thread set up another way the shell gives a link too, through a stand-in.
+    let _com = crate::com::Com::apartment().ok();
+    // SAFETY: COM calls on this thread, whose arguments outlive them.
     let saved = (|| unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(exe.as_os_str()))?;
@@ -160,17 +158,14 @@ fn write_link(exe: &Path, link_path: &Path) -> Result<(), String> {
         link.cast::<IPersistFile>()?
             .Save(&HSTRING::from(link_path.as_os_str()), true)
     })()
-    // Read (and the COM error dropped) before COM is uninitialized.
+    // Read (and the COM error dropped) before COM is undone.
     .map_err(|error| error.message());
-    if initialized {
-        unsafe { CoUninitialize() };
-    }
     if saved.is_ok() {
         crate::shell_identity::notify_update(link_path);
     }
     saved
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn startup_set_minimized(minimized: bool) -> Result<(), String> {
     set_value(START_MINIMIZED, u32::from(minimized))
 }
@@ -179,16 +174,14 @@ mod tests {
     use super::*;
     /// Target, arguments, working folder and description, as the shell reads them.
     fn read_link(link_path: &Path) -> (PathBuf, String, PathBuf, String) {
-        use windows::Win32::System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile, STGM_READ,
-        };
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
         use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
         use windows::core::{HSTRING, Interface};
         let text = |buffer: &[u16]| {
             String::from_utf16_lossy(&buffer[..buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len())])
         };
+        let _com = crate::com::Com::apartment().ok();
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
             link.cast::<IPersistFile>()
                 .unwrap()

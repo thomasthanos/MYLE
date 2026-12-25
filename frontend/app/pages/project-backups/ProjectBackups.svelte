@@ -1,41 +1,40 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import Archive from "@lucide/svelte/icons/archive";
   import Check from "@lucide/svelte/icons/check";
-  import CircleAlert from "@lucide/svelte/icons/circle-alert";
-  import CloudOff from "@lucide/svelte/icons/cloud-off";
+  import CircleX from "@lucide/svelte/icons/circle-x";
   import CloudUpload from "@lucide/svelte/icons/cloud-upload";
-  import Database from "@lucide/svelte/icons/database";
   import Download from "@lucide/svelte/icons/download";
+  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import FolderCode from "@lucide/svelte/icons/folder-code";
-  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
-  import Gauge from "@lucide/svelte/icons/gauge";
   import ListFilter from "@lucide/svelte/icons/list-filter";
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Play from "@lucide/svelte/icons/play";
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
-  import Search from "@lucide/svelte/icons/search";
+  import SearchX from "@lucide/svelte/icons/search-x";
   import X from "@lucide/svelte/icons/x";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import Banner from "../../../lib/components/Banner.svelte";
+  import EmptyState from "../../../lib/components/EmptyState.svelte";
+  import Facts, { type Fact } from "../../../lib/components/Facts.svelte";
   import PageHeader from "../../../lib/components/PageHeader.svelte";
+  import Popover from "../../../lib/components/Popover.svelte";
+  import SearchField from "../../../lib/components/SearchField.svelte";
   import CloudLogo from "../../../lib/components/CloudLogo.svelte";
   import ProgressBar from "../../../lib/components/ProgressBar.svelte";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
   import { readFlag, writeFlag } from "../../../lib/storage";
   import ComparePanel from "./ComparePanel.svelte";
   import ExclusionsPanel from "./ExclusionsPanel.svelte";
   import ProjectEditor from "./ProjectEditor.svelte";
   import RelocateModal from "./RelocateModal.svelte";
   import ProjectRow from "./ProjectRow.svelte";
-  import StatTile from "./StatTile.svelte";
   import type { BackupProvider, ProjectResult } from "./api";
   import {
-    formatBytes,
     projectBackupsState as pb,
     providerNames,
     samePath,
@@ -44,30 +43,13 @@
     stageStep,
     type Group,
   } from "./state.svelte";
-
-  let searchInput = $state<HTMLInputElement>();
+  import { ago, formatBytes, formatDuration, formatRelative } from "../../../lib/format";
 
   onMount(() => {
     void pb.init().then(() => pb.showChanges());
     const timer = setInterval(() => (pb.clock = Date.now()), 30_000);
     return () => clearInterval(timer);
   });
-
-  /** "/" or Ctrl+F jumps to the project search; Escape clears it. */
-  function onKeydown(event: KeyboardEvent) {
-    if (pb.editor || pb.compare || pb.relocateOpen || event.defaultPrevented) return;
-    const target = event.target as HTMLElement | null;
-    const typing = !!target?.closest("input, textarea, select, [contenteditable='true']");
-    if ((event.key === "/" && !typing) || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f")) {
-      if (!searchInput) return;
-      event.preventDefault();
-      searchInput.focus();
-      searchInput.select();
-    } else if (event.key === "Escape" && target === searchInput && pb.query) {
-      event.preventDefault();
-      pb.query = "";
-    }
-  }
 
   const GUIDE_KEY = "myle.projectBackups.guideHidden";
   let guideHidden = $state(readFlag(GUIDE_KEY, false));
@@ -138,9 +120,14 @@
           ...(provider ? [{ label: `Start ${providerNames[provider]}`, icon: Play, run: () => void pb.startCloud(provider), primary: true }] : []),
           retry,
         ];
+      case "APP_STILL_OPEN":
+        return [
+          { ...retry, primary: true },
+          { label: "Close it by force", icon: CircleX, run: () => void pb.retryFailures([failure.projectId], true) },
+        ];
       case "NO_FILES":
         return [
-          { label: "Review exclusions", icon: ListFilter, run: reviewExclusions, primary: true },
+          { label: "See what is left out", icon: ListFilter, run: reviewExclusions, primary: true },
           ...(project ? [{ label: "Edit project", icon: Pencil, run: () => pb.openEditor(project) }] : []),
         ];
       case "NAME_TAKEN":
@@ -164,11 +151,6 @@
   });
   const elapsed = $derived(Math.max(0, Math.round((now - (pb.operation?.startedAt ?? now)) / 1000)));
 
-  function formatElapsed(seconds: number) {
-    const minutes = Math.floor(seconds / 60);
-    return minutes ? `${minutes}:${String(seconds % 60).padStart(2, "0")}` : `${seconds}s`;
-  }
-
   function chooseTile(provider: BackupProvider) {
     const folders = pb.page.clouds.filter((cloud) => cloud.provider === provider);
     // A single detected folder is used as is; otherwise the user points at it.
@@ -182,13 +164,27 @@
   /** The one next step for the whole page, said in a line. */
   const headline = $derived.by(() => {
     if (!pb.projects.length) return "Add your first project folder to start backing up.";
-    if (!hasDestination) return "Choose where backups go — Google Drive or Dropbox.";
+    if (!hasDestination) return "Choose where backups go: Google Drive or Dropbox.";
     if (pb.destinationError) return "Backup checks are waiting for the destination.";
     if (summary.missing) return `${summary.missing} ${summary.missing === 1 ? "folder was" : "folders were"} not found.`;
     if (summary.attention) return `${summary.attention} of ${summary.projects} ${summary.attention === 1 ? "project wants" : "projects want"} a look.`;
     if (pb.changedCount) return `${pb.changedCount} ${pb.changedCount === 1 ? "project has" : "projects have"} changes not backed up yet.`;
     return "Everything is backed up and checked.";
   });
+
+  const checkedTip = $derived(`Looks for changes by itself while MYLE runs, and reminds you every 3 days.${pb.lastChangeCheck ? ` Last full check ${ago(pb.lastChangeCheck)}.` : ""}`);
+  const facts = $derived.by((): Fact[] => [
+    { label: "Projects", value: String(summary.projects) },
+    { label: "Up to date", value: String(summary.ok), tone: summary.ok ? "good" : "off" },
+    { label: "Need a look", value: String(summary.attention), tone: summary.attention ? (summary.missing ? "bad" : "warn") : "off" },
+    { label: "Latest backups", value: summary.knownSizes ? formatBytes(summary.backupBytes) : "—", title: "Each project's latest zip, together. Older backups are not counted." },
+    {
+      label: "Last backup",
+      value: summary.newest === null ? (unconfirmedDates ? "Not checked" : "Never") : formatRelative(summary.newest),
+      title: summary.oldest === null ? (unconfirmedDates ? "The dates of the backups that are there have not been read yet" : "No backup yet") : `Longest without one: ${ago(summary.oldest)}`,
+    },
+    ...(hasDestination ? [{ label: "Kept in", value: pb.page.backupRoot ?? "Backups folder", title: pb.page.backupRoot ?? undefined, mono: true }] : []),
+  ]);
 
   const filters: { id: "all" | Group["key"]; label: string }[] = [
     { id: "all", label: "All" }, { id: "attention", label: "Did not finish" }, { id: "unknown", label: "Not checked" }, { id: "never", label: "Not backed up" },
@@ -208,59 +204,19 @@
   const shown = $derived(visibleGroups.reduce((sum, group) => sum + group.projects.length, 0));
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
 <div class="page-root" inert={!!pb.editor || !!pb.compare || pb.relocateOpen}>
-  <div class="top">
-    <PageHeader
-      title="Project Backups"
-      subtitle="Zip your projects into Google Drive or Dropbox, checked before they are kept."
-    />
-    <div class="top-right">
-      <button
-        class="btn settings-button"
-        class:active={pb.exclusionsOpen}
-        aria-expanded={pb.exclusionsOpen}
-        aria-controls="project-backups-exclusions"
-        onclick={() => (pb.exclusionsOpen = !pb.exclusionsOpen)}
-      >
-        <ListFilter size={15} /> What is left out
-      </button>
-    </div>
-  </div>
+  <PageHeader title="Project Backups" subtitle="Zip your projects into Google Drive or Dropbox, checked before they are kept.">
+    {#if !pb.loading && pb.projects.length}<span class="page-status" title={checkedTip}>{headline}</span>{/if}
+    <button class="btn" aria-expanded={pb.exclusionsOpen} aria-controls="project-backups-exclusions" onclick={() => (pb.exclusionsOpen = !pb.exclusionsOpen)}>
+      <ListFilter size={15} /> What is left out
+    </button>
+  </PageHeader>
 
-  {#if !pb.loading}
-    <section class="summary surface" aria-label="Project backup summary">
-      <div class="stats">
-        <StatTile label={summary.projects === 1 ? "project" : "projects"} value={String(summary.projects)} tone="accent" />
-        <StatTile label="up to date" value={String(summary.ok)} tone={summary.ok ? "ok" : "quiet"} />
-        <StatTile label="want a look" value={String(summary.attention)} tone={summary.attention ? (summary.missing ? "danger" : "warn") : "quiet"} />
-        <StatTile label="in latest backups" value={summary.knownSizes ? formatBytes(summary.backupBytes) : "—"} icon={Database} title="Each project's latest zip, together (older backups are not counted)" />
-        <StatTile
-          label="last backup"
-          value={summary.newest === null ? (unconfirmedDates ? "Not checked" : "never") : pb.ago(summary.newest)}
-          icon={Archive}
-          title={summary.oldest === null ? (unconfirmedDates ? "The existing backup dates have not been confirmed" : "No backup yet") : `The project backed up longest ago: ${pb.ago(summary.oldest)}`}
-        />
-      </div>
-      <p class="headline" class:good={summary.attention === 0 && !!pb.projects.length && hasDestination}>{headline}</p>
-      <p class="helper">
-        Checks for changes and reminds you every 3 days while MYLE is running.
-        {#if pb.lastChangeCheck}Last full check {pb.ago(pb.lastChangeCheck)}.{/if}
-        Overdue checks run when you next open MYLE.
-      </p>
-      {#if hasDestination}
-        <button class="root-chip" title={pb.page.backupRoot ?? ""} disabled={!!pb.destinationError} onclick={() => pb.open("root")}>
-          <FolderOpen size={13} /><span class="selectable">{pb.page.backupRoot ?? "Backups folder"}</span>
-        </button>
-      {/if}
-    </section>
-  {/if}
+  {#if !pb.loading && pb.projects.length}<Facts {facts} label="Project backup summary" />{/if}
 
   <section class="destination surface" aria-labelledby="destination-heading">
     <div class="destination-head">
-      <h2 id="destination-heading">Back up to</h2>
-      {#if !hasDestination}<span class="needed">Not chosen yet</span>{/if}
+      <h2 class="section-title" id="destination-heading">Back up to {#if !hasDestination}<small>not chosen yet</small>{/if}</h2>
     </div>
     <div class="cloud-list">
       {#each tiles as tile (tile.provider)}
@@ -293,29 +249,16 @@
       {/if}
     {/each}
     {#if hasDestination && pb.page.driveStarting}
-      <div class="banner surface" role="status">
-        <LoaderCircle class="spin" size={17} />
-        <span>Waiting for Google Drive…</span>
-      </div>
+      <Banner>Waiting for Google Drive to start…</Banner>
     {:else if hasDestination && pb.destinationError}
       {@const provider = pb.provider}
-      <div class="banner warning surface" role="status">
-        <CloudOff size={17} />
-        <span>
-          <strong>Backup destination unavailable</strong>
-          <span class="destination-error selectable">{pb.destinationError}</span>
-        </span>
-        <div class="empty-actions">
-          {#if provider}
-            <button type="button" class="btn small" disabled={pb.locked} onclick={() => pb.startCloud(provider)}>
-              <Play size={13} /> Start {providerNames[provider]}
-            </button>
-          {/if}
-          <button type="button" class="btn small" disabled={pb.locked || pb.checking.length > 0} onclick={() => pb.recheckDestination()}>
-            <RefreshCw size={13} /> Check again
-          </button>
-        </div>
-      </div>
+      <Banner tone="warn" title="The backups folder is out of reach">
+        <span class="selectable">{pb.destinationError}</span>
+        {#snippet actions()}
+          {#if provider}<button type="button" class="btn small" disabled={pb.locked} onclick={() => pb.startCloud(provider)}><Play size={13} /> Start {providerNames[provider]}</button>{/if}
+          <button type="button" class="btn small" disabled={pb.locked || pb.checking.length > 0} onclick={() => pb.recheckDestination()}>Try again</button>
+        {/snippet}
+      </Banner>
     {/if}
   </section>
 
@@ -323,19 +266,16 @@
     <div id="project-backups-exclusions" transition:slide={{ duration: 190 }}><ExclusionsPanel /></div>
   {/if}
 
-  {#if pb.error}
-    <div class="banner error surface" role="alert">
-      <CircleAlert size={18} /><span>{pb.error}</span>
-      <button class="btn small ghost" onclick={() => pb.refresh()}><RefreshCw size={13} /> Try again</button>
-    </div>
-  {/if}
-
-  {#if pb.failures.length}
-    <div class="banner warning surface failures" role="alert">
-      <CircleAlert size={18} />
-      <div class="failures-body">
-        <strong>{pb.failures.length} {pb.failures.length === 1 ? "project was" : "projects were"} not backed up</strong>
-        <ul>
+  <div class="messages">
+    {#if pb.error}
+      <Banner tone="bad">
+        {pb.error}
+        {#snippet actions()}<button class="btn small" onclick={() => pb.refresh()}>Try again</button>{/snippet}
+      </Banner>
+    {/if}
+    {#if pb.failures.length}
+      <Banner tone="warn" title="{pb.failures.length} {pb.failures.length === 1 ? "project was" : "projects were"} not backed up" ondismiss={() => pb.dismissFailures()}>
+        <ul class="failures">
           {#each pb.failures as failure (failure.projectId)}
             {@const project = pb.projects.find((item) => item.id === failure.projectId)}
             <li>
@@ -349,20 +289,17 @@
             </li>
           {/each}
         </ul>
-      </div>
-      <span class="banner-actions">
-        {#if pb.failures.length > 1}
-          <button class="btn small" disabled={pb.locked} onclick={() => pb.retryFailures()}><RotateCw size={13} /> Try all again</button>
-        {/if}
-        <button class="btn small ghost" onclick={() => pb.dismissFailures()}>Dismiss</button>
-      </span>
-    </div>
-  {/if}
+        {#snippet actions()}
+          {#if pb.failures.length > 1}<button class="btn small" disabled={pb.locked} onclick={() => pb.retryFailures()}><RotateCw size={13} /> Try all again</button>{/if}
+        {/snippet}
+      </Banner>
+    {/if}
+  </div>
 
   {#if showGuide}
     <section class="guide surface" aria-labelledby="guide-heading" transition:slide={{ duration: 160 }}>
       <div class="guide-head">
-        <h2 id="guide-heading">Get started in three steps</h2>
+        <h2 class="section-title" id="guide-heading">Three steps to the first backup</h2>
         <button class="icon-btn" title="Hide these steps" aria-label="Hide the getting started steps" onclick={hideGuide}><X size={14} /></button>
       </div>
       <ol>
@@ -396,7 +333,7 @@
     </section>
   {/if}
 
-  <section class="projects surface">
+  <section class="projects" aria-label="Projects">
     <div class="toolbar">
       <button class="btn primary" disabled={pb.locked || !pb.projects.length}
         title={pb.query && pb.filtered.length !== pb.projects.length ? "Backs up every project, also those hidden by the search" : undefined}
@@ -410,24 +347,23 @@
         <RefreshCw size={14} class={pb.checking.length ? "spin" : ""} />
       </button>
       <button class="btn" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={15} /> Add project</button>
-      <button class="btn" disabled={pb.locked} title="Scan drives or replace path prefixes to relocate project folders" onclick={() => pb.openRelocateModal()}><FolderSearch size={15} /> Relocate projects</button>
-      {#if pb.projects.length > 1}
-        <label class="search">
-          <Search size={13} />
-          <input bind:this={searchInput} bind:value={pb.query} class="input" type="search" placeholder="Search projects  /" aria-label="Search projects" aria-keyshortcuts="/ Control+F" />
-        </label>
-      {/if}
-      <span class="spacer"></span>
-      <button class="btn ghost" disabled={pb.locked} title="Bring in the projects of the Backup Projects app" onclick={() => pb.importProjects()}>
-        <Download size={14} /> Import from Backup Projects
-      </button>
+      <Popover align="start">
+        {#snippet trigger({ toggle, open })}<button class="icon-btn" title="More" aria-label="More" aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Ellipsis size={16} /></button>{/snippet}
+        {#snippet children({ close })}
+          <div class="menu" role="menu">
+            <button class="menu-item" role="menuitem" disabled={pb.locked || !pb.projects.length} onclick={() => { close(); pb.openRelocateModal(); }}><FolderSearch size={15} /> Projects moved to another folder…</button>
+            <button class="menu-item" role="menuitem" disabled={pb.locked} onclick={() => { close(); void pb.importProjects(); }}><Download size={15} /> Import from Backup Projects…</button>
+          </div>
+        {/snippet}
+      </Popover>
+      {#if pb.projects.length > 1}<div class="search"><SearchField main label="Search projects" bind:value={pb.query} /></div>{/if}
     </div>
 
     {#if pb.projects.length > 1}
       <div class="filters" role="group" aria-label="Show projects by state">
         {#each filters as filter (filter.id)}
           {#if filter.id === "all" || (counts[filter.id] ?? 0) > 0 || pb.filter === filter.id}
-            <button class="chip small" class:active={pb.filter === filter.id} onclick={() => pb.setFilter(filter.id)}>
+            <button class="chip" class:active={pb.filter === filter.id} onclick={() => pb.setFilter(filter.id)}>
               {filter.label}<span class="count">{counts[filter.id] ?? 0}</span>
             </button>
           {/if}
@@ -437,9 +373,8 @@
 
     {#if pb.operation}
       {@const operation = pb.operation}
-      <div class="operation" aria-live="polite">
+      <div class="operation surface" aria-live="polite">
         <div class="operation-main">
-          <LoaderCircle size={14} class="spin" />
           <span class="operation-text">
             <span class="operation-line">
               <strong>{stageLabels[operation.stage]}</strong>
@@ -452,48 +387,33 @@
           {#if operation.totalBytes}
             <span class="numbers">{formatBytes(operation.doneBytes)} / {formatBytes(operation.totalBytes)}{progress !== null ? ` · ${Math.floor(progress * 100)}%` : ""}</span>
           {/if}
-          {#if elapsed >= 2}<span class="numbers">{formatElapsed(elapsed)}</span>{/if}
+          {#if elapsed >= 2}<span class="numbers">{formatDuration(elapsed)}</span>{/if}
           <button class="btn small" disabled={pb.cancelling} onclick={() => pb.cancel()}>{pb.cancelling ? "Cancelling…" : "Cancel"}</button>
         </div>
-        <div class="operation-bar"><ProgressBar value={progress} label="Backup progress" /></div>
+        <ProgressBar value={progress} label="Backup progress" />
       </div>
     {/if}
 
     {#if pb.loading}
-      <div class="loading" role="status"><LoaderCircle size={17} class="spin" /> Loading Project Backups…</div>
+      <Skeleton shape="list" label="Loading Project Backups" />
     {:else if !pb.projects.length}
-      <div class="empty">
-        <span class="empty-icon"><FolderCode size={25} /></span>
-        <strong>No projects yet</strong>
-        <p>Add a project folder, or bring in the projects you back up with the Backup Projects app.</p>
-        <div class="empty-actions">
-          <button class="btn primary" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={14} /> Add project</button>
+      <EmptyState icon={FolderCode} title="No projects yet">
+        Add a project folder, or bring in the ones you back up with the Backup Projects app.
+        {#snippet actions()}
+          <button class="btn primary" disabled={pb.locked} onclick={() => pb.openEditor(null)}><Plus size={14} /> Add a project</button>
           <button class="btn" disabled={pb.locked} onclick={() => pb.importProjects()}><Download size={14} /> Import</button>
-        </div>
-      </div>
+        {/snippet}
+      </EmptyState>
     {:else if !shown}
-      <div class="empty small">
-        <span class="empty-icon"><Gauge size={22} /></span>
-        <strong>{pb.query ? `No project matches “${pb.query}”` : "Nothing in this group right now"}</strong>
-        <p>{pb.query ? "The search looks at names, backup names and folders." : "Every project here is in another group; try All."}</p>
-        <div class="empty-actions">
-          <button class="btn small" onclick={() => { pb.query = ""; pb.setFilter("all"); }}><X size={13} /> Show everything</button>
-        </div>
-      </div>
+      <EmptyState icon={SearchX} title={pb.query ? `No project matches “${pb.query}”` : "Nothing in this group right now"}>
+        {#snippet actions()}<button class="btn" onclick={() => { pb.query = ""; pb.setFilter("all"); }}>Show all projects</button>{/snippet}
+      </EmptyState>
     {:else}
       {#each visibleGroups as group (group.key)}
-        {#if group.key === "attention"}
-          <div class="banner warning surface inline" role="status">
-            <CircleAlert size={17} />
-            <span><strong>{group.projects.length} {group.projects.length === 1 ? "backup did" : "backups did"} not finish.</strong> The reason and the fix are on each project below.</span>
-          </div>
-        {/if}
         <div class="group-head">
-          <h3>{group.title}</h3>
-          <span class="group-note">{group.note}</span>
-          <span class="group-count">{group.projects.length}</span>
+          <h3 class="section-title">{group.title} <span class="count">{group.projects.length}</span> <small>{group.note}</small></h3>
           {#if group.key === "missing"}
-            <button class="btn small primary" disabled={pb.locked} onclick={() => pb.openRelocateModal()}>
+            <button class="btn small" disabled={pb.locked} onclick={() => pb.openRelocateModal()}>
               <FolderSearch size={13} /> Find missing folders
             </button>
           {:else if group.key === "never" || group.key === "stale" || group.key === "attention"}
@@ -516,101 +436,99 @@
 
 <style>
   .page-root { container-type: inline-size; }
-  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-  .top :global(header) { margin-bottom: 14px; }
-  .top-right { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 3px; }
-  .settings-button.active { border-color: rgb(var(--accent-rgb) / 0.25); background: var(--selected); }
-  /* The summary: the numbers, one line about where the page stands, and the folder everything goes to. */
-  .summary { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 14px; margin-bottom: 12px; padding: 12px 13px; }
-  /* The numbers take the whole first line; the line about the page follows under them. */
-  .stats { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 0 100%; }
-  .stats > :global(*) { flex: 1 1 150px; }
-  .headline { color: var(--text-2); font-size: 12px; }
-  .headline.good { color: var(--good, #98dfbd); }
-  .root-chip { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; height: 27px; padding: 0 10px; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 999px; background: rgb(255 255 255 / 0.025); color: var(--text-3); font-size: 10.75px; }
-  .root-chip:hover { background: var(--hover); color: var(--text-2); }
-  .root-chip span { overflow: hidden; font-family: var(--font-mono); white-space: nowrap; text-overflow: ellipsis; }
-  .destination { display: grid; gap: 10px; margin-bottom: 12px; padding: 12px 13px; }
-  .destination-head { display: flex; align-items: center; gap: 10px; }
-  .destination-head h2 { color: var(--text-2); font-size: 12px; font-weight: 600; }
-  .needed { padding: 1px 7px; border-radius: 999px; background: rgb(var(--notice-rgb, 245 176 65) / 0.1); color: rgb(var(--notice-rgb, 245 188 95) / 0.9); font-size: 10px; }
-  .cloud-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .cloud-tile { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 52px; padding: 9px 10px; border: 1px dashed rgb(255 255 255 / 0.12); border-radius: 9px; background: rgb(0 0 0 / 0.06); text-align: left; transition: background 140ms, border-color 140ms; }
-  .cloud-tile.found { border-style: solid; border-color: rgb(255 255 255 / 0.09); background: rgb(255 255 255 / 0.025); }
-  .cloud-tile:hover:not(:disabled) { border-color: rgb(var(--accent-rgb) / 0.45); background: rgb(var(--accent-rgb) / 0.08); }
-  .cloud-tile.in-use { border-style: solid; border-color: rgb(var(--good-rgb, 62 207 142) / 0.32); background: rgb(var(--good-rgb, 62 207 142) / 0.07); }
-  .cloud-logo { display: grid; place-items: center; flex: none; }
-  .cloud-tile:not(.found) .cloud-logo { opacity: 0.65; }
-  .cloud-text { display: grid; gap: 2px; min-width: 0; }
-  .cloud-text strong { overflow: hidden; color: var(--text-1); font-size: 12px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
-  .cloud-text small { color: var(--text-3); font-size: 10.5px; }
-  .cloud-tile.in-use small { color: var(--good, #98dfbd); }
-  .destination-error { display: block; color: var(--text-2); overflow-wrap: anywhere; }
-  .cloud-tile :global(.cloud-check) { flex: none; margin-left: auto; color: var(--good, #98dfbd); }
-  .folder-choices { display: flex; flex-wrap: wrap; gap: 6px; }
-  .helper { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; }
-  .banner { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; padding: 11px 13px; font-size: 12px; }
-  .banner.inline { align-items: center; margin: 4px 0 0; padding: 9px 11px; background: rgb(var(--notice-rgb, 245 176 65) / 0.05); }
-  .banner.warning { border-color: rgb(var(--notice-rgb, 245 176 65) / 0.22); color: rgb(var(--notice-rgb, 245 188 95) / 0.85); }
-  .banner.error { border-color: rgb(var(--bad-rgb, 229 72 77) / 0.28); color: rgb(var(--bad-rgb, 255 145 145) / 0.82); }
-  .banner > span { flex: 1; }
-  .failures-body { display: grid; flex: 1; gap: 6px; min-width: 0; }
-  .failures ul { display: grid; gap: 6px; margin: 0; padding: 0 0 0 10px; border-left: 2px solid rgb(255 255 255 / 0.08); list-style: none; }
-  .failures li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11.5px; line-height: 1.45; }
-  .failures li b { color: var(--text-1); font-weight: 600; }
-  .failures li span { overflow-wrap: anywhere; }
-  .banner-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
-  .failure-actions { display: inline-flex; flex-wrap: wrap; gap: 5px; }
-  .failures li .failure-actions { flex-basis: 100%; }
-  .guide { display: grid; gap: 9px; margin-bottom: 12px; padding: 12px 13px; }
-  .guide-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .guide-head h2 { color: var(--text-2); font-size: 12px; font-weight: 600; }
-  .guide ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .guide li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 9px; border-radius: 9px; background: rgb(0 0 0 / 0.1); }
-  .guide li.done { opacity: 0.62; }
-  .step-mark { display: grid; place-items: center; flex: none; width: 21px; height: 21px; border-radius: 999px; border: 1px solid rgb(var(--accent-rgb) / 0.3); color: var(--accent); font-size: 11px; font-weight: 700; }
-  .guide li.done .step-mark { border-color: rgb(var(--good-rgb, 62 207 142) / 0.35); color: var(--good, #98dfbd); }
-  .step-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
-  .step-text strong { font-size: 12px; font-weight: 600; }
-  .step-text small { color: var(--text-3); font-size: 10.75px; line-height: 1.45; }
-  /* The list lives in one panel, so the page reads as: summary, destination, then the projects. */
-  .projects { display: grid; gap: 7px; padding: 12px 13px; background: var(--grain), linear-gradient(180deg, rgb(255 255 255 / 0.045), rgb(255 255 255 / 0.012)); }
-  .search { display: flex; align-items: center; gap: 6px; color: var(--text-3); }
-  .search input { width: 210px; height: 30px; font-size: 12px; }
-  .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-  .spacer { flex: 1; }
-  .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 9px; border-bottom: 1px solid rgb(255 255 255 / 0.055); }
-  .chip.small { height: 26px; padding: 0 10px; font-size: 11.5px; }
-  .chip .count { font-variant-numeric: tabular-nums; }
-  .group-head { display: flex; align-items: center; gap: 9px; margin-top: 6px; padding: 2px 2px 4px; }
-  .group-head h3 { flex: none; font-size: 12px; font-weight: 600; color: var(--text-1); }
-  .group-note { overflow: hidden; color: var(--text-3); font-size: 10.75px; white-space: nowrap; text-overflow: ellipsis; }
-  .group-count { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: rgb(255 255 255 / 0.05); color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
-  .group-head + :global(article) { margin-top: 0; }
-  .operation { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 10px; padding: 10px 12px 12px; border-radius: 10px; background: rgb(var(--accent-rgb) / 0.055); border: 1px solid rgb(var(--accent-rgb) / 0.12); color: var(--accent); }
-  .operation-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
-  .operation-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
-  .operation-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
-  .operation-text strong { font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .hint-line { color: var(--text-3); }
-  .operation-text small { overflow: hidden; color: var(--text-3); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
-  .numbers { margin-left: auto; color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .numbers + .numbers { margin-left: 0; }
-  .operation-bar { width: 100%; margin-top: 2px; }
-  .loading { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 180px; color: var(--text-3); font-size: 12.5px; }
-  .empty { display: grid; justify-items: center; gap: 7px; padding: 42px 20px; text-align: center; }
-  .empty.small { padding: 26px 20px; }
-  .empty-icon { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 2px; border: 1px solid var(--tile-border); border-radius: 15px; background: var(--tile-fill); box-shadow: var(--tile-shadow); color: rgb(var(--accent-soft-rgb) / 0.7); }
-  .empty strong { font-size: 13.5px; }
-  .empty p { max-width: 440px; color: var(--text-3); font-size: 11.5px; }
-  .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
-  @container (max-width: 860px) { .stats > :global(*) { flex-basis: 132px; } }
+  .destination,
+  .guide { display: grid; gap: 10px; margin-bottom: 14px; padding: 13px 16px 15px; }
+
+  .destination .section-title,
+  .guide .section-title,
+  .group-head .section-title { margin: 0; }
+
+  .cloud-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+  /* A choice of two: the chosen one is pressed in. */
+  .cloud-tile { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 9px 13px; border: 1px solid var(--btn-border); border-radius: var(--radius-sm); background: var(--btn-fill); box-shadow: var(--btn-sheen); text-align: left; transition: background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast); }
+
+  .cloud-tile:hover:not(:disabled, .in-use) { background: var(--btn-fill-hover); }
+
+  .cloud-tile.in-use { border-color: color-mix(in srgb, var(--ok) 34%, transparent); background: var(--well); box-shadow: var(--sunk); }
+
+  .cloud-tile:disabled { opacity: 0.6; }
+
+  .cloud-logo { display: grid; flex: none; place-items: center; }
+
+  .cloud-tile:not(.found, .in-use) .cloud-logo { opacity: 0.65; }
+
+  .cloud-text { display: grid; flex: 1; min-width: 0; }
+
+  .cloud-text strong { overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+
+  .cloud-text small { color: var(--text-3); font-size: var(--fs-sm); }
+
+  .cloud-tile :global(.cloud-check) { flex: none; color: var(--ok); }
+
+  .folder-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .messages { display: grid; gap: 10px; margin-bottom: 14px; }
+
+  .messages:not(:has(*)) { display: none; }
+
+  .failures { display: grid; gap: 10px; margin: 4px 0 0; padding: 0; list-style: none; }
+
+  .failures li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-sm); line-height: 1.45; }
+
+  .failures li b { color: var(--text-1); }
+
+  .failures li span { overflow-wrap: anywhere; }
+
+  .failure-actions { display: inline-flex; flex-basis: 100%; flex-wrap: wrap; gap: 6px; }
+
+  .guide-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+  .guide ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+
+  .guide li { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 7px 0; }
+
+  .guide li + li { border-top: 1px solid var(--line); }
+
+  .guide li.done { opacity: 0.6; }
+
+  .step-mark { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--well); box-shadow: var(--sunk); font-size: var(--fs-sm); font-weight: 700; }
+
+  .guide li.done .step-mark { color: var(--ok); }
+
+  .step-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
+
+  .step-text strong { font-size: var(--fs-md); }
+
+  .step-text small { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.45; }
+
+  .projects { display: grid; gap: 8px; }
+
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  .search { display: flex; flex: 1 1 220px; max-width: 420px; margin-left: auto; }
+
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+
+  .group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--btn-h-small); margin-top: 10px; }
+
+  .operation { display: grid; gap: 10px; margin: 4px 0; padding: 12px 16px 14px; }
+
+  .operation-main { display: flex; align-items: center; gap: 14px; min-width: 0; }
+
+  .operation-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+
+  .operation-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+
+  .operation-text strong { font-size: var(--fs-md); white-space: nowrap; }
+
+  .operation-text small { overflow: hidden; color: var(--text-3); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+
+  .numbers { color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
   @container (max-width: 620px) {
     .cloud-list { grid-template-columns: minmax(0, 1fr); }
-    .search input { width: 150px; }
     .operation-main { flex-wrap: wrap; }
-    .group-note { display: none; }
   }
-  @container (max-width: 400px) { .settings-button { width: 100%; } }
 </style>

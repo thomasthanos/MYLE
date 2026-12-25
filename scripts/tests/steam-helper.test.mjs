@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_FILTERS, validFilters, timeLeft, isLive, dealOver, debounce, reviewLabel, reviewTone, appendUnique, updatedAgo, createLatest } from "../../frontend/app/pages/steam-helper/model.ts";
+import { DEFAULT_FILTERS, validFilters, timeLeft, isLive, dealOver, debounce, reviewLabel, reviewTone, appendUnique, createLatest } from "../../frontend/app/pages/steam-helper/model.ts";
 test("online co-op starts on, the rest off", () => assert.deepEqual(DEFAULT_FILTERS, { onlineCoop: true, singlePlayer: false, storyOnly: false }));
 test("a saved filter must have the right shape", () => {
   assert.ok(validFilters(DEFAULT_FILTERS));
@@ -38,12 +38,6 @@ test("a game with no reviews is not called bad", () => {
 });
 test("See all never repeats a game", () => {
   assert.deepEqual(appendUnique([{ appid: 1 }], [{ appid: 1 }, { appid: 2 }, { appid: 2 }]).map((g) => g.appid), [1, 2]);
-});
-test("updated time", () => {
-  assert.equal(updatedAgo(880, 1000), "Updated 2 min ago");
-  assert.equal(updatedAgo(990, 1000), "Updated just now");
-  assert.equal(updatedAgo(1000 - 3 * 3600, 1000), "Updated 3 h ago");
-  assert.equal(updatedAgo(null, 1000), "");
 });
 test("several quick chip clicks reload once, after the last", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

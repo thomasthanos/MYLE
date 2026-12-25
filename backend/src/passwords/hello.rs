@@ -39,7 +39,7 @@ fn load() -> Option<Stored> {
 /// Whether this PC can use Windows Hello at all (a PIN or biometrics set up).
 pub fn available() -> bool {
     KeyCredentialManager::IsSupportedAsync()
-        .and_then(|op| op.get())
+        .and_then(|op| op.join())
         .unwrap_or(false)
 }
 /// Whether Windows Hello is on for this vault on this PC.
@@ -56,7 +56,7 @@ fn is_prompt_program(path: &str) -> bool {
 }
 /// The full path of process `pid`'s program.
 fn program_of(pid: u32) -> Option<String> {
-    crate::elevated_pipe::process_path(pid).map(|path| path.to_string_lossy().into_owned())
+    crate::processes::program_of(pid).map(|path| path.to_string_lossy().into_owned())
 }
 /// The Windows Hello prompt on screen, if there is one: by its class, or else by the program
 /// that draws it (a newer Windows may name its window otherwise).
@@ -189,7 +189,7 @@ fn start_verification(message: &str) -> Result<Verification, Consent> {
     use windows::Security::Credentials::UI::{UserConsentVerifier, UserConsentVerifierAvailability};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
-    let available = UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.get());
+    let available = UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join());
     if available != Ok(UserConsentVerifierAvailability::Available) {
         return Err(Consent::Unavailable);
     }
@@ -237,7 +237,7 @@ fn sign(credential: &KeyCredential, data: &[u8]) -> Result<Zeroizing<Vec<u8>>, S
     let buffer = CryptographicBuffer::CreateFromByteArray(data).map_err(|e| e.to_string())?;
     let operation = credential.RequestSignAsync(&buffer).map_err(|e| e.to_string())?;
     focus_prompt();
-    let result = operation.get().map_err(|e| e.to_string())?;
+    let result = operation.join().map_err(|e| e.to_string())?;
     let status = result.Status().map_err(|e| e.to_string())?;
     if status != KeyCredentialStatus::Success {
         return Err(status_error(status));
@@ -258,7 +258,7 @@ pub fn enable(vault_key: &Key, vault_id: &str) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     focus_prompt();
-    let created = operation.get().map_err(|e| e.to_string())?;
+    let created = operation.join().map_err(|e| e.to_string())?;
     let status = created.Status().map_err(|e| e.to_string())?;
     if status != KeyCredentialStatus::Success {
         return Err(status_error(status));
@@ -282,7 +282,7 @@ pub fn unlock(vault_id: &str) -> Result<Key, String> {
         .filter(|stored| stored.vault_id == vault_id)
         .ok_or("Windows Hello is not on for this vault. Use your master password.")?;
     let opened = KeyCredentialManager::OpenAsync(&HSTRING::from(CREDENTIAL))
-        .and_then(|op| op.get())
+        .and_then(|op| op.join())
         .map_err(|e| e.to_string())?;
     let status = opened.Status().map_err(|e| e.to_string())?;
     if status != KeyCredentialStatus::Success {
@@ -318,7 +318,7 @@ pub fn disable() {
     if let Ok(path) = path() {
         crate::account::vault::remove(&path);
     }
-    let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(CREDENTIAL)).and_then(|op| op.get());
+    let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(CREDENTIAL)).and_then(|op| op.join());
 }
 #[cfg(test)]
 mod tests {

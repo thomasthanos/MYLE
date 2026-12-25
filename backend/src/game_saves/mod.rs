@@ -16,6 +16,7 @@ mod scan_cache;
 mod settings;
 mod state;
 mod undo;
+pub(crate) mod watch;
 pub use headless::run_headless_auto_backup;
 pub(crate) use state::GameSavesReservation;
 pub use state::GameSavesState;

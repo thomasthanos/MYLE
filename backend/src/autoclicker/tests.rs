@@ -180,3 +180,17 @@ fn picking_clears_execution_progress_from_an_earlier_run() {
     );
     state.finish(id, Phase::Ready, None);
 }
+
+#[test]
+fn f6_is_held_only_while_the_page_is_open_or_something_runs() {
+    let state = AutoClickerState::default();
+    assert!(!state.wants_hotkey(), "other programs keep their F6");
+    state.0.page_open.store(true, Ordering::Release);
+    assert!(state.wants_hotkey());
+    // Left while it runs: F6 still stops it, and is let go after.
+    let (id, _cancel) = state.begin_pick_request(None).unwrap().unwrap();
+    state.0.page_open.store(false, Ordering::Release);
+    assert!(state.wants_hotkey());
+    state.finish(id, Phase::Stopped, None);
+    assert!(!state.wants_hotkey());
+}

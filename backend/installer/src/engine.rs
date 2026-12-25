@@ -956,7 +956,7 @@ const HELLO_CREDENTIAL: &str = "MakeYourLifeEasier-PasswordVault";
 fn forget_hello_key() {
     use windows::Security::Credentials::KeyCredentialManager;
     use windows::core::HSTRING;
-    let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(HELLO_CREDENTIAL)).and_then(|operation| operation.get());
+    let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(HELLO_CREDENTIAL)).and_then(|operation| operation.join());
 }
 
 fn remove_patiently(path: &Path) {

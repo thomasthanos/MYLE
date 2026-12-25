@@ -1,4 +1,4 @@
-//! Folders for tests, all under `%TEMP%\myle-tests`, one subfolder per test run. A run removes the
+//! Places for tests. Folders: all under `%TEMP%\myle-tests`, one subfolder per test run. A run removes the
 //! folders of runs that ended over an hour ago, so test runs no longer pile up in `%TEMP%`: they
 //! had left hundreds of folders there, one per test that wrote a file.
 use std::path::{Path, PathBuf};
@@ -37,9 +37,50 @@ fn sweep(parent: &Path, mine: &str, keep: Duration) {
         }
     }
 }
+/// A registry key of one test's own under HKEY_CURRENT_USER: gone with the test, also when it fails.
+pub(crate) struct TestKey(String);
+impl TestKey {
+    pub(crate) fn new(name: &str) -> Self {
+        Self::at(format!(r"Software\MYLE-test-{name}-{}", uuid::Uuid::new_v4().simple()))
+    }
+    /// For what Windows treats specially in one place only.
+    pub(crate) fn at(path: String) -> Self {
+        Self(path)
+    }
+    /// Without its root: `Software\…`.
+    pub(crate) fn path(&self) -> &str {
+        &self.0
+    }
+    /// With its root: `HKEY_CURRENT_USER\Software\…`.
+    pub(crate) fn full(&self) -> String {
+        format!(r"HKEY_CURRENT_USER\{}", self.0)
+    }
+    /// Opened for everything, and made if it is not there.
+    pub(crate) fn open(&self) -> winreg::RegKey {
+        use winreg::enums::{DELETE, KEY_READ, KEY_WRITE};
+        user_root().create_subkey_with_flags(&self.0, KEY_READ | KEY_WRITE | DELETE).expect("a key for the test").0
+    }
+}
+impl Drop for TestKey {
+    fn drop(&mut self) {
+        let _ = user_root().delete_subkey_all(&self.0);
+    }
+}
+fn user_root() -> winreg::RegKey {
+    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_test_key_goes_with_its_test() {
+        let key = TestKey::new("own");
+        key.open().create_subkey(r"Inside\Deeper").unwrap();
+        let path = key.path().to_string();
+        assert!(user_root().open_subkey(&path).is_ok());
+        drop(key);
+        assert!(user_root().open_subkey(&path).is_err());
+    }
     #[test]
     fn each_folder_is_new_and_empty() {
         let (one, two) = (temp_dir("x"), temp_dir("x"));

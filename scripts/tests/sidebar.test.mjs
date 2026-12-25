@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { canOpen, isSidebarToggle, nextFocus, pageForShortcut, sections, shortcutOf, tooltipPosition } from "../../frontend/lib/sidebar.ts";
+import { canOpen, isSidebarToggle, nextFocus, pageForShortcut, sections, shortcutOf } from "../../frontend/lib/sidebar.ts";
 // The registry's order and groups (frontend/app/pages/registry.ts).
 const registry = readFileSync(new URL("../../frontend/app/pages/registry.ts", import.meta.url), "utf8");
 const all = [...registry.matchAll(/\{ id: "([a-z-]+)",\s+label: "[^"]+",\s+group: "([a-z]+)",([^\n]*)/g)].map(
@@ -117,21 +117,4 @@ test("arrow keys move through the sidebar and wrap", () => {
   assert.equal(nextFocus(2, 5, "End"), 4);
   assert.equal(nextFocus(2, 5, "Enter"), null);
   assert.equal(nextFocus(0, 0, "ArrowDown"), null);
-});
-test("sidebar tooltip leaves space for its shadow at the bottom and points into the button", () => {
-  const position = tooltipPosition(673, 76, 720);
-  assert.ok(position, "the tooltip must use a viewport-aware position");
-  assert.ok(position.top + 76 <= 688, "32px remain for the shadow and window edge");
-  const arrowY = position.top + position.arrow;
-  assert.ok(arrowY >= 653 && arrowY <= 693, "the arrow still touches the 40px button");
-  assert.ok(position.arrow >= 18 && position.arrow <= 58, "the arrow avoids the rounded corners");
-});
-test("tooltip placement adapts to taller content and keeps middle tooltips centred", () => {
-  const middle = tooltipPosition(300, 100, 720);
-  assert.deepEqual(middle, { top: 250, arrow: 50 });
-  const tall = tooltipPosition(660, 164, 720);
-  assert.ok(tall && tall.top + 164 <= 688);
-  assert.equal(tall.top + tall.arrow, 660);
-  const nearTop = tooltipPosition(50, 104, 720);
-  assert.ok(nearTop && nearTop.top >= 32);
 });

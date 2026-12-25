@@ -3,7 +3,7 @@ use std::io::SeekFrom;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_RANGE, RANGE};
@@ -20,7 +20,28 @@ const SEGMENT_RETRIES: u32 = 3;
 /// Network chunks are small (~16 KB); each write to a Tokio file is a trip
 /// to a blocking thread, so they are gathered first.
 const WRITE_BUFFER: usize = 1024 * 1024;
+/// A client per name, kept for a while: the next request to the same server goes
+/// over the connection that is open. Not for good, because the proxy settings
+/// of Windows are read as it is made.
 pub fn http_client(user_agent: &str) -> Result<reqwest::Client, String> {
+    type Made = std::collections::HashMap<String, (Instant, reqwest::Client)>;
+    static MADE: std::sync::LazyLock<std::sync::Mutex<Made>> = std::sync::LazyLock::new(Default::default);
+    const KEPT: Duration = Duration::from_secs(10 * 60);
+    // A connection belongs to the runtime it was opened in, and each test has its own.
+    if cfg!(test) {
+        return new_client(user_agent);
+    }
+    let mut made = MADE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((at, client)) = made.get(user_agent)
+        && at.elapsed() < KEPT
+    {
+        return Ok(client.clone());
+    }
+    let client = new_client(user_agent)?;
+    made.insert(user_agent.into(), (Instant::now(), client.clone()));
+    Ok(client)
+}
+fn new_client(user_agent: &str) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(user_agent)
         .connect_timeout(CONNECT_TIMEOUT)
@@ -89,8 +110,9 @@ pub(crate) async fn download_reserved(
     dest: &Path,
     size_hint: Option<u64>,
     on_progress: impl FnMut(u64, Option<u64>),
+    is_cancelled: impl Fn() -> bool,
 ) -> Result<(), String> {
-    fetch(client, url, OutputFile::Reserved(dest), size_hint, on_progress, || false, false)
+    fetch(client, url, OutputFile::Reserved(dest), size_hint, on_progress, is_cancelled, false)
         .await
         .map(|_| ())
 }

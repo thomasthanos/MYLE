@@ -99,18 +99,8 @@ pub(crate) fn join_rel(parent: &str, name: &str) -> String {
         format!("{parent}/{name}")
     }
 }
-/// Same folder, the way Windows compares paths.
-pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
-    let text = |path: &Path| {
-        path.to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    text(a) == text(b)
-}
 fn is_skipped_dir(path: &Path, skip: &[PathBuf]) -> bool {
-    skip.iter().any(|dir| same_path(dir, path))
+    skip.iter().any(|dir| crate::paths::same(dir, path))
 }
 fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     if cancelled() { Err(super::CANCELLED.into()) } else { Ok(()) }

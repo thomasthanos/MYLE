@@ -54,28 +54,37 @@ pub async fn game_saves_covers(ids: Vec<u32>, online: bool) -> Result<HashMap<u3
     }
     Ok(found)
 }
+/// What came back for one cover.
+#[derive(Debug, PartialEq)]
+enum Answer {
+    Cover(Vec<u8>),
+    /// Steam has none: not asked for again for a week.
+    None,
+    /// No connection, or Steam was busy: asked for again next time.
+    NotNow,
+}
 async fn store_fetched(
     folder: PathBuf,
-    fetched: impl futures_util::Stream<Item = (u32, Option<Vec<u8>>)>,
+    fetched: impl futures_util::Stream<Item = (u32, Answer)>,
 ) -> HashMap<u32, String> {
     let mut found = HashMap::new();
     let directory = folder.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || std::fs::create_dir_all(directory)).await;
     futures_util::pin_mut!(fetched);
-    while let Some((id, bytes)) = fetched.next().await {
+    while let Some((id, answer)) = fetched.next().await {
         let directory = folder.clone();
         // Save each completed cover before asking the stream for more; only
         // the four active downloads hold raw image bytes in memory.
-        let saved = tauri::async_runtime::spawn_blocking(move || match bytes {
-            Some(bytes) => {
+        let saved = tauri::async_runtime::spawn_blocking(move || match answer {
+            Answer::Cover(bytes) => {
                 let _ = super::atomic::write(&directory.join(format!("{id}.jpg")), &bytes);
                 Some((id, data_url(&bytes)))
             }
-            // Not there (or not now): do not ask again at once.
-            None => {
+            Answer::None => {
                 let _ = std::fs::write(directory.join(format!("{id}.missing")), b"");
                 None
             }
+            Answer::NotNow => None,
         }).await;
         if let Ok(Some((id, url))) = saved {
             found.insert(id, url);
@@ -191,25 +200,32 @@ fn safe_path(path: &str) -> bool {
         && !path.contains("..")
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-./".contains(&b))
 }
-async fn fetch(client: &reqwest::Client, id: u32, path: &str) -> Option<Vec<u8>> {
+async fn fetch(client: &reqwest::Client, id: u32, path: &str) -> Answer {
     let url = format!("{IMAGES}/{id}/{path}");
-    let response = client.get(url).timeout(Duration::from_secs(15)).send().await.ok()?;
-    fetch_response(response).await
+    match client.get(url).timeout(Duration::from_secs(15)).send().await {
+        Ok(response) => fetch_response(response).await,
+        Err(_) => Answer::NotNow,
+    }
 }
-async fn fetch_response(response: reqwest::Response) -> Option<Vec<u8>> {
-    if !response.status().is_success() || response.content_length().is_some_and(|n| n > MAX_COVER as u64) {
-        return None;
+async fn fetch_response(response: reqwest::Response) -> Answer {
+    match response.status().as_u16() {
+        200 => {}
+        403 | 404 | 410 => return Answer::None,
+        _ => return Answer::NotNow,
+    }
+    if response.content_length().is_some_and(|n| n > MAX_COVER as u64) {
+        return Answer::None;
     }
     let mut bytes = Vec::new();
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
-        let chunk = chunk.ok()?;
+        let Ok(chunk) = chunk else { return Answer::NotNow };
         if chunk.len() > MAX_COVER - bytes.len() {
-            return None;
+            return Answer::None;
         }
         bytes.extend_from_slice(&chunk);
     }
-    is_cover(&bytes).then_some(bytes)
+    if is_cover(&bytes) { Answer::Cover(bytes) } else { Answer::None }
 }
 fn data_url(bytes: &[u8]) -> String {
     format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))
@@ -278,7 +294,23 @@ mod tests {
         let response = crate::download::http_client("test").unwrap()
             .get(format!("http://{address}/cover.jpg")).send().await.unwrap();
         let cover = tokio::time::timeout(Duration::from_secs(2), fetch_response(response)).await;
-        assert!(cover.expect("oversized chunked bodies must stop at the cover limit").is_none());
+        assert_eq!(cover.expect("oversized chunked bodies must stop at the cover limit"), Answer::None);
+    }
+    #[tokio::test]
+    async fn only_steam_itself_says_that_a_game_has_no_cover() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let client = crate::download::http_client("test").unwrap();
+        for (status, answer) in [("404 Not Found", Answer::None), ("503 Service Unavailable", Answer::NotNow)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0u8; 2048]).await;
+                let _ = socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await;
+            });
+            let response = client.get(format!("http://{address}/cover.jpg")).send().await.unwrap();
+            assert_eq!(fetch_response(response).await, answer, "{status}");
+        }
     }
     #[tokio::test]
     async fn a_finished_cover_is_saved_while_other_covers_are_still_pending() {
@@ -290,7 +322,7 @@ mod tests {
         let mut jpeg = vec![0xFF, 0xD8, 0xFF];
         jpeg.resize(4096, 0);
         let first = jpeg.clone();
-        let fetched = futures_util::stream::once(async move { (1, Some(first)) })
+        let fetched = futures_util::stream::once(async move { (1, Answer::Cover(first)) })
             .chain(futures_util::stream::once(async move {
                 let saved = tokio::time::timeout(Duration::from_millis(500), async {
                     while !waiting.exists() {
@@ -298,11 +330,13 @@ mod tests {
                     }
                 }).await.is_ok();
                 checked.store(saved, Ordering::Relaxed);
-                (2, None)
-            }));
+                (2, Answer::None)
+            }))
+            .chain(futures_util::stream::once(async { (3, Answer::NotNow) }));
         let found = store_fetched(folder.clone(), fetched).await;
         assert_eq!(found.get(&1), Some(&data_url(&jpeg)));
         assert!(folder.join("2.missing").exists());
+        assert!(!folder.join("3.missing").exists(), "without a connection nothing is known about it");
         let _ = std::fs::remove_dir_all(&folder);
         assert!(observed.load(Ordering::Relaxed), "the first completed cover was held until all downloads finished");
     }
@@ -368,9 +402,9 @@ mod tests {
         for id in [1245620, 3669870, 3751950] {
             let path = paths.get(&id).cloned().unwrap_or_else(|| COVER.to_string());
             let cover = fetch(&client, id, &path).await;
-            assert!(cover.is_some_and(|cover| is_cover(&cover)), "{id}: {path}");
+            assert!(matches!(cover, Answer::Cover(_)), "{id}: {path}");
         }
-        assert!(fetch(&client, 1, COVER).await.is_none(), "no such app");
+        assert_eq!(fetch(&client, 1, COVER).await, Answer::None, "no such app");
     }
     #[test]
     fn legacy_none_markers_are_cleaned_up() {

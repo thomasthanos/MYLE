@@ -20,21 +20,21 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    font-size: 11.5px;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--tone);
   }
 
   .weak {
-    --tone: var(--bad, #ff8f8f);
+    --tone: var(--danger);
   }
 
   .fair {
-    --tone: var(--notice, #ffc466);
+    --tone: var(--warn);
   }
 
   .strong {
-    --tone: var(--good, #5fd99a);
+    --tone: var(--ok);
   }
 
   .bars {

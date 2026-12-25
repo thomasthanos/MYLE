@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 /* "googleDrive", "mega", "dropbox", "oneDrive", or "sync:<app>" for any other app with a Windows sync root (iCloud, Box, Nextcloud…). */
 export type CloudProvider = string;
-export interface CloudFolder { path: string; label: string }
+interface CloudFolder { path: string; label: string }
 export interface CloudStatus {
   provider: CloudProvider;
   name: string;
@@ -24,7 +24,7 @@ export interface CloudProgress {
   waitingForDrive: boolean;
 }
 /* Google Drive's cache: cleared (with its size before), already empty, or not cleared because Drive's storage window wasn't opened. */
-export type DriveCache = { state: "cleared"; size: string | null } | { state: "empty" } | { state: "notOpen" };
+type DriveCache = { state: "cleared"; size: string | null } | { state: "empty" } | { state: "notOpen" };
 export interface CloudOutcome extends Omit<CloudProgress, "current" | "waitingForDrive"> {
   cancelled: boolean;
   errors: string[];

@@ -2,6 +2,7 @@
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{Duration, SystemTime};
 use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 use crate::apps::custom::expand_env;
@@ -18,6 +19,9 @@ pub struct Target {
     pub program: &'static str,
     /// While one of these programs runs, the folder is left alone.
     pub running: &'static [&'static str],
+    /// What was made or changed within the last day stays: a setup or a
+    /// download may still need it.
+    pub fresh_stays: bool,
 }
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
@@ -44,16 +48,24 @@ const fn folder(dir: &'static str) -> Target {
         admin: false,
         program: "",
         running: &[],
+        fresh_stays: false,
     }
 }
 const fn admin_folder(dir: &'static str) -> Target {
-    Target {
-        dir,
-        patterns: &[],
-        admin: true,
-        program: "",
-        running: &[],
-    }
+    Target { admin: true, ..folder(dir) }
+}
+const fn in_use_for_a_day(target: Target) -> Target {
+    Target { fresh_stays: true, ..target }
+}
+/// How long a temporary file counts as still needed.
+const FRESH: Duration = Duration::from_secs(24 * 60 * 60);
+/// Whether something with these dates stays. Both count: a setup unpacks files
+/// with the dates they were packed with. A date to come says nothing.
+pub(super) fn is_fresh(made: Option<SystemTime>, changed: Option<SystemTime>, now: SystemTime) -> bool {
+    [made, changed].into_iter().flatten().any(|time| now.duration_since(time).is_ok_and(|age| age < FRESH))
+}
+fn stays(target: &Target, meta: &std::fs::Metadata, now: SystemTime) -> bool {
+    target.fresh_stays && is_fresh(meta.created().ok(), meta.modified().ok(), now)
 }
 /// Windows' own places, then the caches of known programs.
 pub static CATEGORIES: LazyLock<Vec<Category>> =
@@ -63,11 +75,11 @@ const WINDOWS: &[Category] = &[
     Category {
         id: "temp",
         title: "Temporary Files",
-        description: "Remove system and user temporary files.",
+        description: "Remove temporary files that nothing touched for a day.",
         hint: "Windows + user temp folders",
         icon: "temp",
         opt_in: false,
-        kind: Kind::Folders(&[folder(r"%TEMP%"), admin_folder(r"C:\Windows\Temp")]),
+        kind: Kind::Folders(&[in_use_for_a_day(folder(r"%TEMP%")), in_use_for_a_day(admin_folder(r"C:\Windows\Temp"))]),
     },
     Category {
         id: "prefetch",
@@ -109,6 +121,7 @@ const WINDOWS: &[Category] = &[
             admin: false,
             program: "",
             running: &[],
+            fresh_stays: false,
         }]),
     },
     Category {
@@ -167,28 +180,7 @@ impl Target {
 /// The programs running now, by file name in lower case; `None` when Windows
 /// does not say.
 pub fn running_programs() -> Option<std::collections::HashSet<String>> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
-    let mut names = std::collections::HashSet::new();
-    // SAFETY: plain calls; `entry` says its own size and the snapshot handle is closed below.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot.is_null() || snapshot as isize == -1 {
-            return None;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-        while more {
-            let length = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            names.insert(String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase());
-            more = Process32NextW(snapshot, &mut entry) != 0;
-        }
-        CloseHandle(snapshot);
-    }
-    Some(names)
+    Some(crate::processes::all()?.into_iter().map(|process| process.name.to_lowercase()).collect())
 }
 /// The folders listed above, resolved once. Every delete is checked against
 /// them, so a bug elsewhere still cannot reach the rest of the disk.
@@ -308,17 +300,21 @@ pub struct Measured {
     pub locked: bool,
 }
 /// Adds up what a target holds, without touching anything.
-pub fn measure(target: &Target) -> Measured {
+pub fn measure(target: &Target, stop: &(impl Fn() -> bool + ?Sized)) -> Measured {
     let mut out = Measured::default();
+    let now = SystemTime::now();
     for dir in target.paths().into_iter().filter(|dir| dir.exists()) {
         walk(
             &dir,
             target.patterns,
-            &mut |_path, size| {
-                out.bytes += size;
-                out.files += 1;
+            &mut |_path, meta| {
+                if !stays(target, meta, now) {
+                    out.bytes += meta.len();
+                    out.files += 1;
+                }
             },
             &mut out.locked,
+            stop,
         );
     }
     out
@@ -357,11 +353,17 @@ pub fn clean(target: &Target) -> Cleaned {
 fn clean_folder(dir: &Path, target: &Target, allowed: &Allowed, out: &mut Cleaned) {
     let mut folders = std::collections::HashMap::new();
     let mut files = Vec::new();
+    let now = SystemTime::now();
     walk(
         dir,
         target.patterns,
-        &mut |path, size| files.push((path, size)),
+        &mut |path, meta| {
+            if !stays(target, meta, now) {
+                files.push((path, meta.len()));
+            }
+        },
         &mut out.locked,
+        &|| false,
     );
     for (path, size) in files {
         let link = path
@@ -405,7 +407,9 @@ fn clean_folder(dir: &Path, target: &Target, allowed: &Allowed, out: &mut Cleane
         collect_dirs(dir, &mut dirs, &mut out.locked);
         dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
         for path in dirs {
-            if allowed.contains(&path) {
+            // Emptying it a moment ago changed its date: only when it was made counts.
+            let fresh = target.fresh_stays && is_fresh(std::fs::metadata(&path).and_then(|meta| meta.created()).ok(), None, now);
+            if !fresh && allowed.contains(&path) {
                 let _ = std::fs::remove_dir(path);
             }
         }
@@ -418,10 +422,19 @@ pub(super) fn is_in_use(error: &std::io::Error) -> bool {
     )
 }
 /// Visits every matching file under `dir`. Symlinks and junctions are reported
-/// as files (so they are unlinked, never followed).
-fn walk(dir: &Path, patterns: &[&str], visit: &mut impl FnMut(PathBuf, u64), locked: &mut bool) {
+/// as files (so they are unlinked, never followed). `stop` ends it early.
+fn walk(
+    dir: &Path,
+    patterns: &[&str],
+    visit: &mut impl FnMut(PathBuf, &std::fs::Metadata),
+    locked: &mut bool,
+    stop: &(impl Fn() -> bool + ?Sized),
+) {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
+        if stop() {
+            return;
+        }
         let entries = match std::fs::read_dir(&current) {
             Ok(entries) => entries,
             Err(e) => {
@@ -444,7 +457,7 @@ fn walk(dir: &Path, patterns: &[&str], visit: &mut impl FnMut(PathBuf, u64), loc
             }
             let name = entry.file_name();
             if matches(&name.to_string_lossy(), patterns) {
-                visit(path, meta.len());
+                visit(path, &meta);
             }
         }
     }
@@ -559,6 +572,7 @@ mod tests {
             admin: false,
             program: "",
             running: &[],
+            fresh_stays: false,
         };
         let cleaned = clean(&target);
         assert_eq!(cleaned.skipped, 0, "{cleaned:?}");
@@ -595,8 +609,9 @@ mod tests {
             admin: false,
             program: "Browser",
             running: &[],
+            fresh_stays: false,
         };
-        assert_eq!(measure(&target).files, 2);
+        assert_eq!(measure(&target, &|| false).files, 2);
         let cleaned = clean(&target);
         assert_eq!((cleaned.files, cleaned.skipped), (2, 0));
         for kept in [r"Default\Cache", r"Default\Cookies", r"Default\Login Data", r"elsewhere\c", r"Cache\d"] {
@@ -623,6 +638,30 @@ mod tests {
         assert!(matches("exact.log", &["exact.log"]));
     }
     #[test]
+    fn temporary_files_of_the_last_day_stay() {
+        use std::os::windows::fs::FileTimesExt;
+        let root = crate::test_dirs::temp_dir("clean-fresh");
+        let day = |days: u64| SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60 + 60);
+        let write = |name: &str, made: SystemTime, changed: SystemTime| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"xx").unwrap();
+            let times = std::fs::FileTimes::new().set_created(made).set_modified(changed);
+            std::fs::File::options().write(true).open(&path).unwrap().set_times(times).unwrap();
+        };
+        write("old.tmp", day(3), day(2));
+        write("written-now.log", day(3), day(0));
+        write("unpacked-now/lib.dll", day(0), day(900));
+        let target = Target { dir: Box::leak(root.to_string_lossy().into_owned().into_boxed_str()), ..in_use_for_a_day(folder("")) };
+        assert_eq!(measure(&target, &|| false).files, 1, "the page shows only what goes");
+        assert_eq!(measure(&target, &|| true).files, 0, "stopped before it began");
+        let cleaned = clean(&target);
+        assert_eq!((cleaned.files, cleaned.skipped), (1, 0));
+        assert!(!root.join("old.tmp").exists());
+        assert!(root.join("written-now.log").exists() && root.join("unpacked-now/lib.dll").exists());
+        assert!(find("temp").unwrap().targets().iter().all(|target| target.fresh_stays));
+    }
+    #[test]
     fn cleaning_empties_a_folder_but_keeps_it_and_skips_open_files() {
         // A folder inside %TEMP%, so it is inside an allowed root.
         let root = PathBuf::from(expand_env("%TEMP%"))
@@ -644,8 +683,9 @@ mod tests {
             admin: false,
             program: "",
             running: &[],
+            fresh_stays: false,
         };
-        let measured = measure(&target);
+        let measured = measure(&target, &|| false);
         assert_eq!((measured.bytes, measured.files), (1502, 3));
         let cleaned = clean(&target);
         assert_eq!(cleaned.files, 2, "the open file is skipped");

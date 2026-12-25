@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use tokio::io::AsyncWriteExt;
-use super::models::GameSavesSettings;
+use super::models::{CustomGame, GameSavesSettings};
 use super::{atomic, settings};
 const ENGINE_NAME: &str = "ludusavi.exe";
 /// `ludusavi --version` per executable. The page asks for it on every visit,
@@ -15,6 +15,8 @@ pub(crate) struct Engine {
     executable: PathBuf,
     config_dir: PathBuf,
     bundled_manifest: Option<PathBuf>,
+    /// Behind everything else the PC does: a check nobody asked for.
+    quiet: bool,
 }
 #[derive(Debug)]
 pub(crate) struct EngineOutput {
@@ -37,7 +39,11 @@ impl Engine {
             executable,
             config_dir: settings::engine_config_dir(app)?,
             bundled_manifest,
+            quiet: false,
         })
+    }
+    pub(crate) fn quietly(self, quiet: bool) -> Self {
+        Self { quiet, ..self }
     }
     pub(crate) fn headless(config_root: PathBuf) -> Result<Self, String> {
         let executable = resolve_executable(None)?;
@@ -46,6 +52,7 @@ impl Engine {
             executable,
             config_dir: config_root.join("ludusavi"),
             bundled_manifest,
+            quiet: true,
         })
     }
     pub(crate) fn manifest_path(&self) -> PathBuf {
@@ -144,6 +151,10 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if self.quiet {
+            use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+            command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+        }
         let mut child = command.spawn().map_err(|e| {
             format!(
                 "Could not start the Game Saves engine ({}): {e}",
@@ -351,11 +362,11 @@ fn render_config(settings: &GameSavesSettings) -> String {
             ));
         }
     }
-    if settings.custom_games.is_empty() {
+    if !settings.custom_games.iter().any(CustomGame::is_here) {
         out.push_str("customGames: []\n");
     } else {
         out.push_str("customGames:\n");
-        for game in &settings.custom_games {
+        for game in settings.custom_games.iter().filter(|game| game.is_here()) {
             out.push_str(&format!(
                 "  - name: {}\n    integration: override\n    ignore: false\n    files:\n",
                 yaml_string(&game.name)
@@ -439,6 +450,7 @@ mod tests {
             paths: vec![r"C:\Saves\My Game".into()],
             install_path: Some(r"D:\Games\My Game".into()),
             auto_backup: true,
+            elsewhere: Vec::new(),
         });
         settings.path_mappings.push(RestorePathMapping {
             game_id: "x".into(),

@@ -24,7 +24,7 @@ async function harness({ pending = true, supported = true, requestAfterSetup = f
   let mount, onFocus;
   const calls = [], notices = [];
   const context = vm.createContext({
-    require, exports: {}, isTauri: () => true,
+    require, exports: {}, isTauri: () => true, errorMessage: (error) => error instanceof Error ? error.message : String(error),
     onMount: (callback) => { mount = callback; },
     getCurrentWindow: () => ({
       onFocusChanged: (callback) => { onFocus = callback; return Promise.resolve(() => {}); },

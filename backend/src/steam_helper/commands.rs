@@ -95,7 +95,7 @@ pub async fn steam_helper_row(
 }
 /// Hands a game to Steam's own install window, which adds it to the library. Takes only a number,
 /// so nothing else can be opened through it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn steam_helper_install(app: tauri::AppHandle, appid: u32) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     app.opener().open_url(install_url(appid), None::<&str>).map_err(|_| "Steam could not be opened.".to_string())

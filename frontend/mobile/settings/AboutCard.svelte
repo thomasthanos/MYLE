@@ -56,11 +56,11 @@
 <style>
   .app { display: grid; gap: 3px; }
 
-  b { font-size: 14px; font-weight: 600; }
+  b { font-size: var(--fs-md); font-weight: 600; }
 
-  small { color: var(--text-2); font-size: 12.5px; line-height: 1.4; }
+  small { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.4; }
 
-  .available { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; font-size: 13.5px; }
+  .available { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; font-size: var(--fs-md); }
 
   .btn { min-height: 48px; }
 </style>

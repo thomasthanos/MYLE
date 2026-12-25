@@ -4,11 +4,12 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Link from "@lucide/svelte/icons/link";
   import Plus from "@lucide/svelte/icons/plus";
-  import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
+  import SearchField from "../../../lib/components/SearchField.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api, type WindowsMatch } from "./api";
   import { passwords as p } from "./state.svelte";
+  import { errorMessage } from "../../../lib/errors";
 
   let { hotkey }: { hotkey: string | null | undefined } = $props();
 
@@ -68,7 +69,7 @@
       await api.windowsFill(id, field);
       p.windowsTarget = null;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorMessage(error));
     } finally {
       busy = false;
     }
@@ -83,7 +84,7 @@
       query = "";
       toast.success(`Linked to ${p.windowsTarget?.exe ?? "the program"}. Fill it in now.`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorMessage(error));
     } finally {
       busy = false;
     }
@@ -94,6 +95,8 @@
     if (!target) return;
     p.panel = { kind: "edit", id: null, program: { exe: target.path, name: programName } };
   }
+
+  const focus = (element: HTMLElement) => element.querySelector("input")?.focus();
 </script>
 
 {#if p.windowsTarget}
@@ -118,7 +121,7 @@
       <div class="row" class:legacy={!exact}>
         <span class="name">
           <strong>{entry.title}</strong><small>{entry.username || "No user name"}</small>
-          {#if !exact}<small class="guidance">Linked by file name only, which is not enough to fill: link it to this program.</small>{/if}
+          {#if !exact}<small class="wrong">Linked by file name only, which is not enough to fill: link it to this program.</small>{/if}
         </span>
         {#if !exact}
           <button class="btn small" disabled={busy} onclick={() => link(entry.id)}><Link size={13} /> Link to this program</button>
@@ -140,84 +143,66 @@
         <button class="btn small" onclick={() => (linking = true)}><Link size={13} /> Link a login…</button>
       </div>
     {:else if !linking}
-      <button class="more" onclick={() => (linking = true)}><Link size={12} /> Link another login…</button>
+      <button class="btn small more" onclick={() => (linking = true)}><Link size={12} /> Link another login…</button>
     {/if}
 
     {#if linking}
       <div class="linking">
-        <label class="search">
-          <Search size={13} />
-          <!-- svelte-ignore a11y_autofocus -->
-          <input bind:value={query} placeholder="Find the login for {programName}" spellcheck="false" autofocus />
-        </label>
+        <span class="search" {@attach focus}><SearchField label="Search the login for {programName}" bind:value={query} /></span>
         {#each candidates as entry (entry.id)}
           <div class="row">
             <span class="name"><strong>{entry.title}</strong><small>{entry.username || "No user name"}</small></span>
             <button class="btn small" disabled={busy} onclick={() => link(entry.id)}><Link size={13} /> Link</button>
           </div>
         {:else}
-          <p class="note">No login matches. <button class="text-btn" onclick={newLogin}>Make a new one</button></p>
+          <p class="note">No login matches. <button class="link" onclick={newLogin}>Make a new one</button></p>
         {/each}
-        <button class="more" onclick={() => ((linking = false), (query = ""))}>Cancel</button>
+        <button class="btn small more" onclick={() => ((linking = false), (query = ""))}>Cancel</button>
       </div>
     {/if}
   </div>
 {/if}
 
 <style>
-  .windows-fill { display: grid; gap: 8px; padding: 11px 13px; border: 1px solid rgb(var(--accent-rgb) / 0.34); border-radius: 12px; background: rgb(var(--accent-rgb) / 0.09); }
+  .windows-fill { display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--sunk); }
 
   .head,
   .row,
-  .empty { display: flex; align-items: center; gap: 10px; }
+  .empty { display: flex; align-items: center; gap: 8px; }
+
+  .head > :global(svg) { flex: none; margin-right: 4px; color: var(--text-3); }
 
   .head > span,
-  .name { display: grid; flex: 1; min-width: 0; gap: 2px; }
+  .name { display: grid; flex: 1; min-width: 0; }
 
   .head strong,
-  .name strong { color: var(--text-1); font-size: 12.5px; }
+  .name strong { font-size: var(--fs-md); }
 
-  .head small,
-  .name small,
+  small,
   .empty,
-  .note { color: var(--text-3); font-size: 11.5px; }
+  .note { color: var(--text-3); font-size: var(--fs-sm); }
 
-  .path { overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+  .path { overflow: hidden; color: var(--text-2); font-family: var(--font-mono); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 
-  .row { padding: 7px 0 0 27px; border-top: 1px solid rgb(255 255 255 / 0.06); }
+  .row { padding: 10px 0 0 29px; border-top: 1px solid var(--line); }
 
-  .row.legacy { opacity: 0.85; }
+  .wrong { color: var(--warn); }
 
-  .guidance { color: var(--notice, #ffd08a) !important; }
-
-  .empty { flex-wrap: wrap; padding: 4px 0 0 27px; }
+  .empty { flex-wrap: wrap; padding-left: 29px; }
 
   .empty span { flex: 1; }
 
-  .more,
-  .text-btn { display: inline-flex; align-items: center; gap: 5px; justify-self: start; margin-left: 27px; color: rgb(var(--accent-soft-rgb)); font-size: 11.5px; }
+  .more { justify-self: start; margin-left: 29px; }
 
-  .text-btn { margin: 0; }
+  .linking { display: grid; gap: 10px; }
 
-  .more:hover,
-  .text-btn:hover { text-decoration: underline; }
+  .search { display: flex; margin-left: 29px; }
 
-  .linking { display: grid; gap: 6px; }
-
-  .search { display: flex; align-items: center; gap: 7px; height: 32px; margin-left: 27px; padding: 0 10px; border: 1px solid rgb(255 255 255 / 0.1); border-radius: 9px; background: rgb(0 0 0 / 0.2); color: var(--text-3); }
-
-  .search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text-1); font: inherit; font-size: 12.5px; }
-
-  .note { margin: 0 0 0 27px; }
+  .note { margin-left: 29px; }
 
   @container vault (max-width: 640px) {
-    .row {
-      flex-wrap: wrap;
-      padding-left: 0;
-    }
+    .row { flex-wrap: wrap; padding-left: 0; }
 
-    .name {
-      flex-basis: 100%;
-    }
+    .name { flex-basis: 100%; }
   }
 </style>

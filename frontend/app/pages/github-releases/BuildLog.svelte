@@ -7,9 +7,11 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import ProgressBar from "../../../lib/components/ProgressBar.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import { githubReleasesApi as api, messageOf, type Diagnostic } from "./api";
-  import { duration, type BuildSession } from "./state.svelte";
+  import { type BuildSession } from "./state.svelte";
+  import { formatDuration } from "../../../lib/format";
 
   let {
     session,
@@ -60,14 +62,7 @@
   }
 </script>
 
-<div class="progress" role="progressbar" aria-valuenow={Math.round(session.percent)} aria-valuemin="0" aria-valuemax="100">
-  <div
-    class="bar-fill"
-    class:done={session.outcome?.ok}
-    class:failed={session.outcome && !session.outcome.ok && !session.outcome.cancelled}
-    style="width: {Math.max(session.percent, session.running ? 2 : 0)}%"
-  ></div>
-</div>
+<ProgressBar value={Math.max(session.percent, session.running ? 2 : 0) / 100} label="Build progress" done={session.outcome?.ok} failed={!!session.outcome && !session.outcome.ok && !session.outcome.cancelled} />
 <div class="status-line">
   {#if session.running}
     <LoaderCircle size={13} class="spin" />
@@ -78,7 +73,7 @@
   {:else if session.outcome?.ok}
     <CircleCheck size={13} class="ok" />
     <span>
-      {session.install ? "Installed" : "Built"} in {duration(session.outcome.durationMs)}{session.outcome.warnings
+      {session.install ? "Installed" : "Built"} in {formatDuration(session.outcome.durationMs / 1000)}{session.outcome.warnings
         ? ` with ${session.outcome.warnings} ${session.outcome.warnings === 1 ? "warning" : "warnings"}`
         : ""}.
     </span>
@@ -121,7 +116,7 @@
     </div>
   {/if}
   {#each shown as line (line.index)}
-    <div class="line" class:err={line.err} class:error={line.severity === "error"} class:warning={line.severity === "warning"}>{line.text}</div>
+    <div class="line" class:error={line.severity === "error"} class:warning={line.severity === "warning"}>{line.text}</div>
   {/each}
 </div>
 <div class="log-foot">
@@ -134,55 +129,44 @@
 </div>
 
 <style>
-  .progress,
   .status-line,
   .problems,
   .log-foot { flex: none; }
 
-  .progress { height: 6px; overflow: hidden; border-radius: 999px; background: rgb(255 255 255 / 0.07); }
-
-  .bar-fill { height: 100%; border-radius: inherit; background: var(--accent-grad); transition: width 0.4s var(--ease-out); }
-
-  .bar-fill.done { background: var(--good, #3ecf8e); }
-
-  .bar-fill.failed { background: var(--stop, #e5484d); }
-
-  .status-line { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12.3px; }
+  .status-line { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: var(--fs-md); }
 
   .status-line em { color: var(--text-3); font-style: normal; }
 
   .status-line span { min-width: 0; }
 
-  .problems-toggle { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: rgb(var(--notice-rgb, 255 196 92) / 0.14); color: var(--notice, #ffd08a); font-size: 11.5px; }
+  .problems-toggle { margin-left: auto; padding: 2px 8px; border-radius: var(--radius-xs); background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); font-size: var(--fs-sm); }
 
-  .problems-toggle.bad { background: rgb(var(--bad-rgb, 229 72 77) / 0.16); color: var(--bad, #ff9d9d); }
+  .problems-toggle.bad { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
 
-  .problems { display: grid; gap: 3px; max-height: min(220px, 30vh); padding: 6px; overflow: auto; border: 1px solid rgb(255 255 255 / 0.06); border-radius: 10px; background: rgb(0 0 0 / 0.18); }
+  .problems { display: grid; gap: 3px; max-height: min(220px, 30vh); padding: 6px; overflow: auto; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); }
 
-  .problem { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; text-align: left; font-size: 12px; }
+  .problem { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-xs); text-align: left; font-size: var(--fs-sm); }
 
   .problem:hover:not(:disabled) { background: var(--hover); }
 
   .problem:disabled { cursor: default; }
 
-  .p-error { color: var(--bad, #ff9d9d); }
+  .p-error { color: var(--danger); }
 
-  .p-warning { color: var(--notice, #ffd08a); }
+  .p-warning { color: var(--warn); }
 
   .msg { flex: 1; min-width: 0; overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
 
   .where,
-  .code { flex: none; color: var(--text-3); font-family: var(--font-mono); font-size: 10.5px; }
+  .code { flex: none; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-xs); }
 
-  .log { flex: 1; min-height: 160px; padding: 10px 12px; overflow: auto; border-radius: 10px; background: rgb(0 0 0 / 0.35); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; }
+  .log { flex: 1; min-height: 160px; padding: 10px 12px; overflow: auto; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.55; }
 
   .line { color: var(--text-2); white-space: pre-wrap; word-break: break-all; }
 
-  .line.err { color: #d8c8c8; }
+  .line.error { color: var(--danger); }
 
-  .line.error { color: var(--bad, #ff9d9d); }
-
-  .line.warning { color: var(--notice, #ffd08a); }
+  .line.warning { color: var(--warn); }
 
   .dropped { margin-bottom: 6px; color: var(--text-3); font-style: italic; }
 
@@ -190,9 +174,8 @@
 
   .log.compact { flex: none; height: 240px; }
 
-  .link { padding: 0; color: rgb(var(--accent-soft-rgb)); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
-  .status-line :global(.ok) { color: var(--good, #3ecf8e); }
+  .status-line :global(.ok) { color: var(--ok); }
 
-  .status-line :global(.bad) { color: var(--bad, #ff7b7b); }
+  .status-line :global(.bad) { color: var(--danger); }
 </style>

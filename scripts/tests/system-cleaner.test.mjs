@@ -188,6 +188,7 @@ async function scanAll(downloadItems = [], { elevated = false, deferScan = false
 const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 test.beforeEach(() => {
   storage.clear();
+  state.reloadSelection(); // what an earlier test unticked is forgotten
   Object.assign(cleanerApi, original);
   cleanerApi.isElevated = async () => false;
   scans = 0;
@@ -232,14 +233,47 @@ test("confirming Downloads cleanup sends only the scanned candidates", async () 
 
   const cleaning = state.clean();
   assert.equal(confirmState.current.title, "Clean Downloads?");
-  assert.match(confirmState.current.message, /1 Downloads item will be permanently deleted/);
-  assert.doesNotMatch(confirmState.current.message, /old\.zip/);
+  assert.match(confirmState.current.message, /Deleted from Downloads for good \(1 item\):\n• old\.zip, 1\.0 KB/);
   assert.equal(deletedPaths, undefined);
   confirmState.answer(true);
   await cleaning;
 
   assert.deepEqual(deletedPaths, [path]);
   assert.equal(state.celebration.freed, 1024);
+});
+test("the question names what goes from Downloads, and counts the rest", async () => {
+  await scanAll(Array.from({ length: 13 }, (_, index) => ({ path: `D:\\Downloads\\${index}`, name: `file ${index}`, size: 1024, changed: 0, isDir: index === 0 })));
+  state.toggle("downloads");
+  const cleaning = state.clean();
+  await settle();
+  const { message } = confirmState.current;
+  assert.match(message, /\(13 items\):\n• file 0 \(folder\), 1\.0 KB\n• file 1, 1\.0 KB\n/);
+  assert.match(message, /• file 9, 1\.0 KB\n• and 3 more/);
+  assert.doesNotMatch(message, /file 10/);
+  confirmState.answer(false);
+  await cleaning;
+});
+test("a scan can be stopped, and what comes in after that is not listened to", async () => {
+  await scanAll([], { deferScan: true });
+  let end, emit, stops = 0;
+  cleanerApi.cancelScan = async () => { stops++; };
+  cleanerApi.scan = (onEvent) => { emit = onEvent; return new Promise((resolve) => { end = resolve; }); };
+  const scanning = state.scan();
+  emit(measureEvent("temp"));
+  assert.equal(state.total, 1_000);
+  state.cancelScan();
+  assert.equal(stops, 1);
+  assert.deepEqual([state.phase, state.scanned, state.total], ["idle", false, 0], "back to before the scan, at once");
+  emit(measureEvent("recycle-bin"));
+  end({ bytes: 5_000, locked: [], cancelled: true });
+  await scanning;
+  await settle();
+  assert.deepEqual([state.scanned, state.total, state.selected.size, toast.visible.length], [false, 0, 0, 0]);
+  // And the next one works as always.
+  await scanAll();
+  assert.equal(state.total, 5_000);
+  state.cancelScan();
+  assert.equal(stops, 1, "nothing runs: nothing to stop");
 });
 test("a category that costs the user something is ticked only from its card", async () => {
   const withCaches = [...categories, { id: "shader-cache", title: "Graphics Shader Cache", description: "", hint: "NVIDIA", icon: "shader-cache", mayNeedAdmin: false, adminOnly: false, optIn: true }];
@@ -301,15 +335,22 @@ test("a scan ticks the available categories, so one click is left to do", async 
   assert.equal(state.selectedBytes, 5_000);
   assert.equal(state.total, 5_000);
 });
-test("a scan leaves a tick the user made before it alone", async () => {
+test("a scan ticks what it finds, except what the user unticked by hand", async () => {
   state.selected.add("recycle-bin");
   await scanAll();
   assert.deepEqual([...state.selected].sort(), ["recycle-bin", "temp"]);
-  // The point of the feature: one Clean click after any scan.
-  state.toggle("temp");
-  assert.equal(state.selected.has("temp"), false, "unticking takes it out of the run");
+  state.toggle("recycle-bin");
+  assert.equal(state.selected.has("recycle-bin"), false, "unticking takes it out of the run");
   await state.scan();
-  assert.equal(state.allSelected, true, "and the next scan ticks everything again");
+  assert.deepEqual([...state.selected], ["temp"], "and out of the ones after it");
+  assert.deepEqual(JSON.parse(storage.get("cleaner.unticked")), ["recycle-bin"], "after a restart as well");
+  state.toggle("recycle-bin");
+  await state.scan();
+  assert.equal(state.allSelected, true, "until it is ticked again");
+  // "Deselect all" is about this run, not about each of them.
+  state.toggleAll();
+  await state.scan();
+  assert.equal(state.allSelected, true);
 });
 test("declining administrator access excludes system-only categories from selection and cleanup", async () => {
   cleanerApi.categories = async () => categories;

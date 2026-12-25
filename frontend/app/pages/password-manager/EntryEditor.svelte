@@ -12,12 +12,13 @@
   import X from "@lucide/svelte/icons/x";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import Popover from "../../../lib/components/Popover.svelte";
-  import { confirm } from "../../../lib/confirm.svelte";
+  import { errorMessage } from "../../../lib/errors";
   import { MOBILE } from "../../../lib/platform";
   import { scanner } from "../../../mobile/camera.svelte";
   import { passwordsApi as api, type AppLink, type Strength, type TotpInfo } from "./api";
+  import FolderField from "./FolderField.svelte";
   import Generator from "./Generator.svelte";
-  import { iconHost, passwords as p } from "./state.svelte";
+  import { iconHost, passwords as p, type Draft } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
 
   /** The website fields as saved: trimmed, empty ones dropped, each address once. */
@@ -29,27 +30,32 @@
   const existing = untrack(() => (id ? p.entry(id) : null));
   /** A new login for the Windows program the hotkey was pressed in. */
   const program = untrack(() => (!id && p.panel.kind === "edit" ? p.panel.program : undefined));
-  let title = $state(existing?.title ?? program?.name ?? "");
-  let username = $state(existing?.username ?? "");
+  /** What was being written here when the page was left, or the vault locked. */
+  const kept = untrack(() => p.draftOf(id));
+  const before = kept ?? existing;
+  let title = $state(before?.title ?? program?.name ?? "");
+  let username = $state(before?.username ?? "");
   /** `null` until typed or loaded: an unchanged password is not sent back. */
-  let password = $state<string | null>(null);
-  let urls = $state<string[]>(existing?.urls.length ? [...existing.urls] : [""]);
-  let apps = $state<AppLink[]>(existing ? existing.apps.map((a) => ({ ...a })) : program ? [{ ...program }] : []);
-  let notes = $state(existing?.notes ?? "");
-  let folder = $state(existing?.folder ?? "");
-  let favorite = $state(existing?.favorite ?? false);
+  let password = $state<string | null>(kept?.password ?? null);
+  let urls = $state<string[]>(before?.urls.length ? [...before.urls] : [""]);
+  let apps = $state<AppLink[]>(before ? before.apps.map((a) => ({ ...a })) : program ? [{ ...program }] : []);
+  let notes = $state(before?.notes ?? "");
+  // A new login goes where the list is looking.
+  let folder = $state(before?.folder ?? untrack(() => (id ? "" : (p.folder ?? ""))));
+  let favorite = $state(before?.favorite ?? false);
   let show = $state(false);
   let strength = $state<Strength>(existing?.strength ?? "none");
   let generatorOpen = $state(false);
   let newApp = $state("");
   let saving = $state(false);
+  let programError = $state<string | null>(null);
   let titleInput = $state<HTMLInputElement>();
   /** A new 2FA key or link, typed or scanned; empty keeps the saved one. */
-  let totpText = $state("");
+  let totpText = $state(kept?.totp ?? "");
   /** The saved key is to go when this is saved. */
-  let totpRemoved = $state(false);
+  let totpRemoved = $state(kept?.totpRemoved ?? false);
   /** Shows the key's field: there is none yet, or the user replaces it. */
-  let totpEditing = $state(!existing?.hasTotp);
+  let totpEditing = $state(!existing?.hasTotp || !!kept?.totp);
   let totpInfo = $state<TotpInfo | null>(null);
   let totpError = $state<string | null>(null);
   let scanning = $state(false);
@@ -61,10 +67,23 @@
   /** What the form says, to tell whether anything was changed. */
   const snapshot = () =>
     JSON.stringify({ title: title.trim(), username, urls: cleanUrls(urls), apps, notes, folder, favorite });
-  const initial = untrack(snapshot);
-  const dirty = $derived(
-    snapshot() !== initial || (password ?? "") !== (loadedPassword ?? "") || !!totpText.trim() || totpRemoved,
+  /** As it is saved; a new one, as it starts. */
+  const initial = untrack(() =>
+    kept
+      ? JSON.stringify({ title: existing?.title.trim() ?? "", username: existing?.username ?? "", urls: cleanUrls(existing?.urls ?? []), apps: existing?.apps ?? [], notes: existing?.notes ?? "", folder: existing?.folder ?? "", favorite: existing?.favorite ?? false })
+      : snapshot(),
   );
+  const dirty = $derived(
+    snapshot() !== initial || (password !== null && password !== (loadedPassword ?? "")) || !!totpText.trim() || totpRemoved,
+  );
+
+  // What is not saved is kept by the app, sealed: another page, a lock or a closed MYLE does not lose it.
+  $effect(() => {
+    const draft: Draft | null = dirty && !saving
+      ? { id, title, username, password: password === loadedPassword ? null : password, urls: [...urls], apps: apps.map((a) => ({ ...a })), notes, folder, favorite, totp: totpText, totpRemoved }
+      : null;
+    untrack(() => p.keepDraft(draft));
+  });
 
   /** Another login with this user name for the same website, if there is one. */
   const duplicate = $derived.by(() => {
@@ -83,12 +102,11 @@
     if (!MOBILE || !id) titleInput?.focus();
     if (id && existing?.hasPassword) {
       const saved = await api.reveal(id).catch(() => null);
+      loadedPassword = saved;
       // Only if nothing was typed meanwhile.
-      if (password === null) {
-        password = saved;
-        loadedPassword = saved;
-      }
+      if (password === null) password = saved;
     }
+    if (totpText) checkTotp(totpText, true);
   });
 
   /** A new login named after its website, when it has no name yet. */
@@ -148,7 +166,7 @@
           const info = await api.totpCheck(text);
           if (text === totpText) totpInfo = info;
         } catch (error) {
-          if (text === totpText) totpError = error instanceof Error ? error.message : String(error);
+          if (text === totpText) totpError = errorMessage(error);
         }
       },
       now ? 0 : 350,
@@ -167,7 +185,7 @@
       }
     } catch (error) {
       totpInfo = null;
-      totpError = error instanceof Error ? error.message : String(error);
+      totpError = errorMessage(error);
     } finally {
       scanning = false;
     }
@@ -179,7 +197,7 @@
     event.preventDefault();
     if (!title.trim() || saving || totpBlocks) return;
     saving = true;
-    const ok = await p.save({
+    await p.save({
       id: id ?? undefined,
       title,
       username,
@@ -192,10 +210,10 @@
       totp: totpText.trim() ? totpText.trim() : totpRemoved ? "" : undefined,
     });
     saving = false;
-    if (ok) password = null;
   }
 
   async function browseProgram() {
+    programError = null;
     try {
       const path = await api.pickProgram();
       if (path) {
@@ -203,30 +221,18 @@
         addApp();
       }
     } catch (error) {
-      p.error = error instanceof Error ? error.message : String(error);
+      programError = errorMessage(error);
     }
   }
 
-  async function cancel() {
-    if (
-      dirty &&
-      !(await confirm({
-        title: "Discard your changes?",
-        message: id ? "This login stays as it was saved." : "This new login is not added.",
-        confirmLabel: "Discard",
-        danger: true,
-      }))
-    ) {
-      return;
-    }
-    p.panel = id ? { kind: "view", id } : { kind: "none" };
-  }
+  const cancel = () => p.show(id ? { kind: "view", id } : { kind: "none" });
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <form class="editor" onsubmit={submit} onkeydown={onKeydown} bind:this={form}>
+  <div class="scroll">
   <header>
-    <h2>{id ? "Edit entry" : "New entry"}</h2>
+    <h2>{id ? "Edit login" : "New login"}{#if kept}<span class="unsaved">not saved yet</span>{/if}</h2>
     <button
       type="button"
       class="icon-btn star"
@@ -248,7 +254,7 @@
     <span>Email or user name</span>
     <input class="input" bind:value={username} autocomplete="off" spellcheck="false" />
     {#if duplicate}
-      <small class="duplicate"><TriangleAlert size={12} /> “{duplicate.title}” already has this user name for this website.</small>
+      <small class="duplicate"><TriangleAlert size={12} /> <span>“{duplicate.title}” already has this user name for this website. <button type="button" class="link-btn" onclick={() => p.show({ kind: "edit", id: duplicate.id })}>Edit that one</button></span></small>
     {/if}
   </label>
 
@@ -283,7 +289,7 @@
         {/snippet}
       </Popover>
     </div>
-    <StrengthMeter {strength} />
+    <div class="strength">{#if password}<StrengthMeter {strength} />{/if}</div>
   </div>
 
   <div class="field totp">
@@ -295,7 +301,7 @@
           <button type="button" class="link-btn" onclick={() => (totpRemoved = false)}>Undo</button>
         {:else}
           <ShieldCheck size={14} />
-          <span>Set up: MYLE shows its codes.</span>
+          <span>MYLE shows its codes</span>
           <button type="button" class="link-btn" onclick={() => (totpEditing = true)}>Replace</button>
           <button type="button" class="link-btn danger" onclick={() => (totpRemoved = true)}>Remove</button>
         {/if}
@@ -379,33 +385,39 @@
         <button type="button" class="btn small" title={p.windowsTarget.path} onclick={() => ((newApp = p.windowsTarget!.path), addApp())}>Use detected program</button>
       {/if}
     </div>
+    {#if programError}<p class="totp-note bad" role="alert">{programError}</p>{/if}
   </div>
   {/if}
 
-  <label class="field folder">
+  <div class="field folder">
     <span>Folder</span>
-    <input class="input" bind:value={folder} list="password-folders" placeholder="None" />
-    <datalist id="password-folders">
-      {#each p.folders as name (name)}<option value={name}></option>{/each}
-    </datalist>
-  </label>
+    <FolderField bind:value={folder} />
+  </div>
 
   <label class="field notes-field">
     <span>Notes</span>
     <textarea class="input notes" bind:value={notes} rows="3"></textarea>
   </label>
   </div>
+  </div>
 
   <footer>
-    {#if !MOBILE}<span class="keys">Ctrl+S saves · Esc cancels</span>{/if}
-    <button type="button" class="btn ghost" onclick={cancel}>Cancel</button>
+    {#if !MOBILE}<span class="keys"><kbd>Ctrl</kbd><kbd>S</kbd> saves <kbd>Esc</kbd> cancels</span>{/if}
+    <button type="button" class="btn" onclick={cancel}>Cancel</button>
     <button type="submit" class="btn primary" disabled={!title.trim() || saving || totpBlocks}>{id ? "Save" : "Add to vault"}</button>
   </footer>
 </form>
 
 <style>
-  /* The same readable width as the entry it edits; two columns when the panel is wide enough, so the whole form shows at 1080p. */
-  .editor { display: grid; gap: 14px; width: min(100%, 760px); margin: 0 auto; container: editor / inline-size; }
+  /* The form scrolls between its panel's top and the buttons, which are always in sight. */
+  .editor { display: flex; flex: 1; flex-direction: column; min-height: 0; container: editor / inline-size; }
+
+  .scroll { flex: 1; display: grid; align-content: start; gap: 14px; min-height: 0; padding: clamp(14px, 2.2vw, 28px) clamp(16px, 2.6vw, 38px); overflow-y: auto; }
+
+  /* The same readable width as the login it edits; two columns when the panel is wide enough, so the whole form shows at 1080p. */
+  .scroll > * { width: min(100%, 760px); margin-inline: auto; }
+
+  .unsaved { margin-left: 10px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font: 600 var(--fs-xs) / 1.5 var(--font-sans); vertical-align: 2px; }
 
   .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 
@@ -432,15 +444,15 @@
 
   header { display: flex; align-items: center; justify-content: space-between; }
 
-  h2 { font-size: 17px; }
+  h2 { font-size: var(--fs-xl); }
 
-  .star.on { color: var(--notice, #ffd166); }
+  .star.on { color: var(--warn); }
 
-  .field { display: grid; gap: 6px; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 
-  .field > span { color: var(--text-2); font-size: 12px; font-weight: 600; }
+  .field > span { color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
 
-  .field small { margin-left: 6px; color: var(--text-3); font-size: 10.5px; font-weight: 400; }
+  .field small { margin-left: 6px; color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
 
   .password-row,
   .row { display: flex; align-items: center; gap: 6px; }
@@ -448,11 +460,17 @@
   .password-row .input,
   .row .input { flex: 1; min-width: 0; }
 
+  .strength { min-height: 18px; }
+
   .mono { font-family: var(--font-mono); }
 
-  .field .duplicate { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--notice, #ffd18f); font-size: 11.5px; }
+  .mono::placeholder { font-family: var(--font-sans); }
 
-  footer .keys { margin-right: auto; align-self: center; color: var(--text-3); font-size: 11px; }
+  .field .duplicate { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--warn); font-size: var(--fs-sm); }
+
+  footer .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-right: auto; color: var(--text-3); font-size: var(--fs-sm); }
+
+  footer .keys kbd:nth-of-type(3) { margin-left: 8px; }
 
   /* A phone's narrow row: the generator by its icon only. */
   :global(html.mobile) .generate { width: 40px; height: 40px; padding: 0; justify-content: center; }
@@ -461,45 +479,46 @@
 
   .menu { padding: 0; }
 
-  .add { display: inline-flex; align-items: center; gap: 5px; justify-self: start; color: var(--text-3); font-size: 12px; }
+  .add { display: inline-flex; align-items: center; gap: 5px; justify-self: start; color: var(--text-3); font-size: var(--fs-sm); }
 
   .add:hover { color: var(--text-1); }
 
   .apps { display: flex; flex-wrap: wrap; gap: 6px; }
 
-  .app-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 3px 5px 3px 10px; border: 1px solid rgb(var(--accent-rgb) / 0.25); border-radius: 999px; background: rgb(var(--accent-rgb) / 0.1); font-size: 12px; }
+  .app-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 3px 5px 3px 10px; border: 1px solid rgb(var(--accent-rgb) / 0.25); border-radius: 999px; background: rgb(var(--accent-rgb) / 0.1); font-size: var(--fs-sm); }
 
-  .app-chip code { min-width: 0; overflow: hidden; color: var(--text-3); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+  .app-chip code { min-width: 0; overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 
   .app-chip button { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 50%; color: var(--text-3); }
 
   .app-chip button:hover { background: var(--hover); color: var(--text-1); }
 
-  .totp-set { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border: 1px solid rgb(var(--good-rgb, 74 222 128) / 0.22); border-radius: 10px; background: rgb(var(--good-rgb, 74 222 128) / 0.06); color: var(--good, #86efac); font-size: 12.5px; }
+  .totp-set { display: flex; align-items: center; gap: 10px; min-height: var(--field-h); padding: 5px 12px; border: 1px solid color-mix(in srgb, var(--ok) 26%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--ok) 6%, transparent); color: var(--ok); font-size: var(--fs-md); }
+
+  .totp-set > :global(svg) { flex: none; }
 
   .totp-set span { flex: 1; color: var(--text-2); }
 
   .totp-set .muted { color: var(--text-3); }
 
-  .link-btn { color: rgb(var(--accent-soft-rgb)); font-size: 12px; }
+  .link-btn { color: rgb(var(--accent-soft-rgb)); font-size: var(--fs-sm); }
 
   .link-btn:hover { text-decoration: underline; }
 
-  .link-btn.danger { color: var(--bad, #ff9d9d); }
+  .link-btn.danger { color: var(--danger); }
 
-  .totp-note { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--text-3); font-size: 11.5px; line-height: 1.35; }
+  .totp-note { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.35; }
 
-  .totp-note.good { color: var(--good, #86efac); }
+  .totp-note.good { color: var(--ok); }
 
-  .totp-note.bad { color: var(--bad, #ffb6a8); }
+  .totp-note.bad { color: var(--danger); }
 
   .notes { height: auto; padding: 9px 12px; resize: vertical; line-height: 1.45; }
 
-  /* Save stays in sight while the form scrolls. */
-  footer { position: sticky; bottom: 0; z-index: 2; display: flex; justify-content: flex-end; gap: 8px; margin: 0 -10px -6px; padding: 10px 10px 6px; border-top: 1px solid rgb(255 255 255 / 0.06); background: var(--solid-fill-bottom); border-radius: 0 0 12px 12px; }
+  footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
 
   @media (max-height: 1000px) {
-    .editor,
+    .scroll,
     .grid {
       gap: 10px;
     }
