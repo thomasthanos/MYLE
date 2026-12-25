@@ -151,6 +151,8 @@ jobs:
         run: |
           npx tauri android init --ci
           npx tauri icon backend/mobile/android-icon/icon.json
+          # The biometrics plugin names an older Android than Tauri accepts.
+          node scripts/android-sdk.mjs backend/mobile/gen/android/build.gradle.kts
           # No backup and no device-to-device transfer of the app's data (the
           # vault, the session tokens): allowBackup=false alone does not stop
           # a transfer from Android 12. On the app's manifest, which wins.

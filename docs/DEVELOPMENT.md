@@ -105,6 +105,7 @@ scripts/
   smoke-test-setup.ps1        silent install and update, then interactive uninstall (CI)
   verify-install.ps1          checks one install, or with -Removed an uninstall
   check-site.mjs              checks site/ (files, links, headers, stale references)
+  android-sdk.mjs             one compileSdk for every Android plugin (mobile.yml)
   mobile-feeds.mjs            sidestore.json and mobile-latest.json for R2
   update-psl.mjs              extension/psl.js from the psl crate's list
   update-sidestore.mjs        refreshes the SideStore source
