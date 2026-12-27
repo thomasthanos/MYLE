@@ -33,10 +33,9 @@
   const measured = $derived(cleanerState.sizes[category.id]);
   const checked = $derived(cleanerState.isTicked(category.id));
   const requiresAdmin = $derived(cleanerState.requiresAdmin(category));
-  const scanningSystemFiles = $derived(cleanerState.phase === "scanning-all" && category.mayNeedAdmin);
-  const pending = $derived((cleanerState.scanning && !requiresAdmin && !measured) || (scanningSystemFiles && category.adminOnly));
-  /** Every card the scan looks at, until all of it is done. */
-  const lit = $derived(sweeping && (!requiresAdmin || cleanerState.phase === "scanning-all"));
+  const pending = $derived((cleanerState.scanning && !requiresAdmin && !measured) || (cleanerState.phase === "scanning-all" && category.adminOnly));
+  /** Every card the scan looks at, until all of it is done: the light, the turning sign and the words go together. */
+  const lit = $derived(pending || (sweeping && (!requiresAdmin || cleanerState.phase === "scanning-all")));
   const locked = $derived(measured?.locked ?? false);
   const limitedToUser = $derived(category.mayNeedAdmin && !cleanerState.adminGranted && !category.adminOnly);
   /** Emptied since the last scan: off until the next one measures it again. */
@@ -66,7 +65,7 @@
       <span class="name">{category.title} {#if category.adminOnly}<Badge tone="warn">Administrator</Badge>{/if}</span>
       <span class="desc">{category.description}</span>
     </span>
-    {#if pending}
+    {#if lit}
       <span class="scan-state" role="img" aria-label="Scanning" title="Scanning"><Radar size={15} /></span>
     {:else if measured && !requiresAdmin}
       <strong class="size measured">{formatSize(measured.bytes)}</strong>
@@ -76,18 +75,17 @@
     <input class="check" type="checkbox" aria-label="Include {category.title}" aria-describedby={canTick ? undefined : disabledReasonId} {checked} disabled={!canTick} onchange={() => cleanerState.toggle(category.id)} />
   </label>
   <div class="foot">
-    {#if done}
+    {#if lit}
+      <span class="hint"><span class="scan-state"><Radar size={12} /> Scanning</span> <span aria-hidden="true">·</span> {category.hint}</span>
+    {:else if done}
       <span class="hint cleaned"><CheckCheck size={13} /> Cleaned{measured?.bytes ? " · what is left could not go" : ""}</span>
     {:else}
       <span class="hint" data-tip={limitedToUser && measured ? "Scan everything also counts the shared Windows files." : category.hint}>
-        {#if scanningSystemFiles && !category.adminOnly}
-          {#if measured}{measured.files.toLocaleString()} user files <span aria-hidden="true">·</span>{/if}
-          <span class="scan-state"><Radar size={12} /> Scanning system files</span>
-        {:else if requiresAdmin && !pending}
+        {#if requiresAdmin}
           <Lock size={11} /> System folder · not scanned
-        {:else if !pending && measured && limitedToUser}
+        {:else if measured && limitedToUser}
           {measured.files.toLocaleString()} user files
-        {:else if !pending && locked}
+        {:else if locked}
           <Lock size={11} /> Some files could not be read
         {:else if isDownloads && cleanerState.scanned}
           {#if downloadCount}
