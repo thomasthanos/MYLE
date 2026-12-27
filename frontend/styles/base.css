@@ -70,6 +70,12 @@ input[type="range"] { cursor: pointer; }
 ::-webkit-scrollbar-thumb:active { background-color: var(--scroll-thumb-hover); }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Only what has a transition of its own gets the 1 ms below. Every other element would glide too (the initial value is
+     `all`), sizes included: the picture in Settings then hung the page and filled the memory as the window was resized. */
+  *,
+  *::before,
+  *::after { transition-property: none; }
+
   *,
   *::before,
   *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }

@@ -115,3 +115,19 @@ test("a part of a page can wear either theme: each names all the colours of the 
   assert.deepEqual(dark, navy);
   assert.ok(names(":root,\n.in-dark,\n.in-navy").every((name) => !dark.includes(name)), "the style is theirs both");
 });
+
+test("with Windows' animations off, only what has a transition of its own gets one", () => {
+  // Without this every element glides, sizes included, and the picture of the themes hung the page as the window was resized.
+  const calm = read("frontend/styles/base.css").split("@media (prefers-reduced-motion: reduce)")[1] ?? "";
+  const none = calm.search(/\*,\s*\*::before,\s*\*::after \{ transition-property: none; \}/);
+  assert.ok(none >= 0, "the starting value `all` is taken back");
+  assert.ok(none < calm.indexOf("transition-duration: 1ms !important"));
+});
+
+test("the picture of the themes is never drawn at scale 0", () => {
+  const card = read("frontend/app/pages/settings/ThemeCard.svelte");
+  const [, formula] = card.match(/const scale = \$derived\((.+)\);/) ?? [];
+  const scaleAt = new Function("width", "WIDTH", `return ${formula}`);
+  assert.deepEqual([0, 520, 1040, 2000].map((width) => scaleAt(width, 1040)), [1, 0.5, 1, 1]);
+  assert.match(card, /style:--scale=\{scale\}/);
+});

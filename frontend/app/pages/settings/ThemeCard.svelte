@@ -32,6 +32,8 @@
 
   let scene = $state<HTMLElement>();
   let width = $state(0);
+  /** Never 0, not even before the card is measured: the picture is as wide as the card divided by it. */
+  const scale = $derived(width ? Math.min(1, width / WIDTH) : 1);
   let split = $state(50);
   let dragging = $state(false);
   let pressedAt: number | null = null;
@@ -89,7 +91,7 @@
 <Panel icon={Palette} title="Appearance" detail="Press the side you like. Drag the line to compare them." area="theme" away={search.away(CARDS.theme)}>
   <div class="frame">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="scene" class:dragging bind:this={scene} bind:clientWidth={width} style:--split="{split}%" style:--scale={Math.min(1, width / WIDTH)}
+    <div class="scene" class:dragging bind:this={scene} bind:clientWidth={width} style:--split="{split}%" style:--scale={scale}
       onpointerdown={press} onpointermove={move} onpointerup={release} onpointercancel={letGo}>
       <div class="sample in-navy" aria-hidden="true" inert>{@render picture()}</div>
       <div class="sample over in-dark" aria-hidden="true" inert>{@render picture()}</div>
