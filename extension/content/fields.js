@@ -327,6 +327,6 @@
 
   Object.assign(my, {
     fields: true, SIGN_IN_WORDS, SIGN_UP_WORDS, hintOf, visible, usable, marked, isCardCode, passwordFields, isUsernameOnly, stepKind, usernameSent,
-    loginKind, isLoginField, newPasswordFields, codeBoxes, isCodeField, fillCode, insecureForm, setValue, fill, inspection,
+    loginKind, isLoginField, isSignUp, newPasswordFields, codeBoxes, isCodeField, fillCode, insecureForm, setValue, fill, inspection,
   });
 })();

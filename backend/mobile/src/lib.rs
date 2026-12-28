@@ -6,6 +6,7 @@ mod account;
 mod clipboard;
 mod passwords;
 mod safety;
+mod send;
 mod unlock;
 mod update;
 
@@ -113,6 +114,16 @@ pub fn run() {
             safety::passwords_set_weekly_leak_check,
             safety::passwords_settle,
             safety::passwords_change_address,
+            send::passwords_share_send,
+            send::passwords_shares,
+            send::passwords_share_copy,
+            send::passwords_share_end,
+            send::passwords_username,
+            send::passwords_alias_info,
+            send::passwords_alias_connect,
+            send::passwords_alias_domain,
+            send::passwords_alias_forget,
+            send::passwords_alias_make,
             passwords::passwords_wifi_qr,
             passwords::passwords_history,
             passwords::passwords_copy,

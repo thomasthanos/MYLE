@@ -20,6 +20,7 @@
   import FieldsEditor from "./FieldsEditor.svelte";
   import FolderField from "./FolderField.svelte";
   import Generator from "./Generator.svelte";
+  import NewName from "./NewName.svelte";
   import { editable, isLogin, kindOf, saveable, type EditField } from "./kinds";
   import { iconHost, passwords as p, sayError, type Draft } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
@@ -28,7 +29,8 @@
   /** The website fields as saved: trimmed, empty ones dropped, each address once. */
   const cleanUrls = (list: string[]) => [...new Set(list.map((u) => u.trim()).filter(Boolean))];
 
-  let { id }: { id: string | null } = $props();
+  let { id }: { id: string | null } = $props();
+  const uid = $props.id();
 
   // Keyed by entry in the parent: a new editor opens for another entry.
   const existing = untrack(() => (id ? p.entry(id) : null));
@@ -305,13 +307,16 @@
   {#if !login}
     <FieldsEditor {id} bind:fields bind:loaded saved={secrets} part="own" />
   {:else}
-  <label class="field user">
-    <span>Email or user name</span>
-    <input class="input" bind:value={username} autocomplete="off" spellcheck="false" />
+  <div class="field user">
+    <span id="{uid}-user">Email or user name</span>
+    <div class="user-row">
+      <input class="input" bind:value={username} aria-labelledby="{uid}-user" autocomplete="off" spellcheck="false" />
+      <NewName site={urls.map(iconHost).find(Boolean) ?? ""} onuse={(name) => (username = name)} />
+    </div>
     {#if duplicate}
       <small class="duplicate"><TriangleAlert size={12} /> <span>“{duplicate.title}” already has this user name for this website. <button type="button" class="link-btn" onclick={() => p.show({ kind: "edit", id: duplicate.id })}>Edit that one</button></span></small>
     {/if}
-  </label>
+  </div>
 
   <div class="field password">
     <span>Password</span>
@@ -541,10 +546,12 @@
 
   .field small { margin-left: 6px; color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
 
+  .user-row,
   .password-row,
   .row { display: flex; align-items: center; gap: 6px; }
 
   .password-row .input,
+  .user-row .input,
   .row .input { flex: 1; min-width: 0; }
 
   .strength { min-height: 18px; }
@@ -562,7 +569,8 @@
   /* A phone's narrow row: the generator by its icon only. */
   :global(html.mobile) .generate { width: 40px; height: 40px; padding: 0; justify-content: center; }
 
-  :global(html.mobile) .generate .label { display: none; }
+  :global(html.mobile) .generate .label,
+  :global(html.mobile) .user-row :global(.label) { display: none; }
 
   .menu { padding: 0; }
 

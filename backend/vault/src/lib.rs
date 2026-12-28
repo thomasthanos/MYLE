@@ -9,6 +9,7 @@
 
 pub mod account;
 pub mod activity;
+pub mod aliases;
 pub mod cell;
 pub mod crypto;
 pub mod devices;
@@ -23,6 +24,7 @@ mod merge;
 pub mod change;
 pub mod passkeys;
 pub mod qr;
+pub mod share;
 pub mod sites;
 mod store;
 pub mod strength;

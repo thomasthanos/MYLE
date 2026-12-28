@@ -108,3 +108,7 @@ test("a 2FA code field is told from a postal code, a card's code or a phone numb
   assert.ok(!isCode({ inputMode: "numeric", maxLength: 6, label: "Ταχυδρομικός κώδικας" }));
   assert.ok(!isCode({ inputMode: "numeric", maxLength: 8, name: "phone" }));
 });
+test("an account's email beside its user name is known as making an account", () => {
+  const { all, isSignUp, isUsernameOnly, loginKind } = page([{ fields: [{ type: "email", name: "email" }, { name: "username" }, password({ autocomplete: "new-password" })], says: "Create account" }]);
+  assert.deepEqual([loginKind(all[0]), isUsernameOnly(all[0]), isSignUp(all[0])], [null, true, true], "not the login's name, but a new address goes there");
+});

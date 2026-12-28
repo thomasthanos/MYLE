@@ -10,12 +10,16 @@ const required = [
   "copyright.html",
   "sign-in/complete/index.html",
   "sign-in/failed/index.html",
+  "share/index.html",
   "_headers",
   "_redirects",
   "assets/site.css",
   "assets/motion.css",
   "assets/site-motion.js",
   "assets/sign-in.css",
+  "assets/share.css",
+  "assets/share.js",
+  "assets/share-open.js",
   "assets/releases.js",
   "assets/vendor/marked-18.2.0.js",
   "assets/vendor/marked-LICENSE",
@@ -112,6 +116,11 @@ for (const header of [
   "Permissions-Policy",
 ]) {
   if (!headers.includes(header)) fail(`_headers is missing ${header}`);
+}
+// The page that opens a secret sent from MYLE: a policy of its own, with nothing from elsewhere and only the account to talk to.
+const share = headers.split(/^(?=\/)/m).find((block) => block.startsWith("/share/*")) ?? "";
+for (const rule of ["! Content-Security-Policy", "default-src 'none'", "script-src 'self'", "Referrer-Policy: no-referrer", "Cache-Control: no-store"]) {
+  if (!share.includes(rule)) fail(`_headers for /share/ is missing: ${rule}`);
 }
 const wrangler = readFileSync(join(root, "wrangler.toml"), "utf8");
 if (!/pages_build_output_dir\s*=\s*"\.\/site"/.test(wrangler)) {

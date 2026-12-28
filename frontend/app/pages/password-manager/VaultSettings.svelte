@@ -2,6 +2,7 @@
   /* Everything about the vault itself, in one place: how it locks, how it is kept safe, and what fills from it. */
   import type { Component, Snippet } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
+  import AtSign from "@lucide/svelte/icons/at-sign";
   import BellRing from "@lucide/svelte/icons/bell-ring";
   import ClipboardX from "@lucide/svelte/icons/clipboard-x";
   import Download from "@lucide/svelte/icons/download";
@@ -101,6 +102,8 @@
   <section class="rows glass">
     {@render row(Globe, "Browser filling", "MYLE's extension fills and saves logins on websites.", browser)}
     {#snippet browser()}<button class="btn" onclick={onbrowser}>Set up…</button>{/snippet}
+    {@render row(AtSign, "Email aliases", "A new address for each website that forwards to yours, from your account with addy.io or SimpleLogin.", aliases)}
+    {#snippet aliases()}<button class="btn" onclick={() => p.show({ kind: "none" }, "aliases")}>Set up…</button>{/snippet}
     {@render row(Keyboard, "Windows programs", hotkey === null ? "Off: other programs hold both Ctrl+Shift+L and Ctrl+Alt+Shift+L." : "Press the keys in a program's sign-in to fill the login linked to it.", keys)}
     {#snippet keys()}{#if hotkey}<span class="keys">{#each hotkey.split("+") as key (key)}<kbd>{key}</kbd>{/each}</span>{/if}{/snippet}
     {@render row(Image, "Website icons", "Each website is asked for its own icon. Off, MYLE shows its first letter.", icons)}

@@ -3,7 +3,7 @@
   const my = Object.getOwnPropertyDescriptor(globalThis, "__myle")?.value;
   if (!my || my.menu) return;
   const {
-    ext, settings, settled, somethingWaits, send, siteName, plain, marked, deepAll, deepActive, usable, loginKind, isLoginField, newPasswordFields, isCodeField,
+    ext, settings, settled, somethingWaits, send, siteName, plain, marked, deepAll, deepActive, usable, hintOf, loginKind, isLoginField, isSignUp, isUsernameOnly, newPasswordFields, isCodeField,
     codeBoxes, fillCode, insecureForm, setValue, fill, inspection, render, showNote, hidePanel, menuOpen, menuHasItems, filterMenu,
     enterMenu, note, label, item, avatarFor, glyphAvatar, genuine, anchor, setAnchor, showBadge, hideBadge, badgeLeft, badgeField,
     ask, closeQuestion, question, tell,
@@ -153,6 +153,33 @@
     showNote(field, "A strong password is filled in. When you send the form, MYLE offers to save it.", true);
   }
 
+  /* Making an account: a user name nobody would know the user by, and an email address of its own for this website when an alias service is set up in MYLE (`answer.aliases`; an older MYLE does not say). */
+  function newNameItems(field, answer) {
+    if (typeof answer.aliases !== "boolean" || field.type === "password" || field.value || !isSignUp(field)) return [];
+    const email = field.type === "email" || /e.?mail|ταχυδρομ|courriel|correo|почт/.test(hintOf(field));
+    const make = (title, sub, glyphName, type, name) => {
+      const button = item(title, sub, glyphAvatar(glyphName));
+      button.addEventListener("click", async (event) => {
+        if (!genuine(event, button)) return;
+        const target = anchor();
+        hidePanel();
+        const made = await send({ type });
+        if (!made?.ok || typeof made[name] !== "string") {
+          // The service's own words, when it is the one that would not.
+          return showNote(target, made?.error === "aliasRefused" && made.detail ? made.detail : problems[made?.error] ?? "MYLE could not make one just now.");
+        }
+        if (!usable(target)) return showNote(target, "The form changed. Click the field again.");
+        setValue(target, made[name]);
+      });
+      return button;
+    };
+    return [
+      ...(email && answer.aliases ? [make("New email alias", "For this website alone, forwards to you", "at", "alias", "alias")] : []),
+      // A field for an email alone takes no other name.
+      ...(field.type !== "email" && !(email && !/user/.test(hintOf(field))) ? [make("Random user name", "Two words and a number", "sparkle", "username", "username")] : []),
+    ];
+  }
+
   /** This website's name is made to look like `like`, which the vault has a login for. */
   function carefulItems(like) {
     const warning = note(`Careful: this is ${siteName}, not ${like}, which your vault has a login for.`);
@@ -259,6 +286,7 @@
       if (named.length) items.push(label("Other logins for this site"));
       items.push(...logins.filter((login) => !named.includes(login)).map(entryButton));
       if (suggestion && !fresh.marked) items.push(suggestion);
+      items.push(...newNameItems(field, answer));
       if (typeof answer.like === "string" && answer.like) items.unshift(...carefulItems(answer.like));
       if (!items.length) {
         if (!forced) return hidePanel();
@@ -273,9 +301,20 @@
     if (answer?.ok && field.type !== "password" && field.value) filterMenu(field.value);
   }
 
-  /** The menu for `field`: its codes, or its logins. */
+  /* An account's email beside its user name: it is not what goes with the password, so it has no logins, only a new address. */
+  const isNewName = (field) => !isLoginField(field) && !isCodeField(field) && isUsernameOnly(field) && isSignUp(field);
+
+  async function showNewNamesFor(field, forced = false) {
+    setAnchor(field);
+    const answer = await send({ type: "logins" });
+    if (anchor() !== field || !field.isConnected) return;
+    const items = answer?.ok ? newNameItems(field, answer) : forced ? problemItems(answer, field) : [];
+    return items.length ? render(field, items) : hidePanel();
+  }
+
+  /** The menu for `field`: its codes, a new name, or its logins. */
   const open = (field, forced = false) =>
-    (isCodeField(field) && !isLoginField(field) ? showCodesFor(field, forced) : showLoginsFor(field, forced));
+    (isCodeField(field) && !isLoginField(field) ? showCodesFor(field, forced) : isNewName(field) ? showNewNamesFor(field, forced) : showLoginsFor(field, forced));
 
   /** Opens the menu for a clicked field, if it is a sign-in or 2FA field, or one of a card's or an address's form. */
   function clicked(field) {
@@ -284,7 +323,7 @@
       if (anchor() !== field || !menuHasItems()) void my.openForm(field, form.kind);
       return true;
     }
-    if (!field || !(isLoginField(field) || isCodeField(field))) return false;
+    if (!field || !(isLoginField(field) || isCodeField(field) || isNewName(field))) return false;
     // Clicked again while the menu shows only a note: look again.
     if (anchor() !== field || !menuHasItems()) void open(field);
     return true;

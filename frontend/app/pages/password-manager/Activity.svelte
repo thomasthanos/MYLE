@@ -1,6 +1,7 @@
 <script lang="ts">
   /* What was done with the vault's entries on this device: shown, copied, filled in, changed. All of them, or one entry's. */
   import type { Component } from "svelte";
+  import Send from "@lucide/svelte/icons/send";
   import Copy from "@lucide/svelte/icons/copy";
   import Eye from "@lucide/svelte/icons/eye";
   import FileOutput from "@lucide/svelte/icons/file-output";
@@ -21,7 +22,7 @@
   import SubScreen from "./SubScreen.svelte";
 
   type Icon = Component<{ size?: number | string; strokeWidth?: number | string }>;
-  const icons: Record<ActivityEvent["what"], Icon> = { shown: Eye, copied: Copy, filled: LogIn, signedIn: UserKey, added: Plus, changed: Pencil, deleted: Trash2, restored: RotateCcw, exported: FileOutput, other: History };
+  const icons: Record<ActivityEvent["what"], Icon> = { shown: Eye, copied: Copy, filled: LogIn, signedIn: UserKey, added: Plus, changed: Pencil, deleted: Trash2, restored: RotateCcw, exported: FileOutput, sent: Send, other: History };
   /** Lines drawn before "Show more". */
   const SOME = 100;
 

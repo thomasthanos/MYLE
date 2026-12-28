@@ -1,17 +1,18 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import AtSign from "@lucide/svelte/icons/at-sign";
   import Check from "@lucide/svelte/icons/check";
   import Copy from "@lucide/svelte/icons/copy";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Slider from "../../../lib/components/Slider.svelte";
   import { errorMessage } from "../../../lib/errors";
   import { readJson } from "../../../lib/storage";
-  import { passwordsApi as api, type GeneratorOptions, type Strength } from "./api";
+  import { passwordsApi as api, type AliasInfo, type GeneratorOptions, type Strength } from "./api";
   import SecretText from "./SecretText.svelte";
   import { passwords as p } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
 
-  /** `onuse` puts the password in the entry being edited. */
+  /** `onuse` puts the password in the entry being edited; there it makes only passwords. */
   let { onuse }: { onuse?: (password: string) => void } = $props();
 
   /** Where the settings were kept before MYLE shared them with the browser extension. */
@@ -37,6 +38,10 @@
   let value = $state("");
   let strength = $state<Strength>("none");
   let failed = $state<string | null>(null);
+  /** It makes user names instead. */
+  let names = $state(false);
+  let aliases = $state<AliasInfo | null>(null);
+  let making = $state(false);
   /** Only the latest request's answer is shown (a slider asks many times). */
   let asked = 0;
   /** The settings as they were when this opened. */
@@ -45,6 +50,11 @@
   async function next() {
     const ticket = ++asked;
     try {
+      if (names) {
+        const name = await api.username();
+        if (ticket === asked) [value, strength, failed] = [name, "none", null];
+        return;
+      }
       const made = await api.generate(options);
       const rated = await api.strength(made);
       if (ticket !== asked) return;
@@ -56,6 +66,30 @@
       value = "";
       strength = "none";
       failed = errorMessage(error);
+    }
+  }
+
+  /** An address of the user's alias service: only when asked for, as each one is kept there. */
+  async function alias() {
+    const ticket = ++asked;
+    making = true;
+    try {
+      const made = await api.aliasMake("");
+      if (ticket === asked) [value, failed] = [made, null];
+    } catch (error) {
+      if (ticket === asked) failed = errorMessage(error);
+    } finally {
+      making = false;
+    }
+  }
+
+  function show(what: "password" | "passphrase" | "names") {
+    names = what === "names";
+    if (what === "names") {
+      void api.aliasInfo().then((info) => (aliases = info), () => {});
+      void next();
+    } else {
+      set("kind", what);
     }
   }
 
@@ -118,22 +152,23 @@
 </script>
 
 <div class="generator">
-  <div class="mode" role="radiogroup" aria-label="What to make">
+  <div class="mode" class:three={!onuse} role="radiogroup" aria-label="What to make">
     <button
       type="button"
       role="radio"
-      aria-checked={options.kind === "password"}
-      class:active={options.kind === "password"}
-      onclick={() => set("kind", "password")}>Password</button
+      aria-checked={!names && options.kind === "password"}
+      class:active={!names && options.kind === "password"}
+      onclick={() => show("password")}>Password</button
     >
     <button
       type="button"
       role="radio"
-      aria-checked={options.kind === "passphrase"}
-      class:active={options.kind === "passphrase"}
+      aria-checked={!names && options.kind === "passphrase"}
+      class:active={!names && options.kind === "passphrase"}
       title="Random words: easier to read out and type"
-      onclick={() => set("kind", "passphrase")}>Passphrase</button
+      onclick={() => show("passphrase")}>Passphrase</button
     >
+    {#if !onuse}<button type="button" role="radio" aria-checked={names} class:active={names} title="One nobody would know you by" onclick={() => show("names")}>User name</button>{/if}
   </div>
 
   <div class="result">
@@ -141,6 +176,13 @@
     <button type="button" class="icon-btn" title="New one" aria-label="Make a new one" onclick={next}><RefreshCw size={15} /></button>
   </div>
   {#if failed}<p class="failed" role="alert">{failed}</p>{/if}
+  {#if names}
+    {#if aliases}
+      <button type="button" class="btn alias" disabled={making} onclick={alias}><AtSign size={14} /> A new email alias</button>
+    {:else}
+      <p class="about">For an email address of its own for each website, <button type="button" class="link-btn" onclick={() => p.show({ kind: "none" }, "aliases")}>set up email aliases</button>.</p>
+    {/if}
+  {:else}
   <div class="rating">
     <StrengthMeter {strength} />
     {#if bits}<span class="bits" title="About how many guesses it would take, as a power of 2">≈ {Math.round(bits)} bits</span>{/if}
@@ -203,6 +245,7 @@
       >
     </div>
   {/if}
+  {/if}
 
   <div class="actions">
     <button type="button" class="btn" disabled={!value} onclick={() => p.copyText(value)}>
@@ -220,6 +263,16 @@
   :global(html.mobile) .generator { width: 100%; min-width: 0; }
 
   .mode { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: var(--radius-sm); background: rgb(0 0 0 / 0.22); }
+
+  .mode.three { grid-template-columns: repeat(3, 1fr); }
+
+  .alias { justify-self: start; }
+
+  .about { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.45; }
+
+  .about .link-btn { color: rgb(var(--accent-soft-rgb)); }
+
+  .about .link-btn:hover { text-decoration: underline; }
 
   .mode button { height: 28px; border-radius: var(--radius-xs); color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; transition: background var(--dur-fast), color var(--dur-fast); }
 

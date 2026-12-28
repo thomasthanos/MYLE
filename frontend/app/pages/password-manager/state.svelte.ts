@@ -21,7 +21,7 @@ import { errorMessage as message } from "../../../lib/errors";
 import { isLogin, kindOf, labelOf } from "./kinds";
 export type Filter = "all" | "favorites" | "totp";
 /** What fills the page while the vault is open. */
-export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices";
+export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices" | "sent" | "aliases";
 /** A login being written, as the app keeps it until it is saved. */
 export interface Draft {
   id: string | null;

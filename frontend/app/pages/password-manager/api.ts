@@ -105,7 +105,7 @@ export interface Summary {
 /** Something done with an entry on this device. */
 export interface ActivityEvent {
   at: number;
-  what: "shown" | "copied" | "filled" | "signedIn" | "added" | "changed" | "deleted" | "restored" | "exported" | "other";
+  what: "shown" | "copied" | "filled" | "signedIn" | "added" | "changed" | "deleted" | "restored" | "exported" | "sent" | "other";
   /** Empty for several at once. */
   id: string;
   title: string;
@@ -113,6 +113,41 @@ export interface ActivityEvent {
   field: string;
   /** The website or program it went to. */
   place: string;
+}
+/** What to send by a link: values of an entry, by field, and what the page that opens it calls them. */
+export interface ShareOrder {
+  id: string | null;
+  title: string;
+  parts: { field: string; name: string }[];
+  text: string;
+  /** 1 to 10. */
+  opens: number;
+  /** 1 to 168. */
+  hours: number;
+  /** "" for none. */
+  password: string;
+}
+/** A link that was sent. Its key stays in Rust. */
+export interface SentLink {
+  id: string;
+  title: string;
+  password: boolean;
+  opensLeft: number;
+  opened: number;
+  openedAt: string | null;
+  /** Wrong passwords tried on it; the tenth closes it. */
+  wrong: number;
+  /** As the account writes a time: "2026-12-28T17:00:00+00:00". */
+  createdAt: string;
+  expiresAt: string;
+}
+export type AliasService = "addy" | "simplelogin";
+/** The email alias service in use. Its key stays in Rust. */
+export interface AliasInfo {
+  service: AliasService;
+  /** What new addresses are under, and what they could be (addy.io). */
+  domain: string;
+  domains: string[];
 }
 /** A device with this vault. */
 export interface VaultDevice {
@@ -386,6 +421,23 @@ export interface PasswordsApi {
   /** The website's own page for changing the password, if it has one. */
   changeAddress(url: string): Promise<string | null>;
   onLeaksProgress(handler: (done: number, total: number) => void): Promise<() => void>;
+  /** Encrypts it, puts it in the account and copies the link. */
+  shareSend(order: ShareOrder): Promise<SentLink>;
+  /** null: nobody is signed in. */
+  shares(): Promise<SentLink[] | null>;
+  /** The link on the clipboard once more. */
+  shareCopy(id: string): Promise<void>;
+  /** From now on the link opens nothing. */
+  shareEnd(id: string): Promise<void>;
+  /** Two random words and a number. */
+  username(): Promise<string>;
+  aliasInfo(): Promise<AliasInfo | null>;
+  /** Checks the key with the service and keeps it in the vault. */
+  aliasConnect(service: AliasService, key: string): Promise<AliasInfo>;
+  aliasDomain(domain: string): Promise<AliasInfo>;
+  aliasForget(): Promise<void>;
+  /** A new address, for the website `site`. */
+  aliasMake(site: string): Promise<string>;
   generate(options: GeneratorOptions): Promise<string>;
   /** How the user likes new passwords made, here and in the browser; null: never said. */
   generatorOptions(): Promise<GeneratorOptions | null>;
@@ -500,6 +552,16 @@ const tauriApi: PasswordsApi = {
   settle: (id, what, settled) => invoke("passwords_settle", { id, what, settled }),
   changeAddress: (url) => invoke("passwords_change_address", { url }),
   onLeaksProgress: (handler) => listen<[number, number]>("passwords-leaks", (event) => handler(...event.payload)),
+  shareSend: (order) => invoke("passwords_share_send", { order }),
+  shares: () => invoke("passwords_shares"),
+  shareCopy: (id) => invoke("passwords_share_copy", { id }),
+  shareEnd: (id) => invoke("passwords_share_end", { id }),
+  username: () => invoke("passwords_username"),
+  aliasInfo: () => invoke("passwords_alias_info"),
+  aliasConnect: (service, key) => invoke("passwords_alias_connect", { service, key }),
+  aliasDomain: (domain) => invoke("passwords_alias_domain", { domain }),
+  aliasForget: () => invoke("passwords_alias_forget"),
+  aliasMake: (site) => invoke("passwords_alias_make", { site }),
   generate: (options) => invoke("passwords_generate", { options }),
   strength: (password) => invoke("passwords_strength", { password }),
   importPick: () => invoke("passwords_import_pick"),
@@ -568,6 +630,7 @@ function asking(api: PasswordsApi): PasswordsApi {
     copy: (id, field) => confirmed(id, () => api.copy(id, field)),
     wifiQr: (id) => confirmed(id, () => api.wifiQr(id)),
     save: (entry) => confirmed(entry.id, () => api.save(entry)),
+    shareSend: (order) => confirmed(order.id ?? undefined, () => api.shareSend(order)),
     windowsFill: (id, field) => confirmed(id, () => api.windowsFill(id, field)),
   };
 }

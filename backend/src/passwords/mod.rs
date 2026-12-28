@@ -7,6 +7,7 @@ mod hello;
 pub mod icons;
 mod qr;
 pub mod safety;
+pub mod send;
 mod session;
 pub mod windows_fill;
 // The vault itself, shared with MYLE Passwords for phones.

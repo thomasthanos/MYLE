@@ -1195,6 +1195,13 @@ async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer)
                     Some(reply) => reply.unwrap_or_else(|error| json!({ "ok": false, "error": error })),
                     None => return,
                 }
+            } else if let Request::Alias { url } = &request {
+                match alias_reply(&state, url).await {
+                    Ok(alias) => json!({ "ok": true, "alias": alias }),
+                    // The service's own words are for the user ("detail"); what MYLE says itself is a name.
+                    Err(error) if error.contains(' ') => json!({ "ok": false, "error": "aliasRefused", "detail": error }),
+                    Err(error) => json!({ "ok": false, "error": error }),
+                }
             } else {
                 // The vault's lock, files and the clipboard block: not on the runtime's own threads.
                 let answered = async |request: Request| {
@@ -1226,14 +1233,32 @@ async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer)
     let _ = client.get_mut().write_all(out.as_bytes()).await;
     let _ = client.get_mut().flush().await;
 }
+/// A new email address for the page's website, while filling is on and the
+/// vault is open.
+async fn alias_reply(state: &PasswordsState, url: &str) -> Result<String, String> {
+    let (enabled, status) = state.with_quiet(|vault| Ok((vault.prefs().browser_filling, vault.status())))?;
+    if !enabled {
+        return Err("disabled".into());
+    }
+    match status {
+        Status::Unlocked => {}
+        Status::Locked => return Err("locked".into()),
+        Status::New => return Err("noVault".into()),
+    }
+    let page = page_address(url).ok_or("insecure")?;
+    if !allow(&SENSITIVE, SENSITIVE_PER_MINUTE) {
+        return Err("busy".into());
+    }
+    super::send::alias_for(state, page.host.trim_start_matches("www.")).await
+}
 /// The bridge's version: what a newer extension can count on from this MYLE.
-const BRIDGE_PROTOCOL: u32 = 3;
+const BRIDGE_PROTOCOL: u32 = 4;
 /// Every request type this MYLE answers (`Request`).
-const KNOWN_TYPES: [&str; 34] = [
+const KNOWN_TYPES: [&str; 36] = [
     "status", "open", "logins", "fill", "totp", "saveTotp", "totpFromImage", "totpKnown", "totpFromPixels", "known",
     "save", "never", "neverList", "neverRemove", "copy", "copyMade", "generate", "passkeySites", "passkeyList",
     "passkeyCreate", "passkeyGet", "passkeyCancel", "search", "item", "copyItem", "saveItem", "openItem", "siteCounts",
-    "formItems", "formFill", "cardKnown", "saveCard", "elsewhere", "trust",
+    "formItems", "formFill", "cardKnown", "saveCard", "elsewhere", "trust", "username", "alias",
 ];
 /// The answer to a line that is not a request this MYLE takes: a type it
 /// does not know (from a newer extension, which can then say MYLE needs an
@@ -1410,6 +1435,10 @@ enum Request {
     Elsewhere { url: String, password: String },
     /// "It is right": the page's website is not asked about again.
     Trust { url: String },
+    /// A random user name for a sign-up form, and a new email address of the
+    /// user's alias service for its website, at their click.
+    Username,
+    Alias { url: String },
     /// Withdraws this browser copy's operation for exactly this origin.
     PasskeyCancel { url: String, operation_id: String },
 }
@@ -1702,7 +1731,9 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                     }
                 }
             }
-            Ok(json!({ "ok": true, "logins": logins, "like": like }))
+            // Whether a sign-up form can be offered a new address.
+            let aliases = vault.alias_info()?.is_some();
+            Ok(json!({ "ok": true, "logins": logins, "like": like, "aliases": aliases }))
         }
         Request::Search { query } => browser_vault::search(vault, query),
         Request::Item { id } => browser_vault::item(vault, id),
@@ -1714,6 +1745,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
         Request::SaveCard { title, holder, number, expiry, code } => browser_vault::save_card(vault, title, [holder, number, expiry, code]),
         Request::Elsewhere { url, password } => browser_vault::elsewhere(vault, url, password),
         Request::Trust { url } => browser_vault::trust(vault, url),
+        Request::Username => Ok(json!({ "ok": true, "username": myle_vault::generator::username() })),
         Request::PasskeySites => {
             let mut sites: Vec<String> = vault
                 .logins()?
@@ -1865,6 +1897,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
         | Request::Open
         | Request::Copy { .. }
         | Request::CopyItem { .. }
+        | Request::Alias { .. }
         | Request::OpenItem { .. }
         | Request::CopyMade { .. }
         | Request::Generate { .. }
@@ -2318,6 +2351,8 @@ mod tests {
             json!({ "type": "saveCard", "title": "", "holder": "", "number": "4111111111111111", "expiry": "", "code": "" }),
             json!({ "type": "elsewhere", "url": "https://a.example/", "password": "p" }),
             json!({ "type": "trust", "url": "https://a.example/" }),
+            json!({ "type": "username" }),
+            json!({ "type": "alias", "url": "https://a.example/" }),
         ] {
             let kind = request["type"].as_str().unwrap().to_string();
             assert!(KNOWN_TYPES.contains(&kind.as_str()), "{kind}");

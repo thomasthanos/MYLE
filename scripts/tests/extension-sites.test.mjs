@@ -968,4 +968,14 @@ test("a password is looked at only where the vault has no login, and MYLE judges
   assert.deepEqual([said(asked).at(-1).url, said(asked).at(-1).password], ["https://shop.example/pay", "pw"]);
   for (let at = 0; at < 40; at++) await context.handle({ type: "elsewhere", password: `pw${at}` }, shop);
   assert.ok(said(asked).filter((message) => message.type === "elsewhere").length <= 30, "a page that asks in a loop is stopped here");
-});
+});
+test("a new address is made for the browser's own idea of the page, and never for a form from another site", async () => {
+  const { context, asked, lines } = await backgroundWithTab((message) => (message.type === "alias" ? { ok: true, alias: "a@b.example" } : { ok: true, username: "olivecanyon47" }));
+  const inside = { ...shop, url: "https://ads.example/form", frameId: 4 };
+  for (const type of ["alias", "username"]) assert.equal((await context.handle({ type }, inside)).ok, false, type);
+  assert.deepEqual(asked, []);
+  assert.equal((await context.handle({ type: "alias", url: "https://elsewhere.example/" }, shop)).alias, "a@b.example");
+  assert.equal(said(asked)[0].url, "https://shop.example/pay");
+  assert.equal(lines.length, 0, "a service that takes its time holds nothing else up");
+  assert.equal((await context.handle({ type: "username" }, shop)).username, "olivecanyon47");
+});

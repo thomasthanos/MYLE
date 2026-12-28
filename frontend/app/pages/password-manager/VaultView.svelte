@@ -9,7 +9,9 @@
   import Image from "@lucide/svelte/icons/image";
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import Lock from "@lucide/svelte/icons/lock";
+  import AtSign from "@lucide/svelte/icons/at-sign";
   import MonitorSmartphone from "@lucide/svelte/icons/monitor-smartphone";
+  import Send from "@lucide/svelte/icons/send";
   import Plus from "@lucide/svelte/icons/plus";
   import Shapes from "@lucide/svelte/icons/shapes";
   import Tag from "@lucide/svelte/icons/tag";
@@ -28,6 +30,7 @@
   import { shell } from "../../../mobile/shell.svelte";
   import { passwordsApi as api } from "./api";
   import Activity from "./Activity.svelte";
+  import Aliases from "./Aliases.svelte";
   import BrowserFilling from "./BrowserFilling.svelte";
   import Devices from "./Devices.svelte";
   import EntryEditor from "./EntryEditor.svelte";
@@ -40,6 +43,7 @@
   import Overview from "./Overview.svelte";
   import RecentlyDeleted from "./RecentlyDeleted.svelte";
   import SecurityCheck from "./SecurityCheck.svelte";
+  import SentLinks from "./SentLinks.svelte";
   import { passwords as p, type Filter } from "./state.svelte";
   import SyncStatus from "./SyncStatus.svelte";
   import VaultDialog, { type DialogKind } from "./VaultDialog.svelte";
@@ -156,6 +160,10 @@
     <Activity />
   {:else if p.screen === "devices"}
     <Devices />
+  {:else if p.screen === "sent"}
+    <SentLinks />
+  {:else if p.screen === "aliases"}
+    <Aliases />
   {:else if p.screen === "deleted"}
     <RecentlyDeleted />
   {:else if p.screen === "import" && !MOBILE}
@@ -191,6 +199,8 @@
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "check"))}><ShieldCheck size={15} /> Security check</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "activity"))}><History size={15} /> Activity</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "devices"))}><MonitorSmartphone size={15} /> Devices</button>
+              <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "sent"))}><Send size={15} /> Sent by link</button>
+              <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "aliases"))}><AtSign size={15} /> Email aliases</button>
               <button class="menu-item" onclick={() => (close(), (p.selecting = true))}><ListChecks size={15} /> Select {p.things}</button>
               <button class="menu-item" onclick={() => (close(), p.setWebsiteIcons(!p.websiteIcons))}><Image size={15} /> {p.websiteIcons ? "Hide website icons" : "Show website icons"}</button>
               <!-- A phone's master password, quick unlock and lock time are in Settings. -->
@@ -205,6 +215,7 @@
         <button class="btn square" class:attention={p.findings.urgent > 0} title={p.findings.urgent ? `Security check: ${p.findings.urgent} worth changing` : "Security check"} aria-label="Security check" onclick={() => p.show({ kind: "none" }, "check")}>
           {#if p.findings.urgent}<ShieldAlert size={16} />{:else}<ShieldCheck size={16} />{/if}
         </button>
+        <button class="btn square" title="Sent by link" aria-label="Sent by link" onclick={() => p.show({ kind: "none" }, "sent")}><Send size={16} /></button>
         <button class="btn square" title="Vault settings" aria-label="Vault settings" onclick={() => p.show({ kind: "none" }, "settings")}><SettingsIcon size={16} /></button>
         <button class="btn square" title="Lock now" aria-label="Lock the vault" onclick={() => p.lock()}><Lock size={16} /></button>
       {/if}

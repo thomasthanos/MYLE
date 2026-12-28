@@ -86,6 +86,8 @@ pub struct Cloud {
     pub user_id: String,
     token: String,
     client: reqwest::Client,
+    /// `SUPABASE_URL`, but in a test.
+    base: String,
 }
 
 impl Cloud {
@@ -94,12 +96,19 @@ impl Cloud {
             user_id: session.profile.id.clone(),
             token: session.access_token.clone(),
             client,
+            base: SUPABASE_URL.into(),
         }
+    }
+
+    /// An account of a test's own, at `base`.
+    #[cfg(test)]
+    pub(crate) fn at(base: &str, user_id: &str) -> Self {
+        Self { user_id: user_id.into(), token: user_id.into(), client: reqwest::Client::new(), base: base.into() }
     }
 
     /// `rest/v1/<path>` with `query` parameters.
     pub fn url(&self, path: &str, query: &[(&str, String)]) -> Result<reqwest::Url, String> {
-        reqwest::Url::parse_with_params(&format!("{SUPABASE_URL}/rest/v1/{path}"), query).map_err(err)
+        reqwest::Url::parse_with_params(&format!("{}/rest/v1/{path}", self.base), query).map_err(err)
     }
 
     pub fn request(&self, method: reqwest::Method, url: reqwest::Url) -> reqwest::RequestBuilder {

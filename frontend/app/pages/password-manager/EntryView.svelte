@@ -10,6 +10,7 @@
   import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Pencil from "@lucide/svelte/icons/pencil";
   import QrCode from "@lucide/svelte/icons/qr-code";
+  import Send from "@lucide/svelte/icons/send";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -22,6 +23,7 @@
   import { expiryNote, inOrder, isLogin, kindOf, labelOf, specOf } from "./kinds";
   import LargeType from "./LargeType.svelte";
   import SecretText from "./SecretText.svelte";
+  import SendLink from "./SendLink.svelte";
   import { iconHost, isPlainHttp, passwords as p, sayError, spanOf } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
   import TotpCode from "./TotpCode.svelte";
@@ -38,6 +40,7 @@
   /** The password, or a secret field, in large letters. */
   let large = $state<string | null>(null);
   let qrOpen = $state(false);
+  let sending = $state(false);
   /** What is wrong with the password, the worst of it. */
   const warning = $derived.by(() => {
     if (!entry) return null;
@@ -59,6 +62,7 @@
     if (p.status !== "unlocked") {
       large = null;
       qrOpen = false;
+      sending = false;
     }
   });
 
@@ -261,12 +265,14 @@
 
     <footer>
       <span class="updated" title={when(entry.updatedAt)}>Changed {ago(entry.updatedAt)}{#if p.keepActivity}{" · "}<button class="activity" onclick={showActivity}>Activity</button>{/if}</span>
+      <button class="btn" title="Send it to someone with a link that opens a few times" onclick={() => (sending = true)}><Send size={14} /> Send</button>
       <button class="btn" onclick={() => p.remove([id])}><Trash2 size={14} /> Delete</button>
       <button class="btn" onclick={() => p.show({ kind: "edit", id })}><Pencil size={14} /> Edit</button>
     </footer>
   </article>
   {#if large !== null}<LargeType title={entry.title} text={large} onclose={() => (large = null)} />{/if}
   {#if qrOpen}<WifiQr {id} title={entry.title} onclose={() => (qrOpen = false)} />{/if}
+  {#if sending}<SendLink {id} onclose={() => (sending = false)} />{/if}
 {/if}
 
 <style>

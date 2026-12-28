@@ -438,6 +438,11 @@ async function handle(message, sender) {
       return sender.frameId === 0 ? keyWorth(message, sender) : refused;
     case "keyDismiss":
       return sender.frameId === 0 ? keyDismiss(message, sender) : refused;
+    case "username":
+      return embeddedIn(sender) ? refused : orOld(await ask({ type: "username" }));
+    case "alias":
+      // A new address at the user's alias service, for this website: made once for each click.
+      return embeddedIn(sender) ? refused : orOld(await ask({ type: "alias", url: sender.url }));
     case "copyHere":
       return sender.frameId === 0 ? copyHere(message, sender) : refused;
     case "launched":

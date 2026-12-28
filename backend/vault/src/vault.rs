@@ -1369,6 +1369,22 @@ impl Vault {
         self.put(NEVER_ID, entry)
     }
 
+    /// One of the things MYLE keeps for itself in the vault, sealed and synced
+    /// with it (`aliases.rs`), beside the websites it never asks about.
+    pub(crate) fn own_field(&mut self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        let own = self.unlocked()?.never.as_ref();
+        Ok(own.and_then(|entry| entry.fields.iter().find(|field| field.id == id)).map(|field| Zeroizing::new(field.value.clone())))
+    }
+
+    /// Keeps these; one with nothing in it is forgotten.
+    pub(crate) fn set_own_fields(&mut self, fields: &[Field]) -> Result<(), String> {
+        let mut entry = self.own_list()?;
+        entry.fields.retain(|had| !fields.iter().any(|field| field.id == had.id));
+        entry.fields.extend(fields.iter().filter(|field| !field.value.is_empty()).cloned());
+        entry.updated_at = now();
+        self.put(NEVER_ID, entry)
+    }
+
     /// The entry MYLE keeps its lists of websites in, or a new one.
     fn own_list(&mut self) -> Result<Entry, String> {
         Ok(match &self.unlocked()?.never {

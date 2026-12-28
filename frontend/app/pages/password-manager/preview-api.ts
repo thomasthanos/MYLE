@@ -1,5 +1,5 @@
 // A vault in memory with made-up logins, for working on the page in a plain browser (`npx vite`). Loaded only by a development build (api.ts).
-import type { ActivityEvent, DeletedEntry, FieldInfo, LeakRecord, PasswordsApi, VaultDevice, VaultStatus, Summary, Strength } from "./api";
+import type { ActivityEvent, AliasInfo, DeletedEntry, FieldInfo, LeakRecord, PasswordsApi, SentLink, VaultDevice, VaultStatus, Summary, Strength } from "./api";
 export function previewApi(): PasswordsApi {
   let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
   let websiteIcons = true;
@@ -106,6 +106,13 @@ export function previewApi(): PasswordsApi {
     { id: "d2", name: "iPhone", system: "iPhone", version: "13.3.0", seen: now - 7200, this: false, removedAt: null },
     { id: "d3", name: "OLD-LAPTOP", system: "Windows", version: "13.3.0", seen: now - 86400 * 50, this: false, removedAt: now - 86400 * 2 },
   ];
+  const iso = (seconds: number) => new Date((now + seconds) * 1000).toISOString();
+  let links: SentLink[] = [
+    { id: "l1", title: "Netflix", password: false, opensLeft: 2, opened: 1, openedAt: iso(-1800), wrong: 0, createdAt: iso(-7200), expiresAt: iso(79_200) },
+    { id: "l2", title: "Alarm code", password: true, opensLeft: 1, opened: 0, openedAt: null, wrong: 2, createdAt: iso(-90_000), expiresAt: iso(400_000) },
+    { id: "l3", title: "Home Wi-Fi", password: false, opensLeft: 0, opened: 1, openedAt: iso(-170_000), wrong: 0, createdAt: iso(-172_800), expiresAt: iso(-86_400) },
+  ];
+  let aliasService: AliasInfo | null = null;
   let progress: ((done: number, total: number) => void) | null = null;
   const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
   const rate = (p: string): Strength => (!p ? "none" : p.length < 10 ? "weak" : p.length < 16 ? "fair" : "strong");
@@ -342,6 +349,48 @@ export function previewApi(): PasswordsApi {
     },
     async onRemoved() {
       return () => {};
+    },
+    async shareSend(order) {
+      if (order.id) guard(order.id);
+      await wait(600);
+      if (query.has("no-shares")) throw new Error("Sending by link is not set up in the account's database yet.");
+      const link: SentLink = { id: crypto.randomUUID(), title: order.title, password: !!order.password, opensLeft: order.opens, opened: 0, openedAt: null, wrong: 0, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + order.hours * 3_600_000).toISOString() };
+      links = [link, ...links];
+      return link;
+    },
+    async shares() {
+      await wait(300);
+      if (query.has("no-shares")) throw new Error("Sending by link is not set up in the account's database yet.");
+      return query.has("signed-out") ? null : links;
+    },
+    async shareCopy() {
+      await wait(200);
+    },
+    async shareEnd(id) {
+      links = links.filter((link) => link.id !== id);
+    },
+    async username() {
+      const words = ["olive", "canyon", "silver", "maple", "rocket", "harbor", "pixel", "meadow"];
+      const pick = () => words[Math.floor(Math.random() * words.length)];
+      return `${pick()}${pick()}${10 + Math.floor(Math.random() * 90)}`;
+    },
+    async aliasInfo() {
+      return aliasService;
+    },
+    async aliasConnect(service, key) {
+      await wait(700);
+      if (key.trim() === "wrong") throw new Error(`${service === "addy" ? "addy.io" : "SimpleLogin"} does not take that API key. Make a new one there and paste it here.`);
+      return (aliasService = service === "addy" ? { service, domain: "ana.anonaddy.com", domains: ["ana.anonaddy.com", "anonaddy.me"] } : { service, domain: "", domains: [] });
+    },
+    async aliasDomain(domain) {
+      return (aliasService = { ...aliasService!, domain });
+    },
+    async aliasForget() {
+      aliasService = null;
+    },
+    async aliasMake(site) {
+      await wait(600);
+      return `${(site || "new").split(".")[0]}.${Math.random().toString(36).slice(2, 7)}@${aliasService?.domain || "slmail.me"}`;
     },
     async settle(id, what, settled) {
       items = items.map((i) => (i.id === id ? { ...i, settled: settled ? [...i.settled, what] : i.settled.filter((had) => had !== what) } : i));

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#060911" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Something was sent to you | Make Your Life Easier</title>
+    <link rel="icon" href="/assets/app-icon-small.png" type="image/png" />
+    <link rel="stylesheet" href="/assets/site.css" />
+    <link rel="stylesheet" href="/assets/sign-in.css" />
+    <link rel="stylesheet" href="/assets/share.css" />
+    <script type="module" src="/assets/share.js"></script>
+  </head>
+  <body class="signin-site">
+    <header class="signin-header">
+      <a class="brand" href="/">
+        <img src="/assets/app-icon-small.png" width="34" height="34" alt="" />
+        <span>Make Your Life Easier</span>
+      </a>
+    </header>
+    <main class="signin-main">
+      <section class="signin-card share-card" aria-labelledby="share-heading">
+        <h1 id="share-heading" tabindex="-1">Something was sent to you</h1>
+        <p class="signin-copy" id="share-copy" role="status">It is encrypted, and opens only a few times. Open it when you are ready to read it or save it.</p>
+        <form id="share-form" hidden>
+          <label id="share-password" hidden>
+            <span>The password you were given for it</span>
+            <input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" />
+          </label>
+          <button type="submit" class="share-open">Open it</button>
+        </form>
+        <div id="share-content" hidden></div>
+        <p class="signin-note" id="share-note">Your browser decrypts it. Neither this website nor MYLE's server can read it.</p>
+        <noscript><p class="signin-copy">This page needs JavaScript: your browser decrypts what was sent, not the server.</p></noscript>
+      </section>
+    </main>
+  </body>
+</html>

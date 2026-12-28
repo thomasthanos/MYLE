@@ -30,6 +30,8 @@ pub enum What {
     Restored,
     /// The whole vault, into a file.
     Exported,
+    /// To someone, with a link (`share.rs`).
+    Sent,
     /// Something only a newer MYLE does.
     #[serde(other)]
     Other,

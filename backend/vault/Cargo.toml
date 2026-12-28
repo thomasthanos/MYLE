@@ -14,7 +14,11 @@ hmac = "0.13"
 sha1 = "0.11"
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
-zeroize = { version = "1", features = ["derive"] }
+# What is sent by a link, opened by a browser without any code of ours: ciphers it has by itself.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+hkdf = "0.13"
+pbkdf2 = "0.13"
+zeroize = { version = "1", features = ["derive", "serde"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
@@ -27,7 +31,7 @@ rqrr = { version = "0.11", default-features = false }
 # A Wi-Fi network's QR code, for a phone to join it.
 qrcode = { version = "0.14.1", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["macros", "net", "time", "sync"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "time", "sync"] }
 # TLS comes from the app: Windows' own (native-tls) in the Windows app, and
 # rustls on phones (below).
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
@@ -41,4 +45,4 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 webpki-root-certs = "1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "time"] }

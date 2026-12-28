@@ -104,6 +104,13 @@ pub fn generate(options: &Options) -> Result<Zeroizing<String>, String> {
     }
 }
 
+/// A user name nobody would tie to the user: two words and a number, in
+/// letters every website takes ("olivecanyon47").
+pub fn username() -> String {
+    let list: Vec<&str> = words().filter(|word| word.len() <= 8 && word.bytes().all(|b| b.is_ascii_lowercase())).collect();
+    format!("{}{}{}", list[below(list.len())], list[below(list.len())], 10 + below(90))
+}
+
 /// Words from the list, joined by the separator.
 fn passphrase(options: &Options) -> Result<Zeroizing<String>, String> {
     let list: Vec<&str> = words().collect();
@@ -185,6 +192,16 @@ mod tests {
         Options {
             length,
             ..Options::default()
+        }
+    }
+
+    #[test]
+    fn a_user_name_is_two_words_and_a_number_every_website_takes() {
+        let made: std::collections::HashSet<String> = (0..50).map(|_| username()).collect();
+        assert!(made.len() > 45, "each its own");
+        for name in made {
+            assert!((8..=18).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()), "{name}");
+            assert!(name[name.len() - 2..].parse::<u8>().is_ok_and(|n| n >= 10), "{name}");
         }
     }
 

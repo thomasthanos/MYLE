@@ -66,7 +66,7 @@ impl PasswordsState {
     }
 
     /// How long a copied password stays on the clipboard.
-    fn clipboard_time(&self) -> Duration {
+    pub(crate) fn clipboard_time(&self) -> Duration {
         let seconds = self.with_quiet(|vault| Ok(vault.prefs().clipboard_seconds)).unwrap_or(30);
         Duration::from_secs(u64::from(seconds.clamp(5, 600)))
     }

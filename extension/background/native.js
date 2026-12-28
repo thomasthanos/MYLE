@@ -72,7 +72,7 @@ async function askOnce(message, limit) {
 const QUICK = new Set([
   "status", "logins", "known", "totpKnown", "passkeySites", "fill", "totp", "copy", "copyMade", "generate", "save", "saveTotp",
   "never", "neverList", "neverRemove", "search", "item", "copyItem", "saveItem", "openItem", "siteCounts", "formItems", "formFill",
-  "cardKnown", "saveCard", "elsewhere", "trust",
+  "cardKnown", "saveCard", "elsewhere", "trust", "username",
 ]);
 /** Quick, unless the user confirms first that it is them (a guarded login): that takes as long as they take. */
 const isQuick = (message) => QUICK.has(message.type) && !message.patient;
