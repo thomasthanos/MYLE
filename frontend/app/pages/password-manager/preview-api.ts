@@ -1,5 +1,5 @@
 // A vault in memory with made-up logins, for working on the page in a plain browser (`npx vite`). Loaded only by a development build (api.ts).
-import type { ActivityEvent, AliasInfo, DeletedEntry, SshAgentStatus, FieldInfo, LeakRecord, PasswordsApi, SentLink, VaultDevice, VaultStatus, Summary, Strength } from "./api";
+import type { ActivityEvent, AliasInfo, DeletedEntry, SshAgentStatus, Invitation, Joining, News, SpaceInfo, FieldInfo, LeakRecord, PasswordsApi, SentLink, VaultDevice, VaultStatus, Summary, Strength } from "./api";
 export function previewApi(): PasswordsApi {
   let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
   let websiteIcons = true;
@@ -29,7 +29,7 @@ export function previewApi(): PasswordsApi {
     ["9", "admin"],
     ["10", "hunter2"],
   ]);
-  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card" | "guarded" | "settled" | "files">;
+  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card" | "guarded" | "settled" | "files" | "vault" | "changedBy">;
   const made: Bare[] = [
     { id: "1", title: "GitHub", username: "thomas@example.com", urls: ["https://github.com/login"], apps: [], notes: "", favorite: true, folder: "Work", updatedAt: now - 3600, hasPassword: true, strength: "strong", reused: false, historyCount: 2, hasTotp: true, passkeys: [{ credentialId: "pk1", rpId: "github.com", userName: "thomas", userDisplayName: "Thomas", createdAt: now - 86400 * 4 }] },
     { id: "2", title: "Old forum", username: "tommy", urls: ["https://forum.example.org"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 40, hasPassword: true, strength: "weak", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
@@ -47,14 +47,14 @@ export function previewApi(): PasswordsApi {
   const field = (id: string, value: string, name = ""): FieldInfo => ({ id, name, value, hidden: false });
   const secret = (id: string, name = ""): FieldInfo => ({ id, name, value: null, hidden: true });
   let items: Summary[] = made.map((item, i) => ({
-    ...item, kind: "login", card: null, guarded: i === 6, settled: [], files: [], tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
+    ...item, kind: "login", card: null, guarded: i === 6, settled: [], files: [], vault: null, changedBy: null, tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
     fields: i === 0 ? [field("f1", "thomas-dev", "Organization"), secret("f2", "Recovery phrase")] : [],
     passwordSince: now - 86400 * [90, 1500, 1500, 30, 200, 5, 60, 400, 900, 1500][i],
   }));
   secrets.set("1:f2", "apple river stone");
   const other = (id: string, kind: string, title: string, fields: FieldInfo[], more: Partial<Summary> = {}): Summary => ({
     id, kind, title, username: "", urls: [], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 6, hasPassword: false, strength: "none",
-    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, guarded: false, settled: [], files: [], ...more,
+    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, guarded: false, settled: [], files: [], vault: null, changedBy: null, ...more,
   });
   const month = (ahead: number) => { const at = new Date(); at.setMonth(at.getMonth() + ahead, 1); return `${String(at.getMonth() + 1).padStart(2, "0")}/${at.getFullYear()}`; };
   const cardFields = (holder: string, expiry: string) => [field("card.holder", holder), secret("card.number"), field("card.expiry", expiry), secret("card.cvv")];
@@ -63,6 +63,9 @@ export function previewApi(): PasswordsApi {
     other("21", "card", "Old Mastercard", cardFields("THOMAS T", month(-2)), { card: { brand: "mastercard", last4: "4444" }, tags: ["bank"] }),
     other("22", "note", "Alarm codes", [], { notes: "Front door: 1 2 3 4\nGarage: ask Maria\n\nThe panel locks after three tries.", folder: "Home" }),
     other("23", "identity", "Home", [field("identity.firstName", "Thomas"), field("identity.lastName", "Example"), field("identity.email", "thomas@example.com"), field("identity.street", "Odos 1"), field("identity.city", "Athens"), secret("identity.passport")], { files: [{ id: "file1", name: "passport.png", size: 1_840_000, addedAt: now - 86400 }, { id: "file2", name: "Birth certificate.pdf", size: 412_000, addedAt: now - 86400 * 9 }, { id: "file3", name: "old photo.jpg", size: 96_000, addedAt: now - 86400 * 30 }] }),
+    other("27", "wifi", "Flat Wi-Fi", [field("wifi.name", "Flat 3B"), secret("wifi.password")], { vault: "flat", changedBy: "Maria", updatedAt: now - 86400 * 2 }),
+    other("28", "note", "Alarm of the building", [], { vault: "flat", notes: "4 7 1 1, then the key", tags: ["home"] }),
+    other("29", "login", "Streaming", [], { vault: "team", changedBy: "Nikos", username: "team@example.com", hasPassword: true, strength: "strong", urls: ["https://video.example"], passwordSince: now - 86400 * 40 }),
     other("26", "sshKey", "GitHub key", [field("sshKey.public", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ0nOtARealKeyJustAnExampleOfHowLongOneIs thomas@example.com"), field("sshKey.fingerprint", "SHA256:0k7sExampleOfAFingerprintThatIsNotReal00000"), secret("sshKey.private")], { guarded: true, tags: ["dev"] }),
     other("24", "wifi", "Home Wi-Fi", [field("wifi.name", "MYLE-5G"), secret("wifi.password"), field("wifi.security", "WPA")], { folder: "Home" }),
     other("25", "license", "WinRAR", [secret("license.key"), field("license.version", "7.x"), field("license.email", "thomas@example.com"), field("license.bought", "2024-03-05")], { urls: ["https://www.win-rar.com"] }),
@@ -114,6 +117,16 @@ export function previewApi(): PasswordsApi {
     { id: "l3", title: "Home Wi-Fi", password: false, opensLeft: 0, opened: 1, openedAt: iso(-170_000), wrong: 0, createdAt: iso(-172_800), expiresAt: iso(-86_400) },
   ];
   let aliasService: AliasInfo | null = null;
+  // Shared vaults: one of the user's own, one they may only look at; an invitation answers by itself after a few seconds.
+  const WORDS = "copper lantern orbit maple tunnel frost";
+  const person = (id: string, name: string, role: "owner" | "edit" | "view", days: number) => ({ id, name, role, since: now - 86400 * days, you: id === "me" });
+  let spaces: SpaceInfo[] = query.has("no-shared") ? [] : [
+    { id: "flat", name: "Flat 3B", role: "owner", members: [person("me", "Thomas", "owner", 40), person("m", "Maria", "edit", 39), person("k", "Kostas", "view", 3)], entries: 0, waiting: 0, gone: false, trouble: null },
+    { id: "team", name: "Football team", role: "view", members: [person("n", "Nikos", "owner", 200), person("me", "Thomas", "view", 12)], entries: 0, waiting: 0, gone: query.has("shared-gone"), trouble: null },
+  ];
+  let invited: Invitation[] = [];
+  let joining: Joining[] = [];
+  let newsHeard: ((news: News[]) => void) | null = null;
   let ssh: SshAgentStatus = { on: false, listening: false, taken: false, windowsAgent: false, windowsSsh: true, git: { ready: false, other: null } };
   let progress: ((done: number, total: number) => void) | null = null;
   const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -264,6 +277,8 @@ export function previewApi(): PasswordsApi {
         guarded: asks,
         settled: before?.settled ?? [],
         files: before?.files ?? [],
+        vault: before ? before.vault : (entry.vault ?? null),
+        changedBy: null,
         notes: asks && text ? null : text,
         // As in the app, an SSH key's own are never edited.
         fields: [...(kind === "sshKey" ? (before?.fields ?? []).filter((had) => had.id.startsWith("sshKey.")) : []), ...(fields ?? before?.fields ?? [])],
@@ -372,6 +387,85 @@ export function previewApi(): PasswordsApi {
     },
     async shareEnd(id) {
       links = links.filter((link) => link.id !== id);
+    },
+    async spaces() {
+      return spaces.map((space) => ({ ...space, entries: items.filter((item) => item.vault === space.id).length }));
+    },
+    async spaceMake(name) {
+      await wait(400);
+      const id = crypto.randomUUID();
+      spaces = [...spaces, { id, name, role: "owner", members: [person("me", "Thomas", "owner", 0)], entries: 0, waiting: 0, gone: false, trouble: null }];
+      return id;
+    },
+    async spaceRename(id, name) {
+      await wait(300);
+      spaces = spaces.map((space) => (space.id === id ? { ...space, name } : space));
+    },
+    async spaceLeave(id) {
+      await wait(300);
+      spaces = spaces.filter((space) => space.id !== id);
+      items = items.filter((item) => item.vault !== id);
+    },
+    async memberOut(id, member) {
+      await wait(500);
+      spaces = spaces.map((space) => (space.id === id ? { ...space, members: space.members.filter((had) => had.id !== member) } : space));
+    },
+    async memberRole(id, member, role) {
+      await wait(400);
+      spaces = spaces.map((space) => (space.id === id ? { ...space, members: space.members.map((had) => (had.id === member ? { ...had, role } : had)) } : space));
+    },
+    async spaceInvite(id, role) {
+      await wait(400);
+      const made: Invitation = { id: crypto.randomUUID(), purpose: { kind: "space", id, name: spaces.find((space) => space.id === id)?.name ?? "", role, days: 0 }, code: "MYLE-7K2M9QXTD-4RB8ZWNHC-1VYJ5GPA6", until: now + 172800, answered: null };
+      invited = [made, ...invited];
+      setTimeout(() => (invited = invited.map((had) => (had.id === made.id ? { ...had, answered: { name: "Eleni", words: WORDS } } : had))), 4000);
+      return made;
+    },
+    async invitations() {
+      await wait(150);
+      return invited;
+    },
+    async invitationConfirm(id) {
+      await wait(600);
+      const done = invited.find((had) => had.id === id);
+      invited = invited.filter((had) => had.id !== id);
+      if (done) spaces = spaces.map((space) => (space.id === done.purpose.id ? { ...space, members: [...space.members, person(id, "Eleni", done.purpose.role as "edit", 0)] } : space));
+    },
+    async invitationCancel(id) {
+      invited = invited.filter((had) => had.id !== id);
+    },
+    async invitationLook(code) {
+      await wait(400);
+      if (!/^MYLE-/i.test(code)) throw new Error("That is not an invitation code. Copy all of it, from MYLE- to its end.");
+      return { from: "Eleni", purpose: { kind: "space", id: "eleni", name: "Holiday house", role: "edit", days: 0 } };
+    },
+    async invitationAccept() {
+      await wait(600);
+      const waits: Joining = { id: "j1", purpose: { kind: "space", id: "eleni", name: "Holiday house", role: "edit", days: 0 }, owner: { id: "e", name: "Eleni" }, words: WORDS, at: now };
+      joining = [waits];
+      setTimeout(() => {
+        if (!joining.length) return;
+        joining = [];
+        spaces = [...spaces, { id: "eleni", name: "Holiday house", role: "edit", members: [person("e", "Eleni", "owner", 9), person("me", "Thomas", "edit", 0)], entries: 0, waiting: 0, gone: false, trouble: null }];
+        newsHeard?.([{ kind: "joined", name: "Holiday house" }]);
+      }, 9000);
+      return waits;
+    },
+    async joinings() {
+      return joining;
+    },
+    async joiningForget(id) {
+      joining = joining.filter((had) => had.id !== id);
+    },
+    async moveVault(ids, to, copy) {
+      await wait(400);
+      const moved = items.filter((item) => ids.includes(item.id) && item.vault !== to).map((item) => ({ ...item, id: crypto.randomUUID(), vault: to, changedBy: null }));
+      items = [...items.filter((item) => copy || !ids.includes(item.id) || item.vault === to), ...moved];
+      return moved.length;
+    },
+    async onNews(handler) {
+      newsHeard = handler;
+      return () => (newsHeard = null);
     },
     async fileAdd(id, name, data) {
       await wait(400);

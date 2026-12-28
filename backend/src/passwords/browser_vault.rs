@@ -136,6 +136,9 @@ pub(super) fn item(vault: &mut Vault, id: &str) -> Result<Value, String> {
     shown["urls"] = json!(summary.urls);
     shown["fields"] = json!(summary.fields);
     shown["folder"] = json!(summary.folder);
+    // In a shared vault, whose, and whether it is only looked at there.
+    shown["vault"] = json!(summary.vault.as_ref().and_then(|space| vault.spaces().ok()?.into_iter().find(|info| info.id == *space)).map(|info| info.name));
+    shown["fixed"] = json!(vault.may_change(id).is_err());
     shown["hasNotes"] = json!(summary.notes.is_none_or(|notes| !notes.trim().is_empty()));
     let mut items = [shown];
     icons_for(vault, &mut items);
@@ -189,6 +192,7 @@ pub(super) fn save(vault: &mut Vault, id: Option<&str>, title: &str, username: &
         fields: None,
         tags: None,
         guarded: None,
+        vault: None,
     })?;
     vault.touch();
     Ok(json!({ "ok": true, "id": saved }))

@@ -9,6 +9,7 @@ pub mod icons;
 mod qr;
 pub mod safety;
 pub mod send;
+pub mod sharing;
 mod session;
 pub mod ssh_agent;
 pub mod windows_fill;
@@ -37,6 +38,8 @@ const LOCKING_EVENT: &str = "passwords-locking";
 const CHANGED_EVENT: &str = "passwords-changed";
 /// Sent after a background sync, so an open page shows what came in.
 const SYNCED_EVENT: &str = "passwords-synced";
+/// What a sync has to tell the user of what they share.
+const NEWS_EVENT: &str = "passwords-news";
 /// Asks the page for the master password, for a passkey (see `ask_master`).
 const VERIFY_EVENT: &str = "passwords-verify";
 const VERIFY_CANCELLED_EVENT: &str = "passwords-verify-cancelled";
@@ -54,7 +57,12 @@ async fn sync_once(app: &AppHandle, state: &PasswordsState) -> Result<sync::Sync
         return Ok(sync::SyncResult::SignedOut);
     }
     if let (Some(cloud), sync::SyncResult::Synced { .. }) = (&cloud, &result) {
-        // Extra, like the list of devices: the page says of each file where it is.
+        // Extra, like the list of devices: the page says of each shared vault what is the matter with it, and of each file where it is.
+        if let Ok(news) = myle_vault::sharing::sync(cloud, &state.cell).await
+            && !news.is_empty()
+        {
+            let _ = app.emit(NEWS_EVENT, news);
+        }
         let _ = myle_vault::files::sync(cloud, &state.cell).await;
     }
     Ok(result)

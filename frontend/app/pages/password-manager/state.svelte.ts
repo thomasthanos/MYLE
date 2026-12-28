@@ -11,8 +11,11 @@ import {
   type DeletedEntry,
   type EntryInput,
   type FieldInput,
+  type Joining,
   type LeakRecord,
   type Mishap,
+  type News,
+  type SpaceInfo,
   type Summary,
   type SyncResult,
   type VaultStatus,
@@ -21,7 +24,7 @@ import { errorMessage as message } from "../../../lib/errors";
 import { isLogin, kindOf, labelOf } from "./kinds";
 export type Filter = "all" | "favorites" | "totp";
 /** What fills the page while the vault is open. */
-export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices" | "sent" | "aliases" | "ssh";
+export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices" | "sent" | "aliases" | "ssh" | "shared";
 /** A login being written, as the app keeps it until it is saved. */
 export interface Draft {
   id: string | null;
@@ -167,6 +170,11 @@ class PasswordsState {
   /** Only what is of this kind (`kinds.ts`), or has this tag; null: whatever it is. */
   kind = $state<string | null>(null);
   tag = $state<string | null>(null);
+  /** Only what is in this shared vault; "": the user's own, null: wherever it is. */
+  vault = $state<string | null>(null);
+  /** The shared vaults the user is in, and the invitations they said yes to and wait on. */
+  spaces = $state<SpaceInfo[]>([]);
+  joinings = $state<Joining[]>([]);
   /** Choosing several logins, and which. */
   selecting = $state(false);
   selected = $state<string[]>([]);
@@ -228,6 +236,7 @@ class PasswordsState {
   #unlistenLocking: (() => void) | null = null;
   #unlistenLeaks: (() => void) | null = null;
   #unlistenRemoved: (() => void) | null = null;
+  #unlistenNews: (() => void) | null = null;
   #syncTimer: ReturnType<typeof setTimeout> | undefined;
   #dataEpoch = 0;
   /** Decrypted replies belong to the unlock that requested them. */
@@ -249,6 +258,7 @@ class PasswordsState {
       if (this.filter === "totp" && !e.hasTotp) return false;
       if (this.folder !== null && e.folder !== this.folder) return false;
       if (this.kind !== null && e.kind !== this.kind) return false;
+      if (this.vault !== null && (e.vault ?? "") !== this.vault) return false;
       if (this.tag !== null && !e.tags.some((tag) => tag.toLowerCase() === this.tag!.toLowerCase())) return false;
       return matches(e, words);
     });
@@ -297,6 +307,45 @@ class PasswordsState {
     this.folder = null;
     this.kind = null;
     this.tag = null;
+    this.vault = null;
+  }
+  spaceOf(entry: { vault: string | null }): SpaceInfo | null {
+    return this.spaces.find((space) => space.id === entry.vault) ?? null;
+  }
+  /** Whether the user may change it: in a shared vault, not everyone may. */
+  mayChange(entry: { vault: string | null }): boolean {
+    return !entry.vault || (this.spaceOf(entry)?.role ?? "view") !== "view";
+  }
+  /** The shared vaults the user can put something in. */
+  readonly open = $derived(this.spaces.filter((space) => space.role !== "view" && !space.gone));
+  /** Reads who shares what, from this device alone. */
+  async loadShared() {
+    const epoch = this.#vaultEpoch;
+    try {
+      const [spaces, joinings] = await Promise.all([api.spaces(), api.joinings()]);
+      if (epoch !== this.#vaultEpoch) return;
+      [this.spaces, this.joinings] = [spaces, joinings];
+      if (this.vault && !spaces.some((space) => space.id === this.vault)) this.vault = null;
+    } catch {
+      // Locked meanwhile: read again when it opens.
+    }
+  }
+  #onNews(news: News[]) {
+    for (const item of news) {
+      if (item.kind === "joined") toast.success({ title: `“${item.name}” is here now`, detail: "Its entries are in your list, with a mark of their own." });
+      else toast.info({ title: `You are no longer in “${item.name}”`, detail: `Its owner took you out, so its copy on this ${DEVICE} is gone.` });
+    }
+  }
+  /** Puts entries in a shared vault, or in the user's own for null. How many went; 0 when the user did not confirm a guarded one. */
+  async moveVault(ids: string[], to: string | null, copy: boolean): Promise<number> {
+    const guarded = ids.filter((id) => this.entry(id)?.guarded && (this.entry(id)?.vault ?? null) !== to);
+    for (const id of guarded) if (!(await this.confirmIt(id))) return 0;
+    const count = await api.moveVault(ids, to, copy);
+    if (this.panel.kind !== "none" && this.panel.id && !copy && ids.includes(this.panel.id)) this.panel = { kind: "none" };
+    this.stopSelecting();
+    await this.refresh();
+    this.#syncSoon();
+    return count;
   }
   readonly folders = $derived([...new Set(this.entries.map((e) => e.folder).filter(Boolean))].sort(titles.compare));
   /** Every tag once, whatever its letters' case. */
@@ -432,6 +481,7 @@ class PasswordsState {
       })
       .catch(() => null);
     this.#unlistenLeaks ??= await api.onLeaksFound((count) => void this.#leaksFound(count)).catch(() => null);
+    this.#unlistenNews ??= await api.onNews((news) => this.#onNews(news)).catch(() => null);
     this.#unlistenRemoved ??= await api.onRemoved(() => this.#onRemoved()).catch(() => null);
     if (epoch !== this.#dataEpoch) return;
     await this.#readStatus();
@@ -597,6 +647,8 @@ class PasswordsState {
       const entries = await api.list();
       if (epoch !== this.#vaultEpoch || sequence !== this.#listSequence) return;
       this.entries = entries;
+      await this.loadShared();
+      if (epoch !== this.#vaultEpoch || sequence !== this.#listSequence) return;
       if (this.#asked) void this.showEntry(this.#asked);
     } catch (error) {
       if (epoch !== this.#vaultEpoch || sequence !== this.#listSequence) return;
@@ -770,6 +822,7 @@ class PasswordsState {
     this.folder = null;
     this.kind = null;
     this.tag = null;
+    [this.spaces, this.joinings, this.vault] = [[], [], null];
     this.selecting = false;
     this.selected = [];
     this.deleted = null;

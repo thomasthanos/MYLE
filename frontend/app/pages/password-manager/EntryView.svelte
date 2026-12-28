@@ -15,11 +15,13 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import UserKey from "@lucide/svelte/icons/user-key";
+  import Users from "@lucide/svelte/icons/users";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { ANDROID, MOBILE } from "../../../lib/platform";
   import { onDestroy } from "svelte";
   import { passwordsApi as api, type FieldInfo, type OldPassword } from "./api";
   import EntryIcon from "./EntryIcon.svelte";
+  import MoveVault from "./MoveVault.svelte";
   import Files from "./Files.svelte";
   import { expiryNote, inOrder, isLogin, kindOf, labelOf, specOf } from "./kinds";
   import LargeType from "./LargeType.svelte";
@@ -42,6 +44,9 @@
   let large = $state<string | null>(null);
   let qrOpen = $state(false);
   let sending = $state(false);
+  let moving = $state(false);
+  const space = $derived(entry && p.spaceOf(entry));
+  const mayChange = $derived(!!entry && p.mayChange(entry));
   /** What is wrong with the password, the worst of it. */
   const warning = $derived.by(() => {
     if (!entry) return null;
@@ -63,7 +68,7 @@
     if (p.status !== "unlocked") {
       large = null;
       qrOpen = false;
-      sending = false;
+      sending = moving = false;
     }
   });
 
@@ -145,6 +150,7 @@
             <span>{entry.apps.map((app) => app.name).join(", ")}</span>
           {/if}
           {#if entry.guarded}<span class="guarded" title="It asks that it is you before it shows, copies or fills anything in"><LockKeyhole size={12} /> Asks first</span>{/if}
+          {#if entry.vault}<button class="shared" title="Everyone in this shared vault has it. Show all of it." onclick={() => (p.clearSearch(), (p.vault = entry.vault))}><Users size={12} /> {space?.name ?? "Shared"}</button>{/if}
           {#if entry.folder}<span class="folder">{entry.folder}</span>{/if}
           {#each entry.tags as tag (tag)}<button class="tag" title="Show everything with this tag" onclick={() => (p.clearSearch(), (p.tag = tag))}>#{tag}</button>{/each}
         </div>
@@ -240,7 +246,7 @@
       <p class="use">Give the public key to the website or server you sign in to (on GitHub: Settings → SSH and GPG keys).{#if !MOBILE}{" "}ssh and Git on this PC use the private one through MYLE: <button class="link-btn" onclick={() => p.show({ kind: "none" }, "ssh")}>SSH agent</button>.{/if}</p>
     {/if}
 
-    <Files {id} files={entry.files} />
+    <Files {id} files={entry.files} fixed={!mayChange} />
 
     {#if !ANDROID && entry.passkeys.length}
       <section class="passkeys" aria-label="Passkeys">
@@ -251,7 +257,7 @@
               <strong>{key.userName || key.userDisplayName || "Passkey"}</strong>
               <small>{key.rpId} · saved {when(key.createdAt)}</small>
             </span>
-            <button class="icon-btn" title="Delete passkey" aria-label="Delete the passkey for {key.rpId}" onclick={() => p.removePasskey(id, key.credentialId)}><Trash2 size={14} /></button>
+            {#if mayChange}<button class="icon-btn" title="Delete passkey" aria-label="Delete the passkey for {key.rpId}" onclick={() => p.removePasskey(id, key.credentialId)}><Trash2 size={14} /></button>{/if}
           </div>
         {/each}
       </section>
@@ -271,15 +277,19 @@
     {/if}
 
     <footer>
-      <span class="updated" title={when(entry.updatedAt)}>Changed {ago(entry.updatedAt)}{#if p.keepActivity}{" · "}<button class="activity" onclick={showActivity}>Activity</button>{/if}</span>
+      <span class="updated" title={when(entry.updatedAt)}>Changed {ago(entry.updatedAt)}{#if entry.changedBy}{" by "}{entry.changedBy}{/if}{#if p.keepActivity}{" · "}<button class="activity" onclick={showActivity}>Activity</button>{/if}</span>
       <button class="btn" title="Send it to someone with a link that opens a few times" onclick={() => (sending = true)}><Send size={14} /> Send</button>
-      <button class="btn" onclick={() => p.remove([id])}><Trash2 size={14} /> Delete</button>
-      <button class="btn" onclick={() => p.show({ kind: "edit", id })}><Pencil size={14} /> Edit</button>
+      {#if p.spaces.length}<button class="btn" title="To a shared vault, or to your own" onclick={() => (moving = true)}><Users size={14} /> {mayChange ? "Move…" : "Copy to mine…"}</button>{/if}
+      {#if mayChange}
+        <button class="btn" onclick={() => p.remove([id])}><Trash2 size={14} /> Delete</button>
+        <button class="btn" onclick={() => p.show({ kind: "edit", id })}><Pencil size={14} /> Edit</button>
+      {/if}
     </footer>
   </article>
   {#if large !== null}<LargeType title={entry.title} text={large} onclose={() => (large = null)} />{/if}
   {#if qrOpen}<WifiQr {id} title={entry.title} onclose={() => (qrOpen = false)} />{/if}
   {#if sending}<SendLink {id} onclose={() => (sending = false)} />{/if}
+  {#if moving}<MoveVault ids={[id]} onclose={() => (moving = false)} />{/if}
 {/if}
 
 <style>
@@ -313,6 +323,10 @@
   .site:hover { text-decoration: underline; }
 
   .guarded { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--ok); }
+
+  .shared { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; color: rgb(var(--accent-soft-rgb)); }
+
+  .shared:hover { text-decoration: underline; }
 
   .activity:hover { color: var(--text-1); text-decoration: underline; }
 

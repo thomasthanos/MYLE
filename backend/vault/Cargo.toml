@@ -19,6 +19,8 @@ aes-gcm = { version = "0.10", default-features = false, features = ["aes", "allo
 hkdf = "0.13"
 pbkdf2 = "0.13"
 zeroize = { version = "1", features = ["derive", "serde"] }
+# Handing a key to another person (RFC 9180), on the same curve as the passkeys.
+hpke = { version = "0.15", default-features = false, features = ["alloc", "getrandom", "chacha", "nistp", "hkdfsha2"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }

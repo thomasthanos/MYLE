@@ -42,11 +42,15 @@ impl Key {
         Self::from_slice(&bytes)
     }
 
-    fn from_slice(bytes: &[u8]) -> Result<Self, String> {
+    pub(crate) fn from_slice(bytes: &[u8]) -> Result<Self, String> {
         let bytes: [u8; 32] = bytes
             .try_into()
             .map_err(|_| "A vault key has the wrong length.".to_string())?;
         Ok(Self(bytes))
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        &self.0
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
@@ -240,25 +244,53 @@ pub fn new_recovery_code() -> (Zeroizing<String>, Key) {
 }
 
 fn format_recovery(bytes: &[u8; 32]) -> String {
+    let symbols = Zeroizing::new(to_symbols(bytes));
+    symbols.as_bytes().chunks(4).map(|group| String::from_utf8_lossy(group).into_owned()).collect::<Vec<_>>().join("-")
+}
+
+/// Bytes as the recovery code's characters, five bits in each.
+pub(crate) fn to_symbols(bytes: &[u8]) -> String {
     let mut bits = 0u32;
     let mut count = 0;
-    let mut chars = Vec::with_capacity(52);
+    let mut chars = String::with_capacity(bytes.len() * 8 / 5 + 1);
     for &byte in bytes {
         bits = (bits << 8) | u32::from(byte);
         count += 8;
         while count >= 5 {
             count -= 5;
-            chars.push(RECOVERY_ALPHABET[((bits >> count) & 31) as usize]);
+            chars.push(RECOVERY_ALPHABET[((bits >> count) & 31) as usize] as char);
         }
     }
     if count > 0 {
-        chars.push(RECOVERY_ALPHABET[((bits << (5 - count)) & 31) as usize]);
+        chars.push(RECOVERY_ALPHABET[((bits << (5 - count)) & 31) as usize] as char);
     }
     chars
-        .chunks(4)
-        .map(|group| String::from_utf8_lossy(group).into_owned())
-        .collect::<Vec<_>>()
-        .join("-")
+}
+
+/// The bytes `to_symbols` was given; `None` for characters it never makes.
+pub(crate) fn from_symbols(symbols: &str) -> Option<Vec<u8>> {
+    let mut bits = 0u32;
+    let mut count = 0;
+    let mut out = Vec::with_capacity(symbols.len() * 5 / 8 + 1);
+    for c in symbols.chars() {
+        let value = RECOVERY_ALPHABET.iter().position(|&a| a as char == c)?;
+        bits = (bits << 5) | value as u32;
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Letters the codes leave out, read as the digits they look like.
+pub(crate) fn meant_symbol(c: char) -> char {
+    match c {
+        'O' => '0',
+        'I' | 'L' => '1',
+        other => other,
+    }
 }
 
 /// The key a recovery code stands for. Case, spaces and dashes do not
@@ -269,11 +301,7 @@ pub fn parse_recovery_code(code: &str) -> Result<Key, String> {
     let mut out = Zeroizing::new(Vec::with_capacity(33));
     let mut symbols = 0;
     for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
-        let c = match c.to_ascii_uppercase() {
-            'O' => '0',
-            'I' | 'L' => '1',
-            other => other,
-        };
+        let c = meant_symbol(c.to_ascii_uppercase());
         let value = RECOVERY_ALPHABET
             .iter()
             .position(|&a| a as char == c)

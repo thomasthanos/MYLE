@@ -1821,7 +1821,8 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             }
             // For the card that offers to save it: whether this website is never asked about, its logins, and the one it most likely goes into.
             let never = vault.never_sites()?.contains(&never_name(&page));
-            let logins = if never { Vec::new() } else { logins_of(vault, &page)? };
+            let mut logins = if never { Vec::new() } else { logins_of(vault, &page)? };
+            logins.retain(|login| vault.may_change(&login.id).is_ok());
             Ok(json!({ "ok": true, "known": false, "never": never, "update": same.exact.is_some(), "into": same.exact, "logins": logins }))
         }
         Request::Never { url } => {
@@ -1864,6 +1865,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                         folder: e.folder,
                         kind: String::new(),
                         guarded: None,
+                        vault: None,
                         totp: None,
                         fields: None,
                         tags: None,
@@ -1883,6 +1885,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                     favorite: false,
                     folder: String::new(),
                     guarded: None,
+                    vault: None,
                     kind: String::new(),
                     totp: None,
                     fields: None,
@@ -2267,7 +2270,10 @@ struct SameLogin {
 }
 fn same_login(vault: &mut super::vault::Vault, page: &PageAddress, username: &str) -> Result<SameLogin, String> {
     let logins = vault.logins()?.map(|(id, e)| (id, e.username.as_str(), e.urls.as_slice()));
-    Ok(same_login_in(logins, page, username))
+    let mut found = same_login_in(logins, page, username);
+    // One the user may only look at, in a shared vault, is not the one a new password goes into.
+    found.exact.take_if(|id| vault.may_change(id).is_err());
+    Ok(found)
 }
 fn same_login_in<'a>(
     entries: impl IntoIterator<Item = (&'a str, &'a str, &'a [String])>,

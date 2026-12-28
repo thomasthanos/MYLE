@@ -60,6 +60,14 @@ pub struct Session {
     pub profile: Profile,
 }
 
+impl Profile {
+    /// What others are to know the user by.
+    pub fn called(&self) -> String {
+        let of_email = self.email.as_ref().and_then(|email| email.split('@').next()).map(str::to_string);
+        self.name.clone().filter(|name| !name.trim().is_empty()).or(of_email).unwrap_or_default()
+    }
+}
+
 /// Never the tokens: a session printed in a log or an error stays harmless.
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -101,8 +109,8 @@ impl Cloud {
     }
 
     /// An account of a test's own, at `base`.
-    #[cfg(test)]
-    pub(crate) fn at(base: &str, user_id: &str) -> Self {
+    #[cfg(any(test, debug_assertions))]
+    pub fn at(base: &str, user_id: &str) -> Self {
         Self { user_id: user_id.into(), token: user_id.into(), client: reqwest::Client::new(), base: base.into() }
     }
 

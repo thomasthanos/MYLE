@@ -17,6 +17,7 @@
   import MonitorSmartphone from "@lucide/svelte/icons/monitor-smartphone";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import SquareTerminal from "@lucide/svelte/icons/square-terminal";
+  import Users from "@lucide/svelte/icons/users";
   import Timer from "@lucide/svelte/icons/timer";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
@@ -83,6 +84,8 @@
     {#snippet weekly()}<input type="checkbox" class="switch" role="switch" aria-label="Check for leaks every week" checked={p.weeklyLeakCheck} onchange={(event) => p.setWeeklyLeakCheck(event.currentTarget.checked)} />{/snippet}
     {@render row(History, "Activity", p.keepActivity ? "When each password was shown, copied or filled in on this PC." : "Off: nothing is written down.", activity)}
     {#snippet activity()}<button class="btn" onclick={() => p.show({ kind: "none" }, "activity")}>Open</button>{/snippet}
+    {@render row(Users, "Shared vaults", "Entries you have together with your family or your team.", shared)}
+    {#snippet shared()}<button class="btn" onclick={() => p.show({ kind: "none" }, "shared")}>Open</button>{/snippet}
     {@render row(MonitorSmartphone, "Devices", "Where your vault is, and taking it off one you lost or no longer use.", devices)}
     {#snippet devices()}<button class="btn" onclick={() => p.show({ kind: "none" }, "devices")}>Open</button>{/snippet}
   </section>

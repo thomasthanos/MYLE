@@ -20,6 +20,7 @@
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import Trash2 from "@lucide/svelte/icons/trash-2";
+  import Users from "@lucide/svelte/icons/users";
   import Upload from "@lucide/svelte/icons/upload";
   import Banner from "../../../lib/components/Banner.svelte";
   import Popover from "../../../lib/components/Popover.svelte";
@@ -45,6 +46,7 @@
   import RecentlyDeleted from "./RecentlyDeleted.svelte";
   import SecurityCheck from "./SecurityCheck.svelte";
   import SentLinks from "./SentLinks.svelte";
+  import Shared from "./Shared.svelte";
   import SshAgent from "./SshAgent.svelte";
   import { passwords as p, type Filter } from "./state.svelte";
   import SyncStatus from "./SyncStatus.svelte";
@@ -62,6 +64,7 @@
   let foldersOpen = $state(false);
   let kindsOpen = $state(false);
   let tagsOpen = $state(false);
+  let vaultsOpen = $state(false);
   /** The keys that fill Windows programs; null when others hold them, undefined until known. */
   let hotkey = $state<string | null | undefined>(undefined);
 
@@ -82,6 +85,8 @@
   /** The kinds there are, in the order they are always in; an unknown one last. */
   const kindsHere = $derived([...KINDS.map((spec) => spec.id as string).filter((id) => p.kinds.has(id)), ...[...p.kinds.keys()].filter((id) => !KINDS.some((spec) => spec.id === id))]);
   const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
+  const inVault = $derived((vault: string) => p.entries.filter((entry) => (entry.vault ?? "") === vault).length);
+  const vaultLabel = $derived(p.vault === null ? "All vaults" : p.spaces.find((space) => space.id === p.vault)?.name ?? "Only mine");
   const folderLabel = $derived(p.folder === null ? "All folders" : p.folder || "No folder");
 
   /** Something else has the keyboard: a dialog, or a field being typed in. */
@@ -170,6 +175,8 @@
     <SentLinks />
   {:else if p.screen === "aliases"}
     <Aliases />
+  {:else if p.screen === "shared"}
+    <Shared />
   {:else if p.screen === "ssh" && !MOBILE}
     <SshAgent />
   {:else if p.screen === "deleted"}
@@ -207,6 +214,7 @@
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "check"))}><ShieldCheck size={15} /> Security check</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "activity"))}><History size={15} /> Activity</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "devices"))}><MonitorSmartphone size={15} /> Devices</button>
+              <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "shared"))}><Users size={15} /> Shared vaults</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "sent"))}><Send size={15} /> Sent by link</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "aliases"))}><AtSign size={15} /> Email aliases</button>
               <button class="menu-item" onclick={() => (close(), (p.selecting = true))}><ListChecks size={15} /> Select {p.things}</button>
@@ -251,6 +259,23 @@
       {#each shownFilters as f (f.id)}
         <button class="chip" class:active={p.filter === f.id} aria-pressed={p.filter === f.id} title={f.title} onclick={() => (p.filter = f.id)}>{f.label} <span class="count">{p.counts[f.id]}</span></button>
       {/each}
+      {#if p.spaces.length}
+        <Popover bind:open={vaultsOpen}>
+          {#snippet trigger({ toggle, open })}
+            <button class="chip" class:active={p.vault !== null} aria-haspopup="listbox" aria-expanded={open} onclick={toggle}><Users size={13} /> {vaultLabel} <ChevronDown size={13} /></button>
+          {/snippet}
+          {#snippet children()}
+            <div class="menu folders" role="listbox" aria-label="Vault">
+              <button class="menu-item" class:active={p.vault === null} role="option" aria-selected={p.vault === null} onclick={() => ((p.vault = null), (vaultsOpen = false))}>All vaults <span class="hint">{p.entries.length}</span></button>
+              <button class="menu-item" class:active={p.vault === ""} role="option" aria-selected={p.vault === ""} onclick={() => ((p.vault = ""), (vaultsOpen = false))}><Lock size={14} /> Only mine <span class="hint">{inVault("")}</span></button>
+              {#each p.spaces as space (space.id)}
+                <button class="menu-item" class:active={p.vault === space.id} role="option" aria-selected={p.vault === space.id} onclick={() => ((p.vault = space.id), (vaultsOpen = false))}><Users size={14} /> <span class="name">{space.name}</span> <span class="hint">{inVault(space.id)}</span></button>
+              {/each}
+              <button class="menu-item" onclick={() => ((vaultsOpen = false), void p.show({ kind: "none" }, "shared"))}><SettingsIcon size={14} /> People and invitations…</button>
+            </div>
+          {/snippet}
+        </Popover>
+      {/if}
       {#if kindsHere.length > 1 || p.kind}
         <Popover bind:open={kindsOpen}>
           {#snippet trigger({ toggle, open })}

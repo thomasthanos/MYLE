@@ -74,7 +74,7 @@
   });
   /** The files on entries, for a backup to take along or not. */
   let withFiles = $state(true);
-  const filesHere = $derived(p.entries.flatMap((entry) => entry.files).reduce((all, file) => ({ count: all.count + 1, size: all.size + file.size }), { count: 0, size: 0 }));
+  const filesHere = $derived(p.entries.filter((entry) => !entry.vault).flatMap((entry) => entry.files).reduce((all, file) => ({ count: all.count + 1, size: all.size + file.size }), { count: 0, size: 0 }));
   const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
   /** What the file holds: "42 logins", "40 logins and 2 other items". */
   const holds = $derived.by(() => {
@@ -186,7 +186,7 @@
       <Banner tone="warn" title="There is nothing to import in this file">{dialog.preview.leftOut.join(", ")}</Banner>
     {/if}
   {:else if dialog.kind === "export"}
-    <p>Everything in your vault in one file, encrypted with a password you choose now. Import it in MYLE on any PC to get them back.</p>
+    <p>Everything in your vault in one file, encrypted with a password you choose now. Import it in MYLE on any PC to get them back.{#if p.spaces.length}{" "}Shared vaults are not in it: everyone in them has a copy.{/if}</p>
     <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
     <NewPassword label="Password for this backup" hint="Different from your master password, and one you will still find in a few years." bind:value={fresh} bind:ready={freshReady} />
     {#if filesHere.count}
@@ -215,7 +215,7 @@
     {/if}
   {:else if dialog.kind === "deleteAll"}
     <p>
-      Removes everything in the vault from this {DEVICE}, your account and every device that syncs with it. They stay in Recently deleted for 30 days.
+      Removes everything in the vault from this {DEVICE}, your account and every device that syncs with it. They stay in Recently deleted for 30 days.{#if p.spaces.length}{" "}What is in shared vaults stays: it is the others' too.{/if}
       {#if !withPasskeys && p.counts.passkeys}Logins with a passkey stay, with the passkey; their password goes for good.{/if}
     </p>
     {#if !MOBILE}

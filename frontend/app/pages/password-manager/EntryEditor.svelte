@@ -58,6 +58,8 @@
   let guarded = $state(before?.guarded ?? kind === "card");
   // A new login goes where the list is looking.
   let folder = $state(before?.folder ?? untrack(() => (id ? "" : (p.folder ?? ""))));
+  /** Where a new one is kept: a shared vault, or "" for the user's own. It goes where the list is looking. */
+  let vault = $state(untrack(() => (id || !p.vault || !p.open.some((space) => space.id === p.vault) ? "" : p.vault)));
   let favorite = $state(before?.favorite ?? false);
   let tags = $state<string[]>(before ? [...before.tags] : untrack(() => (!id && p.tag ? [p.tag] : [])));
   let fields = $state<EditField[]>(editable(kind, before?.fields ?? []));
@@ -262,6 +264,7 @@
       totp: totpText.trim() ? totpText.trim() : totpRemoved ? "" : undefined,
       fields: fieldsNow(),
       tags: [...tags],
+      vault: vault || undefined,
     });
     saving = false;
   }
@@ -453,6 +456,16 @@
   </div>
   {/if}
 
+  {#if !id && p.open.length}
+    <label class="field vault">
+      <span>Vault</span>
+      <select class="input" bind:value={vault}>
+        <option value="">Only mine</option>
+        {#each p.open as space (space.id)}<option value={space.id}>{space.name} (shared)</option>{/each}
+      </select>
+    </label>
+  {/if}
+
   <div class="field folder">
     <span>Folder</span>
     <FolderField bind:value={folder} />
@@ -517,6 +530,7 @@
         "tags tags";
     }
 
+    .login > .vault { grid-column: 1 / -1; }
     .login > .name { grid-area: name; }
     .login > .folder { grid-area: folder; }
     .login > .user { grid-area: user; }

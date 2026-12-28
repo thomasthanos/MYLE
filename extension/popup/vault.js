@@ -198,7 +198,8 @@ async function loadItem(id) {
     note(reasonFor(result?.error) ?? "MYLE could not be opened.", false);
   });
   buttons.append(show);
-  if (login) buttons.append(button("Edit", "primary", () => editLogin(item)));
+  // In a shared vault, not everyone may change it.
+  if (login && !item.fixed) buttons.append(button("Edit", "primary", () => editLogin(item)));
   ui.content.replaceChildren(el("div", "item-head", itemAvatar(item), itemText(item, kindOfItem(item)[0])), box, buttons);
   announce(nameOf(item));
 }

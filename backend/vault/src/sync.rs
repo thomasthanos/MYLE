@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::VaultCell;
 use crate::account::Cloud;
 use crate::http::err;
-use crate::vault::{HeaderStep, Record, RemoteHeader, RemoteItem};
+use crate::vault::{HeaderStep, Record, RemoteHeader, RemoteItem, Vault};
 
 const PAGE: usize = 1000;
 /// Bound progress lost to a crash, without rewriting the vault for every row.
@@ -153,14 +153,31 @@ async fn put_seal(cloud: &Cloud, header: &RemoteHeader) -> Result<(), String> {
     }
 }
 
-async fn get_items(cloud: &Cloud) -> Result<Vec<RemoteItem>, String> {
+/// Where the account keeps a vault's entries.
+pub(crate) struct Place {
+    table: &'static str,
+    /// The column that says whose, and its value.
+    of: (&'static str, String),
+}
+
+impl Place {
+    pub fn own(cloud: &Cloud) -> Self {
+        Self { table: "password_items", of: ("user_id", cloud.user_id.clone()) }
+    }
+
+    pub fn shared(space: &str) -> Self {
+        Self { table: "password_space_items", of: ("space_id", space.to_string()) }
+    }
+}
+
+pub(crate) async fn get_items(cloud: &Cloud, place: &Place) -> Result<Vec<RemoteItem>, String> {
     let mut items = Vec::new();
     loop {
         let url = cloud.url(
-            "password_items",
+            place.table,
             &[
                 ("select", "id,revision,deleted,ciphertext,updated_at".into()),
-                ("user_id", format!("eq.{}", cloud.user_id)),
+                (place.of.0, format!("eq.{}", place.of.1)),
                 ("order", "id".into()),
                 ("limit", PAGE.to_string()),
                 ("offset", items.len().to_string()),
@@ -183,10 +200,10 @@ async fn get_items(cloud: &Cloud) -> Result<Vec<RemoteItem>, String> {
 
 /// Sends one entry. `false` when another PC changed it first: the next
 /// pass merges.
-async fn push_item(cloud: &Cloud, record: &Record) -> Result<bool, String> {
+pub(crate) async fn push_item(cloud: &Cloud, place: &Place, record: &Record) -> Result<bool, String> {
     let item = RemoteItem::from_record(record);
     let row = json!({
-        "user_id": cloud.user_id,
+        place.of.0: place.of.1,
         "id": item.id,
         "revision": item.revision,
         "deleted": item.deleted,
@@ -196,15 +213,15 @@ async fn push_item(cloud: &Cloud, record: &Record) -> Result<bool, String> {
     let (status, body) = match record.base_revision {
         // Never sent: a new row, refused if one exists already.
         None => {
-            let url = cloud.url("password_items", &[])?;
+            let url = cloud.url(place.table, &[])?;
             send(cloud.request(Method::POST, url).header("Prefer", "return=minimal").json(&row)).await?
         }
         // Replace only the revision this PC last saw.
         Some(base) => {
             let url = cloud.url(
-                "password_items",
+                place.table,
                 &[
-                    ("user_id", format!("eq.{}", cloud.user_id)),
+                    (place.of.0, format!("eq.{}", place.of.1)),
                     ("id", format!("eq.{}", item.id)),
                     ("revision", format!("eq.{base}")),
                 ],
@@ -236,7 +253,7 @@ pub async fn run(cloud: Option<Cloud>, state: &VaultCell) -> Result<SyncResult, 
     match (local, remote) {
         (None, None) => return Ok(SyncResult::Nothing),
         (None, Some(header)) => {
-            let items = get_items(&cloud).await?;
+            let items = get_items(&cloud, &Place::own(&cloud)).await?;
             state.with_quiet(|vault| vault.adopt(header, items))?;
             return Ok(SyncResult::Adopted);
         }
@@ -250,7 +267,7 @@ pub async fn run(cloud: Option<Cloud>, state: &VaultCell) -> Result<SyncResult, 
                 if state.with_quiet(|vault| Ok(vault.live_count()))? > 0 {
                     return Ok(SyncResult::OtherVault);
                 }
-                let items = get_items(&cloud).await?;
+                let items = get_items(&cloud, &Place::own(&cloud)).await?;
                 state.with_quiet(|vault| vault.adopt(remote, items))?;
                 return Ok(SyncResult::Adopted);
             }
@@ -273,9 +290,10 @@ pub async fn run(cloud: Option<Cloud>, state: &VaultCell) -> Result<SyncResult, 
         }
     }
 
-    let items = get_items(&cloud).await?;
+    let place = Place::own(&cloud);
+    let items = get_items(&cloud, &place).await?;
     let merged = state.with_quiet(|vault| vault.merge(items))?;
-    let (sent, pending) = push_outgoing(state, &merged.outgoing, |record| push_item(&cloud, record)).await?;
+    let (sent, pending) = push_outgoing(state, &merged.outgoing, |record| push_item(&cloud, &place, record), Vault::mark_pushed_many).await?;
     Ok(SyncResult::Synced {
         sent,
         pending,
@@ -283,7 +301,8 @@ pub async fn run(cloud: Option<Cloud>, state: &VaultCell) -> Result<SyncResult, 
     })
 }
 
-async fn push_outgoing<'a, F, Fut>(state: &VaultCell, outgoing: &'a [Record], mut push: F) -> Result<(usize, usize), String>
+/// `done`: notes in the vault what the account now has.
+pub(crate) async fn push_outgoing<'a, F, Fut>(state: &VaultCell, outgoing: &'a [Record], mut push: F, done: impl Fn(&mut Vault, &[&Record]) -> Result<(), String>) -> Result<(usize, usize), String>
 where
     F: FnMut(&'a Record) -> Fut,
     Fut: std::future::Future<Output = Result<bool, String>>,
@@ -297,19 +316,19 @@ where
                 acknowledged.push(record);
                 sent += 1;
                 if acknowledged.len() == ACK_BATCH {
-                    state.with_quiet(|vault| vault.mark_pushed_many(&acknowledged))?;
+                    state.with_quiet(|vault| done(vault, &acknowledged))?;
                     acknowledged.clear();
                 }
             }
             Ok(false) => pending += 1,
             Err(error) => {
                 // A later network failure cannot discard earlier successes.
-                state.with_quiet(|vault| vault.mark_pushed_many(&acknowledged))?;
+                state.with_quiet(|vault| done(vault, &acknowledged))?;
                 return Err(error);
             }
         }
     }
-    state.with_quiet(|vault| vault.mark_pushed_many(&acknowledged))?;
+    state.with_quiet(|vault| done(vault, &acknowledged))?;
     Ok((sent, pending))
 }
 
@@ -317,7 +336,7 @@ where
 pub async fn use_account_vault(cloud: Option<Cloud>, state: &VaultCell) -> Result<(), String> {
     let cloud = cloud.ok_or("You are not signed in.")?;
     let header = get_header(&cloud).await?.ok_or("Your account has no password vault.")?;
-    let items = get_items(&cloud).await?;
+    let items = get_items(&cloud, &Place::own(&cloud)).await?;
     state.with_quiet(|vault| vault.adopt(header, items))
 }
 
@@ -374,7 +393,7 @@ mod tests {
             }
             call += 1;
             std::future::ready(Ok(true))
-        }).await.unwrap();
+        }, Vault::mark_pushed_many).await.unwrap();
         assert_eq!(result, (21, 0));
         assert!(fixture.on_disk().iter().all(|r| !r.dirty));
     }
@@ -390,7 +409,7 @@ mod tests {
                 2 => Ok(false),
                 _ => Err("fixture network failure".to_string()),
             })
-        }).await;
+        }, Vault::mark_pushed_many).await;
         assert_eq!(result.unwrap_err(), "fixture network failure");
         let disk = fixture.on_disk();
         assert!(!disk[0].dirty);
@@ -414,7 +433,7 @@ mod tests {
             }
             call += 1;
             std::future::ready(Ok(true))
-        }).await.unwrap();
+        }, Vault::mark_pushed_many).await.unwrap();
         let disk = fixture.on_disk();
         assert_eq!(disk[0].revision, 2);
         assert_eq!(disk[0].base_revision, Some(1));

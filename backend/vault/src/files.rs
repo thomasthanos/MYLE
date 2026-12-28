@@ -26,15 +26,16 @@ use crate::activity::What;
 use crate::cell::VaultCell;
 use crate::crypto::{self, Key};
 use crate::store;
-use crate::vault::{Beside, Vault, now};
+use crate::vault::{Beside, Entry, Vault, home_of, now, shared_id};
 
 /// The largest file, and the most on one entry.
 pub const LARGEST: usize = 10 * 1024 * 1024;
 const MOST: usize = 20;
 /// The most a backup takes along.
 const BACKUP_MOST: usize = 300 * 1024 * 1024;
-/// The account's place for them.
+/// The account's places for them: the user's own, and the shared vaults'.
 const BUCKET: &str = "password-files";
+const SHARED: &str = "password-space-files";
 /// Longer than a deleted entry can be brought back.
 const GRACE: u64 = 31 * 24 * 60 * 60;
 
@@ -123,7 +124,7 @@ pub(crate) fn folder(vault: &Path) -> PathBuf {
 }
 
 fn aad(id: &str) -> String {
-    format!("myle-file|{id}")
+    format!("myle-file|{}", home_of(id).1)
 }
 
 /// Names a file by what it is called alone: never a path, nor one Windows
@@ -136,8 +137,21 @@ fn clean_name(name: &str) -> String {
 }
 
 /// A file's id is ours: anything else is never put in a path or an address.
+/// One of a shared vault's has the vault's id before it, as its entries do.
 fn proper(id: &str) -> bool {
-    uuid::Uuid::parse_str(id).is_ok() && id.len() == 36
+    let own = |id: &str| uuid::Uuid::parse_str(id).is_ok() && id.len() == 36;
+    let (space, file) = home_of(id);
+    space.is_none_or(own) && own(file)
+}
+
+/// What a file is called here: in a shared vault, also by which.
+pub(crate) fn placed(space: Option<&str>, file: &str) -> String {
+    space.map_or_else(|| file.to_string(), |space| shared_id(space, file))
+}
+
+/// The same for a file of `entry`'s.
+fn of_entry(entry: &str, file: &str) -> String {
+    placed(home_of(entry).0, file)
 }
 
 impl Vault {
@@ -150,7 +164,7 @@ impl Vault {
     }
 
     fn file_path(&self, id: &str) -> PathBuf {
-        folder(self.path()).join(format!("{id}.bin"))
+        folder(self.path()).join(format!("{}.bin", id.replace(':', "_")))
     }
 
     fn write_file(&self, id: &str, sealed: &[u8]) -> Result<(), String> {
@@ -167,6 +181,7 @@ impl Vault {
         if bytes.len() > LARGEST {
             return Err("A file can be up to 10 MB.".into());
         }
+        self.may_change(entry)?;
         let mut changed = self.entry_copy(entry)?;
         if changed.files.len() >= MOST {
             return Err(format!("An entry has at most {MOST} files."));
@@ -174,7 +189,7 @@ impl Vault {
         let key = Key::random();
         let file = Attached { id: uuid::Uuid::new_v4().to_string(), name: clean_name(name), size: bytes.len() as u64, key: key.to_text().to_string(), added_at: now() };
         // The file first: an entry never speaks of one that is not there.
-        self.write_file(&file.id, &crypto::seal_bytes(&key, &aad(&file.id), bytes)?)?;
+        self.write_file(&of_entry(entry, &file.id), &crypto::seal_bytes(&key, &aad(&file.id), bytes)?)?;
         let info = FileInfo::from(&file);
         changed.files.push(file);
         self.put_changed(entry, changed)?;
@@ -197,7 +212,7 @@ impl Vault {
             return Err("That file is no longer there.".into());
         }
         self.put_changed(entry, changed)?;
-        self.files_forget(&[file.to_string()])?;
+        self.files_forget(&[of_entry(entry, file)])?;
         self.note(What::Changed, entry, "files", "");
         Ok(())
     }
@@ -219,7 +234,7 @@ impl Vault {
     /// Every file the vault speaks of, deleted entries that can come back
     /// among them.
     fn files_spoken(&mut self) -> Result<BTreeSet<String>, String> {
-        let mut spoken: BTreeSet<String> = self.each()?.flat_map(|(_, entry)| entry.files.iter()).map(|file| file.id.clone()).collect();
+        let mut spoken: BTreeSet<String> = self.each()?.flat_map(|(id, entry)| entry.files.iter().map(move |file| of_entry(id, &file.id))).collect();
         spoken.extend(self.trashed_files()?);
         Ok(spoken.into_iter().filter(|id| proper(id)).collect())
     }
@@ -267,13 +282,15 @@ impl Vault {
     pub fn file_places(&mut self, entry: &str) -> Result<Vec<Place>, String> {
         let shelf = self.shelf()?;
         let files = self.entry_copy(entry)?.files;
-        Ok(files.iter().map(|file| Place { id: file.id.clone(), here: self.file_path(&file.id).exists(), in_account: shelf.sent.contains(&file.id) }).collect())
+        let named = |file: &Attached| of_entry(entry, &file.id);
+        Ok(files.iter().map(|file| Place { id: file.id.clone(), here: self.file_path(&named(file)).exists(), in_account: shelf.sent.contains(&named(file)) }).collect())
     }
 
     /// The encrypted files of these entries that are here, for a backup, and
     /// how many are not.
     pub fn files_for_backup(&mut self) -> Result<(BTreeMap<String, String>, usize), String> {
-        let ids: Vec<String> = self.each()?.flat_map(|(_, entry)| entry.files.iter()).map(|file| file.id.clone()).collect();
+        // As the entries: only the user's own go in a backup.
+        let ids: Vec<String> = self.each()?.filter(|(id, _)| home_of(id).0.is_none()).flat_map(|(_, entry)| entry.files.iter()).map(|file| file.id.clone()).collect();
         let mut here = BTreeMap::new();
         let mut room = BACKUP_MOST;
         for id in &ids {
@@ -304,6 +321,95 @@ impl Vault {
         self.keep_shelf(&shelf)?;
         Ok(added)
     }
+}
+
+impl Vault {
+    /// Whether the user may change this entry: `Err` says why not.
+    pub fn may_change(&mut self, id: &str) -> Result<(), String> {
+        match home_of(id).0 {
+            Some(space) => self.unlocked()?.space(space)?.may_write(),
+            None => Ok(()),
+        }
+    }
+
+    /// Puts entries in another vault: a shared one, or the user's own for
+    /// `None`. Each gets a new id there, and its files new keys, so nobody who
+    /// had it where it was has anything of it where it is. `copy`: it stays
+    /// where it was as well. A guarded one has to be confirmed first.
+    /// `Err` before anything is moved, if one of them cannot be.
+    fn move_here(&mut self, ids: &[String], to: Option<&str>, copy: bool) -> Result<usize, String> {
+        if let Some(space) = to {
+            self.unlocked()?.space(space)?.may_write()?;
+        }
+        let mut moving = Vec::new();
+        for id in ids.iter().filter(|id| home_of(id).0 != to) {
+            if !copy {
+                self.may_change(id)?;
+            }
+            let entry = Zeroizing::new(self.entry_for_secret(id)?.clone());
+            let mut files = Vec::new();
+            let gone = home_of(id).0.is_some_and(|space| self.space_is_gone(space));
+            for file in &entry.files {
+                let sealed = match self.file_sealed(&of_entry(id, &file.id)) {
+                    Some(sealed) => sealed,
+                    // Lost with the shared vault it was in.
+                    None if gone => continue,
+                    None => return Err(AWAY.into()),
+                };
+                let plain = opened(&Key::from_text(&file.key)?, &file.id, &sealed)?;
+                files.push((file.name.clone(), file.added_at, plain));
+            }
+            moving.push((id, entry, files));
+        }
+        let count = moving.len();
+        for (id, entry, files) in moving {
+            let new = placed(to, &uuid::Uuid::new_v4().to_string());
+            let mut entry = Entry { files: Vec::new(), ..(*entry).clone() };
+            for (name, added_at, plain) in files {
+                let key = Key::random();
+                let file = Attached { id: uuid::Uuid::new_v4().to_string(), name, size: plain.len() as u64, key: key.to_text().to_string(), added_at };
+                self.write_file(&of_entry(&new, &file.id), &crypto::seal_bytes(&key, &aad(&file.id), &plain)?)?;
+                entry.files.push(file);
+            }
+            let favorite = self.summary(id)?.is_some_and(|summary| summary.favorite);
+            entry.favorite = favorite && to.is_none();
+            self.put_changed(&new, entry)?;
+            if to.is_some() && favorite {
+                self.set_shared_favorite(&new, true)?;
+            }
+            // There before it is gone from here.
+            if !copy {
+                self.delete(id)?;
+            }
+        }
+        Ok(count)
+    }
+}
+
+/// A file of an entry that is to move is not on this device.
+const AWAY: &str = "One of its files is not on this device. Open the file first, so it comes from your account.";
+
+/// `Vault::move_here`, after fetching the files that are not on this device.
+pub async fn move_entries(cloud: Option<&Cloud>, cell: &VaultCell, ids: &[String], to: Option<&str>, copy: bool) -> Result<usize, String> {
+    let away = cell.with(|vault| {
+        let mut away = Vec::new();
+        for id in ids {
+            let files: Vec<(String, Zeroizing<String>)> = vault.entry_for_secret(id)?.files.iter().map(|file| (of_entry(id, &file.id), Zeroizing::new(file.key.clone()))).collect();
+            away.extend(files.into_iter().filter(|(file, _)| proper(file) && !vault.file_path(file).exists()));
+        }
+        Ok(away)
+    })?;
+    for (file, key) in away {
+        let gone = cell.with(|vault| Ok(home_of(&file).0.is_some_and(|space| vault.space_is_gone(space))))?;
+        let got = match cloud {
+            Some(cloud) => fetch(cloud, cell, &file, &Key::from_text(&key)?).await.map(drop),
+            None => Err(AWAY.into()),
+        };
+        if !gone {
+            got?;
+        }
+    }
+    cell.with(|vault| vault.move_here(ids, to, copy))
 }
 
 /// What the page is told when the account cannot.
@@ -343,7 +449,10 @@ async fn ask(request: reqwest::RequestBuilder, already: impl Fn(StatusCode, &str
 }
 
 fn address(cloud: &Cloud, id: &str) -> Result<reqwest::Url, String> {
-    cloud.storage_url(&format!("object/{BUCKET}/{}/{id}", cloud.user_id))
+    match home_of(id) {
+        (None, file) => cloud.storage_url(&format!("object/{BUCKET}/{}/{file}", cloud.user_id)),
+        (Some(space), file) => cloud.storage_url(&format!("object/{SHARED}/{space}/{file}")),
+    }
 }
 
 /// After a sync: sends the files that are only here, and deletes in the
@@ -352,7 +461,9 @@ pub async fn sync(cloud: &Cloud, cell: &VaultCell) -> Result<(), String> {
     // Locked: another time.
     let Ok(shelf) = cell.with_quiet(|vault| vault.files_settle(Some(&cloud.user_id), now())) else { return Ok(()) };
     let mut failed = None;
-    for id in &shelf.gone {
+    // In a shared vault, only what the user may change there; the rest is for the others to do.
+    let ours = |id: &&String| home_of(id).0.is_none_or(|space| cell.with_quiet(|vault| Ok(vault.space_writes(space))).unwrap_or(false));
+    for id in shelf.gone.iter().filter(ours) {
         let over = |status: StatusCode, body: &str| status == StatusCode::NOT_FOUND || body.contains("not_found") || body.contains("Bucket not found");
         match ask(cloud.request(Method::DELETE, address(cloud, id)?), over).await {
             Ok(_) => note(cell, |shelf| {
@@ -362,7 +473,7 @@ pub async fn sync(cloud: &Cloud, cell: &VaultCell) -> Result<(), String> {
             Err(error) => failed = Some(error),
         }
     }
-    for id in shelf.known.iter().filter(|id| !shelf.sent.contains(*id) && !shelf.missing.contains_key(*id)) {
+    for id in shelf.known.iter().filter(|id| !shelf.sent.contains(*id) && !shelf.missing.contains_key(*id)).filter(ours) {
         let Some(sealed) = cell.with_quiet(|vault| Ok(vault.file_sealed(id)))? else { continue };
         let there = |status: StatusCode, body: &str| status == StatusCode::CONFLICT || body.contains("Duplicate") || body.contains("already exists");
         let request = cloud.request(Method::POST, address(cloud, id)?).header("Content-Type", "application/octet-stream").body(sealed);
@@ -380,6 +491,16 @@ pub async fn sync(cloud: &Cloud, cell: &VaultCell) -> Result<(), String> {
     failed.map_or(Ok(()), Err)
 }
 
+/// A shared vault the user ends: its files go from the account. Best effort.
+pub(crate) async fn erase_shared(cloud: &Cloud, cell: &VaultCell, space: &str) {
+    let Ok(shelf) = cell.with_quiet(|vault| vault.files_settle(Some(&cloud.user_id), now())) else { return };
+    for id in shelf.sent.iter().chain(&shelf.known).filter(|id| home_of(id).0 == Some(space)).collect::<BTreeSet<_>>() {
+        if let Ok(url) = address(cloud, id) {
+            let _ = ask(cloud.request(Method::DELETE, url), |_, _| true).await;
+        }
+    }
+}
+
 /// Writes one more thing down, on the shelf as it is by now. A vault that
 /// locked meanwhile learns it with the next sync.
 fn note(cell: &VaultCell, change: impl FnOnce(&mut Shelf)) -> Result<(), String> {
@@ -395,6 +516,7 @@ fn note(cell: &VaultCell, change: impl FnOnce(&mut Shelf)) -> Result<(), String>
 /// fetched from the account, and stays.
 pub async fn read(cloud: Option<&Cloud>, cell: &VaultCell, entry: &str, file: &str) -> Result<(String, Zeroizing<Vec<u8>>), String> {
     let (name, key) = cell.with(|vault| vault.file_of(entry, file))?;
+    let file = &of_entry(entry, file);
     let here = cell.with_quiet(|vault| Ok(vault.file_sealed(file)))?;
     let plain = match (here.as_deref().map(|sealed| opened(&key, file, sealed)), cloud) {
         (Some(Ok(plain)), _) => plain,
@@ -432,7 +554,8 @@ async fn fetch(cloud: &Cloud, cell: &VaultCell, id: &str, key: &Key) -> Result<Z
 /// Best effort: the backup says how many are missing.
 pub async fn fetch_all(cloud: &Cloud, cell: &VaultCell) -> Result<(), String> {
     let away = cell.with_quiet(|vault| {
-        let all: Vec<(String, Zeroizing<String>)> = vault.each()?.flat_map(|(_, entry)| entry.files.iter()).map(|file| (file.id.clone(), Zeroizing::new(file.key.clone()))).collect();
+        let own = vault.each()?.filter(|(id, _)| home_of(id).0.is_none());
+        let all: Vec<(String, Zeroizing<String>)> = own.flat_map(|(_, entry)| entry.files.iter()).map(|file| (file.id.clone(), Zeroizing::new(file.key.clone()))).collect();
         Ok(all.into_iter().filter(|(id, _)| proper(id) && !vault.file_path(id).exists()).collect::<Vec<_>>())
     })?;
     for (id, key) in away {
@@ -648,6 +771,49 @@ mod tests {
         sync(&cloud, &cell).await.unwrap();
         assert!(cell.with_quiet(|vault| vault.shelf()).unwrap().gone.is_empty());
         assert!(fetch(&cloud, &cell, &file.id, &key).await.unwrap_err().contains("not in your account"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_entry_moves_to_a_shared_vault_and_back_with_its_files_under_new_keys() {
+        let (dir, mut vault) = vault();
+        let me = "11111111-1111-4111-8111-111111111111";
+        let space = vault.space_make("Family", me, "Ana").unwrap();
+        let id = entry(&mut vault, json!({ "password": "p", "favorite": true, "kind": "login" }));
+        let file = vault.file_add(&id, "a.txt", b"a file").unwrap();
+        let old = vault.entry_copy(&id).unwrap().files[0].clone();
+        assert_eq!(vault.move_here(std::slice::from_ref(&id), Some(&space), false).unwrap(), 1);
+        let all = vault.summaries().unwrap();
+        let [moved] = all.as_slice() else { panic!("{}", all.len()) };
+        assert_eq!((moved.vault.as_deref(), moved.favorite, moved.files.len()), (Some(space.as_str()), true, 1));
+        let new = vault.entry_copy(&moved.id).unwrap().files[0].clone();
+        assert!(new.id != old.id && new.key != old.key && !moved.id.ends_with(&id));
+        let read = |vault: &mut Vault, entry: &str, file: &Attached| {
+            let (name, key) = vault.file_of(entry, &file.id).unwrap();
+            (name, opened(&key, &file.id, &vault.file_sealed(&of_entry(entry, &file.id)).unwrap()).unwrap().to_vec())
+        };
+        assert_eq!(read(&mut vault, &moved.id, &new), ("a.txt".into(), b"a file".to_vec()));
+        assert!(vault.file_places(&moved.id).unwrap()[0].here);
+        // The old one can still be brought back, so its file stays; both are known, each in its place.
+        let shelf = vault.files_settle(Some("me"), now()).unwrap();
+        assert_eq!(shelf.known, BTreeSet::from([file.id.clone(), placed(Some(&space), &new.id)]));
+        let cloud = Cloud::at("http://x", "me");
+        assert!(address(&cloud, &file.id).unwrap().path().ends_with(&format!("/password-files/me/{}", file.id)));
+        assert!(address(&cloud, &placed(Some(&space), &new.id)).unwrap().path().ends_with(&format!("/password-space-files/{space}/{}", new.id)));
+        // A backup has only the user's own; a copy leaves the shared one there.
+        assert_eq!(vault.files_for_backup().unwrap().0.len(), 0);
+        assert_eq!(vault.move_here(std::slice::from_ref(&moved.id), None, true).unwrap(), 1);
+        assert_eq!(vault.summaries().unwrap().len(), 2);
+        assert_eq!(vault.files_for_backup().unwrap().0.len(), 1);
+        assert_eq!(vault.move_here(std::slice::from_ref(&moved.id), Some(&space), false).unwrap(), 0, "it is there already");
+        // A guarded one asks first, and nothing moves before all of them can.
+        let guarded = entry(&mut vault, json!({ "guarded": true }));
+        let plain = entry(&mut vault, json!({ "title": "Plain" }));
+        assert_eq!(vault.move_here(&[plain, guarded.clone()], Some(&space), false).unwrap_err(), crate::vault::CONFIRM_FIRST);
+        assert_eq!(vault.summaries().unwrap().len(), 4);
+        vault.confirm(&guarded).unwrap();
+        assert_eq!(vault.move_here(&[guarded], Some(&space), false).unwrap(), 1);
+        assert!(!proper("../x") && !proper(&format!("{space}:../x")) && !proper(&format!("..:{}", file.id)) && proper(&placed(Some(&space), &file.id)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

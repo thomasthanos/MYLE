@@ -184,6 +184,12 @@ fn client() -> Result<reqwest::Client, String> {
     myle_vault::http::client(USER_AGENT)
 }
 
+/// What others are to know the signed-in user by.
+pub(crate) fn name(app: &AppHandle) -> String {
+    let state = app.state::<AccountState>();
+    state.session().map(|session| session.profile.called()).unwrap_or_default()
+}
+
 /// `None` when nobody is signed in.
 pub async fn cloud(app: &AppHandle) -> Result<Option<Cloud>, String> {
     let state = app.state::<AccountState>();

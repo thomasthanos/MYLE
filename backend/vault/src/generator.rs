@@ -106,6 +106,12 @@ pub fn generate(options: &Options) -> Result<Zeroizing<String>, String> {
 
 /// A user name nobody would tie to the user: two words and a number, in
 /// letters every website takes ("olivecanyon47").
+/// The `n`th word of the list, round and round.
+pub(crate) fn word(n: u64) -> &'static str {
+    let count = words().count() as u64;
+    words().nth((n % count) as usize).unwrap_or_default()
+}
+
 pub fn username() -> String {
     let list: Vec<&str> = words().filter(|word| word.len() <= 8 && word.bytes().all(|b| b.is_ascii_lowercase())).collect();
     format!("{}{}{}", list[below(list.len())], list[below(list.len())], 10 + below(90))

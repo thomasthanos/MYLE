@@ -140,6 +140,12 @@ impl VaultCell {
         {
             failure.get_or_insert_with(|| format!("Could not clear the vault's files: {error}"));
         }
+        // The shared vaults' copies.
+        if let Err(error) = std::fs::remove_dir_all(crate::spaces::folder(&(self.path)()?))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            failure.get_or_insert_with(|| format!("Could not clear the shared vaults: {error}"));
+        }
         failure.map_or(Ok(()), Err)
     }
 }

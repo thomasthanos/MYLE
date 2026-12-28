@@ -17,11 +17,13 @@
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import UserKey from "@lucide/svelte/icons/user-key";
+  import Users from "@lucide/svelte/icons/users";
   import EmptyState from "../../../lib/components/EmptyState.svelte";
   import Popover from "../../../lib/components/Popover.svelte";
   import { ANDROID, MOBILE } from "../../../lib/platform";
   import EntryIcon from "./EntryIcon.svelte";
   import FolderField from "./FolderField.svelte";
+  import MoveVault from "./MoveVault.svelte";
   import { expiryNote, isLogin, kindOf, labelOf, subtitleOf } from "./kinds";
   import { iconHost, passwords as p, spanOf } from "./state.svelte";
   import type { Summary } from "./api";
@@ -39,6 +41,7 @@
   let top = $state(0);
   let moveTo = $state("");
   let moveOpen = $state(false);
+  let vaultOpen = $state(false);
   /** Where a Shift+click starts from. */
   let anchor: string | null = null;
 
@@ -64,7 +67,7 @@
 
   // Another search, filter or order starts at the top.
   $effect(() => {
-    void [p.query, p.filter, p.folder, p.kind, p.tag, p.sort];
+    void [p.query, p.filter, p.folder, p.kind, p.tag, p.vault, p.sort];
     scroller?.scrollTo({ top: 0 });
   });
 
@@ -189,6 +192,7 @@
           <EntryIcon {entry} size={36} />
           <span class="text"><strong>{entry.title}</strong><small>{under(entry)}</small></span>
           <span class="marks">
+            {#if entry.vault}<span class="shared" title="Shared: {p.spaceOf(entry)?.name ?? ''}"><Users size={13} /></span>{/if}
             {#if entry.apps.length && !MOBILE}<span title="Linked to a Windows program"><AppWindow size={13} /></span>{/if}
             {#if entry.hasTotp}<span title="Has 2FA codes"><ShieldCheck size={13} /></span>{/if}
             {#if !ANDROID && entry.passkeys.length}<span title="Has a passkey"><UserKey size={13} /></span>{/if}
@@ -227,7 +231,7 @@
   <div class="bar">
     <Popover align="start" placement="top" bind:open={moveOpen}>
       {#snippet trigger({ toggle })}
-        <button class="btn" disabled={!p.selected.length} onclick={toggle}><FolderInput size={14} /> Move to…</button>
+        <button class="btn" disabled={!p.selected.length} onclick={toggle}><FolderInput size={14} /> {p.spaces.length ? "Folder…" : "Move to…"}</button>
       {/snippet}
       {#snippet children()}
         <form class="menu move" onsubmit={(event) => { event.preventDefault(); moveOpen = false; void p.move(p.selected, moveTo.trim()); }}>
@@ -237,9 +241,11 @@
         </form>
       {/snippet}
     </Popover>
+    {#if p.spaces.length}<button class="btn" disabled={!p.selected.length} onclick={() => (vaultOpen = true)}><Users size={14} /> Vault…</button>{/if}
     <button class="btn danger" disabled={!p.selected.length} onclick={() => p.remove(p.selected)}><Trash2 size={14} /> Delete</button>
   </div>
 {/if}
+{#if vaultOpen}<MoveVault ids={p.selected} onclose={() => (vaultOpen = false)} />{/if}
 
 <style>
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--line); }

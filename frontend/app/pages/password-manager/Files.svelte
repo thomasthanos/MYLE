@@ -18,7 +18,8 @@
   import { FILE_MOST, canShow, kindOfFile, placeNote } from "./files";
   import { passwords as p, sayError } from "./state.svelte";
 
-  let { id, files }: { id: string; files: FileInfo[] } = $props();
+  /** `fixed`: in a shared vault the user may only look at. */
+  let { id, files, fixed = false }: { id: string; files: FileInfo[]; fixed?: boolean } = $props();
 
   const icons = { picture: FileImage, text: FileText, key: FileKey, other: File };
   let input = $state<HTMLInputElement>();
@@ -102,14 +103,16 @@
         {#if busy === file.id}<LoaderCircle size={15} class="spin" />{/if}
         {#if canShow(file.name)}<button class="icon-btn" title="Show" aria-label="Show {file.name}" disabled={!!busy} onclick={() => show(file)}><Eye size={15} /></button>{/if}
         <button class="icon-btn" title={MOBILE ? "Share or save" : "Save as…"} aria-label="Save {file.name}" disabled={!!busy} onclick={() => save(file)}><Download size={15} /></button>
-        <button class="icon-btn" title="Delete" aria-label="Delete {file.name}" disabled={!!busy} onclick={() => remove(file)}><Trash2 size={15} /></button>
+        {#if !fixed}<button class="icon-btn" title="Delete" aria-label="Delete {file.name}" disabled={!!busy} onclick={() => remove(file)}><Trash2 size={15} /></button>{/if}
       </div>
     {/each}
   {/if}
-  <button class="add" disabled={!!busy} onclick={() => input?.click()}>
-    {#if busy === "add"}<LoaderCircle size={14} class="spin" /> Encrypting…{:else}<Paperclip size={14} /> Add a file{/if}
-  </button>
-  <input bind:this={input} type="file" multiple hidden onchange={add} />
+  {#if !fixed}
+    <button class="add" disabled={!!busy} onclick={() => input?.click()}>
+      {#if busy === "add"}<LoaderCircle size={14} class="spin" /> Encrypting…{:else}<Paperclip size={14} /> Add a file{/if}
+    </button>
+    <input bind:this={input} type="file" multiple hidden onchange={add} />
+  {/if}
 </section>
 {#if picture}
   <Dialog title={picture.name} icon={FileImage} width={760} onclose={() => (picture = null)}>

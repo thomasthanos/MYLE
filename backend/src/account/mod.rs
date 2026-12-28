@@ -46,6 +46,9 @@ impl AccountState {
     }
     /// The session from disk, read once per run.
     fn session(&self, app: &AppHandle) -> Option<Session> {
+        if let Some((_, session)) = trial() {
+            return Some(session);
+        }
         let mut inner = self.lock();
         if !inner.loaded {
             inner.loaded = true;
@@ -160,11 +163,40 @@ fn vault_path(app: &AppHandle) -> Result<PathBuf, String> {
 fn client() -> Result<reqwest::Client, String> {
     crate::download::http_client(USER_AGENT)
 }
+/// Debug copies only (`MYLE_COPY`): `MYLE_ACCOUNT=<address>,<user id>,<name>`
+/// signs one in to a made-up account at that address, so sharing can be tried
+/// between several of them with nobody's real one.
+#[cfg(debug_assertions)]
+fn trial() -> Option<(String, Session)> {
+    crate::one_copy::trial()?;
+    let account = std::env::var("MYLE_ACCOUNT").ok()?;
+    let [address, id, name] = account.split(',').collect::<Vec<_>>().try_into().ok()?;
+    let profile = Profile { id: id.into(), name: Some(name.into()), email: None, avatar_url: None, other_pictures: Vec::new(), provider: None };
+    Some((address.into(), Session { access_token: id.into(), refresh_token: String::new(), expires_at: u64::MAX, profile }))
+}
+#[cfg(not(debug_assertions))]
+fn trial() -> Option<(String, Session)> {
+    None
+}
+/// The account's address.
+fn base() -> String {
+    trial().map_or_else(|| SUPABASE_URL.into(), |(address, _)| address)
+}
+/// What others are to know the signed-in user by.
+pub(crate) fn name(app: &AppHandle) -> String {
+    let state = app.state::<AccountState>();
+    state.session(app).map(|session| session.profile.called()).unwrap_or_default()
+}
+
 /// `None` when nobody is signed in.
 pub(crate) async fn cloud(app: &AppHandle) -> Result<Option<Cloud>, String> {
     let state = app.state::<AccountState>();
     if state.session(app).is_none() {
         return Ok(None);
+    }
+    #[cfg(debug_assertions)]
+    if let Some((address, session)) = trial() {
+        return Ok(Some(Cloud::at(&address, &session.profile.id)));
     }
     let session = fresh_session(app, &state).await?;
     Ok(Some(Cloud::new(&session, client()?)))
@@ -216,7 +248,7 @@ async fn check_owner(app: &AppHandle, state: &AccountState, force: bool) -> bool
 /// refused). Supabase checks the token; nothing here is taken on trust.
 async fn fetch_user(session: &Session) -> Result<Option<Value>, String> {
     let response = client()?
-        .get(format!("{SUPABASE_URL}/auth/v1/user"))
+        .get(format!("{}/auth/v1/user", base()))
         .header("apikey", SUPABASE_ANON_KEY)
         .bearer_auth(&session.access_token)
         .timeout(Duration::from_secs(15))
@@ -373,7 +405,7 @@ async fn change_row(
         let request = match seen_at.as_ref().and_then(Value::as_str) {
             Some(at) => {
                 let url = reqwest::Url::parse_with_params(
-                    &format!("{SUPABASE_URL}/rest/v1/{TABLE}"),
+                    &format!("{}/rest/v1/{TABLE}", base()),
                     &[("user_id", format!("eq.{}", session.profile.id)), ("updated_at", format!("eq.{at}"))],
                 )
                 .map_err(err)?;
@@ -381,7 +413,7 @@ async fn change_row(
             }
             None => {
                 body["user_id"] = session.profile.id.clone().into();
-                client()?.post(format!("{SUPABASE_URL}/rest/v1/{TABLE}"))
+                client()?.post(format!("{}/rest/v1/{TABLE}", base()))
             }
         };
         let response = request
@@ -700,7 +732,7 @@ async fn read_row(session: &Session) -> Result<Option<Value>, String> {
 /// compare-and-swap of `account_push` names it back exactly).
 async fn read_row_at(session: &Session) -> Result<Option<(Value, Value)>, String> {
     let url = reqwest::Url::parse_with_params(
-        &format!("{SUPABASE_URL}/rest/v1/{TABLE}"),
+        &format!("{}/rest/v1/{TABLE}", base()),
         &[
             ("select", "data,updated_at".to_string()),
             ("user_id", format!("eq.{}", session.profile.id)),

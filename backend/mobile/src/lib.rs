@@ -8,6 +8,7 @@ mod passwords;
 mod files;
 mod safety;
 mod send;
+mod sharing;
 mod unlock;
 mod update;
 
@@ -122,6 +123,21 @@ pub fn run() {
             files::passwords_file_save,
             send::passwords_ssh_make,
             send::passwords_ssh_import,
+            sharing::passwords_spaces,
+            sharing::passwords_space_make,
+            sharing::passwords_space_rename,
+            sharing::passwords_space_leave,
+            sharing::passwords_member_out,
+            sharing::passwords_member_role,
+            sharing::passwords_space_invite,
+            sharing::passwords_invitations,
+            sharing::passwords_invitation_confirm,
+            sharing::passwords_invitation_cancel,
+            sharing::passwords_invitation_look,
+            sharing::passwords_invitation_accept,
+            sharing::passwords_joinings,
+            sharing::passwords_joining_forget,
+            sharing::passwords_move_vault,
             send::passwords_share_send,
             send::passwords_shares,
             send::passwords_share_copy,

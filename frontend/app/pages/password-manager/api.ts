@@ -102,7 +102,56 @@ export interface Summary {
   /** What the security check no longer suggests for it: "2fa", "passkey". */
   settled: string[];
   files: FileInfo[];
+  /** The shared vault it is in; null: the user's own. */
+  vault: string | null;
+  /** There: who changed it last, when that was not on this device. */
+  changedBy: string | null;
 }
+export type SpaceRole = "owner" | "edit" | "view";
+/** A vault shared with other people. */
+export interface SpaceInfo {
+  id: string;
+  name: string;
+  role: SpaceRole;
+  members: { id: string; name: string; role: SpaceRole; since: number; you: boolean }[];
+  entries: number;
+  /** Changed here and not in the account yet. */
+  waiting: number;
+  /** The account does not give it any more: what is here can be looked at and copied. */
+  gone: boolean;
+  /** Why the last sync could not go through with it. */
+  trouble: string | null;
+}
+export interface Purpose {
+  kind: "space" | "emergency";
+  id: string;
+  name: string;
+  role: string;
+  days: number;
+}
+/** An invitation the user made. */
+export interface Invitation {
+  id: string;
+  purpose: Purpose;
+  code: string;
+  until: number;
+  /** Who answered, and the words their screen shows too. */
+  answered: { name: string; words: string } | null;
+}
+/** What a code invites to, before saying yes. */
+export interface Preview {
+  purpose: Purpose;
+  from: string;
+}
+/** An invitation the user said yes to, until the other side has compared the words. */
+export interface Joining {
+  id: string;
+  purpose: Purpose;
+  owner: { id: string; name: string };
+  words: string;
+  at: number;
+}
+export type News = { kind: "joined"; name: string } | { kind: "out"; name: string };
 /** A file on an entry. What is in it, and its key, stay in Rust. */
 export interface FileInfo {
   id: string;
@@ -261,6 +310,8 @@ export interface EntryInput {
   fields?: FieldInput[];
   tags?: string[];
   guarded?: boolean;
+  /** The shared vault a new one goes in; one that is there stays where it is. */
+  vault?: string | null;
 }
 export interface GeneratorOptions {
   /** Random characters, or random words (older apps know only the first). */
@@ -465,6 +516,25 @@ export interface PasswordsApi {
   shareCopy(id: string): Promise<void>;
   /** From now on the link opens nothing. */
   shareEnd(id: string): Promise<void>;
+  spaces(): Promise<SpaceInfo[]>;
+  spaceMake(name: string): Promise<string>;
+  spaceRename(id: string, name: string): Promise<void>;
+  /** Its owner ends it for everyone. */
+  spaceLeave(id: string): Promise<void>;
+  memberOut(id: string, member: string): Promise<void>;
+  memberRole(id: string, member: string, role: SpaceRole): Promise<void>;
+  spaceInvite(id: string, role: SpaceRole): Promise<Invitation>;
+  invitations(): Promise<Invitation[]>;
+  /** `words`: the ones the user said are the same on both screens. */
+  invitationConfirm(id: string, words: string): Promise<void>;
+  invitationCancel(id: string): Promise<void>;
+  invitationLook(code: string): Promise<Preview>;
+  invitationAccept(code: string): Promise<Joining>;
+  joinings(): Promise<Joining[]>;
+  joiningForget(id: string): Promise<void>;
+  /** Puts entries in a shared vault, or in the user's own for null. How many. */
+  moveVault(ids: string[], to: string | null, copy: boolean): Promise<number>;
+  onNews(handler: (news: News[]) => void): Promise<() => void>;
   /** `data`: what is in the file, as base64. */
   fileAdd(id: string, name: string, data: string): Promise<FileInfo>;
   fileRemove(id: string, file: string): Promise<void>;
@@ -607,6 +677,22 @@ const tauriApi: PasswordsApi = {
   shares: () => invoke("passwords_shares"),
   shareCopy: (id) => invoke("passwords_share_copy", { id }),
   shareEnd: (id) => invoke("passwords_share_end", { id }),
+  spaces: () => invoke("passwords_spaces"),
+  spaceMake: (name) => invoke("passwords_space_make", { name }),
+  spaceRename: (id, name) => invoke("passwords_space_rename", { id, name }),
+  spaceLeave: (id) => invoke("passwords_space_leave", { id }),
+  memberOut: (id, member) => invoke("passwords_member_out", { id, member }),
+  memberRole: (id, member, role) => invoke("passwords_member_role", { id, member, role }),
+  spaceInvite: (id, role) => invoke("passwords_space_invite", { id, role }),
+  invitations: () => invoke("passwords_invitations"),
+  invitationConfirm: (id, words) => invoke("passwords_invitation_confirm", { id, words }),
+  invitationCancel: (id) => invoke("passwords_invitation_cancel", { id }),
+  invitationLook: (code) => invoke("passwords_invitation_look", { code }),
+  invitationAccept: (code) => invoke("passwords_invitation_accept", { code }),
+  joinings: () => invoke("passwords_joinings"),
+  joiningForget: (id) => invoke("passwords_joining_forget", { id }),
+  moveVault: (ids, to, copy) => invoke("passwords_move_vault", { ids, to, copy }),
+  onNews: (handler) => listen<News[]>("passwords-news", (event) => handler(event.payload)),
   fileAdd: (id, name, data) => invoke("passwords_file_add", { id, name, data }),
   fileRemove: (id, file) => invoke("passwords_file_remove", { id, file }),
   filePlaces: (id) => invoke("passwords_file_places", { id }),
