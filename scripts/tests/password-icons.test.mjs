@@ -169,11 +169,12 @@ test("a save received after locking leaves the panel closed and does not reload 
 });
 
 function deferredLoad(h) {
-  const registrations = []; const calls = { locked: 0, synced: 0, icon: 0, changed: 0, locking: 0, leaks: 0, removed: 0, news: 0, status: 0 };
+  const registrations = []; const calls = { locked: 0, synced: 0, icon: 0, changed: 0, locking: 0, leaks: 0, removed: 0, news: 0, emergency: 0, status: 0 };
   h.api.onLocked = () => { calls.locked++; return new Promise(resolve => { registrations.push(resolve); }); };
-  for (const [method, key] of [["onSynced", "synced"], ["onIcon", "icon"], ["onChanged", "changed"], ["onLocking", "locking"], ["onLeaksFound", "leaks"], ["onRemoved", "removed"], ["onNews", "news"]]) {
+  for (const [method, key] of [["onSynced", "synced"], ["onIcon", "icon"], ["onChanged", "changed"], ["onLocking", "locking"], ["onLeaksFound", "leaks"], ["onRemoved", "removed"], ["onNews", "news"], ["onEmergency", "emergency"]]) {
     h.api[method] = async () => { calls[key]++; return () => {}; };
   }
+  h.api.emergencyRequests = async () => [];
   h.api.helloStatus = async () => ({ available: false, enabled: false });
   h.api.status = async () => { calls.status++; return { status: "locked", autoLockMinutes: 5, damaged: 0, websiteIcons: true }; };
   h.api.sync = async () => ({ state: "nothing" });
@@ -184,7 +185,7 @@ test("overlapping page loads share native listener registration and vault reads"
   const h = harness(() => ({})); const setup = deferredLoad(h);
   const first = h.state.load(); const second = h.state.load();
   setup.register(); await Promise.all([first, second]);
-  assert.deepEqual(setup.calls, { locked: 1, synced: 1, icon: 1, changed: 1, locking: 1, leaks: 1, removed: 1, news: 1, status: 1 });
+  assert.deepEqual(setup.calls, { locked: 1, synced: 1, icon: 1, changed: 1, locking: 1, leaks: 1, removed: 1, news: 1, emergency: 1, status: 1 });
 });
 
 test("a page opened after local reset rechecks its account once an earlier load finishes", async () => {
@@ -226,7 +227,7 @@ test("an invalidated unlock's completion cannot clear a newer unlock's busy stat
 });
 
 const written = (id, more = {}) => ({ id, title: "Example", username: "me", password: "just generated", urls: [], apps: [], notes: "", folder: "", favorite: false, totp: "", totpRemoved: false, ...more });
-const login = (id, more = {}) => ({ id, kind: "login", fields: [], tags: [], card: null, guarded: false, settled: [], files: [], vault: null, changedBy: null, title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
+const login = (id, more = {}) => ({ id, kind: "login", fields: [], tags: [], card: null, guarded: false, settled: [], files: [], vault: null, changedBy: null, leftOut: false, title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
 
 test("a login being written is kept a moment after the last key, and asked about before something takes its place", async () => {
   const h = harness(() => ({}));

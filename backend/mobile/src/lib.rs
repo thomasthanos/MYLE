@@ -5,6 +5,7 @@
 mod account;
 mod clipboard;
 mod passwords;
+mod emergency;
 mod files;
 mod safety;
 mod send;
@@ -123,6 +124,20 @@ pub fn run() {
             files::passwords_file_save,
             send::passwords_ssh_make,
             send::passwords_ssh_import,
+            emergency::passwords_emergency,
+            emergency::passwords_emergency_requests,
+            emergency::passwords_emergency_ready,
+            emergency::passwords_emergency_invite,
+            emergency::passwords_emergency_confirm,
+            emergency::passwords_emergency_days,
+            emergency::passwords_emergency_answer,
+            emergency::passwords_emergency_end,
+            emergency::passwords_emergency_ask,
+            emergency::passwords_emergency_open,
+            emergency::passwords_emergency_close,
+            emergency::passwords_emergency_value,
+            emergency::passwords_emergency_code,
+            emergency::passwords_emergency_copy,
             sharing::passwords_spaces,
             sharing::passwords_space_make,
             sharing::passwords_space_rename,

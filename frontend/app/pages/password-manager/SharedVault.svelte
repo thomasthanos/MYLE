@@ -1,7 +1,5 @@
 <script lang="ts">
   /* One shared vault: its members, its open invitations, and what its owner or a member can do with it. */
-  import Check from "@lucide/svelte/icons/check";
-  import Copy from "@lucide/svelte/icons/copy";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import UserMinus from "@lucide/svelte/icons/user-minus";
   import UserPlus from "@lucide/svelte/icons/user-plus";
@@ -12,8 +10,8 @@
   import { ago } from "../../../lib/format";
   import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api, type Invitation, type SpaceInfo, type SpaceRole } from "./api";
+  import InvitationItem from "./InvitationItem.svelte";
   import { ROLES, roleLabel, seenBy, whoIsIn } from "./shared";
-  import SixWords from "./SixWords.svelte";
   import { passwords as p, sayError } from "./state.svelte";
 
   let { space, invitations, onchange }: { space: SpaceInfo; invitations: Invitation[]; onchange: () => Promise<void> } = $props();
@@ -53,14 +51,6 @@
   }
 
   const letIn = (invitation: Invitation) => run(() => api.invitationConfirm(invitation.id, invitation.answered!.words), `${invitation.answered!.name} is in “${space.name}” now.`);
-
-  async function refuse(invitation: Invitation) {
-    if (invitation.answered) {
-      const sure = await confirm({ title: "The words are not the same?", message: "Then someone else has used the code. They get nothing: MYLE takes the invitation back. Send a new code another way.", confirmLabel: "Take it back", danger: true });
-      if (!sure) return;
-    }
-    await run(() => api.invitationCancel(invitation.id));
-  }
 
   async function takeOut(member: SpaceInfo["members"][number]) {
     const seen = seenBy(p.entries, space.id).length;
@@ -128,23 +118,7 @@
       </li>
     {/each}
     {#each invitations as invitation (invitation.id)}
-      <li class="invitation">
-        {#if invitation.answered}
-          <span class="text"><strong>{invitation.answered.name} has answered</strong><small>Their screen shows six words. Call them, or stand next to each other: are they these?</small></span>
-          <SixWords words={invitation.answered.words} />
-          <span class="buttons">
-            <button class="btn primary" disabled={busy} onclick={() => letIn(invitation)}><Check size={15} /> The same: let {invitation.answered.name} in</button>
-            <button class="btn" disabled={busy} onclick={() => refuse(invitation)}>Not the same…</button>
-          </span>
-        {:else}
-          <span class="text"><strong>Waiting for someone to use this code</strong><small>{ROLES.find((each) => each.value === invitation.purpose.role)?.label ?? "Can look"} · works once, until {new Date(invitation.until * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</small></span>
-          <code class="selectable" data-sensitive>{invitation.code}</code>
-          <span class="buttons">
-            <button class="btn" onclick={() => p.copyText(invitation.code)}>{#if p.copied === "text"}<Check size={15} />{:else}<Copy size={15} />{/if} Copy the code</button>
-            <button class="btn" disabled={busy} onclick={() => refuse(invitation)}>Take it back</button>
-          </span>
-        {/if}
-      </li>
+      <li class="whole"><InvitationItem {invitation} about={ROLES.find((each) => each.value === invitation.purpose.role)?.label ?? "Can look"} {busy} onyes={() => letIn(invitation)} onno={() => run(() => api.invitationCancel(invitation.id))} /></li>
     {/each}
   </ul>
 
@@ -206,11 +180,8 @@
 
   li select { flex: none; width: auto; height: 32px; font-size: var(--fs-sm); }
 
-  .invitation { display: grid; gap: 10px; margin-top: 6px; padding: 14px; border: 1px solid rgb(var(--accent-rgb) / 0.3); border-radius: var(--radius-md); background: rgb(var(--accent-rgb) / 0.06); }
+  .whole { display: block; padding: 0; }
 
-  code { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); font-family: var(--font-mono); font-size: var(--fs-md); overflow-wrap: anywhere; }
-
-  .buttons,
   footer { display: flex; flex-wrap: wrap; gap: 8px; }
 
   footer { padding-left: 52px; }
@@ -231,6 +202,6 @@
     li,
     footer { padding-left: 4px; }
 
-    .invitation { padding: 12px; }
+    .whole { padding: 0; }
   }
 </style>

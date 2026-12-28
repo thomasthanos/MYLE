@@ -1,5 +1,5 @@
 // A vault in memory with made-up logins, for working on the page in a plain browser (`npx vite`). Loaded only by a development build (api.ts).
-import type { ActivityEvent, AliasInfo, DeletedEntry, SshAgentStatus, Invitation, Joining, News, SpaceInfo, FieldInfo, LeakRecord, PasswordsApi, SentLink, VaultDevice, VaultStatus, Summary, Strength } from "./api";
+import type { ActivityEvent, AliasInfo, DeletedEntry, SshAgentStatus, EmergencyAccess, EmergencyRequest, Invitation, Joining, News, SpaceInfo, FieldInfo, LeakRecord, PasswordsApi, SentLink, VaultDevice, VaultStatus, Summary, Strength } from "./api";
 export function previewApi(): PasswordsApi {
   let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
   let websiteIcons = true;
@@ -29,7 +29,7 @@ export function previewApi(): PasswordsApi {
     ["9", "admin"],
     ["10", "hunter2"],
   ]);
-  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card" | "guarded" | "settled" | "files" | "vault" | "changedBy">;
+  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card" | "guarded" | "settled" | "files" | "vault" | "changedBy" | "leftOut">;
   const made: Bare[] = [
     { id: "1", title: "GitHub", username: "thomas@example.com", urls: ["https://github.com/login"], apps: [], notes: "", favorite: true, folder: "Work", updatedAt: now - 3600, hasPassword: true, strength: "strong", reused: false, historyCount: 2, hasTotp: true, passkeys: [{ credentialId: "pk1", rpId: "github.com", userName: "thomas", userDisplayName: "Thomas", createdAt: now - 86400 * 4 }] },
     { id: "2", title: "Old forum", username: "tommy", urls: ["https://forum.example.org"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 40, hasPassword: true, strength: "weak", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
@@ -47,14 +47,14 @@ export function previewApi(): PasswordsApi {
   const field = (id: string, value: string, name = ""): FieldInfo => ({ id, name, value, hidden: false });
   const secret = (id: string, name = ""): FieldInfo => ({ id, name, value: null, hidden: true });
   let items: Summary[] = made.map((item, i) => ({
-    ...item, kind: "login", card: null, guarded: i === 6, settled: [], files: [], vault: null, changedBy: null, tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
+    ...item, kind: "login", card: null, guarded: i === 6, settled: [], files: [], vault: null, changedBy: null, leftOut: false, tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
     fields: i === 0 ? [field("f1", "thomas-dev", "Organization"), secret("f2", "Recovery phrase")] : [],
     passwordSince: now - 86400 * [90, 1500, 1500, 30, 200, 5, 60, 400, 900, 1500][i],
   }));
   secrets.set("1:f2", "apple river stone");
   const other = (id: string, kind: string, title: string, fields: FieldInfo[], more: Partial<Summary> = {}): Summary => ({
     id, kind, title, username: "", urls: [], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 6, hasPassword: false, strength: "none",
-    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, guarded: false, settled: [], files: [], vault: null, changedBy: null, ...more,
+    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, guarded: false, settled: [], files: [], vault: null, changedBy: null, leftOut: false, ...more,
   });
   const month = (ahead: number) => { const at = new Date(); at.setMonth(at.getMonth() + ahead, 1); return `${String(at.getMonth() + 1).padStart(2, "0")}/${at.getFullYear()}`; };
   const cardFields = (holder: string, expiry: string) => [field("card.holder", holder), secret("card.number"), field("card.expiry", expiry), secret("card.cvv")];
@@ -126,6 +126,14 @@ export function previewApi(): PasswordsApi {
   ];
   let invited: Invitation[] = [];
   let joining: Joining[] = [];
+  // Emergency access: one contact who asked (`?asked`) or not, one the user may ask (open with `?opened`).
+  const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  let access: EmergencyAccess[] = query.has("no-contacts") ? [] : [
+    { id: "a1", name: "Maria", mine: true, days: 7, state: query.has("asked") ? "asked" : "ready", askedAt: query.has("asked") ? inDays(-1) : null, opensAt: query.has("asked") ? inDays(6) : null, copyAt: inDays(-0.1) },
+    { id: "a2", name: "Dad", mine: false, days: 14, state: query.has("opened") ? "open" : "ready", askedAt: null, opensAt: query.has("opened") ? inDays(-1) : null, copyAt: inDays(-1) },
+  ];
+  const waitingFor = (): EmergencyRequest[] => access.filter((each) => each.mine && each.state === "asked").map(({ id, opensAt }) => ({ id, opensAt }));
+  let requestsHeard: ((requests: EmergencyRequest[]) => void) | null = null;
   let newsHeard: ((news: News[]) => void) | null = null;
   let ssh: SshAgentStatus = { on: false, listening: false, taken: false, windowsAgent: false, windowsSsh: true, git: { ready: false, other: null } };
   let progress: ((done: number, total: number) => void) | null = null;
@@ -134,7 +142,7 @@ export function previewApi(): PasswordsApi {
   return {
     async status() {
       const mishap = query.has("restored") ? ({ kind: "restored", at: now - 7200 } as const) : query.has("lost") ? ({ kind: "lost" } as const) : null;
-      return { status, autoLockMinutes, damaged: 0, websiteIcons, clipboardSeconds, backupReminderDays, lastBackupAt, keepActivity, weeklyLeakCheck, mishap };
+      return { status, autoLockMinutes, damaged: 0, websiteIcons, clipboardSeconds, backupReminderDays, lastBackupAt, keepActivity, weeklyLeakCheck, mishap, hasContacts: access.some((each) => each.mine) };
     },
     async create() {
       await wait(600);
@@ -279,6 +287,7 @@ export function previewApi(): PasswordsApi {
         files: before?.files ?? [],
         vault: before ? before.vault : (entry.vault ?? null),
         changedBy: null,
+        leftOut: entry.leftOut ?? before?.leftOut ?? false,
         notes: asks && text ? null : text,
         // As in the app, an SSH key's own are never edited.
         fields: [...(kind === "sshKey" ? (before?.fields ?? []).filter((had) => had.id.startsWith("sshKey.")) : []), ...(fields ?? before?.fields ?? [])],
@@ -462,6 +471,64 @@ export function previewApi(): PasswordsApi {
       const moved = items.filter((item) => ids.includes(item.id) && item.vault !== to).map((item) => ({ ...item, id: crypto.randomUUID(), vault: to, changedBy: null }));
       items = [...items.filter((item) => copy || !ids.includes(item.id) || item.vault === to), ...moved];
       return moved.length;
+    },
+    async emergency() {
+      await wait(200);
+      return access;
+    },
+    async emergencyReady() {
+      return !query.has("no-mail");
+    },
+    async emergencyInvite(days) {
+      await wait(400);
+      const made: Invitation = { id: crypto.randomUUID(), purpose: { kind: "emergency", id: crypto.randomUUID(), name: "", role: "", days }, code: "MYLE-3QW8RTY5U-1P0ASDF6G-HJK4ZXCV2", until: now + 172800, answered: null };
+      invited = [made, ...invited];
+      setTimeout(() => (invited = invited.map((had) => (had.id === made.id ? { ...had, answered: { name: "Eleni", words: WORDS } } : had))), 4000);
+      return made;
+    },
+    async emergencyConfirm(id, _words, master) {
+      await wait(500);
+      if (master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
+      const done = invited.find((had) => had.id === id);
+      invited = invited.filter((had) => had.id !== id);
+      if (done) access = [...access, { id: done.purpose.id, name: "Eleni", mine: true, days: done.purpose.days, state: "ready", askedAt: null, opensAt: null, copyAt: inDays(0) }];
+    },
+    async emergencyDays(id, days) {
+      access = access.map((each) => (each.id === id ? { ...each, days } : each));
+    },
+    async emergencyAnswer(id, yes) {
+      await wait(300);
+      access = access.map((each) => (each.id === id ? { ...each, state: yes ? "open" : "ready", opensAt: yes ? inDays(0) : null, askedAt: null } : each));
+      requestsHeard?.(waitingFor());
+    },
+    async emergencyEnd(id) {
+      access = access.filter((each) => each.id !== id);
+      requestsHeard?.(waitingFor());
+    },
+    async emergencyAsk(id) {
+      await wait(500);
+      const opensAt = inDays(access.find((each) => each.id === id)?.days ?? 7);
+      access = access.map((each) => (each.id === id ? { ...each, state: "asked", askedAt: inDays(0), opensAt } : each));
+      return opensAt;
+    },
+    async emergencyOpen() {
+      await wait(500);
+      return { madeAt: now - 30_000, entries: items.filter((item) => !item.vault && item.kind !== "sshKey").slice(0, 9).map((item, i) => ({ ...item, id: String(i), passkeys: [], files: [], guarded: false })) };
+    },
+    async emergencyClose() {},
+    async emergencyValue() {
+      return "made-up value 42";
+    },
+    async emergencyCode() {
+      return { code: "492118", period: 30, remaining: 30 - (Math.floor(Date.now() / 1000) % 30) };
+    },
+    async emergencyCopy() {},
+    async emergencyRequests() {
+      return waitingFor();
+    },
+    async onEmergency(handler) {
+      requestsHeard = handler;
+      return () => (requestsHeard = null);
     },
     async onNews(handler) {
       newsHeard = handler;

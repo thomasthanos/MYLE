@@ -23,6 +23,8 @@ interface StatusInfo {
   weeklyLeakCheck: boolean;
   /** What happened to a vault file that could not be read. */
   mishap: Mishap | null;
+  /** Someone can ask for the passwords in an emergency. */
+  hasContacts: boolean;
 }
 /** `restored`: an earlier copy, saved `at`, took its place. `lost`: there was none, and this device has no vault. */
 export type Mishap = { kind: "restored"; at: number } | { kind: "lost" };
@@ -99,6 +101,8 @@ export interface Summary {
   card: CardInfo | null;
   /** Its secrets ask that it is the user, each time. */
   guarded: boolean;
+  /** The emergency contacts do not get it. */
+  leftOut: boolean;
   /** What the security check no longer suggests for it: "2fa", "passkey". */
   settled: string[];
   files: FileInfo[];
@@ -151,7 +155,28 @@ export interface Joining {
   words: string;
   at: number;
 }
-export type News = { kind: "joined"; name: string } | { kind: "out"; name: string };
+export type News = { kind: "joined"; name: string } | { kind: "out"; name: string } | { kind: "contact"; name: string };
+/** Someone who can ask for the user's passwords (`mine`), or whose the user can ask for. Times are ISO 8601. */
+export interface EmergencyAccess {
+  id: string;
+  name: string;
+  mine: boolean;
+  days: number;
+  state: "ready" | "asked" | "open";
+  askedAt: string | null;
+  opensAt: string | null;
+  copyAt: string | null;
+}
+/** Somebody waits for the user's answer. */
+export interface EmergencyRequest {
+  id: string;
+  opensAt: string | null;
+}
+/** Another person's passwords, under ids of their own. */
+export interface Opened {
+  madeAt: number;
+  entries: Summary[];
+}
 /** A file on an entry. What is in it, and its key, stay in Rust. */
 export interface FileInfo {
   id: string;
@@ -310,6 +335,7 @@ export interface EntryInput {
   fields?: FieldInput[];
   tags?: string[];
   guarded?: boolean;
+  leftOut?: boolean;
   /** The shared vault a new one goes in; one that is there stays where it is. */
   vault?: string | null;
 }
@@ -535,6 +561,26 @@ export interface PasswordsApi {
   /** Puts entries in a shared vault, or in the user's own for null. How many. */
   moveVault(ids: string[], to: string | null, copy: boolean): Promise<number>;
   onNews(handler: (news: News[]) => void): Promise<() => void>;
+  /** null: nobody is signed in. */
+  emergency(): Promise<EmergencyAccess[] | null>;
+  /** Whether the account can write the emails a request needs. */
+  emergencyReady(): Promise<boolean>;
+  emergencyInvite(days: number): Promise<Invitation>;
+  /** Asks for the master password: this contact may get to see everything. */
+  emergencyConfirm(id: string, words: string, master: string): Promise<void>;
+  emergencyDays(id: string, days: number): Promise<void>;
+  /** A "no" also closes one that is open. */
+  emergencyAnswer(id: string, yes: boolean): Promise<void>;
+  emergencyEnd(id: string): Promise<void>;
+  emergencyAsk(id: string): Promise<string>;
+  emergencyOpen(id: string): Promise<Opened>;
+  emergencyClose(): Promise<void>;
+  emergencyValue(entry: string, field: string): Promise<string>;
+  emergencyCode(entry: string): Promise<TotpCode>;
+  emergencyCopy(entry: string, field: string): Promise<void>;
+  /** What waits for the user, as the last sync found it: known also while the vault is locked. */
+  emergencyRequests(): Promise<EmergencyRequest[]>;
+  onEmergency(handler: (requests: EmergencyRequest[]) => void): Promise<() => void>;
   /** `data`: what is in the file, as base64. */
   fileAdd(id: string, name: string, data: string): Promise<FileInfo>;
   fileRemove(id: string, file: string): Promise<void>;
@@ -692,6 +738,21 @@ const tauriApi: PasswordsApi = {
   joinings: () => invoke("passwords_joinings"),
   joiningForget: (id) => invoke("passwords_joining_forget", { id }),
   moveVault: (ids, to, copy) => invoke("passwords_move_vault", { ids, to, copy }),
+  emergency: () => invoke("passwords_emergency"),
+  emergencyReady: () => invoke("passwords_emergency_ready"),
+  emergencyInvite: (days) => invoke("passwords_emergency_invite", { days }),
+  emergencyConfirm: (id, words, master) => invoke("passwords_emergency_confirm", { id, words, master }),
+  emergencyDays: (id, days) => invoke("passwords_emergency_days", { id, days }),
+  emergencyAnswer: (id, yes) => invoke("passwords_emergency_answer", { id, yes }),
+  emergencyEnd: (id) => invoke("passwords_emergency_end", { id }),
+  emergencyAsk: (id) => invoke("passwords_emergency_ask", { id }),
+  emergencyOpen: (id) => invoke("passwords_emergency_open", { id }),
+  emergencyClose: () => invoke("passwords_emergency_close"),
+  emergencyValue: (entry, field) => invoke("passwords_emergency_value", { entry, field }),
+  emergencyCode: (entry) => invoke("passwords_emergency_code", { entry }),
+  emergencyCopy: (entry, field) => invoke("passwords_emergency_copy", { entry, field }),
+  emergencyRequests: () => invoke("passwords_emergency_requests"),
+  onEmergency: (handler) => listen<EmergencyRequest[]>("passwords-emergency", (event) => handler(event.payload)),
   onNews: (handler) => listen<News[]>("passwords-news", (event) => handler(event.payload)),
   fileAdd: (id, name, data) => invoke("passwords_file_add", { id, name, data }),
   fileRemove: (id, file) => invoke("passwords_file_remove", { id, file }),

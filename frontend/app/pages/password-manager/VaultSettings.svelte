@@ -86,6 +86,8 @@
     {#snippet activity()}<button class="btn" onclick={() => p.show({ kind: "none" }, "activity")}>Open</button>{/snippet}
     {@render row(Users, "Shared vaults", "Entries you have together with your family or your team.", shared)}
     {#snippet shared()}<button class="btn" onclick={() => p.show({ kind: "none" }, "shared")}>Open</button>{/snippet}
+    {@render row(LifeBuoy, "Emergency access", "Someone you trust can ask for your passwords, and you have days to say no.", emergency)}
+    {#snippet emergency()}<button class="btn" onclick={() => p.show({ kind: "none" }, "emergency")}>Open</button>{/snippet}
     {@render row(MonitorSmartphone, "Devices", "Where your vault is, and taking it off one you lost or no longer use.", devices)}
     {#snippet devices()}<button class="btn" onclick={() => p.show({ kind: "none" }, "devices")}>Open</button>{/snippet}
   </section>

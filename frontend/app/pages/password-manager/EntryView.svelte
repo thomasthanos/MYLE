@@ -7,6 +7,7 @@
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import History from "@lucide/svelte/icons/history";
+  import LifeBuoy from "@lucide/svelte/icons/life-buoy";
   import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Pencil from "@lucide/svelte/icons/pencil";
   import QrCode from "@lucide/svelte/icons/qr-code";
@@ -150,6 +151,7 @@
             <span>{entry.apps.map((app) => app.name).join(", ")}</span>
           {/if}
           {#if entry.guarded}<span class="guarded" title="It asks that it is you before it shows, copies or fills anything in"><LockKeyhole size={12} /> Asks first</span>{/if}
+          {#if entry.leftOut}<span class="left-out" title="Your emergency contacts never see it"><LifeBuoy size={12} /> Not for emergencies</span>{/if}
           {#if entry.vault}<button class="shared" title="Everyone in this shared vault has it. Show all of it." onclick={() => (p.clearSearch(), (p.vault = entry.vault))}><Users size={12} /> {space?.name ?? "Shared"}</button>{/if}
           {#if entry.folder}<span class="folder">{entry.folder}</span>{/if}
           {#each entry.tags as tag (tag)}<button class="tag" title="Show everything with this tag" onclick={() => (p.clearSearch(), (p.tag = tag))}>#{tag}</button>{/each}
@@ -322,7 +324,10 @@
 
   .site:hover { text-decoration: underline; }
 
-  .guarded { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--ok); }
+  .guarded,
+  .left-out { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+
+  .guarded { color: var(--ok); }
 
   .shared { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; color: rgb(var(--accent-soft-rgb)); }
 

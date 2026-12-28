@@ -4,6 +4,7 @@
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import ImageUp from "@lucide/svelte/icons/image-up";
+  import LifeBuoy from "@lucide/svelte/icons/life-buoy";
   import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Plus from "@lucide/svelte/icons/plus";
   import ScanQrCode from "@lucide/svelte/icons/scan-qr-code";
@@ -56,6 +57,8 @@
   let loadedNotes = $state<string | null>(null);
   /** Its secrets ask that it is the user, each time. A card always starts so. */
   let guarded = $state(before?.guarded ?? kind === "card");
+  /** The emergency contacts do not get it. */
+  let leftOut = $state(before?.leftOut ?? false);
   // A new login goes where the list is looking.
   let folder = $state(before?.folder ?? untrack(() => (id ? "" : (p.folder ?? ""))));
   /** Where a new one is kept: a shared vault, or "" for the user's own. It goes where the list is looking. */
@@ -93,11 +96,11 @@
   const notesNow = () => (loadedNotes !== null && notes === loadedNotes ? null : notes);
   /** What the form says, to tell whether anything was changed. */
   const snapshot = () =>
-    JSON.stringify({ title: title.trim(), username, urls: cleanUrls(urls), apps, notes: notesNow(), folder, favorite, guarded, tags, fields: fieldsNow() });
+    JSON.stringify({ title: title.trim(), username, urls: cleanUrls(urls), apps, notes: notesNow(), folder, favorite, guarded, leftOut, tags, fields: fieldsNow() });
   /** As it is saved; a new one, as it starts. */
   const initial = untrack(() =>
     kept
-      ? JSON.stringify({ title: existing?.title.trim() ?? "", username: existing?.username ?? "", urls: cleanUrls(existing?.urls ?? []), apps: existing?.apps ?? [], notes: existing ? existing.notes : "", folder: existing?.folder ?? "", favorite: existing?.favorite ?? false, guarded: existing?.guarded ?? kind === "card", tags: existing?.tags ?? [], fields: saveable(editable(kind, existing?.fields ?? [])) })
+      ? JSON.stringify({ title: existing?.title.trim() ?? "", username: existing?.username ?? "", urls: cleanUrls(existing?.urls ?? []), apps: existing?.apps ?? [], notes: existing ? existing.notes : "", folder: existing?.folder ?? "", favorite: existing?.favorite ?? false, guarded: existing?.guarded ?? kind === "card", leftOut: existing?.leftOut ?? false, tags: existing?.tags ?? [], fields: saveable(editable(kind, existing?.fields ?? [])) })
       : snapshot(),
   );
   const dirty = $derived(
@@ -107,7 +110,7 @@
   // What is not saved is kept by the app, sealed: another page, a lock or a closed MYLE does not lose it.
   $effect(() => {
     const draft: Draft | null = dirty && !saving
-      ? { id, kind, title, username, password: password === loadedPassword ? null : password, urls: [...urls], apps: apps.map((a) => ({ ...a })), notes: notesNow(), folder, favorite, guarded, totp: totpText, totpRemoved, tags: [...tags], fields: fieldsNow() }
+      ? { id, kind, title, username, password: password === loadedPassword ? null : password, urls: [...urls], apps: apps.map((a) => ({ ...a })), notes: notesNow(), folder, favorite, guarded, leftOut, totp: totpText, totpRemoved, tags: [...tags], fields: fieldsNow() }
       : null;
     untrack(() => p.keepDraft(draft));
   });
@@ -261,6 +264,7 @@
       folder,
       favorite,
       guarded,
+      leftOut,
       totp: totpText.trim() ? totpText.trim() : totpRemoved ? "" : undefined,
       fields: fieldsNow(),
       tags: [...tags],
@@ -492,6 +496,13 @@
     <span><strong>Ask that it is me</strong><small>{QUICK_UNLOCK} or your master password, each time this {spec.one} is shown, copied or filled in. Even while the vault is open.</small></span>
     <input type="checkbox" class="switch" role="switch" bind:checked={guarded} />
   </label>
+  {#if (p.hasContacts || leftOut) && !vault && !existing?.vault}
+    <label class="guard">
+      <LifeBuoy size={16} aria-hidden="true" />
+      <span><strong>Leave out of emergency access</strong><small>Your emergency contacts never see this {spec.one}, whatever happens.</small></span>
+      <input type="checkbox" class="switch" role="switch" bind:checked={leftOut} />
+    </label>
+  {/if}
   </div>
   </div>
 

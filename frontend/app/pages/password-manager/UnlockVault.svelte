@@ -10,6 +10,7 @@
   import Banner from "../../../lib/components/Banner.svelte";
   import { QUICK_UNLOCK } from "../../../lib/platform";
   import NewPassword from "./NewPassword.svelte";
+  import EmergencyNotice from "./EmergencyNotice.svelte";
   import PasswordInput from "./PasswordInput.svelte";
   import { passwords as p } from "./state.svelte";
 
@@ -99,6 +100,7 @@
       {#if recovering}<LifeBuoy size={26} strokeWidth={1.8} />{:else if p.busy}<LockKeyholeOpen size={28} strokeWidth={1.8} />{:else}<LockKeyhole size={28} strokeWidth={1.8} />{/if}
     </span>
     {#if !recovering}
+      <EmergencyNotice />
       <h2>Your vault is locked</h2>
       <p>{p.hello.enabled ? `Open it with ${QUICK_UNLOCK}, or with your master password.` : "Enter your master password to open it."}</p>
       {#if p.siteWaiting}

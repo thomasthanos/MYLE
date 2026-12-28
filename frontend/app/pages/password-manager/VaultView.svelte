@@ -8,6 +8,7 @@
   import History from "@lucide/svelte/icons/history";
   import Image from "@lucide/svelte/icons/image";
   import ListChecks from "@lucide/svelte/icons/list-checks";
+  import LifeBuoy from "@lucide/svelte/icons/life-buoy";
   import Lock from "@lucide/svelte/icons/lock";
   import AtSign from "@lucide/svelte/icons/at-sign";
   import MonitorSmartphone from "@lucide/svelte/icons/monitor-smartphone";
@@ -35,6 +36,8 @@
   import BrowserFilling from "./BrowserFilling.svelte";
   import Devices from "./Devices.svelte";
   import EntryEditor from "./EntryEditor.svelte";
+  import Emergency from "./Emergency.svelte";
+  import EmergencyNotice from "./EmergencyNotice.svelte";
   import EntryIcon from "./EntryIcon.svelte";
   import EntryView from "./EntryView.svelte";
   import Generator from "./Generator.svelte";
@@ -175,6 +178,8 @@
     <SentLinks />
   {:else if p.screen === "aliases"}
     <Aliases />
+  {:else if p.screen === "emergency"}
+    <Emergency />
   {:else if p.screen === "shared"}
     <Shared />
   {:else if p.screen === "ssh" && !MOBILE}
@@ -215,6 +220,7 @@
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "activity"))}><History size={15} /> Activity</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "devices"))}><MonitorSmartphone size={15} /> Devices</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "shared"))}><Users size={15} /> Shared vaults</button>
+              <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "emergency"))}><LifeBuoy size={15} /> Emergency access</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "sent"))}><Send size={15} /> Sent by link</button>
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "aliases"))}><AtSign size={15} /> Email aliases</button>
               <button class="menu-item" onclick={() => (close(), (p.selecting = true))}><ListChecks size={15} /> Select {p.things}</button>
@@ -237,6 +243,7 @@
       {/if}
     </div>
 
+    <EmergencyNotice />
     {#if p.mishap?.kind === "restored"}
       <Banner tone="warn" title="The vault file was damaged, and MYLE put back an earlier copy" ondismiss={() => (p.mishap = null)}>
         It is from {new Date(p.mishap.at * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}. What you changed after that and had not synced is missing.

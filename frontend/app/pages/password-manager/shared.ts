@@ -1,5 +1,5 @@
 // Words about shared vaults, apart from the screens that show them.
-import type { Preview, SpaceInfo, SpaceRole, Summary } from "./api";
+import type { EmergencyAccess, Preview, SpaceInfo, SpaceRole, Summary } from "./api";
 
 export const ROLES: { value: SpaceRole; label: string; about: string }[] = [
   { value: "edit", label: "Can change", about: "Adds, changes and deletes entries" },
@@ -44,4 +44,18 @@ export function moveWarning(entries: Summary[]): string | null {
 /** The entries whose passwords someone who left has seen: worth changing. */
 export function seenBy(entries: Summary[], space: string): Summary[] {
   return entries.filter((entry) => entry.vault === space && (entry.hasPassword || entry.hasTotp || entry.kind === "wifi"));
+}
+
+/** How long an emergency contact may be made to wait. */
+export const DAYS = [1, 3, 7, 14, 30];
+export const daysText = (days: number) => `${days} ${days === 1 ? "day" : "days"}`;
+
+/** Where an emergency access is: once the time is up, one that was asked for is open. */
+export function stateOf(access: Pick<EmergencyAccess, "state" | "opensAt">, now = Date.now()): "ready" | "asked" | "open" {
+  if (access.state === "asked" && access.opensAt && Date.parse(access.opensAt) <= now) return "open";
+  return access.state;
+}
+
+export function whenText(at: string | null): string {
+  return at ? new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "soon";
 }

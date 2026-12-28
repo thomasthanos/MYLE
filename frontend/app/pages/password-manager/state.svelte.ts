@@ -9,6 +9,7 @@ import {
   passwordsApi as api,
   type AppLink,
   type DeletedEntry,
+  type EmergencyRequest,
   type EntryInput,
   type FieldInput,
   type Joining,
@@ -24,7 +25,7 @@ import { errorMessage as message } from "../../../lib/errors";
 import { isLogin, kindOf, labelOf } from "./kinds";
 export type Filter = "all" | "favorites" | "totp";
 /** What fills the page while the vault is open. */
-export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices" | "sent" | "aliases" | "ssh" | "shared";
+export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices" | "sent" | "aliases" | "ssh" | "shared" | "emergency";
 /** A login being written, as the app keeps it until it is saved. */
 export interface Draft {
   id: string | null;
@@ -44,6 +45,7 @@ export interface Draft {
   fields: FieldInput[];
   tags: string[];
   guarded: boolean;
+  leftOut?: boolean;
 }
 /** Says what went wrong; that the user chose not to confirm it is them is only said, not an error. */
 export function sayError(error: unknown) {
@@ -175,6 +177,10 @@ class PasswordsState {
   /** The shared vaults the user is in, and the invitations they said yes to and wait on. */
   spaces = $state<SpaceInfo[]>([]);
   joinings = $state<Joining[]>([]);
+  /** Somebody asks for the user's passwords: said also while the vault is locked. */
+  requests = $state<EmergencyRequest[]>([]);
+  /** Someone can ask for them: then an entry can be left out. */
+  hasContacts = $state(false);
   /** Choosing several logins, and which. */
   selecting = $state(false);
   selected = $state<string[]>([]);
@@ -237,6 +243,7 @@ class PasswordsState {
   #unlistenLeaks: (() => void) | null = null;
   #unlistenRemoved: (() => void) | null = null;
   #unlistenNews: (() => void) | null = null;
+  #unlistenEmergency: (() => void) | null = null;
   #syncTimer: ReturnType<typeof setTimeout> | undefined;
   #dataEpoch = 0;
   /** Decrypted replies belong to the unlock that requested them. */
@@ -333,6 +340,7 @@ class PasswordsState {
   #onNews(news: News[]) {
     for (const item of news) {
       if (item.kind === "joined") toast.success({ title: `“${item.name}” is here now`, detail: "Its entries are in your list, with a mark of their own." });
+      else if (item.kind === "contact") toast.success({ title: `You are ${item.name}'s emergency contact now`, detail: "If something happens to them, you can ask for their passwords." });
       else toast.info({ title: `You are no longer in “${item.name}”`, detail: `Its owner took you out, so its copy on this ${DEVICE} is gone.` });
     }
   }
@@ -482,6 +490,8 @@ class PasswordsState {
       .catch(() => null);
     this.#unlistenLeaks ??= await api.onLeaksFound((count) => void this.#leaksFound(count)).catch(() => null);
     this.#unlistenNews ??= await api.onNews((news) => this.#onNews(news)).catch(() => null);
+    this.#unlistenEmergency ??= await api.onEmergency((requests) => (this.requests = requests)).catch(() => null);
+    this.requests = await api.emergencyRequests().catch(() => []);
     this.#unlistenRemoved ??= await api.onRemoved(() => this.#onRemoved()).catch(() => null);
     if (epoch !== this.#dataEpoch) return;
     await this.#readStatus();
@@ -505,6 +515,7 @@ class PasswordsState {
       this.keepActivity = info.keepActivity;
       this.weeklyLeakCheck = info.weeklyLeakCheck;
       this.mishap = info.mishap;
+      this.hasContacts = info.hasContacts;
       if (info.status !== "unlocked" && this.status === "unlocked") this.#onLocked(false);
       const opened = info.status === "unlocked" && this.status !== "unlocked";
       this.status = info.status;
@@ -796,6 +807,7 @@ class PasswordsState {
     this.mishap = null;
     this.clipboardSeconds = 30;
     this.entries = [];
+    this.requests = [];
     this.icons = {};
     this.panel = { kind: "none" };
     this.query = "";

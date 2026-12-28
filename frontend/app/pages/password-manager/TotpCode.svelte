@@ -8,7 +8,14 @@
   import { CONFIRM_FIRST, passwordsApi as api, type TotpCode } from "./api";
   import { passwords as p } from "./state.svelte";
 
-  let { id }: { id: string } = $props();
+  interface Props {
+    id: string;
+    /** Where the code comes from, and how it is copied: the user's own entry, unless said. */
+    read?: () => Promise<TotpCode>;
+    oncopy?: () => unknown;
+    copied?: boolean;
+  }
+  let { id, read = () => api.totp(id), oncopy = () => p.copy(id, "totp"), copied = p.copied === `${id}:totp` }: Props = $props();
 
   let current = $state<TotpCode | null>(null);
   let failed = $state(false);
@@ -20,7 +27,7 @@
 
   async function load() {
     try {
-      current = await api.totp(id);
+      current = await read();
       left = current.remaining;
       failed = asks = false;
     } catch (error) {
@@ -60,8 +67,8 @@
     <small>{Math.max(0, left)}</small>
   </span>
   {/if}
-  <button class="icon-btn last" class:done={p.copied === `${id}:totp`} title="Copy" aria-label="Copy 2FA code" disabled={!current && !asks} onclick={() => p.copy(id, "totp")}>
-    {#if p.copied === `${id}:totp`}<Check size={14} />{:else}<Copy size={14} />{/if}
+  <button class="icon-btn last" class:done={copied} title="Copy" aria-label="Copy 2FA code" disabled={!current && !asks} onclick={oncopy}>
+    {#if copied}<Check size={14} />{:else}<Copy size={14} />{/if}
   </button>
 </div>
 

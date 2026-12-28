@@ -88,6 +88,8 @@ pub enum News {
     Joined { name: String },
     /// Its owner took the user out; its copy here is gone.
     Out { name: String },
+    /// The user is this person's emergency contact now.
+    Contact { name: String },
 }
 
 /// Keeps the shared vaults the same as in the account, after the user's own
@@ -304,6 +306,10 @@ impl Vault {
         let since = now().saturating_sub(WAIT_FOR);
         let all = self.notes_of(JOINING)?.into_iter().filter_map(|(id, text)| Some(Joining { id, ..serde_json::from_str(&text).ok()? }));
         Ok(all.filter(|joining| joining.at >= since).collect())
+    }
+
+    pub(crate) fn forget_invitation(&mut self, id: &str) -> Result<(), String> {
+        self.keep_note(INVITE, id, None)
     }
 
     /// The user no longer waits on an answered invitation.

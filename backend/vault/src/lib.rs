@@ -13,6 +13,7 @@ pub mod aliases;
 pub mod cell;
 pub mod crypto;
 pub mod devices;
+pub mod emergency;
 pub mod files;
 pub mod generator;
 pub mod http;

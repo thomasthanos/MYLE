@@ -126,12 +126,13 @@ async fn sync_once(app: &AppHandle, state: &PasswordsState) -> Result<sync::Sync
     }
     if let (Some(cloud), sync::SyncResult::Synced { .. }) = (&cloud, &result) {
         // Extra, like the list of devices: the page says of each shared vault what is the matter with it, and of each file where it is.
-        if let Ok(news) = myle_vault::sharing::sync(cloud, &state.cell).await
-            && !news.is_empty()
-        {
+        let mut news = myle_vault::sharing::sync(cloud, &state.cell).await.unwrap_or_default();
+        news.extend(myle_vault::emergency::sync(cloud, &state.cell).await.unwrap_or_default());
+        if !news.is_empty() {
             let _ = app.emit(NEWS_EVENT, news);
         }
         let _ = myle_vault::files::sync(cloud, &state.cell).await;
+        crate::emergency::look(app, state, cloud).await;
     }
     Ok(result)
 }

@@ -329,6 +329,10 @@ pub struct VaultFile {
     /// vault key can tell from a made-up one: it waits for the next unlock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_removal: Option<String>,
+    /// Someone can ask for these passwords in an emergency: looked for also
+    /// while the vault is locked, and then nothing in it says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_contacts: bool,
 }
 
 impl VaultFile {
@@ -495,6 +499,9 @@ pub struct Entry {
     /// and does not know to ask.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub guarded: bool,
+    /// Not for the emergency contacts (`emergency`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub left_out: bool,
     /// What the security check is not to suggest for it any more (`2fa`,
     /// `passkey`): the user has it elsewhere, or does not want it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -556,6 +563,8 @@ pub struct Summary {
     /// What a card's number says about it.
     pub card: Option<CardInfo>,
     pub guarded: bool,
+    /// The emergency contacts do not get it.
+    pub left_out: bool,
     pub settled: Vec<String>,
     pub files: Vec<FileInfo>,
     /// The shared vault it is in; `None`: the user's own.
@@ -600,6 +609,8 @@ pub struct EntryInput {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub guarded: Option<bool>,
+    #[serde(default)]
+    pub left_out: Option<bool>,
     /// The shared vault a new entry goes in; one that is there stays where it is.
     #[serde(default)]
     pub vault: Option<String>,
@@ -626,11 +637,13 @@ pub(crate) struct Unlocked {
     /// `vault:entry`: nobody can send one that takes the place of the user's
     /// own, or of another vault's.
     pub(crate) spaces: BTreeMap<String, Space>,
+    /// Someone else's passwords, while the user looks at them (`emergency`).
+    pub(crate) guest: Vec<Zeroizing<Entry>>,
 }
 
 impl Unlocked {
     fn new(key: Key) -> Self {
-        Self { key, entries: BTreeMap::new(), never: None, damaged: 0, icons: None, strengths: HashMap::new(), new_code: None, confirmed: HashMap::new(), spaces: BTreeMap::new() }
+        Self { key, entries: BTreeMap::new(), never: None, damaged: 0, icons: None, strengths: HashMap::new(), new_code: None, confirmed: HashMap::new(), spaces: BTreeMap::new(), guest: Vec::new() }
     }
 
     /// Shows an entry in the open vault, or takes it out.
@@ -763,10 +776,12 @@ pub(crate) enum Beside {
     Leaks,
     /// Which of the vault's files are here and in the account (`files`).
     Files,
+    /// What was last copied for each emergency contact (`emergency`).
+    Emergency,
 }
 
 impl Beside {
-    pub(crate) const ALL: [Self; 5] = [Self::Icons, Self::Draft, Self::Activity, Self::Leaks, Self::Files];
+    pub(crate) const ALL: [Self; 6] = [Self::Icons, Self::Draft, Self::Activity, Self::Leaks, Self::Files, Self::Emergency];
 
     fn name(self) -> &'static str {
         match self {
@@ -775,6 +790,7 @@ impl Beside {
             Self::Activity => "activity",
             Self::Leaks => "leaks",
             Self::Files => "files",
+            Self::Emergency => "emergency",
         }
     }
 
@@ -829,6 +845,8 @@ pub struct StatusInfo {
     /// Entries that did not open with the key; shown as a warning.
     damaged: usize,
     mishap: Option<Mishap>,
+    /// Someone can ask for the passwords in an emergency.
+    pub has_contacts: bool,
 }
 
 impl Vault {
@@ -845,6 +863,7 @@ impl Vault {
             weekly_leak_check: prefs.weekly_leak_check,
             damaged: self.damaged(),
             mishap: self.mishap,
+            has_contacts: self.has_contacts(),
         }
     }
 
@@ -956,6 +975,7 @@ impl Vault {
             device_id: String::new(),
             said_here_at: 0,
             pending_removal: None,
+            has_contacts: false,
         };
         file.seal(&vault_key, HeaderSeal { epoch: 1, recovery: 0 })?;
         self.file = Some(file);
@@ -1166,6 +1186,24 @@ impl Vault {
             self.write()?;
         }
         Ok(names)
+    }
+
+    pub(crate) fn has_contacts(&self) -> bool {
+        self.file.as_ref().is_some_and(|file| file.has_contacts)
+    }
+
+    pub(crate) fn set_has_contacts(&mut self, any: bool) -> Result<(), String> {
+        let file = self.file.as_mut().ok_or("There is no vault yet.")?;
+        if file.has_contacts == any {
+            return Ok(());
+        }
+        file.has_contacts = any;
+        self.write()
+    }
+
+    /// How often each of the user's own entries has changed.
+    pub(crate) fn own_revisions(&self) -> HashMap<String, u64> {
+        self.file.iter().flat_map(|file| file.records.iter().map(|record| (record.id.clone(), record.revision))).collect()
     }
 
     pub(crate) fn said_here_at(&self) -> u64 {
@@ -1848,6 +1886,9 @@ impl Vault {
         if let Some(guarded) = input.guarded {
             entry.guarded = guarded;
         }
+        if let Some(left_out) = input.left_out {
+            entry.left_out = left_out;
+        }
         // Taking the guard off, or making a secret field a plain one, shows what it guards.
         let opened = |field: &Field| !field.secret() && before.fields.iter().any(|had| had.id == field.id && had.secret() && had.value == field.value && !had.value.is_empty());
         if before.guarded && (!entry.guarded || entry.fields.iter().any(opened)) {
@@ -2344,6 +2385,7 @@ impl Vault {
             device_id: String::new(),
             said_here_at: 0,
             pending_removal: None,
+            has_contacts: false,
         });
         self.write()?;
         self.mishap = None;
@@ -2432,6 +2474,11 @@ fn password_since(entry: &Entry) -> u64 {
     entry.history.first().map_or(entry.created_at, |old| old.changed_at)
 }
 
+/// An entry of someone else's, shown under an id of its own (`emergency`).
+pub(crate) fn guest_summary(id: &str, entry: &Entry) -> Summary {
+    summary_of(id, entry, false, Strength::None)
+}
+
 /// What the page and the browsers see of a login: everything but its secrets.
 fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary {
     Summary {
@@ -2456,6 +2503,7 @@ fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary 
         tags: e.tags.clone(),
         card: (e.kind == kinds::CARD).then(|| kinds::card_info(&e.fields)).flatten(),
         guarded: e.guarded,
+        left_out: e.left_out,
         settled: e.settled.clone(),
         files: e.files.iter().map(FileInfo::from).collect(),
         vault: None,
@@ -2704,6 +2752,7 @@ mod tests {
             fields: None,
             tags: None,
             vault: None,
+            left_out: None,
         }
     }
 

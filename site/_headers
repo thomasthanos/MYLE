@@ -20,3 +20,12 @@
   ! Cache-Control
   Cache-Control: no-store
   X-Robots-Tag: noindex, nofollow
+
+/emergency/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; connect-src https://oofcywdbmhmqpowmwykz.supabase.co; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+  ! Cache-Control
+  Cache-Control: no-store
+  X-Robots-Tag: noindex, nofollow

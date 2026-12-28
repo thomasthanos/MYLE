@@ -18,6 +18,8 @@
 
 .share-card .share-open:hover { background: #6a5cc4; }
 
+#emergency-deny { min-width: 180px; margin-top: 24px; }
+
 .share-card button:disabled { opacity: 0.6; cursor: progress; }
 
 .share-card :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

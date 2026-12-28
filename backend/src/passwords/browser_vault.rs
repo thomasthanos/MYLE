@@ -193,6 +193,7 @@ pub(super) fn save(vault: &mut Vault, id: Option<&str>, title: &str, username: &
         tags: None,
         guarded: None,
         vault: None,
+        left_out: None,
     })?;
     vault.touch();
     Ok(json!({ "ok": true, "id": saved }))

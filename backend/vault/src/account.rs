@@ -120,6 +120,11 @@ impl Cloud {
     }
 
     /// `storage/v1/<path>`: the account's files (`files.rs`).
+    /// One of the account's own functions (`supabase/functions`).
+    pub fn function_url(&self, name: &str) -> Result<reqwest::Url, String> {
+        reqwest::Url::parse(&format!("{}/functions/v1/{name}", self.base)).map_err(err)
+    }
+
     pub fn storage_url(&self, path: &str) -> Result<reqwest::Url, String> {
         reqwest::Url::parse(&format!("{}/storage/v1/{path}", self.base)).map_err(err)
     }
