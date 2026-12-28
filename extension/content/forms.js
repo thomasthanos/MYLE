@@ -4,7 +4,7 @@
   if (!my || my.forms) return;
   const {
     ext, settings, settled, somethingWaits, send, plain, queryAll, deepAll, visible, hintOf, usable, loginKind, isCardCode, insecureForm,
-    setValue, problems, problemItems, guardedNote, render, showNote, hidePanel, note, label, item, glyphAvatar, genuine, anchor, setAnchor, ask, closeQuestion,
+    setValue, problems, problemItems, guardedNote, render, showNote, hidePanel, nothingHere, note, label, item, glyphAvatar, genuine, anchor, setAnchor, ask, closeQuestion,
     question, offer, drawCard, cardButton,
   } = my;
 
@@ -324,12 +324,12 @@
     if (anchor() !== field || !field.isConnected) return;
     const [name] = ONE[kind];
     if (!answer?.ok) {
-      if (!forced && (kind !== "card" || answer?.error !== "locked")) return hidePanel();
+      if (!forced && (kind !== "card" || answer?.error !== "locked")) return nothingHere();
       const items = answer?.error === "oldApp" ? [note(words.oldApp)] : problemItems(answer, field, false, `Unlock your vault to fill in ${kind === "card" ? "a card" : "an address"}`);
-      return items.length ? render(field, items) : hidePanel();
+      return items.length ? render(field, items) : nothingHere();
     }
     if (!answer.items.length) {
-      return forced ? render(field, [note(`No ${name} in your vault yet. Add one in MYLE: Password Manager → New.`)]) : hidePanel();
+      return forced ? render(field, [note(`No ${name} in your vault yet. Add one in MYLE: Password Manager → New.`)]) : nothingHere();
     }
     const rows = answer.items.map((found) => {
       const row = rowFor(found);

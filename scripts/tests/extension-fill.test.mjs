@@ -91,7 +91,7 @@ test("a menu with only a note shows once per field, unless asked from the badge"
   const offer = pick("offerItems", {
     noted: new WeakSet(),
     render: (field, items) => rendered.push(items.length),
-    hidePanel: () => hidden++,
+    nothingHere: () => hidden++,
   });
   const field = {};
   const note = { classList: { contains: (name) => name === "note" } };

@@ -25,7 +25,7 @@ function form(fields, path = "/") {
   window.top = window;
   const my = {
     ext: { runtime: { id: "test", onMessage: { addListener() {} } } }, settings: { offers: true }, settled: Promise.resolve(), somethingWaits: () => false,
-    plain: (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), getAttr: attr, queryAll, deepAll: (selector) => queryAll(null, selector), deepActive: () => null, closestDeep: () => null,
+    plain: (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), getAttr: attr, autocompleteOf: (el) => el.autocomplete, queryAll, deepAll: (selector) => queryAll(null, selector), deepActive: () => null, closestDeep: () => null,
   };
   const context = vm.createContext({
     Element, HTMLInputElement, HTMLSelectElement, HTMLTextAreaElement, ShadowRoot: class {}, document, window, location: { hostname: "shop.example", pathname: path }, Node: { DOCUMENT_POSITION_FOLLOWING: 4 },

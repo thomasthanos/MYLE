@@ -4,7 +4,7 @@
   if (!my || my.menu) return;
   const {
     ext, settings, settled, somethingWaits, send, siteName, plain, marked, deepAll, deepActive, usable, hintOf, loginKind, isLoginField, isSignUp, isUsernameOnly, newPasswordFields, isCodeField,
-    codeBoxes, fillCode, insecureForm, setValue, fill, inspection, render, showNote, hidePanel, menuOpen, menuHasItems, filterMenu,
+    codeBoxes, fillCode, insecureForm, setValue, fill, inspection, render, showNote, hidePanel, nothingHere, menuOpen, menuHasItems, filterMenu,
     enterMenu, note, label, item, avatarFor, glyphAvatar, genuine, anchor, setAnchor, showBadge, hideBadge, badgeLeft, badgeField,
     ask, closeQuestion, question, tell,
   } = my;
@@ -241,7 +241,7 @@
   /* Shows `items` for `field`, unless they are only a note already shown there (`forced`: asked from the mark, shown anyway). */
   function offerItems(field, items, forced) {
     const notesOnly = items.every((el) => el.classList?.contains("note"));
-    if (notesOnly && !forced && noted.has(field)) return hidePanel();
+    if (notesOnly && !forced && noted.has(field)) return nothingHere();
     if (notesOnly) noted.add(field);
     render(field, items);
   }
@@ -253,13 +253,13 @@
     if (anchor() !== field || !field.isConnected) return;
     if (!answer?.ok) {
       const items = problemItems(answer, field, false, "Unlock your vault in MYLE for the 2FA code");
-      return items.length ? offerItems(field, items, forced) : hidePanel();
+      return items.length ? offerItems(field, items, forced) : nothingHere();
     }
     const withCodes = (answer.logins ?? []).filter((login) => login.totp === true);
     if (!withCodes.length) {
       return forced ?
         offerItems(field, [note(`No login for ${siteName} in MYLE has a 2FA key. Add it in MYLE, or read the site's QR code from the MYLE button in the toolbar.`)], true) :
-        hidePanel();
+        nothingHere();
     }
     // The account the page already names comes first.
     const named = accountsOnPage(withCodes, field);
@@ -289,12 +289,12 @@
       items.push(...newNameItems(field, answer));
       if (typeof answer.like === "string" && answer.like) items.unshift(...carefulItems(answer.like));
       if (!items.length) {
-        if (!forced) return hidePanel();
+        if (!forced) return nothingHere();
         items.push(note(`No saved login for ${siteName}. Sign in as usual and MYLE offers to keep it, or add this website to a login in MYLE.`));
       }
     } else {
       if (sure || forced || passkeys.length) items.push(...problemItems(answer, field, passkeyLocked));
-      if (!items.length) return hidePanel();
+      if (!items.length) return nothingHere();
     }
     offerItems(field, items, forced);
     // Typed before the menu came: only what goes with it.
@@ -309,7 +309,7 @@
     const answer = await send({ type: "logins" });
     if (anchor() !== field || !field.isConnected) return;
     const items = answer?.ok ? newNameItems(field, answer) : forced ? problemItems(answer, field) : [];
-    return items.length ? render(field, items) : hidePanel();
+    return items.length ? render(field, items) : nothingHere();
   }
 
   /** The menu for `field`: its codes, a new name, or its logins. */

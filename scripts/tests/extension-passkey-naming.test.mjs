@@ -31,7 +31,7 @@ function namingPage() {
     deepAll: (selector) => selector === "input" ? inputs : dialogs,
     usable: (field) => field instanceof Input && field.isConnected && field.shown && !field.disabled && !field.readOnly,
     visible: (element) => element.shown !== false,
-    getAttr: (element, key) => element.getAttribute(key),
+    getAttr: (element, key) => element.getAttribute(key), autocompleteOf: (field) => field.autocomplete,
     setValue: (field, value) => { writes.push([field, value]); field.value = value; },
     MutationObserver: class {
       constructor(fn) { this.changed = fn; this.connected = false; observer = this; }

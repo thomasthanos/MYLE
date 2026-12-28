@@ -230,3 +230,76 @@ test("a fully loaded picture rejected by the QR decoder is not decoded repeatedl
   assert.equal(h.decodes(), 1);
   assert.deepEqual(h.offered, []);
 });
+
+/** The part that keeps the browser's own suggestions away from the field the menu is at, with the page's fields as plain objects. */
+function quietly() {
+  const line = (name) => source.match(new RegExp(`^  const ${name} = .*;$`, "m"))[0];
+  class Element { getAttribute(name) { return this.attrs[name] ?? null; } }
+  class Field extends Element {
+    constructor(attrs = {}) { super(); this.attrs = attrs; }
+    get autocomplete() { return this.attrs.autocomplete ?? ""; }
+    setAttribute(name, value) { this.attrs[name] = value; }
+    removeAttribute(name) { delete this.attrs[name]; }
+  }
+  const at = { field: null };
+  const world = vm.createContext({ Element, deepActive: () => at.field });
+  const names = ["hush", "moveTo", "giveBack", "nothingHere", "hidePanel"];
+  const parts = vm.runInContext(`(() => { let anchor = null, spot = "", panel = null, badge = null; ${line("getAttr")} ${line("quiet")} ${line("autocompleteOf")} ${line("passed")}
+    const my = { quiet, getAttr }; ${names.map((name) => textOf(name)).join("\n")}
+    return { getAttr, autocompleteOf, moveTo, giveBack, nothingHere, hidePanel, drawn: (field) => { passed.delete(field); moveTo(field); } }; })()`, world);
+  return { Field, at, ...parts };
+}
+test("where MYLE's menu is the browser keeps its own suggestions away, and then the field is as it was", () => {
+  const { Field, getAttr, autocompleteOf, moveTo, hidePanel } = quietly();
+  const [user, bare, off] = [new Field({ autocomplete: "username webauthn" }), new Field(), new Field({ autocomplete: "off" })];
+  moveTo(user);
+  assert.equal(user.attrs.autocomplete, "off", "at once: the browser looks when the click is over");
+  assert.deepEqual([getAttr(user, "autocomplete"), autocompleteOf(user)], ["username webauthn", "username webauthn"], "MYLE still goes by what the page says");
+  moveTo(user);
+  assert.equal(getAttr(user, "autocomplete"), "username webauthn", "asked twice, it is not taken for the page's own word");
+  moveTo(bare);
+  assert.deepEqual([user.attrs.autocomplete, bare.attrs.autocomplete, getAttr(bare, "autocomplete")], ["username webauthn", "off", null]);
+  hidePanel();
+  assert.ok(!("autocomplete" in bare.attrs), "no attribute is left where there was none");
+  moveTo(off);
+  hidePanel();
+  assert.equal(off.attrs.autocomplete, "off");
+});
+test("the field stays quiet while the user is in it, also with the menu closed, until they leave", () => {
+  const { Field, at, moveTo, hidePanel, giveBack } = quietly();
+  const field = new Field({ autocomplete: "username" });
+  at.field = field;
+  moveTo(field);
+  hidePanel();
+  assert.equal(field.attrs.autocomplete, "off", "typing closes the menu: they must not come up then");
+  giveBack();
+  assert.equal(field.attrs.autocomplete, "off", "another window is in front, no more");
+  at.field = null;
+  moveTo(field);
+  giveBack();
+  assert.equal(field.attrs.autocomplete, "off", "the keyboard is in the menu");
+  hidePanel();
+  assert.equal(field.attrs.autocomplete, "username");
+});
+test("what the page writes in the meantime stands", () => {
+  const { Field, moveTo, hidePanel } = quietly();
+  const field = new Field({ autocomplete: "username" });
+  moveTo(field);
+  field.attrs.autocomplete = "email";
+  hidePanel();
+  assert.equal(field.attrs.autocomplete, "email");
+});
+test("where MYLE has nothing to show, the browser's suggestions stay from the next click, until it has something", () => {
+  const { Field, moveTo, nothingHere, hidePanel, drawn } = quietly();
+  const field = new Field({ autocomplete: "email" });
+  moveTo(field);
+  nothingHere();
+  assert.equal(field.attrs.autocomplete, "email");
+  moveTo(field);
+  assert.equal(field.attrs.autocomplete, "email", "they are not in the way of anything");
+  drawn(field);
+  assert.equal(field.attrs.autocomplete, "off");
+  hidePanel();
+  moveTo(field);
+  assert.equal(field.attrs.autocomplete, "off");
+});

@@ -2,7 +2,7 @@
 (() => {
   const my = Object.getOwnPropertyDescriptor(globalThis, "__myle")?.value;
   if (!my || my.layer) return;
-  const { settings, siteName, visible, closestDeep } = my;
+  const { settings, siteName, visible, closestDeep, deepActive } = my;
 
   /** How long the menu must be on screen, still, before a click on it counts. */
   const ARM_MS = 500;
@@ -349,12 +349,56 @@
   /** It stands over the field, clear of the button below: a note that something was done. */
   let over = false;
 
+  /** Fields MYLE had nothing for: there the browser's own suggestions stay. */
+  const passed = new WeakSet();
+
+  /* The browser draws its own suggestions ("Saved info") over everything in the page, MYLE's menu too, and an extension cannot draw above them. So a field MYLE's menu came to asks for none until the user leaves it, also while they type and the menu is closed; then it is as the page made it. It has to be so before the click that opens the menu is over: later, they are already there. */
+  function hush(field) {
+    const { quiet } = my;
+    if (field === quiet.field) return;
+    if (quiet.field) {
+      const { field: left, was } = quiet;
+      quiet.field = null;
+      // Changed by the page meanwhile: the page's word stands.
+      if (my.getAttr(left, "autocomplete") === "off") was === null ? left.removeAttribute("autocomplete") : left.setAttribute("autocomplete", was);
+    }
+    if (!field || passed.has(field)) return;
+    const was = my.getAttr(field, "autocomplete");
+    if (was === "off") return;
+    Object.assign(quiet, { was, said: field.autocomplete });
+    field.setAttribute("autocomplete", "off");
+    quiet.field = field;
+  }
+
+  function moveTo(field) {
+    anchor = field;
+    if (field) hush(field);
+    return field;
+  }
+
+  /** The field gets its own word back once neither the user nor the menu is at it. */
+  function giveBack() {
+    const { field } = my.quiet;
+    if (field && field !== anchor && field !== deepActive()) hush(null);
+  }
+  // Another window in front leaves the field the page's active one: it is still the user's place.
+  document.addEventListener("focusout", (event) => event.composedPath()[0] === my.quiet.field && setTimeout(giveBack, 0), true);
+  addEventListener("pagehide", () => hush(null));
+
+  /** MYLE has nothing to show at the field after all. */
+  function nothingHere() {
+    if (anchor) passed.add(anchor);
+    hidePanel();
+    hush(null);
+  }
+
   const menuOpen = () => !!panel && !panel.hidden;
   /** The menu shows something to click, not only a note. */
   const menuHasItems = () => menuOpen() && !!panel.querySelector(".item");
 
   function hidePanel() {
     anchor = null;
+    giveBack();
     spot = "";
     if (!panel) return;
     if (!panel.hidden) hide(panel);
@@ -395,7 +439,8 @@
   }
 
   function render(field, children, standsOver = false) {
-    anchor = field;
+    passed.delete(field);
+    moveTo(field);
     over = standsOver;
     mount(field);
     const rows = document.createElement("div");
@@ -735,10 +780,10 @@
 
   Object.assign(my, {
     layer: true, icon, note, label, item, avatarFor, glyphAvatar, genuine,
-    render, showNote, hidePanel, menuOpen, menuHasItems, filterMenu, enterMenu,
+    render, showNote, hidePanel, nothingHere, menuOpen, menuHasItems, filterMenu, enterMenu,
     /** The field the menu is for; set while MYLE is asked what to show there. */
     anchor: () => anchor,
-    setAnchor: (field) => (anchor = field),
+    setAnchor: moveTo,
     showBadge, hideBadge, badgeLeft, badgeOpened: () => badge.classList.add("open"), badgeField: () => badgeFor,
     ask, claim, closeQuestion, question: () => question, drawing: () => drawing,
     offer, tell, drawCard, cardButton, hideCard, cardOpen,

@@ -78,7 +78,10 @@
   const siteName = location.hostname.replace(/^www\./, "");
 
   // A page can shadow a form's methods and properties with fields named after them (<input name="action">), so these come from the prototypes.
-  const getAttr = (el, name) => Element.prototype.getAttribute.call(el, name);
+  const getAttr = (el, name) => (name === "autocomplete" && el === quiet.field ? quiet.was : Element.prototype.getAttribute.call(el, name));
+  /* The field the browser is asked to keep its own suggestions away from (layer.js), and what the page itself says there: that is what everything here goes by. */
+  const quiet = { field: null, was: null, said: "" };
+  const autocompleteOf = (field) => (field === quiet.field ? quiet.said : field.autocomplete);
   const queryAll = (scope, selector) => [
     ...(scope instanceof Document ? Document.prototype : scope instanceof DocumentFragment ?
       DocumentFragment.prototype : Element.prototype).querySelectorAll.call(scope, selector),
@@ -153,7 +156,7 @@
 
   const my = {
     ext, settings, settled, somethingWaits, send, lost, orphaned, debug, siteName, plain,
-    getAttr, queryAll, shadowRoots, deepAll, deepActive, closestDeep,
+    getAttr, quiet, autocompleteOf, queryAll, shadowRoots, deepAll, deepActive, closestDeep,
     /** The menu's own element, once there is one (layer.js). */
     host: null,
   };

@@ -31,7 +31,7 @@ function page(forms, path = "/") {
   };
   const my = {
     settings: {}, plain: (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(),
-    getAttr: (el, name) => (name === "autocomplete" ? el.autocomplete ?? null : el[name] ?? null),
+    getAttr: (el, name) => (name === "autocomplete" ? el.autocomplete ?? null : el[name] ?? null), autocompleteOf: (el) => el.autocomplete ?? "",
     queryAll, deepAll: (selector) => queryAll({}, selector), deepActive: () => null, closestDeep: () => null,
   };
   const context = vm.createContext({

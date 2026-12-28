@@ -3,7 +3,7 @@
   const my = Object.getOwnPropertyDescriptor(globalThis, "__myle")?.value;
   if (!my || my.passkeys) return;
   const {
-    ext, send, lost, orphaned, debug, siteName, getAttr, deepAll, shadowRoots, visible, usable, setValue, problems,
+    ext, send, lost, orphaned, debug, siteName, getAttr, autocompleteOf, deepAll, shadowRoots, visible, usable, setValue, problems,
     item, glyphAvatar, genuine, ask, claim, closeQuestion, question, drawing, anchor, hidePanel, showNote,
   } = my;
 
@@ -240,7 +240,7 @@
         (!explicitlyNew || /\brename\b|μετονομα/u.test(title))) return null;
     const fields = [...dialog.querySelectorAll("input")].filter((field) =>
       usable(field) && ["text", ""].includes(field.type) && !pending.before.has(field) && !pending.edited.has(field) &&
-      !/username|user.?name|email|password|search/i.test(`${field.name} ${field.id} ${field.autocomplete}`),
+      !/username|user.?name|email|password|search/i.test(`${field.name} ${field.id} ${autocompleteOf(field)}`),
     );
     return fields.length === 1 ? fields[0] : null;
   }

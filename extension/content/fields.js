@@ -2,7 +2,7 @@
 (() => {
   const my = Object.getOwnPropertyDescriptor(globalThis, "__myle")?.value;
   if (!my || my.fields) return;
-  const { getAttr, queryAll, deepAll, deepActive, closestDeep, plain } = my;
+  const { getAttr, autocompleteOf, queryAll, deepAll, deepActive, closestDeep, plain } = my;
   const LOCAL = ["localhost", "127.0.0.1"];
 
   // --- Words --------------------------------------------------------------------- What fields and forms call things, in the languages of the sites people use most: without accents and in lowercase (`plain`).
@@ -31,7 +31,7 @@
 
   /** Everything a field says about itself, to look for words in. */
   const hintOf = (field) => plain([
-    field.name, field.id, field.autocomplete, field.placeholder, getAttr(field, "aria-label") ?? "", field.title, labelsOf(field),
+    field.name, field.id, autocompleteOf(field), field.placeholder, getAttr(field, "aria-label") ?? "", field.title, labelsOf(field),
   ].join(" "));
 
   /** What the form around a field says: its own names, its heading and its buttons. */
