@@ -137,7 +137,7 @@ function fakeDocument() {
   element("toast", "p", true);
   element("open", "button");
   element("gear", "button");
-  for (const tab of ["logins", "generator", "codes"]) element(`tab-${tab}`, "button");
+  for (const tab of ["logins", "vault", "generator", "codes"]) element(`tab-${tab}`, "button");
   element("version", "span");
   element("app-version", "span", true);
   return document;
@@ -454,7 +454,7 @@ test("the settings hold the extension's switches and the websites it never asks 
   opened.id("gear").click();
   await settle();
   const switches = opened.id("content").descendants().filter((node) => node.tagName === "INPUT");
-  assert.deepEqual(switches.map((node) => node.checked), [true, false, false], "offers on, the mark off as kept, no debug log");
+  assert.deepEqual(switches.map((node) => node.checked), [true, false, true, true, false], "offers on, the mark off as kept, the number and the look-alikes on, no debug log");
   switches[0].checked = false;
   switches[0].dispatch("change");
   assert.equal(opened.kept.offers, false);
@@ -498,4 +498,89 @@ test("the letters of the main buttons reach WCAG AA in both themes", () => {
     }
   }
   for (const name of ["--stop", "--stop-hover"]) assert.ok(contrast(colours(dark)(name), [255, 255, 255]) >= 4.5, name);
+});
+const vault = [
+  { id: "a", kind: "login", title: "Mail", username: "ana", site: "mail.example", url: "https://mail.example/", here: false, hasPassword: true, totp: true, guarded: false, main: null },
+  { id: "b", kind: "login", title: "Example", username: "ben", site: "example.com", url: "https://example.com/", here: true, hasPassword: true, totp: false, guarded: true, main: null },
+  { id: "c", kind: "card", title: "Bank", username: "", sub: "•••• 1111", site: "", url: null, hasPassword: false, totp: false, guarded: true, main: "card.number" },
+];
+/** The popup on its Vault tab, with MYLE's answers to the rest by `more`. */
+async function onVault(more = () => undefined) {
+  const opened = popup("https://example.com/login", (message) => more(message) ?? {
+    status: { ok: true, enabled: true, state: "unlocked" }, tabLogins: { ok: true, logins: [] }, search: { ok: true, items: structuredClone(vault), total: 70 },
+    item: { ok: true, item: { ...vault[2], fields: [{ id: "card.number", name: "", value: null }, { id: "card.expiry", name: "", value: "03/2031" }, { id: "x1", name: "Branch", value: "Athens" }], urls: [], hasNotes: true } },
+  }[message.type] ?? { ok: true });
+  await settle();
+  opened.id("tab-vault").click();
+  await settle();
+  return opened;
+}
+test("the Vault tab lists everything by name, opens a login's site or fills it in where it is, and copies by MYLE", async () => {
+  const opened = await onVault();
+  assert.deepEqual({ ...opened.sent.find((message) => message.type === "search") }, { type: "search", query: "", url: "https://example.com/login" });
+  assert.match(opened.text(), /70 items.*Mail.*ana.*Example.*ben · asks first.*Bank.*Card · •••• 1111 · asks first.*The first 3 are here/);
+  opened.press(/Copy the card number: Bank/);
+  await settle();
+  assert.deepEqual({ ...opened.sent.at(-1) }, { type: "copyItem", id: "c", field: "card.number", guarded: true });
+  opened.press(/^Open Open the website of Mail/);
+  await settle();
+  assert.deepEqual({ ...opened.sent.at(-1) }, { type: "openSite", id: "a", url: "https://mail.example/", guarded: false });
+  assert.equal(opened.window.closed, true);
+  const here = await onVault((message) => (message.type === "fillTab" ? { ok: false, error: "notVerified" } : undefined));
+  here.press(/^Fill Fill Example/);
+  await settle();
+  assert.deepEqual({ ...here.sent.at(-1) }, { type: "fillTab", tabId: 7, frameId: 0, id: "b", guarded: true });
+  assert.match(here.text(), /did not hear that it is you/);
+  assert.equal(here.window.closed, false);
+});
+test("a search waits for the typing to pause, and a late answer never covers a newer one", async () => {
+  const late = deferred();
+  const opened = await onVault((message) => (message.type === "search" && message.query === "ma" ? late.promise : message.type === "search" && message.query === "mail" ? { ok: true, items: [vault[0]], total: 1 } : undefined));
+  const type = (text) => {
+    opened.id("search").value = text;
+    opened.id("search").dispatch("input");
+  };
+  type("m");
+  type("ma");
+  opened.runTimers();
+  type("mail");
+  opened.runTimers();
+  await settle();
+  late.resolve({ ok: true, items: structuredClone(vault), total: 3 });
+  await settle();
+  assert.deepEqual(opened.sent.filter((message) => message.type === "search").map((message) => message.query), ["", "ma", "mail"]);
+  assert.match(opened.text(), /1 found/);
+  assert.ok(!opened.text().includes("Bank"));
+});
+test("an item shows its secrets as dots, and a login is added and changed without its saved password coming here", async () => {
+  const opened = await onVault();
+  opened.id("content").descendants().filter((node) => node.classes.has("fills")).at(-1).click();
+  await settle();
+  assert.match(opened.text(), /Card number••••••••.*Expires03\/2031.*BranchAthens.*Notes••••••••/);
+  assert.ok(!opened.id("content").buttons().some((node) => node.textContent === "Edit"), "a card is changed in MYLE");
+  const login = { ...vault[1], fields: [], urls: ["https://example.com/", "https://other.example/"], hasNotes: false };
+  const other = await onVault((message) => (message.type === "item" ? { ok: true, item: login } : message.type === "saveItem" ? { ok: true, id: "b" } : undefined));
+  other.id("content").descendants().filter((node) => node.classes.has("fills"))[1].click();
+  await settle();
+  other.press(/^Edit/);
+  await settle();
+  const input = (name) => other.id("content").descendants().find((node) => node.tagName === "INPUT" && node.getAttribute("aria-label") === name);
+  assert.equal(input("Password").value, "");
+  input("User name").value = "ben2";
+  other.press(/^Save/);
+  await settle();
+  assert.deepEqual(structuredClone({ ...other.sent.find((message) => message.type === "saveItem") }),
+    { type: "saveItem", id: "b", title: "Example", username: "ben2", password: null, urls: ["https://example.com/", "https://other.example/"] });
+});
+test("the Logins tab offers the cards for a payment form, and says whose it is; an old MYLE is said in the vault", async () => {
+  const forms = [{ kind: "card", site: "payments.example", embedded: true, items: [{ ...vault[2], expired: true }] }];
+  const opened = popup("https://shop.example/pay", (message) => (message.type === "tabLogins" ? { ok: true, logins: [], forms } : message.type === "fillForm" ? { ok: true, filled: 3 } : { ok: true, enabled: true, state: "unlocked" }));
+  await settle();
+  assert.match(opened.text(), /Card form of payments\.example, in this page.*Bank.*•••• 1111 · expired · asks first/);
+  opened.press(/^Fill Fill Bank/);
+  await settle();
+  assert.deepEqual({ ...opened.sent.at(-1) }, { type: "fillForm", tabId: 7, kind: "card", site: "payments.example", id: "c", guarded: true });
+  assert.equal(opened.window.closed, true);
+  const old = await onVault((message) => (message.type === "search" ? { ok: false, error: "oldApp" } : undefined));
+  assert.match(old.text(), /Update MYLE/);
 });

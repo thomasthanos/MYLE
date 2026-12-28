@@ -17,6 +17,7 @@ use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use zeroize::Zeroizing;
 use super::PasswordsState;
+use super::browser_vault;
 use super::hello::Consent;
 use super::passkeys;
 use super::vault::{EntryInput, Status};
@@ -80,7 +81,10 @@ const LOOKUPS_PER_MINUTE: usize = 120;
 const MADE_PER_MINUTE: usize = 600;
 static SENSITIVE: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
 static LOOKUPS: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
+/// Searches of the vault from the toolbar popup.
+const SEARCHES_PER_MINUTE: usize = 300;
 static MADE: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
+static SEARCHES: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
 /// Counts a request against `bucket`; false when the minute's share is used.
 fn allow(bucket: &Mutex<VecDeque<Instant>>, per_minute: usize) -> bool {
     let mut times = bucket.lock().unwrap_or_else(|p| p.into_inner());
@@ -578,7 +582,9 @@ fn pipe_name() -> String {
     let domain = std::env::var("USERDOMAIN").unwrap_or_default();
     let digest = Sha256::digest(format!("{domain}\\{user}").to_lowercase().as_bytes());
     let id: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    format!(r"\\.\pipe\myle-passwords-{id}")
+    // The browsers talk to the installed MYLE; a debug copy hears only a browser started with the same MYLE_COPY.
+    let copy = crate::one_copy::trial().map(|name| format!("-{name}")).unwrap_or_default();
+    format!(r"\\.\pipe\myle-passwords-{id}{copy}")
 }
 /// This process's parent, grandparent and so on (Chrome starts the host
 /// through `cmd.exe`), as program file names, lowercase.
@@ -787,6 +793,10 @@ const PROTOCOL: &str = "myle";
 /// if it is still not up after a moment, through Windows' shell with MYLE's
 /// `myle:` link, which starts it from Explorer like a click on its shortcut.
 fn launch_app(browser: &str, copy: &str) -> Option<&'static str> {
+    // For a debug copy, the installed MYLE is not the one asked for.
+    if crate::one_copy::trial().is_some() {
+        return None;
+    }
     if !spawn_detached() {
         return open_link().then_some("asked Windows to open MYLE");
     }
@@ -922,8 +932,10 @@ const PIPE_BUSY_WAIT: Duration = Duration::from_secs(10);
 const REPLY_WAIT: Duration = Duration::from_secs(25);
 const PASSKEY_REPLY_WAIT: Duration = Duration::from_secs(140);
 fn reply_wait(message: &Value) -> Duration {
+    let patient = message.pointer("/request/patient").and_then(Value::as_bool) == Some(true);
     match message.pointer("/request/type").and_then(Value::as_str) {
         Some("passkeyGet" | "passkeyCreate") => PASSKEY_REPLY_WAIT,
+        _ if patient => PASSKEY_REPLY_WAIT,
         _ => REPLY_WAIT,
     }
 }
@@ -932,7 +944,7 @@ fn reply_wait(message: &Value) -> Duration {
 fn may_come_forward(message: &Value) -> bool {
     match message.pointer("/request/type").and_then(Value::as_str) {
         // Filling, a code or a copy may have Windows Hello ask first (a guarded login).
-        Some("open" | "passkeyGet" | "passkeyCreate" | "fill" | "totp" | "copy") => true,
+        Some("open" | "passkeyGet" | "passkeyCreate" | "fill" | "totp" | "copy" | "copyItem" | "formFill" | "openItem") => true,
         Some("passkeyList") => message.pointer("/request/wake").and_then(Value::as_bool) == Some(true),
         _ => false,
     }
@@ -1125,10 +1137,6 @@ pub fn serve(app: AppHandle, state: PasswordsState, filling: Result<bool, String
         Registration::Unregister => unregister_hosts(),
         Registration::Keep => {}
     });
-    // The browsers talk to the installed MYLE.
-    if crate::one_copy::trial().is_some() {
-        return;
-    }
     tauri::async_runtime::spawn(async move {
         let name = pipe_name();
         accept_loop(
@@ -1200,7 +1208,7 @@ async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer)
                 match again {
                     // A guarded login: the user confirms it is them first.
                     Some((id, request)) if reply["error"] == super::vault::CONFIRM_FIRST => {
-                        if super::safety::confirmed_for_browser(&app, &state, &id).await {
+                        if super::safety::confirmed_for_browser(&app, &state, &id, request.patient()).await {
                             answered(request).await
                         } else {
                             json!({ "ok": false, "error": "notVerified" })
@@ -1219,12 +1227,13 @@ async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer)
     let _ = client.get_mut().flush().await;
 }
 /// The bridge's version: what a newer extension can count on from this MYLE.
-const BRIDGE_PROTOCOL: u32 = 2;
+const BRIDGE_PROTOCOL: u32 = 3;
 /// Every request type this MYLE answers (`Request`).
-const KNOWN_TYPES: [&str; 22] = [
+const KNOWN_TYPES: [&str; 34] = [
     "status", "open", "logins", "fill", "totp", "saveTotp", "totpFromImage", "totpKnown", "totpFromPixels", "known",
     "save", "never", "neverList", "neverRemove", "copy", "copyMade", "generate", "passkeySites", "passkeyList",
-    "passkeyCreate", "passkeyGet", "passkeyCancel",
+    "passkeyCreate", "passkeyGet", "passkeyCancel", "search", "item", "copyItem", "saveItem", "openItem", "siteCounts",
+    "formItems", "formFill", "cardKnown", "saveCard", "elsewhere", "trust",
 ];
 /// The answer to a line that is not a request this MYLE takes: a type it
 /// does not know (from a newer extension, which can then say MYLE needs an
@@ -1256,9 +1265,11 @@ enum Request {
     Status,
     Open,
     Logins { url: String },
-    Fill { id: String, url: String },
+    /// `patient`: the extension knows the login is guarded, and waits for as
+    /// long as the user takes to confirm it is them (as below).
+    Fill { id: String, url: String, #[serde(default)] patient: bool },
     /// The login's 2FA code, for the code field the user clicked.
-    Totp { id: String, url: String },
+    Totp { id: String, url: String, #[serde(default)] patient: bool },
     /// A 2FA key a site showed, kept at the user's click: for login `id`,
     /// or as a new login of its own.
     SaveTotp { url: String, id: Option<String>, secret: String },
@@ -1293,7 +1304,7 @@ enum Request {
     /// A login's user name, password or 2FA code onto the clipboard (marked
     /// secret and cleared after 30 seconds), from the toolbar popup at the
     /// user's click. The text itself never goes back to the browser.
-    Copy { id: String, url: String, field: String },
+    Copy { id: String, url: String, field: String, #[serde(default)] patient: bool },
     /// Text the toolbar popup made (a new password), copied the same way.
     CopyMade { text: String },
     /// A strong new password: for a sign-up or password-change form, made the
@@ -1352,6 +1363,53 @@ enum Request {
         #[serde(default)]
         user_verification: String,
     },
+    // From the toolbar popup alone (background.js, `forPopup`): the whole vault, by name (browser_vault.rs).
+    Search { #[serde(default)] query: String },
+    /// One entry, to look at or change: never a secret of it.
+    Item { id: String },
+    /// One of its values onto the clipboard, wherever the browser is.
+    CopyItem { id: String, field: String, #[serde(default)] patient: bool },
+    /// A login made or changed there; `password` left out keeps the saved one.
+    SaveItem {
+        #[serde(default)]
+        id: Option<String>,
+        title: String,
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: Option<String>,
+        #[serde(default)]
+        urls: Vec<String>,
+    },
+    /// Shows the entry in MYLE.
+    OpenItem { id: String },
+    /// How many logins each website has: the number on the toolbar button.
+    SiteCounts,
+    /// The cards (`card`) or addresses (`identity`) for a form of the page the
+    /// user clicked in.
+    FormItems { url: String, kind: String },
+    /// The values of one, for the fields the form has (`wants`).
+    FormFill { url: String, id: String, wants: Vec<String>, #[serde(default)] patient: bool },
+    /// Whether a card the user sent in a page is in the vault.
+    CardKnown { number: String },
+    /// Keeps it, at the user's click. Its security code (`code`) only when
+    /// they asked for that too.
+    SaveCard {
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        holder: String,
+        number: String,
+        #[serde(default)]
+        expiry: String,
+        #[serde(default)]
+        code: String,
+    },
+    /// Whether the password the user just typed is another website's, and
+    /// whether this one's name is like one the vault knows.
+    Elsewhere { url: String, password: String },
+    /// "It is right": the page's website is not asked about again.
+    Trust { url: String },
     /// Withdraws this browser copy's operation for exactly this origin.
     PasskeyCancel { url: String, operation_id: String },
 }
@@ -1360,12 +1418,21 @@ impl Request {
     /// of its secrets: a guarded login has the user asked in between.
     fn for_a_secret(&self) -> Option<(String, Self)> {
         let (id, again) = match self {
-            Self::Fill { id, url } => (id, Self::Fill { id: id.clone(), url: url.clone() }),
-            Self::Totp { id, url } => (id, Self::Totp { id: id.clone(), url: url.clone() }),
-            Self::Copy { id, url, field } => (id, Self::Copy { id: id.clone(), url: url.clone(), field: field.clone() }),
+            Self::Fill { id, url, patient } => (id, Self::Fill { id: id.clone(), url: url.clone(), patient: *patient }),
+            Self::Totp { id, url, patient } => (id, Self::Totp { id: id.clone(), url: url.clone(), patient: *patient }),
+            Self::Copy { id, url, field, patient } => (id, Self::Copy { id: id.clone(), url: url.clone(), field: field.clone(), patient: *patient }),
+            Self::CopyItem { id, field, patient } => (id, Self::CopyItem { id: id.clone(), field: field.clone(), patient: *patient }),
+            Self::FormFill { url, id, wants, patient } => (id, Self::FormFill { url: url.clone(), id: id.clone(), wants: wants.clone(), patient: *patient }),
             _ => return None,
         };
         Some((id.clone(), again))
+    }
+    /// Whether the extension waits for the user as long as it takes.
+    fn patient(&self) -> bool {
+        matches!(
+            self,
+            Self::Fill { patient: true, .. } | Self::Totp { patient: true, .. } | Self::Copy { patient: true, .. } | Self::CopyItem { patient: true, .. } | Self::FormFill { patient: true, .. }
+        )
     }
     fn is_passkey(&self) -> bool {
         matches!(self, Self::PasskeyList { .. } | Self::PasskeyCreate { .. } | Self::PasskeyGet { .. } | Self::PasskeyCancel { .. })
@@ -1389,10 +1456,13 @@ struct Login {
     /// MYLE versions leave this out; the extension then takes it as true.
     #[serde(rename = "hasPassword")]
     has_password: bool,
+    /// It asks that it is the user first (Windows Hello): the extension says
+    /// so while it waits.
+    guarded: bool,
 }
-struct PageAddress {
-    host: String,
-    loopback_origin: Option<String>,
+pub(super) struct PageAddress {
+    pub(super) host: String,
+    pub(super) loopback_origin: Option<String>,
 }
 impl PageAddress {
     fn login_url(&self) -> String {
@@ -1405,7 +1475,7 @@ fn loopback_host(host: &str) -> bool {
         || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 /// The address of a page we can fill: HTTPS, or HTTP on the hosts in the extension manifests.
-fn page_address(url: &str) -> Option<PageAddress> {
+pub(super) fn page_address(url: &str) -> Option<PageAddress> {
     let parsed = reqwest::Url::parse(url).ok()?;
     let host = parsed.host_str()?.trim_end_matches('.').to_lowercase();
     let local_http = matches!(host.as_str(), "localhost" | "127.0.0.1");
@@ -1421,7 +1491,7 @@ fn page_host(url: &str) -> Option<String> {
 }
 /// The part of a host that one owner controls (`accounts.google.com` →
 /// `google.com`, `a.b.co.uk` → `b.co.uk`), from the Public Suffix List.
-fn site(host: &str) -> String {
+pub(super) fn site(host: &str) -> String {
     // An address is its own site. The list would read `192.168.1.1` with the
     // catch-all rule (suffix `1`, site `1.1`) and put it with `10.20.1.1`.
     // The extension reckons it the same way (`siteOf` in background.js).
@@ -1433,7 +1503,7 @@ fn site(host: &str) -> String {
 }
 /// Loopback services are identified by scheme, host and effective port.
 /// For other hosts this returns `Some(true)` for the same host or `Some(false)` for the same site.
-fn fits(saved: &str, page: &PageAddress) -> Option<bool> {
+pub(super) fn fits(saved: &str, page: &PageAddress) -> Option<bool> {
     if let Some(origin) = &page.loopback_origin {
         let address = if saved.contains("://") { saved.to_string() } else { format!("https://{saved}") };
         let parsed = reqwest::Url::parse(&address).ok()?;
@@ -1488,7 +1558,13 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
         | Request::TotpKnown { .. }
         | Request::TotpFromPixels { .. }
         | Request::PasskeySites
-        | Request::NeverList => allow(&LOOKUPS, LOOKUPS_PER_MINUTE),
+        | Request::NeverList
+        | Request::SiteCounts
+        | Request::FormItems { .. }
+        | Request::CardKnown { .. }
+        | Request::Elsewhere { .. } => allow(&LOOKUPS, LOOKUPS_PER_MINUTE),
+        // Asked as the user types in the popup.
+        Request::Search { .. } | Request::Item { .. } => allow(&SEARCHES, SEARCHES_PER_MINUTE),
         Request::Generate { .. } => allow(&MADE, MADE_PER_MINUTE),
         _ => allow(&SENSITIVE, SENSITIVE_PER_MINUTE),
     };
@@ -1541,15 +1617,31 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
     if status != Status::Unlocked {
         return json!({ "ok": false, "error": if status == Status::New { "noVault" } else { "locked" } });
     }
-    if let Request::Copy { id, url, field } = &request {
+    if let Request::OpenItem { id } = &request {
+        open_vault(app);
+        let _ = app.emit(SHOW_EVENT, id);
+        return json!({ "ok": true });
+    }
+    let copying = match &request {
+        Request::Copy { id, url, field, .. } => Some((id, Some(url), field)),
+        Request::CopyItem { id, field, .. } => Some((id, None, field)),
+        _ => None,
+    };
+    if let Some((id, url, field)) = copying {
         // Read under the vault's lock; copied after it, so the clipboard's retries never hold the vault.
-        let text = state.with_quiet(|vault| copy_text(vault, id, url, field));
+        let text = state.with_quiet(|vault| match url {
+            Some(url) => copy_text(vault, id, url, field),
+            None => browser_vault::copied(vault, id, field),
+        });
         return match text.and_then(|text| super::clipboard::copy_secret(&text, state.clipboard_time())) {
             Ok(()) => json!({ "ok": true }),
             Err(error) => json!({ "ok": false, "error": error }),
         };
     }
-    let changes = matches!(request, Request::Save { .. } | Request::SaveTotp { .. } | Request::Never { .. } | Request::NeverRemove { .. });
+    let changes = matches!(
+        request,
+        Request::Save { .. } | Request::SaveTotp { .. } | Request::Never { .. } | Request::NeverRemove { .. } | Request::SaveItem { .. } | Request::SaveCard { .. } | Request::Trust { .. }
+    );
     let result = state.with_quiet(|vault| from_vault(vault, &request));
     if changes && result.is_ok() {
         let _ = app.emit(super::CHANGED_EVENT, ());
@@ -1566,12 +1658,36 @@ fn answer(app: &AppHandle, state: &PasswordsState, request: Request) -> Value {
         Err(error) => json!({ "ok": false, "error": error }),
     }
 }
+/// Gives entries on their way to the popup their websites' icons (`site` →
+/// `icon`), as the logins of a page have: only those the app has already, and
+/// no more than an answer has room for.
+pub(super) fn icons_for(vault: &super::vault::Vault, items: &mut [Value]) {
+    if !vault.prefs().website_icons {
+        return;
+    }
+    let Some(cache) = vault.loaded_icons() else { return };
+    let mut budget = ICONS_PER_ANSWER;
+    for item in items {
+        let icon = item["site"]
+            .as_str()
+            .and_then(super::icons::icon_host)
+            .and_then(|host| cache.icons.get(&host))
+            .and_then(|cached| cached.data.as_ref())
+            .filter(|data| data.len() <= MAX_ICON.min(budget));
+        if let Some(icon) = icon {
+            budget -= icon.len();
+            item["icon"] = json!(icon);
+        }
+    }
+}
 /// What an open vault answers.
 fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Value, String> {
     match request {
         Request::Logins { url } => {
             let page = page_address(url).ok_or("insecure")?;
             let mut logins = logins_of(vault, &page)?;
+            // A page none of them is for may be made to look like one that has some.
+            let like = if logins.is_empty() { browser_vault::look_alike(vault, &page)? } else { None };
             // Only what the app already has: the browser never makes it fetch.
             if vault.prefs().website_icons && let Some(cache) = vault.loaded_icons() {
                 let mut budget = ICONS_PER_ANSWER;
@@ -1586,8 +1702,18 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                     }
                 }
             }
-            Ok(json!({ "ok": true, "logins": logins }))
+            Ok(json!({ "ok": true, "logins": logins, "like": like }))
         }
+        Request::Search { query } => browser_vault::search(vault, query),
+        Request::Item { id } => browser_vault::item(vault, id),
+        Request::SaveItem { id, title, username, password, urls } => browser_vault::save(vault, id.as_deref(), title, username, password.as_deref(), urls),
+        Request::SiteCounts => browser_vault::site_counts(vault),
+        Request::FormItems { url, kind } => browser_vault::form_items(vault, url, kind),
+        Request::FormFill { url, id, wants, .. } => browser_vault::form_fill(vault, url, id, wants),
+        Request::CardKnown { number } => browser_vault::card_known(vault, number),
+        Request::SaveCard { title, holder, number, expiry, code } => browser_vault::save_card(vault, title, [holder, number, expiry, code]),
+        Request::Elsewhere { url, password } => browser_vault::elsewhere(vault, url, password),
+        Request::Trust { url } => browser_vault::trust(vault, url),
         Request::PasskeySites => {
             let mut sites: Vec<String> = vault
                 .logins()?
@@ -1598,7 +1724,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             sites.dedup();
             Ok(json!({ "ok": true, "sites": sites }))
         }
-        Request::Fill { id, url } => {
+        Request::Fill { id, url, .. } => {
             let page = page_address(url).ok_or("insecure")?;
             let entry = login_for(vault, id, &page)?;
             let password = vault.password(id)?;
@@ -1640,7 +1766,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             vault.touch();
             Ok(saved)
         }
-        Request::Totp { id, url } => {
+        Request::Totp { id, url, .. } => {
             let page = page_address(url).ok_or("insecure")?;
             login_for(vault, id, &page)?;
             let code = vault.totp(id).map_err(no_totp)?.now();
@@ -1738,6 +1864,8 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
         Request::Status
         | Request::Open
         | Request::Copy { .. }
+        | Request::CopyItem { .. }
+        | Request::OpenItem { .. }
         | Request::CopyMade { .. }
         | Request::Generate { .. }
         | Request::TotpFromImage { .. }
@@ -1776,6 +1904,7 @@ fn logins_of(vault: &mut super::vault::Vault, page: &PageAddress) -> Result<Vec<
                 icon: None,
                 totp: !entry.totp.is_empty(),
                 has_password: !entry.password.is_empty(),
+                guarded: entry.guarded,
             })
         })
         .collect();
@@ -1811,7 +1940,7 @@ fn copy_text(vault: &mut super::vault::Vault, id: &str, url: &str, field: &str) 
     Ok(text)
 }
 /// Why a login gave no 2FA code: it asks the user first, or it has none.
-fn no_totp(error: String) -> String {
+pub(super) fn no_totp(error: String) -> String {
     if error == super::vault::CONFIRM_FIRST { error } else { "noTotp".into() }
 }
 const PASSKEY_VERIFY_WAIT: Duration = Duration::from_secs(120);
@@ -2137,6 +2266,8 @@ fn same_login_in<'a>(
 /// What the Password Manager hears when a website waits for the vault: it
 /// asks to be unlocked at once.
 pub const UNLOCK_EVENT: &str = "myle-unlock-wanted";
+/// The popup wants an entry shown in MYLE: its id.
+const SHOW_EVENT: &str = "passwords-show-entry";
 /// Brings MYLE to its vault and asks for it to be unlocked: at most every
 /// few seconds, however many requests a sign-in makes.
 pub fn ask_to_unlock(app: &AppHandle) {
@@ -2173,6 +2304,31 @@ mod tests {
         assert!(!may_come_forward(&json!({ "type": "open" })), "only a request the host wrapped");
     }
     #[test]
+    fn what_the_extension_sends_is_understood() {
+        for request in [
+            json!({ "type": "search", "query": "" }),
+            json!({ "type": "item", "id": "a" }),
+            json!({ "type": "copyItem", "id": "a", "field": "card.number", "patient": true }),
+            json!({ "type": "saveItem", "id": null, "title": "T", "username": "u", "password": null, "urls": [] }),
+            json!({ "type": "openItem", "id": "a" }),
+            json!({ "type": "siteCounts" }),
+            json!({ "type": "formItems", "url": "https://a.example/", "kind": "card" }),
+            json!({ "type": "formFill", "url": "https://a.example/", "id": "a", "wants": ["card.number"] }),
+            json!({ "type": "cardKnown", "number": "4111111111111111" }),
+            json!({ "type": "saveCard", "title": "", "holder": "", "number": "4111111111111111", "expiry": "", "code": "" }),
+            json!({ "type": "elsewhere", "url": "https://a.example/", "password": "p" }),
+            json!({ "type": "trust", "url": "https://a.example/" }),
+        ] {
+            let kind = request["type"].as_str().unwrap().to_string();
+            assert!(KNOWN_TYPES.contains(&kind.as_str()), "{kind}");
+            let read: Request = serde_json::from_value(request.clone()).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert_eq!(read.patient(), request["patient"] == true, "{kind}");
+            assert_eq!(read.for_a_secret().is_some(), matches!(kind.as_str(), "copyItem" | "formFill"), "{kind}");
+        }
+        let envelope = |patient: bool| json!({ "browser": "Edge", "request": { "type": "fill", "id": "a", "url": "https://a.example/", "patient": patient } });
+        assert!(reply_wait(&envelope(true)) > reply_wait(&envelope(false)), "the user is given the time to confirm");
+    }
+    #[test]
     fn a_login_says_whether_it_has_a_password() {
         let login = Login {
             id: "a".into(),
@@ -2183,6 +2339,7 @@ mod tests {
             icon: None,
             totp: true,
             has_password: false,
+            guarded: false,
         };
         let json = serde_json::to_value(&login).unwrap();
         assert_eq!(json["hasPassword"], false);

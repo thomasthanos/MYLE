@@ -1,6 +1,6 @@
 // The popup's tabs and keys, and its start.
 
-const TABS = { logins: loadLogins, generator: loadGenerator, codes: loadCodes };
+const TABS = { logins: loadLogins, vault: loadVault, generator: loadGenerator, codes: loadCodes };
 /** The tab on screen; `settings` is a screen of its own, over any of them. */
 let tab = "logins";
 

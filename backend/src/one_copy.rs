@@ -50,7 +50,8 @@ static HELD: Mutex<Held> = Mutex::new(Held { mutex: 0, window: 0 });
 /// Debug builds only: `MYLE_COPY=<name>` gives a copy a place of its own, so
 /// one with made-up data (`APPDATA`, `LOCALAPPDATA` and `TEMP` set to other
 /// folders) can be tried beside the installed MYLE. It leaves the browsers'
-/// registration alone as well (`passwords::browser`).
+/// registration alone as well, and answers only a browser started with the same
+/// `MYLE_COPY` (`passwords::browser`).
 pub(crate) fn trial() -> Option<String> {
     if !cfg!(debug_assertions) {
         return None;

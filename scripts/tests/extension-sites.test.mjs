@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 import { content, loadBackground, textOf } from "./extension-files.mjs";
+/* The background's own long waits (its line to MYLE stays open for a minute) do not keep the tests from ending. */
+const waits = (run, ms, ...args) => {
+  const timer = setTimeout(run, ms, ...args);
+  if (ms >= 5000) timer.unref();
+  return timer;
+};
 /* The browser's way to MYLE: `reply` answers each message, whether it comes on a line that stays open (connectNative) or on its own (sendNativeMessage). `asked` gets every message, `lines` every line opened. */
 function nativeHost(asked, reply, lines = []) {
   const answer = (message) => {
@@ -37,7 +43,7 @@ async function background() {
     },
     crypto: globalThis.crypto,
     URL,
-    setTimeout,
+    setTimeout: waits,
     clearTimeout,
   });
   context.globalThis = context;
@@ -84,6 +90,7 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
   const lines = [];
   const applied = [];
   const ports = [];
+  const badges = new Map();
   const listener = { addListener() {} };
   const tab = { id: 7, active: true, url: "https://example.com/login" };
   let context;
@@ -98,9 +105,11 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
       },
       storage,
       alarms,
+      action: { setBadgeText: async ({ tabId, text }) => void badges.set(tabId, text), setBadgeBackgroundColor() {} },
       tabs: {
         onRemoved: listener,
         get: async () => tab,
+        create: async ({ url }) => ({ id: 7, url }),
         sendMessage: async (tabId, message, options) => {
           if (message.type === "census") {
             for (const frame of frames) {
@@ -111,9 +120,13 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
             }
             return undefined;
           }
-          if (message.type === "apply") {
+          if (message.type === "apply" || message.type === "applyForm") {
             applied.push({ message, options });
-            return { applied: true };
+            return message.type === "apply" ? { applied: true } : { filled: Object.keys(message.values).length, missing: false };
+          }
+          if (["formAsk", "cardOffer"].includes(message.type)) {
+            applied.push({ message, options });
+            return { shown: true };
           }
           throw new Error("no receiver");
         },
@@ -122,7 +135,7 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
     crypto: globalThis.crypto,
     URL,
     TextEncoder,
-    setTimeout,
+    setTimeout: waits,
     clearTimeout,
     ...scheduling,
   });
@@ -144,7 +157,7 @@ async function backgroundWithTab(reply = { ok: true }, scheduling = {}, frames =
     ports.forEach((onConnect) => onConnect(port));
     return port;
   };
-  return { context, asked, applied, connect, tab, lines };
+  return { context, asked, applied, connect, tab, lines, badges };
 }
 /** The browser's storage: what is kept on disk, and what only until it closes. */
 function emptyStorage(local = {}, session = {}) {
@@ -220,7 +233,7 @@ const terminalStatusScheduling = {
   Date: class extends Date { static now() { return 1_000; } },
   setTimeout(callback, milliseconds, ...args) {
     assert.notEqual(milliseconds, 1000, "a terminal status must never poll again");
-    return setTimeout(callback, milliseconds, ...args);
+    return waits(callback, milliseconds, ...args);
   },
 };
 for (const state of ["locked", "unlocked"]) {
@@ -840,4 +853,119 @@ test("without session storage, a fill still works and nothing is watched for", a
   assert.equal((await context.handle({ type: "recentSignIn" }, page)).recent, false);
   const filled = await context.handle({ type: "fillTab", tabId: 7, frameId: 0, id: "a" }, popup);
   assert.equal(filled.ok, true);
+});
+// --- The whole vault, from the popup alone; cards and addresses; the number; the right website.
+const said = (asked) => asked.map((message) => JSON.parse(message));
+const shop = { url: "https://shop.example/pay", id: "test", tab: { id: 7, active: true, url: "https://shop.example/pay" }, frameId: 0 };
+test("the vault is searched, copied from, changed and opened from the popup, and never from a page", async () => {
+  const { context, asked } = await backgroundWithTab((message) => (message.type === "search" ?
+    { ok: true, items: [{ id: "a", url: "https://login.example.com/" }, { id: "b", url: "https://other.example/" }, { id: "c", url: null }] } : { ok: true, id: "a" }));
+  const requests = [
+    { type: "search", query: "x", url: "https://example.com/" }, { type: "item", id: "a" }, { type: "copyItem", id: "a", field: "password" }, { type: "openItem", id: "a" },
+    { type: "saveItem", id: null, title: "T", username: "u", password: "p", urls: [] }, { type: "openSite", id: "a", url: "https://example.com/" },
+  ];
+  for (const request of requests) assert.equal((await context.handle(request, page)).ok, false, request.type);
+  assert.deepEqual(asked, [], "nothing of a page's asking reached MYLE");
+  const found = await context.handle(requests[0], popup);
+  assert.deepEqual(found.items.map((item) => item.here), [true, false, false], "which of them are for the site in front");
+  for (const request of requests.slice(1)) assert.equal((await context.handle(request, popup)).ok, true, request.type);
+  assert.deepEqual(said(asked).map((message) => message.type), ["search", "item", "copyItem", "openItem", "saveItem"]);
+  assert.equal((await context.handle({ type: "openSite", id: "a", url: "javascript:alert(1)" }, popup)).error, "badRequest");
+});
+test("a guarded login is given the time to be confirmed, on a program of its own", async () => {
+  const { context, asked, lines } = await backgroundWithTab();
+  await context.handle({ type: "fill", id: "a", guarded: true }, page);
+  assert.equal(lines.length, 0, "what comes after it does not wait behind it");
+  await context.handle({ type: "fill", id: "b" }, page);
+  assert.equal(lines.length, 1);
+  assert.deepEqual(said(asked).map((message) => message.patient), [true, undefined]);
+});
+test("a MYLE that does not know a request is an old one, in the popup and in a page", async () => {
+  const { context } = await backgroundWithTab({ ok: false, error: "unknownType" });
+  assert.equal((await context.handle({ type: "search", query: "" }, popup)).error, "oldApp");
+  assert.equal((await context.handle({ type: "formItems", kind: "card" }, shop)).error, "oldApp");
+  assert.deepEqual({ ...(await context.handle({ type: "guard" }, shop)) }, { ok: false, watch: false });
+});
+test("a site opened from the popup fills its login there once, and nowhere else", async () => {
+  const { context } = await backgroundWithTab();
+  await context.handle({ type: "openSite", id: "a", url: "https://shop.example/" }, popup);
+  const launched = async (sender, taken = false) => (await context.handle({ type: "launched", taken }, sender)).id;
+  assert.equal(await launched(page), null, "another site in that tab");
+  assert.equal(await launched({ ...shop, frameId: 2 }), undefined, "nor a frame");
+  assert.equal(await launched(shop), "a");
+  assert.equal(await launched(shop, true), "a", "taken once its form is there");
+  assert.equal(await launched(shop), null);
+});
+/** A checkout whose card fields are frames of a payment company, with a field each, and an ad that asks for a card too. */
+const payFrames = () => [
+  { frameId: 0, url: "https://shop.example/pay", documentId: "top", sees: {} },
+  { frameId: 1, url: "https://js.payments.example/n", documentId: "n", sees: { card: ["card.number"] } },
+  { frameId: 2, url: "https://js.payments.example/c", documentId: "c", sees: { card: ["card.cvv", "card.pin", "notes"] } },
+  { frameId: 3, url: "https://ads.example/x", documentId: "ad", sees: { card: ["card.number", "card.cvv"] } },
+];
+const cards = (message) => (message.type === "formFill" ? { ok: true, values: Object.fromEntries(message.wants.map((want) => [want, `v-${want}`])) } : { ok: true, items: [{ id: "a" }], logins: [] });
+test("a card goes only to the frames of the site it was picked for, each with its own field", async () => {
+  const { context, asked, applied, tab } = await backgroundWithTab(cards, {}, payFrames());
+  tab.url = "https://shop.example/pay";
+  const { forms } = await context.handle({ type: "tabLogins", tabId: 7 }, popup);
+  assert.deepEqual([...forms.map((form) => `${form.kind} ${form.site} ${form.embedded}`)], ["card payments.example true", "card ads.example true"]);
+  const filled = await context.handle({ type: "fillForm", tabId: 7, kind: "card", site: "payments.example", id: "a" }, popup);
+  assert.equal(filled.filled, 2);
+  assert.deepEqual(applied.map(({ message, options }) => [options.documentId, Object.keys(message.values).join(), message.origin]),
+    [["n", "card.number", "https://js.payments.example"], ["c", "card.cvv", "https://js.payments.example"]]);
+  assert.deepEqual(said(asked).filter((message) => message.type === "formFill").map((message) => [message.url, message.wants.join()]),
+    [["https://js.payments.example/n", "card.number"], ["https://js.payments.example/c", "card.cvv"]], "a PIN is never asked for");
+});
+test("a frame with no room asks through its page, which cannot choose who gets the card", async () => {
+  const { context, applied, tab } = await backgroundWithTab(cards, {}, payFrames());
+  tab.url = "https://shop.example/pay";
+  assert.equal((await context.handle({ type: "formAnswer", id: "a" }, shop)).error, "pageChanged", "nothing was asked");
+  assert.equal((await context.handle({ type: "formWanted", kind: "card" }, shop)).error, "badRequest", "the page itself has its own menu");
+  await context.handle({ type: "formWanted", kind: "card" }, { ...shop, url: "https://js.payments.example/n", frameId: 1 });
+  assert.deepEqual([applied[0].message.type, applied[0].message.site, applied[0].options.frameId], ["formAsk", "payments.example", 0]);
+  const answer = await context.handle({ type: "formAnswer", id: "a", site: "ads.example" }, shop);
+  assert.equal(answer.filled, 2);
+  assert.ok(applied.slice(1).every(({ message }) => message.origin === "https://js.payments.example"));
+});
+test("a card that was typed is offered on its site alone, by its last digits, and kept without its code unless asked", async () => {
+  const storage = emptyStorage();
+  const { context, asked } = await backgroundWithTab((message) => (message.type === "cardKnown" ? { ok: true, known: message.number.endsWith("1111") } : { ok: true }), {}, defaultFrames(), storage);
+  const sent = { type: "cardSent", number: "4242424242424242", expiry: "07/2030", holder: "Ana", code: "321" };
+  await context.handle({ ...sent, number: "4111111111111111" }, shop);
+  assert.equal(await context.handle({ type: "pendingCard" }, shop), null, "one the vault has");
+  await context.handle(sent, shop);
+  assert.equal(await context.handle({ type: "pendingCard" }, { ...shop, url: "https://bank.example/3ds" }), null);
+  const offered = await context.handle({ type: "pendingCard" }, shop);
+  assert.deepEqual([offered.last4, offered.code], ["4242", true]);
+  assert.ok(!JSON.stringify(offered).includes("42424242") && !JSON.stringify(offered).includes("321"));
+  assert.equal((await context.handle({ type: "cardSave", nonce: "guess" }, shop)).error, "expired");
+  assert.equal((await context.handle({ type: "cardSave", nonce: offered.nonce, title: "Mine" }, shop)).ok, true);
+  const { type, code, title, number } = said(asked).at(-1);
+  assert.deepEqual([type, code, title, number], ["saveCard", "", "Mine", "4242424242424242"]);
+  assert.ok(!JSON.stringify(storage).includes("424242"), "nothing of it stays in the browser");
+});
+test("the number on the button comes from one answer for all sites, and goes when the vault locks", async () => {
+  let open = true;
+  const { context, asked, badges } = await backgroundWithTab((message) => (!open ? { ok: false, error: "locked" } :
+    message.type === "siteCounts" ? { ok: true, sites: { "shop.example": 2 } } : { ok: true, logins: [] }));
+  await context.handle({ type: "here" }, shop);
+  await context.handle({ type: "here" }, { ...page, tab: { id: 8, active: false } });
+  await context.handle({ type: "here" }, { ...shop, url: "https://www.shop.example/other", tab: { id: 9, active: true } });
+  assert.deepEqual([...badges], [[7, "2"], [8, ""], [9, "2"]]);
+  assert.equal(asked.length, 1);
+  open = false;
+  await context.handle({ type: "logins" }, shop);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([...badges.values()], ["", "", ""]);
+});
+test("a password is looked at only where the vault has no login, and MYLE judges it by the browser's address", async () => {
+  let logins = [{ id: "a", username: "ana" }];
+  const { context, asked } = await backgroundWithTab((message) => (message.type === "logins" ? { ok: true, logins, like: null } : { ok: true, of: [], like: null }));
+  assert.equal((await context.handle({ type: "guard" }, shop)).watch, false);
+  logins = [];
+  assert.equal((await context.handle({ type: "guard" }, shop)).watch, true);
+  await context.handle({ type: "elsewhere", password: "pw", url: "https://real.example/" }, shop);
+  assert.deepEqual([said(asked).at(-1).url, said(asked).at(-1).password], ["https://shop.example/pay", "pw"]);
+  for (let at = 0; at < 40; at++) await context.handle({ type: "elsewhere", password: `pw${at}` }, shop);
+  assert.ok(said(asked).filter((message) => message.type === "elsewhere").length <= 30, "a page that asks in a loop is stopped here");
 });

@@ -1,11 +1,12 @@
-// The menu under a sign-in field or a 2FA field: which logins, passkeys and codes it offers, and when it opens.
+// The menu under a sign-in field or a 2FA field: which logins, passkeys and codes it offers, and when it opens; and what a right click on the page asks for.
 (() => {
   const my = Object.getOwnPropertyDescriptor(globalThis, "__myle")?.value;
   if (!my || my.menu) return;
   const {
-    ext, settings, send, siteName, plain, marked, deepAll, deepActive, usable, loginKind, isLoginField, newPasswordFields, isCodeField,
+    ext, settings, settled, somethingWaits, send, siteName, plain, marked, deepAll, deepActive, usable, loginKind, isLoginField, newPasswordFields, isCodeField,
     codeBoxes, fillCode, insecureForm, setValue, fill, inspection, render, showNote, hidePanel, menuOpen, menuHasItems, filterMenu,
     enterMenu, note, label, item, avatarFor, glyphAvatar, genuine, anchor, setAnchor, showBadge, hideBadge, badgeLeft, badgeField,
+    ask, closeQuestion, question, tell,
   } = my;
 
   // --- Words --------------------------------------------------------------------
@@ -24,7 +25,11 @@
     vaultError: "MYLE could not read your vault just now. Try again in a moment.",
     elevated: "MYLE runs as administrator, so this browser cannot reach it. Close MYLE and start it normally.",
     timeout: "MYLE took too long to answer. Try again.",
+    notVerified: "MYLE did not hear that it is you, so nothing was filled in.",
+    oldApp: "Update MYLE for this.",
   };
+  /** A guarded login: MYLE asks for Windows Hello (or the master password) and the page waits. */
+  const guardedNote = "This one asks that it is you: confirm it in MYLE…";
 
   /** What the menu says when MYLE did not answer with logins. */
   function problemItems(answer, field, passkeyLocked = false, unlockLabel = "") {
@@ -71,30 +76,38 @@
 
   function entryButton(login) {
     const title = nameOf(login);
-    const button = item(title, login.username || "No user name", avatarFor(login, title), login.exact ? "" : login.site);
-    button.addEventListener("click", async (event) => {
-      if (!genuine(event, button)) return;
-      const field = anchor();
-      hidePanel();
-      // Checked before the password is even asked for.
-      if (insecureForm(field)) return showNote(field, problems.insecureForm);
-      const answer = await send({ type: "fill", id: login.id });
-      const result = answer?.ok ? fill(answer, field) : { applied: false, error: answer?.error };
-      if (!result.applied) {
-        showNote(field, problems[result.error] ?? (answer?.ok ?
-          "That sign-in field changed. Click it again and retry." :
-          "Could not fill this login. Check its website in MYLE."));
-      }
-    });
+    const button = item(title, `${login.username || "No user name"}${login.guarded ? " · asks first" : ""}`, avatarFor(login, title), login.exact ? "" : login.site);
+    button.addEventListener("click", (event) => genuine(event, button) && void fillLogin(login, anchor()));
     return findable(button, login);
+  }
+
+  /** The plain field a login was asked for by a right click: it takes the user name. */
+  let askedFor = null;
+
+  async function fillLogin(login, field) {
+    hidePanel();
+    // Checked before the password is even asked for.
+    if (insecureForm(field)) return showNote(field, problems.insecureForm);
+    if (login.guarded) showNote(field, guardedNote);
+    const answer = await send({ type: "fill", id: login.id, guarded: login.guarded === true });
+    if (login.guarded) hidePanel();
+    const result = answer?.ok ? fill(answer, field) : { applied: false, error: answer?.error };
+    if (!result.applied && answer?.ok && answer.username && field === askedFor && usable(field) && field.type !== "password") {
+      return void setValue(field, answer.username);
+    }
+    if (!result.applied) {
+      showNote(field, problems[result.error] ?? (answer?.ok ?
+        "That sign-in field changed. Click it again and retry." :
+        "Could not fill this login. Check its website in MYLE."));
+    }
   }
 
   /* A code with this few seconds left is not worth typing: the next one is waited for (sites refuse a code that expired on the way). */
   const CODE_ENDING = 3;
 
   /** The login's current 2FA code, a fresh one when it is about to change. */
-  async function freshCode(id) {
-    const answer = await send({ type: "totp", id });
+  async function freshCode({ id, guarded }) {
+    const answer = await send({ type: "totp", id, guarded: guarded === true });
     if (!answer?.ok || !Number.isFinite(answer.remaining) || answer.remaining > CODE_ENDING) return answer;
     await new Promise((resolve) => setTimeout(resolve, (Math.max(0, answer.remaining) + 0.4) * 1000));
     return send({ type: "totp", id });
@@ -107,7 +120,9 @@
       if (!genuine(event, button)) return;
       const field = anchor();
       hidePanel();
-      const answer = await freshCode(login.id);
+      if (login.guarded) showNote(field, guardedNote);
+      const answer = await freshCode(login);
+      if (login.guarded) hidePanel();
       if (!answer?.ok || typeof answer.code !== "string" || !/^\d{6,8}$/.test(answer.code)) {
         return showNote(field, problems[answer?.error] ?? "MYLE could not make the code just now.");
       }
@@ -118,23 +133,37 @@
 
   function suggestButton(fields) {
     const button = item("Use a strong password", "Made by MYLE, and kept when you send the form", glyphAvatar("sparkle"));
-    button.addEventListener("click", async (event) => {
-      if (!genuine(event, button)) return;
-      const field = anchor();
-      hidePanel();
-      if (insecureForm(fields[0])) return showNote(field, problems.insecureForm);
-      const answer = await send({ type: "generate" });
-      if (!answer?.ok || typeof answer.password !== "string") {
-        return showNote(field, problems[answer?.error] ?? "MYLE could not make a password just now.");
-      }
-      if (!fields.every(usable)) return showNote(field, "The form changed. Click the password field again.");
-      for (const target of fields) {
-        setValue(target, answer.password);
-        my.approve(target, answer.password);
-      }
-      showNote(field, "A strong password is filled in. When you send the form, MYLE offers to save it.", true);
-    });
+    button.addEventListener("click", (event) => genuine(event, button) && void putStrong(fields, anchor()));
     return button;
+  }
+
+  /** A new password in `fields`; `field` is where a word about it goes. */
+  async function putStrong(fields, field) {
+    hidePanel();
+    if (insecureForm(fields[0])) return showNote(field, problems.insecureForm);
+    const answer = await send({ type: "generate" });
+    if (!answer?.ok || typeof answer.password !== "string") {
+      return showNote(field, problems[answer?.error] ?? "MYLE could not make a password just now.");
+    }
+    if (!fields.every(usable)) return showNote(field, "The form changed. Click the password field again.");
+    for (const target of fields) {
+      setValue(target, answer.password);
+      my.approve(target, answer.password);
+    }
+    showNote(field, "A strong password is filled in. When you send the form, MYLE offers to save it.", true);
+  }
+
+  /** This website's name is made to look like `like`, which the vault has a login for. */
+  function carefulItems(like) {
+    const warning = note(`Careful: this is ${siteName}, not ${like}, which your vault has a login for.`);
+    warning.classList.add("careful");
+    const right = item("This website is right", "MYLE does not ask about it again", glyphAvatar("check"));
+    right.addEventListener("click", (event) => {
+      if (!genuine(event, right)) return;
+      hidePanel();
+      void send({ type: "trust" });
+    });
+    return [warning, right];
   }
 
   /* Opens MYLE; with `field`, the menu comes back on its own, with the logins (and passkeys), as soon as the vault is unlocked. */
@@ -230,6 +259,7 @@
       if (named.length) items.push(label("Other logins for this site"));
       items.push(...logins.filter((login) => !named.includes(login)).map(entryButton));
       if (suggestion && !fresh.marked) items.push(suggestion);
+      if (typeof answer.like === "string" && answer.like) items.unshift(...carefulItems(answer.like));
       if (!items.length) {
         if (!forced) return hidePanel();
         items.push(note(`No saved login for ${siteName}. Sign in as usual and MYLE offers to keep it, or add this website to a login in MYLE.`));
@@ -247,8 +277,13 @@
   const open = (field, forced = false) =>
     (isCodeField(field) && !isLoginField(field) ? showCodesFor(field, forced) : showLoginsFor(field, forced));
 
-  /** Opens the menu for a clicked field, if it is a sign-in or 2FA field. */
+  /** Opens the menu for a clicked field, if it is a sign-in or 2FA field, or one of a card's or an address's form. */
   function clicked(field) {
+    const form = field && my.formAt?.(field);
+    if (form) {
+      if (anchor() !== field || !menuHasItems()) void my.openForm(field, form.kind);
+      return true;
+    }
     if (!field || !(isLoginField(field) || isCodeField(field))) return false;
     // Clicked again while the menu shows only a note: look again.
     if (anchor() !== field || !menuHasItems()) void open(field);
@@ -286,7 +321,7 @@
       if (inMenu(path)) return;
       const field = path.find((el) => el instanceof HTMLInputElement);
       const wanted = field && settings.mark && !codeBoxes(field).length &&
-        (["password", "user", "step"].includes(loginKind(field)) || isCodeField(field));
+        (["password", "user", "step"].includes(loginKind(field)) || isCodeField(field) || my.marksForm?.(field));
       if (wanted) showBadge(field);
       else hideBadge();
     },
@@ -301,7 +336,9 @@
     if (menuOpen() && anchor() === field) return hidePanel();
     if (deepActive() !== field) field.focus();
     my.badgeOpened();
-    void open(field, true);
+    const form = my.formAt?.(field);
+    if (form) void my.openForm(field, form.kind, true);
+    else void open(field, true);
   };
 
   document.addEventListener(
@@ -339,6 +376,11 @@
     if (window === window.top ? document.activeElement instanceof HTMLIFrameElement : !document.hasFocus()) return false;
     const focused = deepActive();
     const fits = (field) => field instanceof HTMLInputElement && (isLoginField(field) || isCodeField(field));
+    const form = focused instanceof HTMLInputElement && my.formAt?.(focused);
+    if (form) {
+      void my.openForm(focused, form.kind, true);
+      return true;
+    }
     const field = fits(focused) ? focused :
       deepAll("input").filter((el) => fits(el) && loginKind(el) !== "maybe").sort((a, b) => (loginKind(a) === "password") - (loginKind(b) === "password"))[0];
     if (!field) return false;
@@ -347,19 +389,99 @@
     return true;
   }
 
+  // --- From a right click ------------------------------------------------------------------------
+
+  let rightClicked = null;
+  document.addEventListener("contextmenu", (event) => {
+    if (event.isTrusted) rightClicked = event.composedPath().find((el) => el instanceof HTMLInputElement) ?? null;
+  }, true);
+
+  /** What each thing to copy is called, and which logins have it. */
+  const COPIES = {
+    username: ["user name", (login) => !!login.username],
+    password: ["password", (login) => login.hasPassword !== false],
+    totp: ["2FA code", (login) => login.totp === true],
+  };
+
+  async function copyLogin(login, what) {
+    if (login.guarded) tell(guardedNote);
+    const answer = await send({ type: "copyHere", id: login.id, field: what, guarded: login.guarded === true });
+    const [name] = COPIES[what];
+    tell(answer?.ok ? `The ${name} of ${login.username || nameOf(login)} is copied.` : problems[answer?.error] ?? "MYLE could not copy that just now.");
+  }
+
+  /** Copies from the site's login; from one of several, on MYLE's card. */
+  async function copyFrom(what) {
+    const [name, has] = COPIES[what];
+    const answer = await send({ type: "logins" });
+    if (!answer?.ok) return tell(problems[answer?.error] ?? "MYLE could not answer. Open it, then try again.");
+    const logins = (answer.logins ?? []).filter(has);
+    if (!logins.length) return tell(`No login for ${siteName} in your vault has a ${name}.`);
+    if (logins.length === 1) return copyLogin(logins[0], what);
+    if (question()) return;
+    const list = document.createElement("div");
+    list.className = "choices";
+    list.append(...logins.map((login) => {
+      const row = item(nameOf(login), login.username || "No user name", avatarFor(login, nameOf(login)), login.exact ? "" : login.site);
+      row.addEventListener("click", (event) => {
+        if (!genuine(event, row)) return;
+        closeQuestion();
+        void copyLogin(login, what);
+      });
+      return row;
+    }));
+    ask("copy", `Copy a ${name}`, `Of which login for ${siteName}?`, [["Cancel", false, closeQuestion]], [list]);
+  }
+
+  function chosen(what) {
+    if (Object.hasOwn(COPIES, what)) return void copyFrom(what);
+    const field = rightClicked?.isConnected ? rightClicked : deepActive();
+    if (!(field instanceof HTMLInputElement) || !usable(field)) return;
+    if (what === "strong") {
+      const fresh = newPasswordFields(field).fields;
+      return void putStrong(fresh.length ? fresh : [field], field);
+    }
+    if (what !== "fill") return;
+    askedFor = field;
+    if (deepActive() !== field) field.focus();
+    const form = my.formAt?.(field);
+    if (form) void my.openForm(field, form.kind, true);
+    else void open(field, true);
+  }
+
+  // --- Opened from the toolbar popup with a login to fill in ----------------------------------------
+
+  const LAUNCH_WAIT = 20_000;
+  async function fillLaunched() {
+    if (!(await send({ type: "launched" }))?.id) return;
+    const until = Date.now() + LAUNCH_WAIT;
+    while (Date.now() < until) {
+      const field = deepAll("input").find((el) => ["password", "user", "step"].includes(loginKind(el)));
+      if (field) {
+        const login = await send({ type: "launched", taken: true });
+        if (login?.id) await fillLogin(login, field);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
+  if (window === window.top) void settled.then(() => somethingWaits() && fillLaunched());
+
   // The popup's census of the tab's frames, its "Fill" and the keys land here.
   ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.id !== ext.runtime.id) return;
     if (message?.type === "census" && typeof message.round === "string") {
       // Answered with a message of our own, so the browser tells the extension which frame and address this is; never through sendResponse, which would end the census at the first frame.
-      void send({ type: "present", round: message.round, ...inspection() });
+      void send({ type: "present", round: message.round, ...inspection(), ...my.formsHere?.() });
     } else if (message?.type === "apply") {
       sendResponse(message.origin === location.origin ?
         fill(message, null) : { applied: false, error: "pageChanged" });
     } else if (message?.type === "openMenu") {
       sendResponse({ opened: openFromKeys() });
+    } else if (message?.type === "chosen") {
+      chosen(message.what);
     }
   });
 
-  Object.assign(my, { menu: true, problems, open, showCodesFor, accountsOnPage });
+  Object.assign(my, { menu: true, problems, problemItems, guardedNote, open, showCodesFor, accountsOnPage });
 })();

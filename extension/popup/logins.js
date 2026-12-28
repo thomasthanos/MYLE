@@ -26,7 +26,8 @@ function copyButton(token, login, tabId, field, shape = COPY[field].shape) {
     if (token !== view || isBusy(node)) return;
     rest();
     setBusy(node, true);
-    const result = await send({ type: "copyTab", tabId, frameId: login.frameId, id: login.id, field });
+    saysGuarded(login);
+    const result = await send({ type: "copyTab", tabId, frameId: login.frameId, id: login.id, field, guarded: login.guarded === true });
     if (token !== view) return;
     setBusy(node, false);
     if (result?.ok) {
@@ -42,9 +43,48 @@ function copyButton(token, login, tabId, field, shape = COPY[field].shape) {
 
 /** A login's name and user name, and which of the site's hosts it is saved for. */
 function textFor(login, sub = login.username || "No user name") {
-  const text = el("span", "text", el("b", "", nameOf(login)), el("small", "", sub));
+  const text = el("span", "text", el("b", "", nameOf(login)), el("small", "", login.guarded ? `${sub} · asks first` : sub));
   if (!login.exact && login.site) text.append(el("span", "other", login.site));
   return text;
+}
+
+/* Makes `fill` (and the name beside it: the button is where the keyboard goes) have `message` filled in; the popup goes once it is. */
+function fills(token, fill, text, item, message) {
+  const run = async () => {
+    if (token !== view || isBusy(fill)) return;
+    setBusy(fill, true);
+    fill.textContent = "Filling…";
+    saysGuarded(item);
+    const result = await send({ ...message, guarded: item.guarded === true });
+    if (token !== view) return;
+    if (result?.ok && (result.applied || result.filled)) {
+      window.close();
+      return;
+    }
+    setBusy(fill, false);
+    fill.textContent = "Fill";
+    learn(result);
+    showFeedback(reasonFor(result?.error) ?? "This could not be filled in. Try the field in the page.");
+    fill.focus();
+  };
+  fill.addEventListener("click", run);
+  text.addEventListener("click", run);
+  text.classList.add("fills");
+}
+
+/** A card or an address, for a form this page (or a frame in it) has. */
+function formRow(token, item, form, tabId) {
+  const row = el("div", "login");
+  row.setAttribute("role", "listitem");
+  const text = itemText(item, [item.sub, item.expired ? "expired" : ""].filter(Boolean).join(" · "));
+  const fill = button("Fill", "fill");
+  fill.setAttribute("aria-label", `Fill ${nameOf(item)} in the form of ${form.site}`);
+  fills(token, fill, text, item, { type: "fillForm", tabId, kind: form.kind, site: form.site, id: item.id });
+  const actions = el("span", "actions");
+  if (item.main) actions.append(copyItemButton(token, item, item.main, `the ${FIELD_NAMES[item.main].toLowerCase()}`));
+  actions.append(fill);
+  row.append(itemAvatar(item), text, actions);
+  return { login: { embedded: form.embedded }, item: row, fill, search: [item.title, item.sub].join(" ").toLowerCase() };
 }
 
 function rowFor(token, login, tabId) {
@@ -64,26 +104,7 @@ function rowFor(token, login, tabId) {
     fill = button("Fill", "fill");
     setTooltip(fill, hasPassword ? "Fill this login in the page (Enter)" : "Fill the user name in the page");
     fill.setAttribute("aria-label", `${hasPassword ? "Fill" : "Fill the user name of"} ${name}${login.embedded ? ` on ${login.frameSite}` : ""}`);
-    const run = async () => {
-      if (token !== view || isBusy(fill)) return;
-      setBusy(fill, true);
-      fill.textContent = "Filling…";
-      const result = await send({ type: "fillTab", tabId, frameId: login.frameId, id: login.id });
-      if (token !== view) return;
-      if (result?.ok && result.applied) {
-        window.close();
-        return;
-      }
-      setBusy(fill, false);
-      fill.textContent = "Fill";
-      learn(result);
-      showFeedback(reasonFor(result?.error) ?? "This login could not be filled. Try the sign-in field in the page.");
-      fill.focus();
-    };
-    fill.addEventListener("click", run);
-    // The name fills it as well: the button is where the keyboard goes.
-    text.addEventListener("click", run);
-    text.classList.add("fills");
+    fills(token, fill, text, login, { type: "fillTab", tabId, frameId: login.frameId, id: login.id });
     actions.append(fill);
   }
   item.append(avatarFor(login), text, actions);
@@ -91,7 +112,7 @@ function rowFor(token, login, tabId) {
   return { login, item, fill, search };
 }
 
-function showList(token, logins, current) {
+function showList(token, logins, current, forms = []) {
   if (token !== view) return;
   const site = siteOf(current.url);
   const byFrameSite = new Map([["", []]]);
@@ -100,24 +121,32 @@ function showList(token, logins, current) {
     if (!byFrameSite.has(host)) byFrameSite.set(host, []);
     byFrameSite.get(host).push(rowFor(token, login, current.id));
   }
-  groups = [...byFrameSite].filter(([, entries]) => entries.length).map(([host, entries]) => {
-    const heading = el("h2", "group-title", host ? `Sign-in frame · ${host}` : `Logins for ${site}`);
+  const several = byFrameSite.size + forms.length > 1;
+  const sections = [...byFrameSite].filter(([, entries]) => entries.length)
+    .map(([host, entries]) => [host ? `Sign-in frame · ${host}` : `Logins for ${site}`, entries, !!host || several]);
+  // Whose form it is, when it is a payment company's in this page.
+  for (const form of forms) {
+    const what = form.kind === "card" ? "Card" : "Address";
+    sections.push([form.embedded ? `${what} form of ${form.site}, in this page` : `${what} for this page's form`, form.items.map((item) => formRow(token, item, form, current.id)), true]);
+  }
+  groups = sections.map(([title, entries, titled]) => {
+    const heading = el("h2", "group-title", title);
     heading.setAttribute("tabindex", "-1");
     const list = el("div", "list", ...entries.map((row) => row.item));
     list.setAttribute("role", "list");
     list.setAttribute("aria-label", heading.textContent);
-    const section = el("section", "group", ...(host || byFrameSite.size > 1 ? [heading] : []), list);
+    const section = el("section", "group", ...(titled ? [heading] : []), list);
     return { section, heading, entries };
   });
   rows = groups.flatMap(({ entries }) => entries);
   ui.content.replaceChildren(...groups.map(({ section }) => section));
   ui.search.value = "";
-  ui.search.placeholder = `Search ${rows.length} logins`;
+  ui.search.placeholder = `Search ${rows.length} ${forms.length ? "items" : "logins"}`;
   ui.clearSearch.hidden = true;
   ui.searchShortcut.hidden = false;
   const searching = rows.length >= 4;
   ui.searchRow.hidden = !searching;
-  announce(`${rows.length} ${rows.length === 1 ? "login" : "logins"} for ${site}`);
+  announce(`${rows.length} ${forms.length ? "items" : rows.length === 1 ? "login" : "logins"} for ${site}`);
   if (searching) ui.search.focus();
   else if (rows[0].login.embedded) groups[0].heading.focus();
   else focusRow(rows[0]);
@@ -125,6 +154,8 @@ function showList(token, logins, current) {
 
 /** Shows the rows that match every word typed; answers how many are shown. */
 function filter() {
+  // The Vault tab's search is MYLE's: the list here is only the first of it.
+  if (tab === "vault") return searchSoon();
   const words = ui.search.value.toLowerCase().split(/\s+/).filter(Boolean);
   ui.clearSearch.hidden = !ui.search.value;
   ui.searchShortcut.hidden = !!ui.search.value;
@@ -180,14 +211,21 @@ async function loadLogins() {
       learn(answer);
       return showState(token, errorView(answer?.error));
     }
-    if (!answer.logins.length) {
+    const forms = Array.isArray(answer.forms) ? answer.forms : [];
+    if (!answer.logins.length && typeof answer.like === "string" && answer.like) {
       return showState(token, {
-        title: "No saved login",
-        text: `Nothing is saved for ${siteOf(current.url)} yet. Sign in as usual and MYLE offers to keep it, or add it in MYLE.`,
-        actions: [["Add it in MYLE", "open"]],
+        title: "Is this the right website?",
+        text: `You are on ${siteOf(current.url)}. Your vault has a login for ${answer.like}, and the two names are easily taken for each other.`, actions: [],
       });
     }
-    showList(token, answer.logins, current);
+    if (!answer.logins.length && !forms.length) {
+      return showState(token, {
+        title: "No saved login",
+        text: `Nothing is saved for ${siteOf(current.url)} yet. Sign in as usual and MYLE offers to keep it, or add it now.`,
+        actions: [["Add a login", "add"]],
+      });
+    }
+    showList(token, answer.logins, current, forms);
   } catch {
     showState(token, { title: "Could not read this tab", text: "Reload the page and try again.", actions: [["Try again", "retry"]] });
   }

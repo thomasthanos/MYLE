@@ -43,7 +43,8 @@ async function forgetPending(tabId) {
 
 ext.alarms?.onAlarm.addListener(({ name }) => {
   if (!name.startsWith("pending:")) return;
-  const tabId = Number(name.slice("pending:".length));
+  // A tab's sent login, or its typed card (forms.js).
+  const tabId = name.slice("pending:".length);
   // Shown meanwhile, it lasts longer than first set: then a later alarm is there for it.
   void readPending(tabId).then((found) => found && ext.alarms.create(name, { when: lastsUntil(found) + 500 }), () => {});
 });
@@ -171,6 +172,7 @@ async function answerOffer(message, sender) {
     if (!stopped()) saveWaits.delete(tabId);
   }
   await forgetPending(tabId);
+  void forgetCounts();
   return { ok: true, already: answer.already === true, updated: answer.updated === true };
 }
 
@@ -267,6 +269,7 @@ async function recentSignIn(sender) {
 /** Everything kept for a tab goes with it. */
 function forgetTab(tabId) {
   saveWaits.delete(tabId);
-  void ext.storage.session.remove([pendingKey(tabId), stepKey(tabId), signedInKey(tabId)]);
+  void ext.storage.session.remove([pendingKey(tabId), pendingKey(cardOf(tabId)), stepKey(tabId), signedInKey(tabId), launchKey(tabId), formAskKey(tabId)]);
   void ext.alarms?.clear(pendingKey(tabId));
+  void ext.alarms?.clear(pendingKey(cardOf(tabId)));
 }

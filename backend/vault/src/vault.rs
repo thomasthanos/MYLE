@@ -37,6 +37,9 @@ const NEVER_ID: &str = "6e657665-722d-4173-8b00-4d594c450001";
 /// What an older MYLE, which does list it, calls it.
 const NEVER_TITLE: &str = "Websites MYLE never asks about";
 const NEVER_MOST: usize = 2000;
+/// In that same entry, as fields: the websites the user said are what they
+/// seem (`Vault::trust`).
+const TRUSTED: &str = "trusted.";
 
 /// How long `entry` is once sealed (`crypto::seal`: version, base64 nonce,
 /// base64 of the text and its 16-byte tag), with a few characters to spare.
@@ -1338,6 +1341,42 @@ impl Vault {
         Ok(entries.filter(|(_, entry)| entry.is_login()).map(|(id, entry)| (id.as_str(), &**entry)))
     }
 
+    /// Every entry, whatever it is, for looking through them.
+    pub fn each(&mut self) -> Result<impl Iterator<Item = (&str, &Entry)>, String> {
+        Ok(self.unlocked()?.entries.iter().map(|(id, entry)| (id.as_str(), &**entry)))
+    }
+
+    /// Whether the user said `site` is what it seems (`trust`).
+    pub fn trusts(&mut self, site: &str) -> Result<bool, String> {
+        let id = format!("{TRUSTED}{site}");
+        Ok(self.unlocked()?.never.as_ref().is_some_and(|entry| entry.fields.iter().any(|field| field.id == id)))
+    }
+
+    /// The user says `site` is what it seems, though its name is like another
+    /// one's or a password of another was typed there. Kept with the websites
+    /// never asked about, sealed and synced like them.
+    pub fn trust(&mut self, site: &str) -> Result<(), String> {
+        let site = site.trim().to_lowercase();
+        if site.is_empty() || self.trusts(&site)? {
+            return Ok(());
+        }
+        let mut entry = self.own_list()?;
+        if entry.fields.len() >= NEVER_MOST {
+            return Err("The list of websites is full.".into());
+        }
+        entry.fields.push(Field { id: format!("{TRUSTED}{site}"), value: "1".into(), ..Field::default() });
+        entry.updated_at = now();
+        self.put(NEVER_ID, entry)
+    }
+
+    /// The entry MYLE keeps its lists of websites in, or a new one.
+    fn own_list(&mut self) -> Result<Entry, String> {
+        Ok(match &self.unlocked()?.never {
+            Some(entry) => (**entry).clone(),
+            None => Entry { title: NEVER_TITLE.into(), created_at: now(), ..Entry::default() },
+        })
+    }
+
     /// The websites (by the part one owner controls) MYLE never offers to
     /// save logins on.
     pub fn never_sites(&mut self) -> Result<Vec<String>, String> {
@@ -1347,10 +1386,7 @@ impl Vault {
     /// Adds `site` to them, or takes it out.
     pub fn set_never(&mut self, site: &str, never: bool) -> Result<(), String> {
         let site = site.trim().to_lowercase();
-        let mut entry = match &self.unlocked()?.never {
-            Some(entry) => (**entry).clone(),
-            None => Entry { title: NEVER_TITLE.into(), created_at: now(), ..Entry::default() },
-        };
+        let mut entry = self.own_list()?;
         if site.is_empty() || entry.urls.contains(&site) == never {
             return Ok(());
         }

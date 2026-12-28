@@ -19,6 +19,7 @@ const REMOVED_EVENT: &str = "passwords-removed";
 /// seconds and MYLE's host at 25; a confirmation that comes later still
 /// counts, for the next click.
 const BROWSER_WAIT: Duration = Duration::from_secs(22);
+const PATIENT_WAIT: Duration = Duration::from_secs(120);
 /// Whether a weekly check is due is looked at this often.
 const LEAKS_LOOK: Duration = Duration::from_secs(30 * 60);
 /// One question at a time: a second click while one is asked is the same one.
@@ -54,8 +55,9 @@ pub async fn passwords_confirm(state: State<'_, PasswordsState>, id: String, mas
         Consent::Refused => Err("You did not confirm it is you.".into()),
     }
 }
-/// The same for a website's request, within the time it waits.
-pub(super) async fn confirmed_for_browser(app: &AppHandle, state: &PasswordsState, id: &str) -> bool {
+/// The same for a website's request, within the time it waits: longer when the
+/// extension says it is `patient`.
+pub(super) async fn confirmed_for_browser(app: &AppHandle, state: &PasswordsState, id: &str, patient: bool) -> bool {
     let (app, state, id) = (app.clone(), state.clone(), id.to_string());
     let asking = tauri::async_runtime::spawn(async move {
         match ask_hello(&state, &id).await {
@@ -67,7 +69,7 @@ pub(super) async fn confirmed_for_browser(app: &AppHandle, state: &PasswordsStat
             _ => false,
         }
     });
-    matches!(tokio::time::timeout(BROWSER_WAIT, asking).await, Ok(Ok(true)))
+    matches!(tokio::time::timeout(if patient { PATIENT_WAIT } else { BROWSER_WAIT }, asking).await, Ok(Ok(true)))
 }
 // --------------------------------------------------------------------------- Activity
 #[tauri::command(async)]

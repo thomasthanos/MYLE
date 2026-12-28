@@ -1,4 +1,4 @@
-// The toolbar popup: whether MYLE is there and its vault unlocked, the logins saved for the site in the current tab and for the sign-in frames inside it, a generator, the site's 2FA codes and the extension's settings. It is part of the browser, not of the page, so it is also the safe way to fill a form embedded from another site. Copy buttons ask MYLE to put the text on the clipboard itself (marked secret, and cleared after a while): a saved password never comes to this page. These files run in order and share one scope: ui (this one: words, drawing, tooltips), logins, generator, codes, settings, main (the tabs, the keys, the start).
+// The toolbar popup: whether MYLE is there and its vault unlocked, the logins saved for the site in the current tab and for the sign-in frames inside it, the whole vault, a generator, the site's 2FA codes and the extension's settings. It is part of the browser, not of the page, so it is also the safe way to fill a form embedded from another site. Copy buttons ask MYLE to put the text on the clipboard itself (marked secret, and cleared after a while): a saved password never comes to this page. These files run in order and share one scope: ui (this one: words, drawing, tooltips), logins, vault, generator, codes, settings, main (the tabs, the keys, the start).
 const ext = globalThis.browser ?? globalThis.chrome;
 const byId = (id) => document.getElementById(id);
 const ui = {
@@ -42,6 +42,8 @@ function reasonFor(error) {
     case "busy": return "Too many requests in the last minute. Wait a moment and try again.";
     case "wrongSite": return "That login is saved for another website.";
     case "notFound": return "That login is no longer in your vault.";
+    case "notVerified": return "MYLE did not hear that it is you, so nothing was done.";
+    case "noForm": return "The page's form changed. Open it and try again.";
     case "badKey": return "MYLE could not read that 2FA key.";
     case "noTotp": return "That login has no 2FA key.";
     case "empty": return "That login has nothing to copy there.";
@@ -96,6 +98,7 @@ function errorView(error) {
       };
     case "timeout":
       return { title: "MYLE did not answer in time", text: reasonFor("timeout"), actions: [["Try again", "retry"]] };
+    case "oldApp":
     case "unknownType":
       return { title: "Update MYLE", text: "This MYLE is older than the extension and does not know this yet.", actions: [["Open MYLE", "open"]] };
     case "reloaded":
@@ -191,6 +194,12 @@ const ICONS = {
   back: [["path", { d: "m12 19-7-7 7-7" }], ["path", { d: "M19 12H5" }]],
   again: [["path", { d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" }], ["path", { d: "M21 3v5h-5" }], ["path", { d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" }], ["path", { d: "M8 16H3v5" }]],
   scan: [["path", { d: "M3 7V5a2 2 0 0 1 2-2h2" }], ["path", { d: "M17 3h2a2 2 0 0 1 2 2v2" }], ["path", { d: "M21 17v2a2 2 0 0 1-2 2h-2" }], ["path", { d: "M7 21H5a2 2 0 0 1-2-2v-2" }], ["path", { d: "M7 12h10" }]],
+  card: [["rect", { width: 20, height: 14, x: 2, y: 5, rx: 2 }], ["path", { d: "M2 10h20" }]],
+  note: [["path", { d: "M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z" }], ["path", { d: "M15 3v4a2 2 0 0 0 2 2h4" }]],
+  wifi: [["path", { d: "M12 20h.01" }], ["path", { d: "M2 8.82a15 15 0 0 1 20 0" }], ["path", { d: "M5 12.859a10 10 0 0 1 14 0" }], ["path", { d: "M8.5 16.429a5 5 0 0 1 7 0" }]],
+  license: [["circle", { cx: 12, cy: 8, r: 6 }], ["path", { d: "M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" }]],
+  plus: [["path", { d: "M5 12h14" }], ["path", { d: "M12 5v14" }]],
+  next: [["path", { d: "m9 18 6-6-6-6" }]],
   close: [["path", { d: "M18 6 6 18" }], ["path", { d: "m6 6 12 12" }]],
   lock: [["rect", { width: 18, height: 11, x: 3, y: 11, rx: 2, ry: 2 }], ["path", { d: "M7 11V7a5 5 0 0 1 10 0v4" }]],
   globe: [["circle", { cx: 12, cy: 12, r: 10 }], ["path", { d: "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" }], ["path", { d: "M2 12h20" }]],
@@ -426,6 +435,7 @@ function showState(token, { title, text, actions = [] }, tone = "") {
 function act(kind, node) {
   if (kind === "open") return openApp(node);
   if (kind === "retry") return refresh();
+  if (kind === "add") return editLogin(null);
   return showTab(tab);
 }
 

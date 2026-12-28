@@ -7,7 +7,7 @@ const chrome = await manifest("manifest.json");
 const firefox = await manifest("firefox/manifest.json");
 test("the extension asks only for what it needs, in both browsers", () => {
   for (const each of [chrome, firefox]) {
-    assert.deepEqual(each.permissions, ["nativeMessaging", "activeTab", "storage", "alarms"]);
+    assert.deepEqual(each.permissions, ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus"]);
     assert.equal(each.permissions.includes("webNavigation"), false);
     assert.equal(each.host_permissions, undefined);
   }
@@ -23,6 +23,6 @@ test("the page scripts still run where filling and passkeys need them", () => {
   assert.equal(passkeys.world, "MAIN");
   assert.equal(passkeys.run_at, "document_start");
   assert.equal(content.js[0], "content/core.js", "what the others share comes first");
-  assert.equal(content.js.length, 7);
+  assert.equal(content.js.length, 9);
   assert.equal(content.all_frames, true);
 });

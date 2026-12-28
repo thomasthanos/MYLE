@@ -18,7 +18,8 @@ const ANSWER_LIMIT = 30_000;
 const PASSKEY_ANSWER_LIMIT = 150_000;
 
 /* Requests that only read, so asking once more can never do anything twice: while MYLE starts, or hands over to its update, its pipe is gone for a moment. Saving, making a passkey, opening MYLE and reading a picture are never asked again. */
-const ASK_AGAIN = new Set(["status", "logins", "known", "totpKnown", "passkeySites", "neverList", "fill", "totp", "copy"]);
+const ASK_AGAIN = new Set(["status", "logins", "known", "totpKnown", "passkeySites", "neverList", "fill", "totp", "copy",
+  "search", "item", "copyItem", "siteCounts", "formItems", "formFill", "cardKnown", "elsewhere"]);
 const ASK_AGAIN_AFTER = 400;
 
 /** What MYLE is told about this copy with every request: its version, and the keys that open its menu. */
@@ -32,9 +33,9 @@ void (async () => {
   }
 })();
 
-async function ask(message, limit = ANSWER_LIMIT) {
+async function ask(message, limit = message.patient ? PASSKEY_ANSWER_LIMIT : ANSWER_LIMIT) {
   const answer = await askOnce(message, limit);
-  const again = ASK_AGAIN.has(message.type) || (message.type === "passkeyList" && message.wake !== true);
+  const again = (ASK_AGAIN.has(message.type) && !message.patient) || (message.type === "passkeyList" && message.wake !== true);
   if (again && answer?.ok === false && (answer.error === "notRunning" || answer.error === "hostExited")) {
     // The program that lost the answer may be one MYLE has replaced since (an update): another is started.
     if (answer.error === "hostExited") closeLine();
@@ -49,12 +50,12 @@ async function askOnce(message, limit) {
   let deadline;
   try {
     return await Promise.race([
-      QUICK.has(message.type) ? onLine(request) : ext.runtime.sendNativeMessage(HOST, request),
+      isQuick(message) ? onLine(request) : ext.runtime.sendNativeMessage(HOST, request),
       new Promise((resolve) => {
         deadline = setTimeout(() => {
           resolve({ ok: false, error: "noHost", detail: "no answer in time" });
           // What comes after it on the line would wait as long.
-          if (QUICK.has(message.type)) closeLine();
+          if (isQuick(message)) closeLine();
         }, limit);
       }),
     ]);
@@ -70,8 +71,11 @@ async function askOnce(message, limit) {
 
 const QUICK = new Set([
   "status", "logins", "known", "totpKnown", "passkeySites", "fill", "totp", "copy", "copyMade", "generate", "save", "saveTotp",
-  "never", "neverList", "neverRemove",
+  "never", "neverList", "neverRemove", "search", "item", "copyItem", "saveItem", "openItem", "siteCounts", "formItems", "formFill",
+  "cardKnown", "saveCard", "elsewhere", "trust",
 ]);
+/** Quick, unless the user confirms first that it is them (a guarded login): that takes as long as they take. */
+const isQuick = (message) => QUICK.has(message.type) && !message.patient;
 const LINE_IDLE = 60_000;
 let line = null;
 

@@ -10,6 +10,8 @@ function codeRow(token, login, tabId) {
   const copy = copyButton(token, login, tabId, "totp", "copy");
   const row = el("div", "login");
   row.setAttribute("role", "listitem");
+  // A guarded login's code is not asked for by itself: copying it asks that it is the user.
+  const guarded = login.guarded === true;
   row.append(avatarFor(login), el("span", "text", el("b", "", nameOf(login)), el("small", "", login.username || "No user name")), digits, ring, copy);
   let until = 0;
   let period = 30;
@@ -21,7 +23,7 @@ function codeRow(token, login, tabId) {
       ring.style.setProperty("--left", String(left / period));
       ring.textContent = until ? String(left) : "";
       ring.classList.toggle("ending", until > 0 && left <= 5);
-      if (left > 0 || asking) return;
+      if (left > 0 || asking || guarded) return;
       asking = true;
       const answer = await send({ type: "codeTab", tabId, frameId: login.frameId, id: login.id });
       asking = false;

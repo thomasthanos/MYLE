@@ -1,4 +1,4 @@
-// MYLE Passwords, on the page. These files run in order in every page and frame, beside the page's own scripts and out of their sight, and share one object (`__myle`): core (this one: messages, settings, finding things in the page), fields (which fields are which, and filling them), layer (the menu and the cards as they are drawn, and which clicks count), menu, save, passkeys and codes. Nothing is filled without a click.
+// MYLE Passwords, on the page. These files run in order in every page and frame, beside the page's own scripts and out of their sight, and share one object (`__myle`): core (this one: messages, settings, finding things in the page), fields (which fields are which, and filling them), layer (the menu and the cards as they are drawn, and which clicks count), menu, save, passkeys, codes, forms (cards and addresses) and guard (is it the right website?). Nothing is filled without a click.
 // The page's own scripts share the document, so all of it assumes they may be hostile: only the user's real input counts (event.isTrusted), never events a script makes up; the menu is drawn in a closed shadow root in the browser's top layer, styled so the page cannot hide or restyle it, and a click on it counts only once it has been on screen, still and untouched, for half a second, and (where the browser can tell) while nothing is drawn over it; nothing is filled into hidden fields or into a form that sends over plain http, and only a password the user typed (or picked in the menu) is offered for saving.
 (() => {
   const ext = globalThis.browser ?? globalThis.chrome;
@@ -33,8 +33,8 @@
 
   // --- Settings ----------------------------------------------------------------
 
-  /* From the toolbar popup, kept by the browser: read here without waking the extension. `recent`: until when something waits for a page of this browser (a login to save, a 2FA step after a sign-in); past it, a page asks the extension nothing on its own. */
-  const settings = { debug: false, mark: true, offers: true, theme: "dark", recent: 0 };
+  /* From the toolbar popup, kept by the browser: read here without waking the extension. `recent`: until when something waits for a page of this browser (a login to save, a 2FA step after a sign-in); past it, a page asks the extension nothing on its own but the number on its button (`count`). */
+  const settings = { debug: false, mark: true, offers: true, theme: "dark", recent: 0, count: true, guard: true };
 
   function take(values) {
     for (const [name, value] of Object.entries(values)) {
@@ -52,6 +52,13 @@
   ext.storage.onChanged?.addListener((changes, area) => {
     if (area === "local") take(Object.fromEntries(Object.entries(changes).map(([name, { newValue }]) => [name, newValue])));
   });
+
+  // The number on the toolbar button: said once by the page itself, also when it comes back from the browser's own cache.
+  if (window === window.top) {
+    const here = () => void settled.then(() => settings.count && send({ type: "here" }));
+    here();
+    addEventListener("pageshow", (event) => event.persisted && here());
+  }
 
   /** Something of this browser waits for a page: a login just sent, a sign-in just made. */
   const somethingWaits = () => settings.recent > Date.now();

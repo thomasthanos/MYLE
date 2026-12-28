@@ -34,7 +34,7 @@
   /** A question left the card, answered or not: MYLE stops working on it. */
   my.questionClosed = (id) => {
     if (isPasskeyRequest(id)) void send({ type: "passkeyCancel", requestId: id });
-    void send({ type: "stopWaiting" });
+    if (!["guard", "form", "copy"].includes(id)) void send({ type: "stopWaiting" });
   };
   /** The page took MYLE's card away: a refusal, rather than a request left waiting with no card. */
   my.questionInterrupted = (id) => isPasskeyRequest(id) && refuse(id, "cancelled");

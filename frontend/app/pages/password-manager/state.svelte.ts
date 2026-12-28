@@ -320,6 +320,13 @@ class PasswordsState {
     this.screen = screen;
     return true;
   }
+  /** The entry the browser's popup asked for, until the page has it. */
+  #asked: string | null = null;
+  /** Shows entry `id` ("Show in MYLE", from the browser): now, or as soon as the vault is read. */
+  async showEntry(id: string) {
+    this.#asked = this.entries.some((entry) => entry.id === id) ? null : id;
+    if (!this.#asked) await this.show({ kind: "view", id });
+  }
   /** Whether the open editor can go: nothing in it is unsaved, or the user lets it go. */
   async mayLeave(): Promise<boolean> {
     if (this.panel.kind !== "edit" || !this.#draft) return true;
@@ -589,6 +596,7 @@ class PasswordsState {
       const entries = await api.list();
       if (epoch !== this.#vaultEpoch || sequence !== this.#listSequence) return;
       this.entries = entries;
+      if (this.#asked) void this.showEntry(this.#asked);
     } catch (error) {
       if (epoch !== this.#vaultEpoch || sequence !== this.#listSequence) return;
       if (message(error).includes("locked")) this.#onLocked(false);
@@ -756,6 +764,7 @@ class PasswordsState {
   /** What the page knows only while the vault is open. */
   #forgetOpen() {
     this.#draft = null;
+    this.#asked = null;
     this.screen = "logins";
     this.folder = null;
     this.kind = null;

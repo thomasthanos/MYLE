@@ -211,13 +211,20 @@
         if (!disposed) passwords.windowsTarget = event.payload;
       }).catch(() => {});
     });
+    const unlistenEntry = listen<string>("passwords-show-entry", (event) => {
+      if (disposed) return;
+      navigate("password-manager");
+      void import("./pages/password-manager/state.svelte").then(({ passwords }) => {
+        if (!disposed) return passwords.showEntry(event.payload);
+      }).catch(() => {});
+    });
     const refreshFeatures = () => { if (!disposed) void featureReadiness.refresh(); };
     const unlistenFeatures = ["passwords-changed", "myle-feature-readiness"]
       .map(event => listen(event, refreshFeatures).catch(() => undefined));
     const offRestore = onStorageRestored(refreshFeatures);
     window.addEventListener("focus", refreshFeatures);
     // Rust can release queued navigation once these listeners are registered.
-    const boot = Promise.allSettled([unlisten, unlistenUnlock, unlistenWindows])
+    const boot = Promise.allSettled([unlisten, unlistenUnlock, unlistenWindows, unlistenEntry])
       .then(() => disposed ? undefined : invoke<Bootstrap>("bootstrap_app")).catch(() => undefined);
     void boot.then((data) => {
       const page = data?.page;
@@ -262,6 +269,7 @@
       void unlisten.then((off) => off()).catch(() => {});
       void unlistenUnlock.then((off) => off()).catch(() => {});
       void unlistenWindows.then((off) => off()).catch(() => {});
+      void unlistenEntry.then((off) => off()).catch(() => {});
     };
   });
 

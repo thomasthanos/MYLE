@@ -1,8 +1,10 @@
 // The settings of the extension itself, kept by the browser, and the websites MYLE never offers to save logins on, kept in the vault.
 
 const SETTINGS = [
-  ["offers", "Offer to save logins", "After you sign in with a login that is not in your vault, or change its password.", true],
+  ["offers", "Offer to save logins and cards", "After you sign in or pay with one that is not in your vault, or change a password.", true],
   ["mark", "MYLE's mark in sign-in fields", "Off, the menu still opens with a click in the field.", true],
+  ["count", "Number on the icon", "How many logins you have for the website in front.", true],
+  ["guard", "Watch for look-alike websites", "Tells you when a password you type belongs to another website, or a website's name imitates one of yours.", true],
   ["debug", "Debug log", "Writes each passkey step to the page's console (F12). Never a password or a key.", false],
 ];
 

@@ -1,5 +1,6 @@
 // ! The Password Manager: an end-to-end encrypted vault (`vault.rs`, ! `crypto.rs`). The page never receives the vault key; a password reaches ! it only when the user reveals it, and copying goes through ! `clipboard.rs` without passing through the page at all.
 pub mod browser;
+mod browser_vault;
 pub(crate) mod clipboard;
 mod extension_folder;
 mod hello;

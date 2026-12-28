@@ -1,6 +1,6 @@
-// MYLE Passwords: the go-between for the page and the app. Pages (content/) and the popup ask here; this asks the app through the native messaging host (background/native.js). The page's address always comes from the browser (the sender's url, its tab's url, or the sender of a frame's census answer), never from what a page writes in a message. Permissions are kept to nativeMessaging, activeTab, storage and alarms: the frames of a tab are learned from our own scripts answering a census, and a passkey request ends with the port it came on, so webNavigation is not needed. Our script in a page may ask only about its own frame: its logins, a fill, a new password, and saving what the user typed and sent there. A sign-in form embedded from another site is filled only from the toolbar popup, where the user sees whose it is. Only the popup looks across a tab's frames. The parts share one scope: Chromium's service worker loads them here, Firefox lists them before this script in its manifest.
+// MYLE Passwords: the go-between for the page and the app. Pages (content/) and the popup ask here; this asks the app through the native messaging host (background/native.js). The page's address always comes from the browser (the sender's url, its tab's url, or the sender of a frame's census answer), never from what a page writes in a message. Permissions are kept to nativeMessaging, activeTab, storage, alarms and contextMenus: the frames of a tab are learned from our own scripts answering a census, and a passkey request ends with the port it came on, so webNavigation is not needed. Our script in a page may ask only about its own frame: its logins, a fill, a new password, and saving what the user typed and sent there. A sign-in form embedded from another site is filled only from the toolbar popup, where the user sees whose it is. Only the popup looks across a tab's frames. The parts share one scope: Chromium's service worker loads them here, Firefox lists them before this script in its manifest.
 if (typeof importScripts === "function") {
-  importScripts("psl.js", "background/sites.js", "background/native.js", "background/offers.js", "background/passkeys.js");
+  importScripts("psl.js", "background/sites.js", "background/native.js", "background/offers.js", "background/passkeys.js", "background/vault.js", "background/forms.js", "background/menus.js");
 }
 
 const OWN_PAGES = ext.runtime.getURL("");
@@ -63,7 +63,7 @@ async function framesFor(tabId) {
     censuses.delete(round);
   }
   if (!frames.has(0) && allowedUrl(tab.url)) {
-    frames.set(0, { frameId: 0, url: tab.url, documentId: undefined, reachable: false, fields: false, password: false, focused: false, insecure: false });
+    frames.set(0, { frameId: 0, url: tab.url, documentId: undefined, reachable: false, fields: false, password: false, focused: false, insecure: false, card: [], identity: [] });
   }
   return [...frames.values()].sort((a, b) => a.frameId - b.frameId);
 }
@@ -81,6 +81,8 @@ function present(message, sender) {
     password: message.password === true,
     focused: message.focused === true,
     insecure: message.insecure === true,
+    card: wantsOf(message.card),
+    identity: wantsOf(message.identity),
   });
   return { ok: true };
 }
@@ -99,12 +101,14 @@ async function loginsForTab(tabId) {
   const topUrl = frames.find((frame) => frame.frameId === 0)?.url ?? "";
 
   const items = [];
+  let like = null;
   const seen = new Map();
   // The main page is useful even before its sign-in form appears. For embedded frames, list only those where our content script sees a login field.
   for (const frame of frames) {
     if (frame.frameId !== 0 && !frame.fields) continue;
     const answer = await ask({ type: "logins", url: frame.url });
     if (!answer?.ok) return answer;
+    if (frame.frameId === 0) like = text(answer.like, 253) ? answer.like : null;
     const frameSite = hostOf(frame.url);
     const embedded = frame.frameId !== 0 && !sameSite(frame.url, topUrl);
     const rank = Number(frame.fields) + Number(frame.password) + Number(frame.focused) * 2;
@@ -125,7 +129,13 @@ async function loginsForTab(tabId) {
       }
     }
   }
-  return { ok: true, logins: items, site: hostOf(topUrl) };
+  // With the cards or addresses the page has a form for, and the site this one could be taken for.
+  const forms = [];
+  for (const form of formsOf(frames, topUrl)) {
+    const answer = await formItems(topUrl, form.kind);
+    if (answer?.ok && answer.items?.length) forms.push({ ...form, items: answer.items });
+  }
+  return { ok: true, logins: items, site: hostOf(topUrl), forms, like };
 }
 
 /** The frame a row of the popup is for, as it stands now. */
@@ -138,7 +148,10 @@ async function frameOf(tabId, frameId) {
   }
 }
 
-async function fillTab(tabId, frameId, id) {
+/** A guarded login: MYLE asks first that it is the user, and is given the time. */
+const patiently = (guarded) => (guarded === true ? { patient: true } : {});
+
+async function fillTab(tabId, frameId, id, guarded) {
   if (!Number.isInteger(frameId) || !text(id, 100)) return refused;
   const frame = await frameOf(tabId, frameId);
   if (!frame) return { ok: false, error: "pageChanged" };
@@ -149,7 +162,7 @@ async function fillTab(tabId, frameId, id) {
   if (frame.insecure) return { ok: false, error: "insecureForm" };
 
   // Authorize the real frame URL with the vault immediately before sending to that exact document. The content script checks its origin once more.
-  const credentials = await ask({ type: "fill", id, url: frame.url });
+  const credentials = await ask({ type: "fill", id, url: frame.url, ...patiently(guarded) });
   if (!credentials?.ok) return credentials;
   try {
     if (!frame.documentId) {
@@ -172,14 +185,11 @@ async function fillTab(tabId, frameId, id) {
 }
 
 /* Has the app copy a login's user name, password or 2FA code for a frame of the tab (the popup's Copy buttons). The app checks the login is saved for that frame's site, puts the text on the clipboard itself (marked secret, cleared after 30 seconds) and answers only whether it did: the text never comes through the browser. */
-async function copyTab(tabId, frameId, id, field) {
+async function copyTab(tabId, frameId, id, field, guarded) {
   if (!Number.isInteger(frameId) || !text(id, 100) || !["username", "password", "totp"].includes(field)) return refused;
   const frame = await frameOf(tabId, frameId);
   if (!frame) return { ok: false, error: "pageChanged" };
-  const answer = await ask({ type: "copy", id, url: frame.url, field });
-  // A MYLE older than this extension does not know the request.
-  if (answer?.ok === false && (answer.error === "badRequest" || answer.error === "unknownType")) return { ok: false, error: "oldApp" };
-  return answer;
+  return orOld(await ask({ type: "copy", id, url: frame.url, field, ...patiently(guarded) }));
 }
 
 /** A login's 2FA code, for the popup's own list of them. */
@@ -233,7 +243,7 @@ const LARGEST_PICTURE = 7_000_000;
 
 // --- Lookups a page may make on its own --------------------------------------------- MYLE's limits are shared by every tab and browser, so a page that keeps asking (a picture scanned again and again, a sign-in calling for passkeys in a loop) is answered "busy" here, without reaching MYLE.
 
-const PAGE_LOOKUPS = { qrPixels: 10, passkeyList: 30 };
+const PAGE_LOOKUPS = { qrPixels: 10, passkeyList: 30, elsewhere: 30, cardSent: 10 };
 /** Recent lookups, by tab: kind -> times (ms) within the last minute. */
 const lookups = new Map();
 
@@ -291,6 +301,7 @@ async function forPopup(message) {
     case "status": {
       const status = await ask({ type: "status" });
       if (status?.ok && status.state === "unlocked") void syncMemory();
+      void renumber(status?.ok === true && status.state === "unlocked");
       void learn(status);
       return status;
     }
@@ -299,9 +310,23 @@ async function forPopup(message) {
     case "tabLogins":
       return loginsForTab(message.tabId);
     case "fillTab":
-      return fillTab(message.tabId, message.frameId, message.id);
+      return fillTab(message.tabId, message.frameId, message.id, message.guarded);
     case "copyTab":
-      return copyTab(message.tabId, message.frameId, message.id, message.field);
+      return copyTab(message.tabId, message.frameId, message.id, message.field, message.guarded);
+    case "fillForm":
+      return fillForms(message.tabId, message);
+    case "search":
+      return searchVault(message);
+    case "item":
+      return text(message.id, 100) ? orOld(await ask({ type: "item", id: message.id })) : refused;
+    case "copyItem":
+      return copyItem(message);
+    case "saveItem":
+      return saveItem(message);
+    case "openItem":
+      return text(message.id, 100) ? orOld(await ask({ type: "openItem", id: message.id })) : refused;
+    case "openSite":
+      return openSite(message);
     case "codeTab":
       return codeTab(message.tabId, message.frameId, message.id);
     case "generate":
@@ -339,6 +364,8 @@ async function handle(message, sender) {
     (!sender.documentLifecycle || sender.documentLifecycle === "active")) {
     return sender.frameId === 0 || !embeddedIn(sender) ? waitForUnlock(sender, message.seconds) : refused;
   }
+  // The page is there, perhaps in a tab opened behind: the number on the toolbar button.
+  if (message.type === "here" && fromOwnScript(sender) && sender.frameId === 0) return numberFor(sender);
   if (!fromPage(sender)) return refused;
   switch (message.type) {
     case "present":
@@ -359,11 +386,12 @@ async function handle(message, sender) {
           void learn(answer);
           void rememberAccounts(sender.url, answer.logins);
         }
+        if (answer?.ok || answer?.error === "locked") void renumber(answer.ok === true);
         return answer;
       }
       if (message.type === "generate") return ask({ type: "generate" });
       if (!text(message.id, 100)) return refused;
-      const answer = await ask({ type: message.type, id: message.id, url: sender.url });
+      const answer = await ask({ type: message.type, id: message.id, url: sender.url, ...patiently(message.guarded) });
       if (message.type === "fill" && answer?.ok) signedIn(sender.tab.id, sender.url, message.id);
       return answer;
     }
@@ -410,6 +438,34 @@ async function handle(message, sender) {
       return sender.frameId === 0 ? keyWorth(message, sender) : refused;
     case "keyDismiss":
       return sender.frameId === 0 ? keyDismiss(message, sender) : refused;
+    case "copyHere":
+      return sender.frameId === 0 ? copyHere(message, sender) : refused;
+    case "launched":
+      return sender.frameId === 0 ? launched(message, sender) : refused;
+    case "formItems": {
+      // A card's form in a frame of another site gets its menu too, and it says whose the form is.
+      const answer = await formItems(sender.url, message.kind);
+      return { ...answer, site: hostOf(sender.url), top: embeddedIn(sender) };
+    }
+    case "formFill":
+      return formFill(sender.url, message);
+    case "formWanted":
+      return sender.frameId === 0 ? refused : formWanted(message, sender);
+    case "formAnswer":
+      return sender.frameId === 0 ? formAnswer(message, sender) : refused;
+    case "cardSent":
+      return overLimit(sender.tab.id, "cardSent") ? { ok: false, error: "busy" } : cardSent(message, sender);
+    case "pendingCard":
+      return sender.frameId === 0 ? pendingCard(sender) : null;
+    case "cardSave":
+    case "cardDismiss":
+      return sender.frameId === 0 && text(message.nonce, 64) ? answerCard(message, sender) : refused;
+    case "guard":
+      return guardState(sender);
+    case "elsewhere":
+      return overLimit(sender.tab.id, "elsewhere") ? { ok: false, error: "busy" } : elsewhere(message, sender);
+    case "trust":
+      return ask({ type: "trust", url: sender.url });
     default:
       return { ok: false, error: "unknown" };
   }
@@ -430,6 +486,7 @@ ext.commands?.onCommand?.addListener((command, tab) => {
 ext.tabs.onRemoved.addListener((tabId) => {
   unlockWaits.delete(tabId);
   lookups.delete(tabId);
+  numbered.delete(tabId);
   leavePasskeys(tabId);
   forgetTab(tabId);
 });

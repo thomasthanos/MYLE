@@ -181,7 +181,7 @@ function qrLoading({ reply = { ok: true, link: "otpauth://totp/Fixture?secret=FI
   const start = source.indexOf("  /** Pictures read already");
   const end = source.indexOf("  /* A 2FA setup is a QR code", start);
   const watcher = source.indexOf("  let scanning = false;");
-  vm.runInContext("const SCAN_WORDS = /scan/i;\n" + source.slice(start, end) + "\nasync function findSetupKey() { return linkInQr(); }\n" + source.slice(watcher, source.lastIndexOf("  Object.assign(my")) + "\nglobalThis.rescan = scanForKey;", context);
+  vm.runInContext("const SCAN_WORDS = /scan/i;\n" + source.slice(start, end) + "\nasync function findSetupKey() { return linkInQr(); }\n" + source.slice(watcher, source.indexOf("  Object.assign(my", watcher)) + "\nglobalThis.rescan = scanForKey;", context);
   return {
     picture, timers, events, offered, rescan: context.rescan, decodes: () => decodes,
     async tick() {

@@ -44,6 +44,9 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    card: '<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/>',
+    home: '<path d="M4 11.5 12 4.5l8 7"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/>',
+    alert: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17v.01"/>',
   };
   const glyph = (name) =>
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" ` +
@@ -144,6 +147,9 @@
     .fields input { all: unset; box-sizing: border-box; min-width: 0; height: 32px; padding: 0 11px; border-radius: 10px; background: var(--well);
       box-shadow: inset 0 1px 3px rgba(0,0,0,.6), inset 0 -1px 0 rgba(255,255,255,.04); color: var(--ink); font-size: 13px; }
     .fields input:focus { box-shadow: 0 0 0 2px var(--ring); }
+    .fields .keep { display: flex; gap: 9px; padding: 2px 0; color: var(--ink-2); cursor: pointer; }
+    .fields .keep input { all: revert; flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--main); }
+    .note.careful { color: var(--warn); }
 
     .item, .row button { transition: opacity 160ms ease, transform 120ms ease, background 120ms ease; }
     .arming .item, .arming .row button { opacity: .55; }
@@ -713,6 +719,13 @@
     };
   }
 
+  /** Says something in the corner for a moment, when there is no field to say it at. */
+  function tell(words) {
+    let end = () => {};
+    end = offer(() => drawCard(words, [], [], () => end()));
+    setTimeout(end, 4000);
+  }
+
   const icon = (name) => {
     const box = document.createElement("span");
     box.innerHTML = glyph(name);
@@ -727,6 +740,6 @@
     setAnchor: (field) => (anchor = field),
     showBadge, hideBadge, badgeLeft, badgeOpened: () => badge.classList.add("open"), badgeField: () => badgeFor,
     ask, claim, closeQuestion, question: () => question, drawing: () => drawing,
-    offer, drawCard, cardButton, hideCard, cardOpen,
+    offer, tell, drawCard, cardButton, hideCard, cardOpen,
   });
 })();

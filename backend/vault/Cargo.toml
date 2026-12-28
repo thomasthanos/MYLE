@@ -19,6 +19,8 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkc
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 psl = "2"
+# Website names as they are read (xn--… written out), for telling look-alikes.
+idna = "1"
 # How hard a password is to guess, without the crate's ways to build it into other things.
 zxcvbn = { version = "3", default-features = false }
 rqrr = { version = "0.11", default-features = false }

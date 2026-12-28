@@ -12,7 +12,7 @@
   /** On a field that signs in, not on one that only asks for an email. */
   const SIGN_IN_FIELD = /user.?(?:name|id)|login|log.?in|identifier|account.?(?:name|id)|χρηστ|benutzer|nutzername|anmelde|kennung|identifiant|utilisateur|usuari|utente|gebruikersnaam|uzytkownik|kullan[iı]c|логин|пользовател/;
   /** What a sign-in page, its form or its button says. */
-  const SIGN_IN_WORDS = /log.?in|log.?on|sign.?in|sign.?on|\bsso\b|authenticat|συνδεση|συνδεθ|εισοδος|anmeld|einlogg|connexion|connecter|identifier|iniciar sesion|acceder|ingresar|accedi|\bentrar\b|inloggen|aanmelden|zaloguj|giris yap|oturum ac|войти|вход/;
+  const SIGN_IN_WORDS = /log.?in|log.?on|sign.?in|sign.?on|\bsso\b|authenticat|συνδεση|συνδεθ|εισοδος|anmeld|einlogg|connexion|connecter|identifier|iniciar sesion|acceder|ingresar|accedi|\bentrar\b|inloggen|aanmelden|zaloguj|giris yap|oturum ac|во[ий]ти|вход/;
   /** A form that only collects an address: no sign-in. */
   const MAILING_WORDS = /newsletter|subscri|mailing|keep me posted|get updates|contact.?(?:us|form)|ενημερωτικ|επικοινων|kontakt|abonnier|abonne[rz]|suscrib|iscriviti|nieuwsbrief|подпис/;
   /** Making an account. */
@@ -67,9 +67,12 @@
 
   const marked = (el, token) => new RegExp(`\\b${token}\\b`, "i").test(getAttr(el, "autocomplete") ?? "");
 
+  /** A card's security code, by its marks or its name: no password, though many pages hide it like one, and no 2FA code. */
+  const isCardCode = (el) => marked(el, "cc-csc") || /cvv|cvc|\bcsc\b|card.?(?:verif|security|code)|καρτας? .{0,20}ασφαλειας|kartenpruf|prufnummer|cryptogramme/.test(hintOf(el));
+
   /* The page's password fields, web components' included. A one-time code field typed as a password is a 2FA field, not one of them. */
   const passwordFields = () =>
-    deepAll('input[type="password"]').filter((el) => usable(el) && !marked(el, "one-time-code"));
+    deepAll('input[type="password"]').filter((el) => usable(el) && !marked(el, "one-time-code") && !isCardCode(el));
 
   // --- User names ---------------------------------------------------------------------
 
@@ -209,6 +212,7 @@
   function isCodeField(field) {
     if (!(field instanceof HTMLInputElement) || !usable(field)) return false;
     if (marked(field, "one-time-code")) return true;
+    if (isCardCode(field)) return false;
     if (!["text", "tel", "number"].includes(field.type)) return false;
     if (codeBoxes(field).length) return true;
     const hint = hintOf(field);
@@ -322,7 +326,7 @@
   }
 
   Object.assign(my, {
-    fields: true, SIGN_IN_WORDS, SIGN_UP_WORDS, hintOf, visible, usable, marked, passwordFields, isUsernameOnly, stepKind, usernameSent,
+    fields: true, SIGN_IN_WORDS, SIGN_UP_WORDS, hintOf, visible, usable, marked, isCardCode, passwordFields, isUsernameOnly, stepKind, usernameSent,
     loginKind, isLoginField, newPasswordFields, codeBoxes, isCodeField, fillCode, insecureForm, setValue, fill, inspection,
   });
 })();

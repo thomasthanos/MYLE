@@ -4,7 +4,7 @@
   if (!my || my.save) return;
   const {
     ext, settings, settled, somethingWaits, send, siteName, plain, getAttr, queryAll, deepAll, visible, marked, passwordFields,
-    isUsernameOnly, stepKind, usernameSent, newPasswordFields, icon, avatarFor, glyphAvatar, item, offer, drawCard, cardButton, question,
+    isCardCode, isUsernameOnly, stepKind, usernameSent, newPasswordFields, icon, avatarFor, glyphAvatar, item, offer, drawCard, cardButton, question,
   } = my;
 
   // --- What was sent -----------------------------------------------------------------
@@ -39,8 +39,10 @@
 
   /* A form with a password was sent. Kept by the extension until a page of the site shows that it went through. */
   function captureFrom(form) {
-    const fields = (form ? queryAll(form, 'input[type="password"]') : deepAll('input[type="password"]')).filter((el) => el.value);
+    const fields = (form ? queryAll(form, 'input[type="password"]') : deepAll('input[type="password"]')).filter((el) => el.value && !isCardCode(el));
     if (!fields.length) return captureName(form);
+    // The hidden "security code" of a card's form.
+    if (my.formAt?.(fields[0])?.kind === "card") return;
     const password = sentPassword(fields);
     // Only what the user typed: a value a script put there is never offered.
     if (approved.get(password) !== password.value) return;
@@ -112,7 +114,7 @@
   );
 
   /** What a button that sends a sign-in or sign-up says. */
-  const SEND_WORDS = /log.?in|sign.?in|sign.?on|continue|\bnext\b|sign.?up|register|create (?:an |your )?account|save|change password|update password|συνδεση|εισοδος|εγγραφη|συνεχεια|επομενο|αποθηκευση|αλλαγη κωδικου|anmelden|einloggen|weiter|registrieren|speichern|connexion|se connecter|suivant|continuer|s'inscrire|iniciar sesion|siguiente|continuar|accedi|avanti|continua|entrar|inloggen|volgende|zaloguj|dalej|giris yap|devam|войти|далее|продолжить/;
+  const SEND_WORDS = /log.?in|sign.?in|sign.?on|continue|\bnext\b|sign.?up|register|create (?:an |your )?account|save|change password|update password|συνδεση|εισοδος|εγγραφη|συνεχεια|επομενο|αποθηκευση|αλλαγη κωδικου|anmelden|einloggen|weiter|registrieren|speichern|connexion|se connecter|suivant|continuer|s'inscrire|iniciar sesion|siguiente|continuar|accedi|avanti|continua|entrar|inloggen|volgende|zaloguj|dalej|giris yap|devam|во[ий]ти|далее|продолжить/;
   const says = (el) => plain((el.textContent ?? "").slice(0, 200));
 
   /* The part of the page around `el` that holds a password field, if any (a link or a div acting as the button of a formless sign-in). */
@@ -305,7 +307,7 @@
     });
   }
 
-  Object.assign(my, { save: true, offerSave, captureFrom, approve: (field, value) => approved.set(field, value) });
+  Object.assign(my, { save: true, offerSave, captureFrom, approve: (field, value) => approved.set(field, value), wasTyped: (field) => approved.get(field) === field.value });
 
   // The offer shows once, in the page itself, not in its frames; and the extension is woken only when something waits.
   if (window === window.top) void settled.then(() => somethingWaits() && offerSave());

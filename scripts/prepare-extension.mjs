@@ -5,8 +5,10 @@ const firefox = new URL("../extension/firefox/", import.meta.url);
 // Everything but the manifests, which are each browser's own.
 const sharedFiles = [
   "psl.js", "background.js", "background/sites.js", "background/native.js", "background/offers.js", "background/passkeys.js",
-  "content/core.js", "content/fields.js", "content/layer.js", "content/menu.js", "content/save.js", "content/passkeys.js", "content/codes.js", "passkeys.js",
-  "popup.html", "popup.css", "popup/ui.js", "popup/logins.js", "popup/generator.js", "popup/codes.js", "popup/settings.js", "popup/main.js",
+  "background/vault.js", "background/forms.js", "background/menus.js",
+  "content/core.js", "content/fields.js", "content/layer.js", "content/menu.js", "content/save.js", "content/passkeys.js", "content/codes.js",
+  "content/forms.js", "content/guard.js", "passkeys.js",
+  "popup.html", "popup.css", "popup/ui.js", "popup/logins.js", "popup/vault.js", "popup/generator.js", "popup/codes.js", "popup/settings.js", "popup/main.js",
   "fonts/comic-neue-400.woff2", "fonts/comic-neue-700.woff2",
   "icons/16.png", "icons/32.png", "icons/48.png", "icons/128.png", "icons/mark.png",
 ];
@@ -79,7 +81,7 @@ for (const key of ["version", "permissions", "content_scripts", "action", "comma
     throw new Error(`extension/manifest.json and extension/firefox/manifest.json differ in "${key}"`);
   }
 }
-const ALLOWED_PERMISSIONS = ["nativeMessaging", "activeTab", "storage", "alarms"];
+const ALLOWED_PERMISSIONS = ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus"];
 for (const permission of chromeSource.permissions ?? []) {
   if (!ALLOWED_PERMISSIONS.includes(permission)) {
     throw new Error(`the extension asks for "${permission}": only ${ALLOWED_PERMISSIONS.join(", ")} are needed`);

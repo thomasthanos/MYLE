@@ -18,6 +18,7 @@ pub mod icons;
 pub mod import;
 pub mod kinds;
 pub mod leaks;
+pub mod lookalike;
 mod merge;
 pub mod change;
 pub mod passkeys;
