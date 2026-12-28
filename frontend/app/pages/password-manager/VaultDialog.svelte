@@ -57,7 +57,7 @@
     csv: { title: "Export as CSV", icon: FileText, action: "Export…" },
     master: { title: "Change master password", icon: KeyRound, action: "Change" },
     recovery: { title: "New recovery code", icon: LifeBuoy, action: "Make a new code" },
-    deleteAll: { title: "Delete all passwords", icon: Trash2, action: "Delete all" },
+    deleteAll: { title: "Delete everything in the vault", icon: Trash2, action: "Delete all" },
     apple: { title: "Export for Apple Passwords", icon: FileText, action: "Export" },
   };
   const look = $derived(looks[dialog.kind]);
@@ -72,6 +72,15 @@
     }
   });
   const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  /** What the file holds: "42 logins", "40 logins and 2 other items". */
+  const holds = $derived.by(() => {
+    if (dialog.kind !== "import") return "";
+    const { count, logins } = dialog.preview;
+    const others = count - logins;
+    return [logins && plural(logins, "login"), others && plural(others, logins ? "other item" : "item")].filter(Boolean).join(" and ");
+  });
+  /** Whether anything is left behind by a file that has room only for logins. */
+  const onlyLogins = $derived(p.things === "logins" ? "" : " Nor are cards, notes and anything else that is not a login.");
   /** What comes along with the logins, for the preview. */
   const brings = $derived(
     dialog.kind === "import"
@@ -93,11 +102,11 @@
         await p.refresh();
         void p.syncNow();
         const parts = [
-          done.added && `${plural(done.added, "login")} added`,
+          done.added && `${plural(done.added, dialog.preview.logins === dialog.preview.count && !dialog.preview.backup ? "login" : "item")} added`,
           done.completed && `${done.completed} completed with what they lacked`,
           done.same && `${done.same} already there`,
         ].filter((part): part is string => !!part);
-        const title = parts.length ? `${parts.join(", ")}.` : "The file had no logins.";
+        const title = parts.length ? `${parts.join(", ")}.` : "There was nothing in the file.";
         if (done.added || done.completed) toast.success({ title: "Import done", detail: title });
         else toast.info(title);
         void p.show({ kind: "none" });
@@ -158,7 +167,7 @@
       <PasswordInput label="Backup password" data-autofocus bind:value={backupPassword} />
     {:else if dialog.preview.count}
       <p>
-        <strong>{plural(dialog.preview.count, "login")}</strong>{brings && `, with ${brings}`}. Those you have already are not added twice; they only get what they lack.
+        <strong>{holds}</strong>{brings && `, with ${brings}`}. Those you have already are not added twice; they only get what they lack.
       </p>
       <ul class="sample">
         {#each dialog.preview.sample as [title, user], i (i)}<li><span>{title}</span><small>{user}</small></li>{/each}
@@ -168,10 +177,10 @@
         <Banner tone="info" title="Left out">{dialog.preview.leftOut.join(", ")}: the vault has no place for them.</Banner>
       {/if}
     {:else}
-      <Banner tone="warn" title="There are no logins in this file">{dialog.preview.leftOut.join(", ")}</Banner>
+      <Banner tone="warn" title="There is nothing to import in this file">{dialog.preview.leftOut.join(", ")}</Banner>
     {/if}
   {:else if dialog.kind === "export"}
-    <p>Every login in one file, encrypted with a password you choose now. Import it in MYLE on any PC to get them back.</p>
+    <p>Everything in your vault in one file, encrypted with a password you choose now. Import it in MYLE on any PC to get them back.</p>
     <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
     <NewPassword label="Password for this backup" hint="Different from your master password, and one you will still find in a few years." bind:value={fresh} bind:ready={freshReady} />
   {:else if dialog.kind === "csv"}
@@ -179,12 +188,12 @@
       <Banner tone="warn" title="Delete it as soon as you have imported it">Anyone who opens this file can read every password.</Banner>
       <p class="path selectable">{exported}</p>
     {:else}
-      <p>For moving to another password manager: nearly all of them import it. Passkeys are not in it.</p>
+      <p>For moving to another password manager: nearly all of them import it. Passkeys are not in it.{onlyLogins}</p>
       <Banner tone="warn" title="The file is not encrypted">Anyone who opens it can read every password. To keep a copy of your vault, save an encrypted backup instead.</Banner>
       <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
     {/if}
   {:else if dialog.kind === "master"}
-    <p>Your logins stay as they are, and every device of yours takes the new password with its next sync.</p>
+    <p>What is in the vault stays as it is, and every device of yours takes the new password with its next sync.</p>
     <PasswordInput label="Current master password" autocomplete="current-password" data-autofocus bind:value={master} />
     <NewPassword label="New master password" bind:value={fresh} bind:ready={freshReady} />
   {:else if dialog.kind === "recovery"}
@@ -197,7 +206,7 @@
     {/if}
   {:else if dialog.kind === "deleteAll"}
     <p>
-      Removes every password from this {DEVICE}, your account and every device that syncs with it. They stay in Recently deleted for 30 days.
+      Removes everything in the vault from this {DEVICE}, your account and every device that syncs with it. They stay in Recently deleted for 30 days.
       {#if !withPasskeys && p.counts.passkeys}Logins with a passkey stay, with the passkey; their password goes for good.{/if}
     </p>
     {#if !MOBILE}
@@ -214,7 +223,7 @@
     <PasswordInput label="Your master password" autocomplete="current-password" bind:value={master} />
     <label class="typed">Type DELETE to confirm<input class="input" bind:value={typed} autocapitalize="characters" autocomplete="off" spellcheck="false" /></label>
   {:else}
-    <p>Makes a CSV in the layout Apple Passwords imports and opens the share sheet. Choose <strong>Save to Files</strong>, then in the Passwords app: <strong>⋯ › Import Passwords</strong> (or Settings › Apps › Passwords › Import) and pick the file.</p>
+    <p>Makes a CSV in the layout Apple Passwords imports and opens the share sheet. Choose <strong>Save to Files</strong>, then in the Passwords app: <strong>⋯ › Import Passwords</strong> (or Settings › Apps › Passwords › Import) and pick the file.{onlyLogins}</p>
     <Banner tone="warn" title="The file is not encrypted">Delete it from Files right after the import. Passkeys are not included: iOS only moves passkeys between password managers itself.</Banner>
     <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
   {/if}
@@ -229,7 +238,7 @@
       <button type="button" class="btn" onclick={onclose} disabled={working}>Cancel</button>
       <button type="submit" class="btn" class:primary={dialog.kind !== "deleteAll"} class:danger={dialog.kind === "deleteAll"} disabled={working || !ready}>
         {#if working}<LoaderCircle size={14} class="spin" />{/if}
-        {dialog.kind === "recovery" && code !== null ? "Use this code" : dialog.kind === "import" && !dialog.preview.backup ? `Import ${plural(dialog.preview.count, "login")}` : look.action}
+        {dialog.kind === "recovery" && code !== null ? "Use this code" : dialog.kind === "import" && !dialog.preview.backup ? `Import ${plural(dialog.preview.count, dialog.preview.logins === dialog.preview.count ? "login" : "item")}` : look.action}
       </button>
     {/if}
   {/snippet}

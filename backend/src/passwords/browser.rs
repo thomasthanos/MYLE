@@ -1572,11 +1572,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
         }
         Request::Fill { id, url } => {
             let page = page_address(url).ok_or("insecure")?;
-            let entry = vault.summary(id)?.ok_or("notFound")?;
-            // Only for the site it was saved for, whatever the page asks.
-            if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
-                return Err("wrongSite".to_string());
-            }
+            let entry = login_for(vault, id, &page)?;
             let password = vault.password(id)?;
             vault.touch();
             Ok(json!({ "ok": true, "username": entry.username, "password": password.as_str() }))
@@ -1598,10 +1594,9 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             let key = super::totp::Totp::parse(secret).map_err(|_| "badKey".to_string())?;
             let saved = match id {
                 Some(id) => {
-                    let entry = vault.summary(id)?.ok_or("notFound")?;
-                    // A login of this site; one that has a key already is changed only from its own host, as with a password.
-                    let fit = entry.urls.iter().filter_map(|u| fits(u, &page)).max().ok_or("wrongSite")?;
-                    if entry.has_totp && !fit {
+                    let entry = login_for(vault, id, &page)?;
+                    // One that has a key already is changed only from its own host, as with a password.
+                    if entry.has_totp && !entry.urls.iter().any(|u| fits(u, &page) == Some(true)) {
                         return Err("wrongSite".to_string());
                     }
                     vault.set_totp(id, &key)?;
@@ -1618,11 +1613,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
         }
         Request::Totp { id, url } => {
             let page = page_address(url).ok_or("insecure")?;
-            let entry = vault.summary(id)?.ok_or("notFound")?;
-            // The same rule as a password: only on the site it is saved for.
-            if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
-                return Err("wrongSite".to_string());
-            }
+            login_for(vault, id, &page)?;
             let code = vault.totp(id).map_err(|_| "noTotp".to_string())?.now();
             vault.touch();
             Ok(json!({ "ok": true, "code": code.code, "remaining": code.remaining, "period": code.period }))
@@ -1663,10 +1654,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             let existing = match id {
                 // The one the user chose on the card: any login of this website.
                 Some(id) => {
-                    let entry = vault.summary(id)?.ok_or("notFound")?;
-                    if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
-                        return Err("wrongSite".into());
-                    }
+                    login_for(vault, id, &page)?;
                     Some(id.clone())
                 }
                 None if *fresh => None,
@@ -1686,7 +1674,10 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                         notes: e.notes,
                         favorite: e.favorite,
                         folder: e.folder,
+                        kind: String::new(),
                         totp: None,
+                        fields: None,
+                        tags: None,
                     }
                 }
                 None => EntryInput {
@@ -1702,7 +1693,10 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                     notes: String::new(),
                     favorite: false,
                     folder: String::new(),
+                    kind: String::new(),
                     totp: None,
+                    fields: None,
+                    tags: None,
                 },
             };
             vault.save(&input)?;
@@ -1720,6 +1714,15 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             unreachable!("answered by passkey_reply")
         }
     }
+}
+/// Login `id`, only for the website it was saved for, whatever the page asks;
+/// never a card or a note.
+fn login_for(vault: &mut super::vault::Vault, id: &str, page: &PageAddress) -> Result<super::vault::Summary, String> {
+    let entry = vault.summary(id)?.filter(|entry| entry.kind == super::kinds::LOGIN).ok_or("notFound")?;
+    if !entry.urls.iter().any(|u| fits(u, page).is_some()) {
+        return Err("wrongSite".to_string());
+    }
+    Ok(entry)
 }
 /// The logins saved for the page's website, those of its own host first, then
 /// by name.
@@ -1761,10 +1764,7 @@ fn never_name(page: &PageAddress) -> String {
 /// the page's site, by the same rule as filling it.
 fn copy_text(vault: &mut super::vault::Vault, id: &str, url: &str, field: &str) -> Result<Zeroizing<String>, String> {
     let page = page_address(url).ok_or("insecure")?;
-    let entry = vault.summary(id)?.ok_or("notFound")?;
-    if !entry.urls.iter().any(|u| fits(u, &page).is_some()) {
-        return Err("wrongSite".to_string());
-    }
+    let entry = login_for(vault, id, &page)?;
     let text = match field {
         "username" if !entry.username.is_empty() => Zeroizing::new(entry.username),
         "password" if entry.has_password => vault.password(id)?,
@@ -2494,6 +2494,27 @@ mod tests {
         let fresh = asked(&mut vault, json!({ "type": "save", "url": "https://example.com/", "username": "ana", "password": "third", "title": "Ana at work", "fresh": true }));
         assert_eq!(fresh["updated"], false);
         assert!(vault.summaries().unwrap().iter().any(|login| login.title == "Ana at work"));
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn a_website_never_hears_of_anything_but_logins() {
+        let (path, mut vault) = browser_vault();
+        let url = "https://shop.example/";
+        let card: EntryInput = serde_json::from_value(json!({
+            "kind": "card", "title": "Shop card", "urls": [url], "fields": [{ "id": "card.number", "value": "4111111111111111" }],
+        })).unwrap();
+        let card = vault.save(&card).unwrap();
+        assert_eq!(asked(&mut vault, json!({ "type": "logins", "url": url }))["logins"], json!([]));
+        for request in [
+            json!({ "type": "fill", "id": card, "url": url }),
+            json!({ "type": "totp", "id": card, "url": url }),
+            json!({ "type": "saveTotp", "id": card, "url": url, "secret": "JBSWY3DPEHPK3PXP" }),
+            json!({ "type": "save", "id": card, "url": url, "username": "me", "password": "pw" }),
+        ] {
+            assert_eq!(asked(&mut vault, request.clone())["error"], "notFound", "{request}");
+        }
+        assert_eq!(copy_text(&mut vault, &card, url, "card.number").unwrap_err(), "notFound");
+        assert_eq!(vault.field(&card, "card.number").unwrap().as_str(), "4111111111111111");
         let _ = std::fs::remove_file(path);
     }
     #[test]

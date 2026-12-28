@@ -1,10 +1,11 @@
 //! One login changed on two devices since they last agreed. Each field goes
 //! on its own: what only one side changed is that side's, whichever was
-//! saved last. Both sides' passwords, notes, websites, programs and passkeys
-//! are kept.
+//! saved last. Both sides' passwords, notes, websites, programs, passkeys,
+//! fields and tags are kept.
 
 use zeroize::Zeroize;
 
+use crate::kinds::Field;
 use crate::passkeys::same_credential;
 use crate::vault::{Entry, HISTORY, OldPassword};
 
@@ -31,6 +32,7 @@ pub fn entries(base: Option<&Entry>, ours: Entry, theirs: Entry) -> Entry {
         }
     }
     Entry {
+        kind: text(|e| &e.kind),
         title: text(|e| &e.title),
         username: text(|e| &e.username),
         history: history(base, &new, &old, &password),
@@ -44,6 +46,8 @@ pub fn entries(base: Option<&Entry>, ours: Entry, theirs: Entry) -> Entry {
         passkeys: list(base.map(|b| &b.passkeys), &new.passkeys, &old.passkeys, |a, b| {
             same_credential(&a.credential_id, &b.credential_id)
         }),
+        fields: fields(base.map(|b| &b.fields), &new.fields, &old.fields),
+        tags: list(base.map(|b| &b.tags), &new.tags, &old.tags, |a, b| a.to_lowercase() == b.to_lowercase()),
         created_at: match (new.created_at, old.created_at) {
             (0, at) | (at, 0) => at,
             (a, b) => a.min(b),
@@ -58,6 +62,24 @@ fn list<T: Clone>(base: Option<&Vec<T>>, new: &[T], old: &[T], same: impl Fn(&T,
     let had = |item: &T| base.is_some_and(|b| b.iter().any(|x| same(x, item)));
     let mut out: Vec<T> = new.iter().filter(|item| old.iter().any(|x| same(x, item)) || !had(item)).cloned().collect();
     out.extend(old.iter().filter(|item| !new.iter().any(|x| same(x, item)) && !had(item)).cloned());
+    out
+}
+
+/// Each field on its own: what only one side changed is that side's, and when
+/// both did, the later one stands. A field one side removed goes, unless the
+/// other changed it since.
+fn fields(base: Option<&Vec<Field>>, new: &[Field], old: &[Field]) -> Vec<Field> {
+    let find = |all: &[Field], id: &str| all.iter().find(|field| field.id == id).cloned();
+    let as_before = |field: &Field| base.is_some_and(|fields| fields.contains(field));
+    let mut out: Vec<Field> = Vec::with_capacity(new.len());
+    for field in new {
+        match find(old, &field.id) {
+            Some(theirs) if as_before(field) => out.push(theirs),
+            None if as_before(field) => {}
+            _ => out.push(field.clone()),
+        }
+    }
+    out.extend(old.iter().filter(|field| find(new, &field.id).is_none() && !as_before(field)).cloned());
     out
 }
 
@@ -182,6 +204,40 @@ mod tests {
         assert_eq!(merged.password, "theirs");
         assert_eq!(merged.history[0].password, "ours");
         assert_eq!(merged.notes, "written there\n\nwritten here");
+    }
+
+    #[test]
+    fn each_field_and_tag_goes_its_own_way() {
+        let field = |id: &str, value: &str| Field { id: id.into(), name: String::new(), value: value.into(), hidden: false };
+        let base = Entry {
+            kind: "card".into(),
+            fields: vec![field("card.holder", "Ana"), field("card.expiry", "01/2027"), field("card.pin", "1"), field("a", "1"), field("b", "1")],
+            tags: vec!["Bank".into(), "Old".into()],
+            ..before()
+        };
+        // Here: a new PIN, `a` removed, `b` changed. There, later: a new expiry, `b` removed, `c` added.
+        let ours = Entry {
+            fields: vec![field("card.holder", "Ana"), field("card.expiry", "01/2027"), field("card.pin", "2"), field("b", "2")],
+            tags: vec!["Bank".into(), "Old".into(), "Trips".into()],
+            updated_at: 20,
+            ..base.clone()
+        };
+        let theirs = Entry {
+            fields: vec![field("card.holder", "Ana"), field("card.expiry", "01/2031"), field("card.pin", "1"), field("a", "1"), field("c", "1")],
+            tags: vec!["bank".into()],
+            updated_at: 30,
+            ..base.clone()
+        };
+        for merged in [entries(Some(&base), ours.clone(), theirs.clone()), entries(Some(&base), theirs.clone(), ours.clone())] {
+            let mut kept: Vec<_> = merged.fields.iter().map(|f| (f.id.as_str(), f.value.as_str())).collect();
+            kept.sort();
+            assert_eq!(kept, [("b", "2"), ("c", "1"), ("card.expiry", "01/2031"), ("card.holder", "Ana"), ("card.pin", "2")]);
+            assert_eq!(merged.tags, ["bank", "Trips"]);
+            assert_eq!(merged.kind, "card");
+        }
+        let unknown = entries(None, ours, theirs);
+        assert_eq!(unknown.fields.len(), 6, "nothing is dropped when nobody knows what was there before");
+        assert_eq!(unknown.fields.iter().find(|f| f.id == "card.pin").unwrap().value, "1", "the later one stands");
     }
 
     #[test]

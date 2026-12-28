@@ -14,6 +14,7 @@ pub mod generator;
 pub mod http;
 pub mod icons;
 pub mod import;
+pub mod kinds;
 pub mod leaks;
 mod merge;
 pub mod passkeys;

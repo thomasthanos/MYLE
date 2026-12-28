@@ -9,6 +9,8 @@
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import Lock from "@lucide/svelte/icons/lock";
   import Plus from "@lucide/svelte/icons/plus";
+  import Shapes from "@lucide/svelte/icons/shapes";
+  import Tag from "@lucide/svelte/icons/tag";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import ShieldAlert from "@lucide/svelte/icons/shield-alert";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
@@ -25,9 +27,11 @@
   import { passwordsApi as api } from "./api";
   import BrowserFilling from "./BrowserFilling.svelte";
   import EntryEditor from "./EntryEditor.svelte";
+  import EntryIcon from "./EntryIcon.svelte";
   import EntryView from "./EntryView.svelte";
   import Generator from "./Generator.svelte";
   import ImportGuide from "./ImportGuide.svelte";
+  import { KINDS, kindOf } from "./kinds";
   import LoginList from "./LoginList.svelte";
   import Overview from "./Overview.svelte";
   import RecentlyDeleted from "./RecentlyDeleted.svelte";
@@ -44,6 +48,8 @@
   let browserOpen = $state(false);
   let choosing = $state(false);
   let foldersOpen = $state(false);
+  let kindsOpen = $state(false);
+  let tagsOpen = $state(false);
   /** The keys that fill Windows programs; null when others hold them, undefined until known. */
   let hotkey = $state<string | null | undefined>(undefined);
 
@@ -60,6 +66,10 @@
   /** A filter with nothing in it is left out, unless it is the one chosen. */
   const shownFilters = $derived(filters.filter((f) => f.id === "all" || p.counts[f.id] > 0 || p.filter === f.id));
   const inFolder = $derived((folder: string) => p.entries.filter((entry) => entry.folder === folder).length);
+  const withTag = $derived((tag: string) => p.entries.filter((entry) => entry.tags.some((had) => had.toLowerCase() === tag.toLowerCase())).length);
+  /** The kinds there are, in the order they are always in; an unknown one last. */
+  const kindsHere = $derived([...KINDS.map((spec) => spec.id as string).filter((id) => p.kinds.has(id)), ...[...p.kinds.keys()].filter((id) => !KINDS.some((spec) => spec.id === id))]);
+  const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
   const folderLabel = $derived(p.folder === null ? "All folders" : p.folder || "No folder");
 
   /** Something else has the keyboard: a dialog, or a field being typed in. */
@@ -76,7 +86,7 @@
     });
   }
 
-  /** Ctrl+F or / searches, Ctrl+N adds a login. */
+  /** Ctrl+F or / searches, Ctrl+N adds one more. */
   function onWindowKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.altKey || event.shiftKey) return;
     const ctrl = event.ctrlKey || event.metaKey;
@@ -90,7 +100,7 @@
       void search();
     } else if (ctrl && key === "n" && !busyElsewhere(event.target)) {
       event.preventDefault();
-      void p.show({ kind: "edit", id: null });
+      add();
     }
   }
 
@@ -120,6 +130,11 @@
     }
   }
 
+  /** A new one of what the list shows, unless it shows everything. */
+  function add(of?: string) {
+    void p.show({ kind: "edit", id: null, of: of ?? (p.kind && KINDS.some((spec) => spec.id === p.kind) ? p.kind : "login") });
+  }
+
   function pickFolder(folder: string | null) {
     p.folder = folder;
     foldersOpen = false;
@@ -139,8 +154,23 @@
     <ImportGuide onpick={pickImport} {choosing} />
   {:else}
     <div class="toolbar">
-      <SearchField label="Search logins" placeholder={MOBILE ? "Search logins" : "Search names, user names, websites, notes"} keys={MOBILE ? undefined : ["Ctrl", "F"]} bind:value={p.query} bind:input={searchInput} onkeydown={onSearchKeydown} />
-      <button class="btn" class:primary={!p.windowsTarget} title={MOBILE ? "New login" : "New login (Ctrl+N)"} aria-label="New login" onclick={() => p.show({ kind: "edit", id: null })}><Plus size={15} /> <span class="label">New login</span></button>
+      <SearchField label="Search {p.things}" placeholder={MOBILE ? `Search ${p.things}` : "Search names, user names, websites, notes, tags"} keys={MOBILE ? undefined : ["Ctrl", "F"]} bind:value={p.query} bind:input={searchInput} onkeydown={onSearchKeydown} />
+      <Popover align="end">
+        {#snippet trigger({ toggle, open })}
+          <button class="btn new" class:primary={!p.windowsTarget} title="Add a login, a card, a note…" aria-label="New" aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Plus size={15} /> <span class="label">New</span> <ChevronDown class="label" size={13} /></button>
+        {/snippet}
+        {#snippet children({ close })}
+          <div class="menu kinds" role="menu" aria-label="What to add">
+            {#each KINDS as spec (spec.id)}
+              <button class="menu-item" role="menuitem" onclick={() => (close(), add(spec.id))}>
+                <EntryIcon entry={{ title: spec.one, urls: [], kind: spec.id === "login" ? "new-login" : spec.id }} size={30} />
+                <span class="kind-text"><strong>{capital(spec.one)}</strong><small>{spec.about}</small></span>
+                {#if !MOBILE && (p.kind ?? "login") === spec.id}<span class="hint">Ctrl N</span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/snippet}
+      </Popover>
       <Popover align="end">
         {#snippet trigger({ toggle })}<button class="btn square" title="Password generator" aria-label="Password generator" onclick={toggle}><Sparkles size={16} /></button>{/snippet}
         {#snippet children()}<div class="menu"><Generator /></div>{/snippet}
@@ -151,13 +181,13 @@
           {#snippet children({ close })}
             <div class="menu">
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "check"))}><ShieldCheck size={15} /> Security check</button>
-              <button class="menu-item" onclick={() => (close(), (p.selecting = true))}><ListChecks size={15} /> Select logins</button>
+              <button class="menu-item" onclick={() => (close(), (p.selecting = true))}><ListChecks size={15} /> Select {p.things}</button>
               <button class="menu-item" onclick={() => (close(), p.setWebsiteIcons(!p.websiteIcons))}><Image size={15} /> {p.websiteIcons ? "Hide website icons" : "Show website icons"}</button>
               <!-- A phone's master password, quick unlock and lock time are in Settings. -->
               <button class="menu-item" onclick={() => (close(), (shell.settingsOpen = true))}><SettingsIcon size={15} /> Settings…</button>
               {#if IOS}<button class="menu-item" onclick={() => (close(), (dialog = { kind: "apple" }))}><Upload size={15} /> Export for Apple Passwords…</button>{/if}
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "deleted"))}><Trash2 size={15} /> Recently deleted</button>
-              <button class="menu-item danger" onclick={() => (close(), (dialog = { kind: "deleteAll" }))}><Trash2 size={15} /> Delete all passwords…</button>
+              <button class="menu-item danger" onclick={() => (close(), (dialog = { kind: "deleteAll" }))}><Trash2 size={15} /> Delete everything…</button>
             </div>
           {/snippet}
         </Popover>
@@ -182,7 +212,7 @@
       </Banner>
     {/if}
     {#if p.damaged > 0}
-      <Banner tone="warn" title="{p.damaged} {p.damaged === 1 ? 'login does' : 'logins do'} not open with this vault's key">
+      <Banner tone="warn" title="{p.damaged} {p.damaged === 1 ? 'item does' : 'items do'} not open with this vault's key">
         {p.damaged === 1 ? "It was" : "They were"} damaged or changed outside MYLE, so {p.damaged === 1 ? "it is" : "they are"} left out and never filled. Import a backup to get {p.damaged === 1 ? "it" : "them"} back.
       </Banner>
     {/if}
@@ -192,6 +222,36 @@
       {#each shownFilters as f (f.id)}
         <button class="chip" class:active={p.filter === f.id} aria-pressed={p.filter === f.id} title={f.title} onclick={() => (p.filter = f.id)}>{f.label} <span class="count">{p.counts[f.id]}</span></button>
       {/each}
+      {#if kindsHere.length > 1 || p.kind}
+        <Popover bind:open={kindsOpen}>
+          {#snippet trigger({ toggle, open })}
+            <button class="chip" class:active={p.kind !== null} aria-haspopup="listbox" aria-expanded={open} onclick={toggle}><Shapes size={13} /> {p.kind === null ? "All types" : capital(kindOf(p.kind).many)} <ChevronDown size={13} /></button>
+          {/snippet}
+          {#snippet children()}
+            <div class="menu folders" role="listbox" aria-label="Type">
+              <button class="menu-item" class:active={p.kind === null} role="option" aria-selected={p.kind === null} onclick={() => ((p.kind = null), (kindsOpen = false))}>All types <span class="hint">{p.entries.length}</span></button>
+              {#each kindsHere as kind (kind)}
+                <button class="menu-item" class:active={p.kind === kind} role="option" aria-selected={p.kind === kind} onclick={() => ((p.kind = kind), (kindsOpen = false))}><span class="name">{capital(kindOf(kind).many)}</span> <span class="hint">{p.kinds.get(kind)}</span></button>
+              {/each}
+            </div>
+          {/snippet}
+        </Popover>
+      {/if}
+      {#if p.tags.length}
+        <Popover bind:open={tagsOpen}>
+          {#snippet trigger({ toggle, open })}
+            <button class="chip" class:active={p.tag !== null} aria-haspopup="listbox" aria-expanded={open} onclick={toggle}><Tag size={13} /> {p.tag ?? "All tags"} <ChevronDown size={13} /></button>
+          {/snippet}
+          {#snippet children()}
+            <div class="menu folders" role="listbox" aria-label="Tag">
+              <button class="menu-item" class:active={p.tag === null} role="option" aria-selected={p.tag === null} onclick={() => ((p.tag = null), (tagsOpen = false))}>All tags</button>
+              {#each p.tags as tag (tag)}
+                <button class="menu-item" class:active={p.tag === tag} role="option" aria-selected={p.tag === tag} onclick={() => ((p.tag = tag), (tagsOpen = false))}><Tag size={14} /> <span class="name">{tag}</span> <span class="hint">{withTag(tag)}</span></button>
+              {/each}
+            </div>
+          {/snippet}
+        </Popover>
+      {/if}
       {#if p.folders.length}
         <Popover bind:open={foldersOpen}>
           {#snippet trigger({ toggle, open })}
@@ -217,10 +277,10 @@
       <div class="list glass"><LoginList bind:this={list} onabove={() => searchInput?.focus()} /></div>
       <div class="panel glass">
         {#if p.panel.kind !== "none"}
-          <button class="back" onclick={() => p.show({ kind: "none" })}><ArrowLeft size={15} /> All logins</button>
+          <button class="back" onclick={() => p.show({ kind: "none" })}><ArrowLeft size={15} /> All {p.things}</button>
         {/if}
         {#if p.panel.kind === "edit"}
-          {#key p.panel.id}<EntryEditor id={p.panel.id} />{/key}
+          {#key `${p.panel.id}:${p.panel.of ?? ""}`}<EntryEditor id={p.panel.id} />{/key}
         {:else}
           <div class="panel-scroll">
             {#if p.panel.kind === "view"}
@@ -259,6 +319,14 @@
   .menu:has(> .menu-item) { min-width: 210px; }
 
   .menu-item.danger { color: var(--danger); }
+
+  .kinds { min-width: 300px; }
+
+  .kind-text { display: grid; min-width: 0; padding: 2px 0; }
+
+  .kind-text strong { font-weight: 600; line-height: 1.3; }
+
+  .kind-text small { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.35; }
 
   .folders { max-height: min(380px, 60vh); overflow-y: auto; }
 
@@ -299,9 +367,9 @@
   }
 
   @container vault (max-width: 560px) {
-    .toolbar .label { display: none; }
+    .toolbar :global(.label) { display: none; }
 
-    .toolbar .btn.primary { width: var(--field-h); padding: 0; }
+    .toolbar .btn.new { width: var(--field-h); padding: 0; }
   }
 
   /* A phone: rows and bars a finger can hit, whatever the screen's height. */
@@ -317,7 +385,7 @@
 
   :global(html.mobile) .split { min-height: 0; }
 
-  /* An open entry has the whole screen; "All logins" goes back. */
+  /* An open entry has the whole screen; the button above it goes back. */
   :global(html.mobile) .vault:has(.split.has-selection) > .toolbar,
   :global(html.mobile) .vault:has(.split.has-selection) > .filters { display: none; }
 

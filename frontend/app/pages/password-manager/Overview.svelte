@@ -1,5 +1,5 @@
 <script lang="ts">
-  /* What the vault shows while no login is open: how it stands, and what could be done next. */
+  /* What the vault shows while nothing in it is open: how it stands, and what could be done next. */
   import type { Component } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -11,6 +11,7 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import { ago } from "../../../lib/format";
   import { MOBILE } from "../../../lib/platform";
+  import { KINDS } from "./kinds";
   import { passwords as p } from "./state.svelte";
 
   let { onbrowser, onbackup }: { onbrowser: () => void; onbackup: () => void } = $props();
@@ -20,7 +21,7 @@
 
   const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
   const inside = $derived(
-    [plural(p.counts.all, "login"), p.counts.totp && plural(p.counts.totp, "2FA key"), p.counts.passkeys && plural(p.counts.passkeys, "passkey")].filter(Boolean).join(" · "),
+    [...KINDS.map((spec) => { const count = p.kinds.get(spec.id); return count && plural(count, spec.one, spec.many); }), p.counts.totp && plural(p.counts.totp, "2FA key"), p.counts.passkeys && plural(p.counts.passkeys, "passkey")].filter(Boolean).join(" · "),
   );
   const rows = $derived.by((): Row[] => {
     const urgent = p.findings.urgent;
@@ -45,7 +46,7 @@
         { icon: Globe, title: "Browser filling", text: "Fill and save logins on websites", tone: "plain", run: onbrowser },
       );
     }
-    out.push({ icon: Trash2, title: "Recently deleted", text: "Bring a login back within 30 days", tone: "plain", run: () => void p.show({ kind: "none" }, "deleted") });
+    out.push({ icon: Trash2, title: "Recently deleted", text: "Bring something back within 30 days", tone: "plain", run: () => void p.show({ kind: "none" }, "deleted") });
     return out;
   });
 </script>
@@ -66,7 +67,7 @@
         </button>
       {/each}
     </div>
-    <p class="hint">Choose a login from the list to see it, or press <kbd>Ctrl</kbd> <kbd>N</kbd> for a new one.</p>
+    <p class="hint">Choose one from the list to see it, or press <kbd>Ctrl</kbd> <kbd>N</kbd> for a new login. Cards, notes and the rest are under New.</p>
   {:else}
     <div class="intro">
       <h2>Start with one login</h2>

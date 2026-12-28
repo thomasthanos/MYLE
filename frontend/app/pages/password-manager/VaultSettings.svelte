@@ -74,13 +74,13 @@
 
   <h3>Backup and moving</h3>
   <section class="rows glass">
-    {@render row(Archive, "Encrypted backup", p.lastBackupAt ? `Last saved ${ago(p.lastBackupAt)}.` : "None saved yet. One file with every login, under a password of its own.", backup)}
+    {@render row(Archive, "Encrypted backup", p.lastBackupAt ? `Last saved ${ago(p.lastBackupAt)}.` : "None saved yet. One file with everything in the vault, under a password of its own.", backup)}
     {#snippet backup()}<button class="btn" class:primary={p.backupDue !== null} onclick={() => ondialog({ kind: "export" })}>Save a backup…</button>{/snippet}
     {@render row(BellRing, "Remind me", "When the last backup gets this old.", reminder)}
     {#snippet reminder()}<Select ariaLabel="Remind me of a backup" align="end" minWidth="130px" options={reminders} value={String(p.backupReminderDays)} onchange={(days) => p.setBackupReminder(Number(days))} />{/snippet}
     {@render row(Download, "Import passwords", "From your browser, another password manager, or a MYLE backup.", importing)}
     {#snippet importing()}<button class="btn" onclick={() => p.show({ kind: "none" }, "import")}>Import…</button>{/snippet}
-    {@render row(FileText, "Export as CSV", "For another password manager. Not encrypted: anyone who opens the file can read it.", csv)}
+    {@render row(FileText, "Export as CSV", "Your logins, for another password manager. Not encrypted: anyone who opens the file can read it.", csv)}
     {#snippet csv()}<button class="btn" onclick={() => ondialog({ kind: "csv" })}>Export…</button>{/snippet}
   </section>
 
@@ -96,9 +96,9 @@
 
   <h3>Deleting</h3>
   <section class="rows glass">
-    {@render row(Undo2, "Recently deleted", "Logins stay here for 30 days before they go for good.", deleted)}
+    {@render row(Undo2, "Recently deleted", "What you delete stays here for 30 days before it goes for good.", deleted)}
     {#snippet deleted()}<button class="btn" onclick={() => p.show({ kind: "none" }, "deleted")}>Open</button>{/snippet}
-    {@render row(Trash2, "Delete all passwords", "From this PC, your account and every device that syncs with it.", all)}
+    {@render row(Trash2, "Delete everything", "From this PC, your account and every device that syncs with it.", all)}
     {#snippet all()}<button class="btn" disabled={!p.entries.length} onclick={() => ondialog({ kind: "deleteAll" })}>Delete all…</button>{/snippet}
   </section>
 </SubScreen>

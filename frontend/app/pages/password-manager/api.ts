@@ -24,6 +24,8 @@ export type Mishap = { kind: "restored"; at: number } | { kind: "lost" };
 /** A deleted login that can still be brought back. */
 export interface DeletedEntry {
   id: string;
+  /** What it is (`kinds.ts`). */
+  kind: string;
   title: string;
   username: string;
   urls: string[];
@@ -42,8 +44,32 @@ export interface AppLink {
   exe: string;
   name: string;
 }
+/** A field of an entry: its kind's own (`card.number`, `kinds.ts`) or the user's. */
+export interface FieldInfo {
+  id: string;
+  /** The user's name for it; empty for the kind's own. */
+  name: string;
+  /** null: a secret one, which `reveal` gives. */
+  value: string | null;
+  hidden: boolean;
+}
+/** The same, to save. `value` null keeps the saved one; `id` empty: a new one of the user's. */
+export type FieldInput = FieldInfo;
+/** What a card's number says about it. */
+interface CardInfo {
+  /** `visa`, `mastercard`…; empty when unknown. */
+  brand: string;
+  last4: string;
+}
+/** A QR code to draw: an SVG path in a `size` by `size` box. */
+export interface DrawnQr {
+  size: number;
+  path: string;
+}
 export interface Summary {
   id: string;
+  /** `login`, `card`, `note`… (`kinds.ts`). */
+  kind: string;
   title: string;
   username: string;
   urls: string[];
@@ -62,6 +88,9 @@ export interface Summary {
   hasTotp: boolean;
   /** Its passkeys (never their keys). */
   passkeys: PasskeyInfo[];
+  fields: FieldInfo[];
+  tags: string[];
+  card: CardInfo | null;
 }
 /** A passkey a login holds, as the page sees it. */
 interface PasskeyInfo {
@@ -104,6 +133,8 @@ export interface OldPassword {
 }
 export interface EntryInput {
   id?: string;
+  /** What a new one is; one that is there stays what it is. */
+  kind?: string;
   title: string;
   username: string;
   /** Leave out to keep the saved one. */
@@ -115,6 +146,9 @@ export interface EntryInput {
   folder: string;
   /** The 2FA key or its otpauth:// link; leave out to keep it, "" removes it. */
   totp?: string;
+  /** All it is to have; leave out to keep them as they are. */
+  fields?: FieldInput[];
+  tags?: string[];
 }
 export interface GeneratorOptions {
   /** Random characters, or random words (older apps know only the first). */
@@ -207,12 +241,14 @@ export interface ImportPreview {
   /** The app's own backup: needs its password first. */
   backup: boolean;
   count: number;
+  /** How many of them are logins; the rest are cards, notes and identities. */
+  logins: number;
   sample: [string, string][];
   /** Logins that bring a 2FA key, passkeys or earlier passwords along. */
   withTotp: number;
   withPasskeys: number;
   withHistory: number;
-  /** What the vault has no place for: "3 cards". */
+  /** What the vault has no place for: "3 SSH keys". */
   leftOut: string[];
 }
 interface ImportResult {
@@ -253,9 +289,13 @@ export interface PasswordsApi {
   setWebsiteIcons(on: boolean): Promise<void>;
   onIcon(handler: (icon: WebsiteIcon) => void): Promise<() => void>;
   list(): Promise<Summary[]>;
-  reveal(id: string): Promise<string>;
+  /** The password, or the value of one of its fields. */
+  reveal(id: string, field?: string): Promise<string>;
   history(id: string): Promise<OldPassword[]>;
-  copy(id: string, field: "password" | "username" | "totp"): Promise<void>;
+  /** "password", "username", "totp", or one of its fields by id. */
+  copy(id: string, field: string): Promise<void>;
+  /** The QR code a phone joins the entry's Wi-Fi network with. */
+  wifiQr(id: string): Promise<DrawnQr>;
   totp(id: string): Promise<TotpCode>;
   totpCheck(text: string): Promise<TotpInfo>;
   /** The otpauth:// link in a QR code on the clipboard. */
@@ -297,7 +337,7 @@ export interface PasswordsApi {
   exportCsv(master: string): Promise<string | null>;
   /** Deletes the CSV just exported. */
   exportCsvDelete(): Promise<void>;
-  /** "Delete all passwords" (the master password again); passkeys stay unless asked. */
+  /** Empties the vault (the master password again); passkeys stay unless asked. */
   deleteAll(master: string, withPasskeys: boolean): Promise<DeleteAllResult>;
   /** iPhone: a CSV for Apple Passwords through the share sheet. True when shared. */
   exportApple(master: string): Promise<boolean>;
@@ -363,9 +403,10 @@ const tauriApi: PasswordsApi = {
   setWebsiteIcons: (on) => invoke("passwords_set_website_icons", { on }),
   onIcon: (handler) => listen<WebsiteIcon>("passwords-icon", (event) => handler(event.payload)),
   list: () => invoke("passwords_list"),
-  reveal: (id) => invoke("passwords_reveal", { id }),
+  reveal: (id, field) => invoke("passwords_reveal", { id, field }),
   history: (id) => invoke("passwords_history", { id }),
   copy: (id, field) => invoke("passwords_copy", { id, field }),
+  wifiQr: (id) => invoke("passwords_wifi_qr", { id }),
   totp: (id) => invoke("passwords_totp", { id }),
   totpCheck: (text) => invoke("passwords_totp_check", { text }),
   totpScanClipboard: () => invoke("passwords_totp_scan_clipboard"),

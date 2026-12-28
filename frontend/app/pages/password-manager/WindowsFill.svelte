@@ -9,6 +9,7 @@
   import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api, type WindowsMatch } from "./api";
   import { passwords as p } from "./state.svelte";
+  import { isLogin } from "./kinds";
   import { errorMessage } from "../../../lib/errors";
 
   let { hotkey }: { hotkey: string | null | undefined } = $props();
@@ -52,7 +53,7 @@
   const candidates = $derived.by(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return p.entries
-      .filter((entry) => !linked.has(entry.id))
+      .filter((entry) => isLogin(entry) && !linked.has(entry.id))
       .filter((entry) => {
         const text = [entry.title, entry.username, ...entry.urls].join(" ").toLowerCase();
         return words.every((word) => text.includes(word));

@@ -22,7 +22,7 @@
 <svelte:window onpointerdown={p.used} onkeydown={p.used} onwheel={p.used} />
 
 {#if !MOBILE}
-  <PageHeader title="Password Manager" subtitle="Your logins, encrypted on this {DEVICE} before they are saved or synced." />
+  <PageHeader title="Password Manager" subtitle="Your logins, cards and notes, encrypted on this {DEVICE} before they are saved or synced." />
 {/if}
 
 {#if p.status === null && p.error}

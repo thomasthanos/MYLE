@@ -8,18 +8,21 @@ import {
   type AppLink,
   type DeletedEntry,
   type EntryInput,
+  type FieldInput,
   type Mishap,
   type Summary,
   type SyncResult,
   type VaultStatus,
 } from "./api";
 import { errorMessage as message } from "../../../lib/errors";
+import { isLogin, kindOf, labelOf } from "./kinds";
 export type Filter = "all" | "favorites" | "totp";
 /** What fills the page while the vault is open. */
 export type Screen = "logins" | "settings" | "check" | "deleted" | "import";
 /** A login being written, as the app keeps it until it is saved. */
 export interface Draft {
   id: string | null;
+  kind: string;
   title: string;
   username: string;
   /** null: not touched. */
@@ -31,6 +34,8 @@ export interface Draft {
   favorite: boolean;
   totp: string;
   totpRemoved: boolean;
+  fields: FieldInput[];
+  tags: string[];
 }
 /** A password this old is worth a thought. */
 const OLD_AFTER = 2 * 365 * 86_400;
@@ -73,6 +78,9 @@ function haystackOf(entry: Summary): string {
       ...entry.urls,
       ...entry.apps.flatMap((a) => [a.name, a.exe]),
       ...entry.passkeys.flatMap((k) => [k.rpId, k.userName]),
+      ...entry.tags,
+      ...entry.fields.flatMap((field) => [field.name, field.value ?? ""]),
+      ...(isLogin(entry) ? [] : [kindOf(entry.kind).one, entry.card?.brand ?? "", entry.card?.last4 ?? ""]),
     ]
       .join("\n")
       .toLowerCase();
@@ -104,8 +112,8 @@ type SyncView =
 type Panel =
   | { kind: "none" }
   | { kind: "view"; id: string }
-  /** `program`: a new login, linked to the Windows program it is for. */
-  | { kind: "edit"; id: string | null; program?: AppLink };
+  /** `of`: what a new one is (a login, unless it says). `program`: a new login, linked to the Windows program it is for. */
+  | { kind: "edit"; id: string | null; of?: string; program?: AppLink };
 /* The host an entry's address is known by, written the way the app writes it (lowercase, no `www.`): the key of its website icon. */
 export function iconHost(url: string): string | null {
   try {
@@ -138,6 +146,9 @@ class PasswordsState {
   screen = $state<Screen>("logins");
   /** Only this folder's logins; "" those in none, null every one. */
   folder = $state<string | null>(null);
+  /** Only what is of this kind (`kinds.ts`), or has this tag; null: whatever it is. */
+  kind = $state<string | null>(null);
+  tag = $state<string | null>(null);
   /** Choosing several logins, and which. */
   selecting = $state(false);
   selected = $state<string[]>([]);
@@ -159,7 +170,7 @@ class PasswordsState {
   #draftTimer: ReturnType<typeof setTimeout> | undefined;
   #touchedAt = 0;
   windowsTarget = $state<WindowsTarget | null>(null);
-  /** Passwords the user chose to show, by entry id. Forgotten on lock. */
+  /** Passwords the user chose to show, by entry id; an entry's fields by "id:field". Forgotten on lock. */
   revealed = $state<Record<string, string>>({});
   busy = $state(false);
   error = $state<string | null>(null);
@@ -207,6 +218,8 @@ class PasswordsState {
       if (this.filter === "favorites" && !e.favorite) return false;
       if (this.filter === "totp" && !e.hasTotp) return false;
       if (this.folder !== null && e.folder !== this.folder) return false;
+      if (this.kind !== null && e.kind !== this.kind) return false;
+      if (this.tag !== null && !e.tags.some((tag) => tag.toLowerCase() === this.tag!.toLowerCase())) return false;
       return matches(e, words);
     });
   });
@@ -227,7 +240,7 @@ class PasswordsState {
       weak,
       reused,
       old: this.entries.filter((e) => e.hasPassword && e.passwordSince > 0 && now - e.passwordSince > OLD_AFTER),
-      insecure: this.entries.filter((e) => e.urls.some(isPlainHttp)),
+      insecure: this.entries.filter((e) => isLogin(e) && e.urls.some(isPlainHttp)),
       /** Logins with something to change, each once. */
       urgent: new Set([...leaked, ...weak, ...reused].map((e) => e.id)).size,
     };
@@ -252,8 +265,25 @@ class PasswordsState {
     this.query = "";
     this.filter = "all";
     this.folder = null;
+    this.kind = null;
+    this.tag = null;
   }
   readonly folders = $derived([...new Set(this.entries.map((e) => e.folder).filter(Boolean))].sort(titles.compare));
+  /** Every tag once, whatever its letters' case. */
+  readonly tags = $derived([...new Map(this.entries.flatMap((e) => e.tags ?? []).map((tag) => [tag.toLowerCase(), tag])).values()].sort(titles.compare));
+  /** Which kinds the vault holds, and how many of each. */
+  readonly kinds = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const entry of this.entries) counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
+    return counts;
+  });
+  /** What the vault holds, in a word: "logins", until there is anything else in it. */
+  readonly things = $derived(this.entries.every(isLogin) ? "logins" : "items");
+  /** "1 login", "3 cards", "4 items": what these are. */
+  countOf(entries: { kind: string }[]): string {
+    const one = entries.every((entry) => entry.kind === entries[0]?.kind) && entries.length ? kindOf(entries[0].kind) : kindOf("");
+    return `${entries.length} ${entries.length === 1 ? one.one : one.many}`;
+  }
   /** Shows something else, after asking about changes that are not saved. Whether it did. */
   async show(panel: Panel, screen: Screen = "logins"): Promise<boolean> {
     if (!(await this.mayLeave())) return false;
@@ -267,7 +297,7 @@ class PasswordsState {
     const known = this.#draft.id !== null;
     const leave = await confirm({
       title: "Discard your changes?",
-      message: known ? "This login stays as it was saved." : "This new login is not added.",
+      message: known ? "It stays as it was saved." : "It is not added to your vault.",
       confirmLabel: "Discard",
       cancelLabel: "Keep editing",
       danger: true,
@@ -294,13 +324,14 @@ class PasswordsState {
     const text = await api.draft().catch(() => null);
     if (!text || epoch !== this.#vaultEpoch || this.#draft) return;
     try {
-      const draft = JSON.parse(text) as Draft;
+      // One written before there was anything but logins says nothing of a kind.
+      const draft: Draft = { ...{ kind: "login", fields: [], tags: [] }, ...(JSON.parse(text) as Draft) };
       // Deleted meanwhile: what was written is a new login.
       const id = draft.id && this.entry(draft.id) ? draft.id : null;
       this.#draft = { ...draft, id };
-      this.panel = { kind: "edit", id };
+      this.panel = { kind: "edit", id, of: draft.kind };
       this.screen = "logins";
-      toast.info({ title: "You were in the middle of a login", detail: "It is still here, not saved yet." });
+      toast.info({ title: isLogin(draft) ? "You were in the middle of a login" : "You were in the middle of writing", detail: "It is still here, not saved yet." });
     } catch {
       this.keepDraft(null);
     }
@@ -686,6 +717,8 @@ class PasswordsState {
     this.#draft = null;
     this.screen = "logins";
     this.folder = null;
+    this.kind = null;
+    this.tag = null;
     this.selecting = false;
     this.selected = [];
     this.deleted = null;
@@ -712,7 +745,7 @@ class PasswordsState {
     if (automatic) {
       toast.info(
         unsaved
-          ? { title: "The password vault locked itself", detail: "The login you were writing is kept: it is there when you unlock." }
+          ? { title: "The password vault locked itself", detail: "What you were writing is kept: it is there when you unlock." }
           : "The password vault locked itself.",
       );
     }
@@ -729,34 +762,40 @@ class PasswordsState {
     this.autoLockMinutes = minutes;
     await api.setAutoLock(minutes).catch((error) => toast.error(message(error)));
   }
-  /** Hides a shown password (and forgets its timer). */
-  hide(id: string) {
-    clearTimeout(this.#revealTimers.get(id));
-    this.#revealTimers.delete(id);
-    if (this.revealed[id] === undefined) return;
-    const { [id]: _hidden, ...rest } = this.revealed;
+  /** Hides a shown password or field (and forgets its timer). */
+  hide(key: string) {
+    clearTimeout(this.#revealTimers.get(key));
+    this.#revealTimers.delete(key);
+    if (this.revealed[key] === undefined) return;
+    const { [key]: _hidden, ...rest } = this.revealed;
     this.revealed = rest;
+  }
+  /** Everything shown of an entry. */
+  #hideEntry(id: string) {
+    for (const key of Object.keys(this.revealed)) if (key === id || key.startsWith(`${id}:`)) this.hide(key);
   }
   #hideAll() {
     for (const timer of this.#revealTimers.values()) clearTimeout(timer);
     this.#revealTimers.clear();
     this.revealed = {};
   }
-  async toggleReveal(id: string) {
-    if (this.revealed[id] !== undefined) {
-      this.hide(id);
+  /** Shows the password, or the field `field`; hides it when it is shown. */
+  async toggleReveal(id: string, field?: string) {
+    const key = field ? `${id}:${field}` : id;
+    if (this.revealed[key] !== undefined) {
+      this.hide(key);
       return;
     }
     const epoch = this.#vaultEpoch;
     try {
-      const password = await api.reveal(id);
+      const value = await api.reveal(id, field);
       if (epoch !== this.#vaultEpoch || this.status !== "unlocked") return;
-      this.revealed = { ...this.revealed, [id]: password };
+      this.revealed = { ...this.revealed, [key]: value };
       // Hidden again after a while: a shown password is not left on screen. Its own timer, so one shown, hidden and shown again gets the full time.
-      clearTimeout(this.#revealTimers.get(id));
+      clearTimeout(this.#revealTimers.get(key));
       this.#revealTimers.set(
-        id,
-        setTimeout(() => this.hide(id), 30_000),
+        key,
+        setTimeout(() => this.hide(key), 30_000),
       );
     } catch (error) {
       if (epoch === this.#vaultEpoch) toast.error(message(error));
@@ -770,17 +809,14 @@ class PasswordsState {
       if (this.copied === key) this.copied = null;
     }, COPIED_FOR);
   }
-  async copy(id: string, field: "password" | "username" | "totp") {
+  /** Copies "password", "username", "totp", or one of its fields by id. */
+  async copy(id: string, field: string) {
     try {
       await api.copy(id, field);
       this.#markCopied(`${id}:${field}`);
-      toast.success(
-        field === "password"
-          ? `Password copied. The clipboard clears in ${spanOf(this.clipboardSeconds)}.`
-          : field === "totp"
-            ? `2FA code copied. The clipboard clears in ${spanOf(this.clipboardSeconds)}.`
-            : "User name copied.",
-      );
+      const own = this.entry(id)?.fields?.find((f) => f.id === field);
+      const what = field === "password" ? "Password" : field === "totp" ? "2FA code" : own ? labelOf(own) : "User name";
+      toast.success(field === "username" ? "User name copied." : `${what} copied. The clipboard clears in ${spanOf(this.clipboardSeconds)}.`);
     } catch (error) {
       toast.error(message(error));
     }
@@ -799,7 +835,7 @@ class PasswordsState {
     try {
       const id = await api.save(entry);
       if (epoch !== this.#vaultEpoch) return false;
-      this.hide(id);
+      this.#hideEntry(id);
       await this.refresh();
       if (epoch !== this.#vaultEpoch) return false;
       this.#syncSoon();
@@ -841,7 +877,7 @@ class PasswordsState {
       toast.error(message(error));
     }
   }
-  /** "Delete all passwords", then sync so the account and other devices follow. */
+  /** Empties the vault, then syncs so the account and other devices follow. */
   async deleteAll(master: string, withPasskeys: boolean) {
     this.error = null;
     try {
@@ -878,7 +914,7 @@ class PasswordsState {
       await this.refresh();
       this.#syncSoon();
       toast.success(
-        { title: gone.length === 1 ? `Deleted “${going[0].title}”` : `Deleted ${gone.length} logins`, detail: "Kept for 30 days in Recently deleted." },
+        { title: gone.length === 1 ? `Deleted “${going[0].title}”` : `Deleted ${this.countOf(going)}`, detail: "Kept for 30 days in Recently deleted." },
         { label: "Undo", run: () => void this.restore(gone) },
       );
     } catch (error) {
@@ -900,7 +936,7 @@ class PasswordsState {
       const count = await api.deletedRestore(ids);
       await Promise.all([this.refresh(), this.deleted ? this.loadDeleted() : null]);
       this.#syncSoon();
-      if (count) toast.success(count === 1 ? "The login is back." : `${count} logins are back.`);
+      if (count) toast.success(count === 1 ? "It is back in your vault." : `${count} ${this.things} are back in your vault.`);
     } catch (error) {
       toast.error(message(error));
     }
@@ -937,7 +973,8 @@ class PasswordsState {
       this.stopSelecting();
       await this.refresh();
       this.#syncSoon();
-      const what = ids.length === 1 ? "The login is" : `${ids.length} logins are`;
+      const moved = this.entries.filter((entry) => ids.includes(entry.id));
+      const what = moved.length === 1 ? `“${moved[0].title}” is` : `${this.countOf(moved)} are`;
       toast.success(folder ? `${what} in “${folder}” now.` : `${what} in no folder now.`);
     } catch (error) {
       toast.error(message(error));

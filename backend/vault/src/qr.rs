@@ -96,6 +96,32 @@ fn luma(r: u8, g: u8, b: u8) -> u8 {
     ((u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000) as u8
 }
 
+/// A QR code to show: `path` is an SVG path of its dark squares, one unit
+/// each, in a `size` by `size` box.
+#[derive(Debug, serde::Serialize)]
+pub struct Drawn {
+    pub size: usize,
+    pub path: String,
+}
+
+pub fn drawn(text: &str) -> Result<Drawn, String> {
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|_| "That is too long for a QR code.".to_string())?;
+    let (size, colors) = (code.width(), code.to_colors());
+    let mut path = String::new();
+    for (y, row) in colors.chunks(size).enumerate() {
+        let mut x = 0;
+        while x < size {
+            // The dark squares next to each other are one box: fewer seams.
+            let dark = row[x..].iter().take_while(|color| **color == qrcode::Color::Dark).count();
+            if dark > 0 {
+                path.push_str(&format!("M{x} {y}h{dark}v1h-{dark}z"));
+            }
+            x += dark.max(1);
+        }
+    }
+    Ok(Drawn { size, path })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +152,24 @@ mod tests {
         assert!(otpauth_in(&qr_picture("https://example.com", 6)).unwrap_err().contains("not for 2FA"));
         let blank = Grey { width: 200, height: 200, pixels: vec![255; 40_000] };
         assert!(otpauth_in(&blank).unwrap_err().contains("No QR code"));
+    }
+
+    /// `drawn`'s path, painted back into a picture and read as a camera would.
+    #[test]
+    fn a_drawn_code_says_what_it_was_made_of() {
+        let Drawn { size, path } = drawn(LINK).unwrap();
+        let (scale, side) = (6, (size + 8) * 6);
+        let mut pixels = vec![255u8; side * side];
+        for part in path.split('M').skip(1) {
+            let (at, width) = part.split_once('h').unwrap();
+            let (x, y) = at.split_once(' ').unwrap();
+            let [x, y, width] = [x, y, width.split('v').next().unwrap()].map(|n| n.parse::<usize>().unwrap());
+            for row in (y + 4) * scale..(y + 5) * scale {
+                pixels[row * side + (x + 4) * scale..row * side + (x + 4 + width) * scale].fill(0);
+            }
+        }
+        assert_eq!(otpauth_in(&Grey { width: side, height: side, pixels }).unwrap(), LINK);
+        assert!(drawn(&"x".repeat(5000)).is_err());
     }
 
     #[test]

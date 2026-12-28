@@ -340,10 +340,14 @@ pub fn passwords_deleted_forget(state: State<'_, PasswordsState>, ids: Option<Ve
     state.with(|vault| vault.forget_deleted(ids.as_deref()))
 }
 
-/// The password itself, for the page to show while "Show" is on.
+/// The password itself, or the value of one of the entry's fields, for the
+/// page to show while "Show" is on.
 #[tauri::command(async)]
-pub fn passwords_reveal(state: State<'_, PasswordsState>, id: String) -> Result<String, String> {
-    state.with(|vault| Ok(vault.password(&id)?.to_string()))
+pub fn passwords_reveal(state: State<'_, PasswordsState>, id: String, field: Option<String>) -> Result<String, String> {
+    state.with(|vault| match &field {
+        Some(field) => Ok(vault.field(&id, field)?.to_string()),
+        None => Ok(vault.password(&id)?.to_string()),
+    })
 }
 
 #[tauri::command(async)]
@@ -351,7 +355,7 @@ pub fn passwords_history(state: State<'_, PasswordsState>, id: String) -> Result
     state.with(|vault| vault.history(&id))
 }
 
-/// Copies an entry's password, user name or 2FA code straight from the vault.
+/// Copies one of an entry's values straight from the vault.
 #[tauri::command(async)]
 pub fn passwords_copy(
     app: AppHandle,
@@ -363,9 +367,16 @@ pub fn passwords_copy(
         "password" => Ok(vault.password(&id)?),
         "username" => Ok(Zeroizing::new(vault.username(&id)?)),
         "totp" => Ok(Zeroizing::new(vault.totp(&id)?.now().code)),
-        _ => Err("Unknown field.".into()),
+        // One of the entry's own, by its id.
+        field => vault.field(&id, field),
     })?;
     crate::clipboard::copy_secret(&app, &text, state.clipboard_time())
+}
+
+/// The QR code another phone joins the entry's Wi-Fi network with.
+#[tauri::command(async)]
+pub fn passwords_wifi_qr(state: State<'_, PasswordsState>, id: String) -> Result<myle_vault::qr::Drawn, String> {
+    state.with(|vault| vault.wifi_qr(&id))
 }
 
 /// Copies text the page already has (a generated password), the same way.

@@ -1,5 +1,5 @@
 // A vault in memory with made-up logins, for working on the page in a plain browser (`npx vite`). Loaded only by a development build (api.ts).
-import type { DeletedEntry, PasswordsApi, VaultStatus, Summary, Strength } from "./api";
+import type { DeletedEntry, FieldInfo, PasswordsApi, VaultStatus, Summary, Strength } from "./api";
 export function previewApi(): PasswordsApi {
   let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
   let websiteIcons = true;
@@ -29,7 +29,8 @@ export function previewApi(): PasswordsApi {
     ["9", "admin"],
     ["10", "hunter2"],
   ]);
-  const made: Omit<Summary, "passwordSince">[] = [
+  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card">;
+  const made: Bare[] = [
     { id: "1", title: "GitHub", username: "thomas@example.com", urls: ["https://github.com/login"], apps: [], notes: "", favorite: true, folder: "Work", updatedAt: now - 3600, hasPassword: true, strength: "strong", reused: false, historyCount: 2, hasTotp: true, passkeys: [{ credentialId: "pk1", rpId: "github.com", userName: "thomas", userDisplayName: "Thomas", createdAt: now - 86400 * 4 }] },
     { id: "2", title: "Old forum", username: "tommy", urls: ["https://forum.example.org"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 40, hasPassword: true, strength: "weak", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
     { id: "3", title: "Riot Games", username: "tommy_gg", urls: ["https://account.riotgames.com"], apps: [{ exe: "riotclientux.exe", name: "Riot Client" }], notes: "", favorite: true, folder: "Games", updatedAt: now - 86400 * 3, hasPassword: true, strength: "weak", reused: true, historyCount: 1, hasTotp: false, passkeys: [] },
@@ -41,7 +42,31 @@ export function previewApi(): PasswordsApi {
     { id: "9", title: "192.168.1.1", username: "admin", urls: ["http://192.168.1.1"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 60, hasPassword: true, strength: "weak", reused: false, historyCount: 0, hasTotp: false, passkeys: [] },
     { id: "10", title: "account.cosmote.gr", username: "6900000000", urls: ["https://account.cosmote.gr"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 12, hasPassword: true, strength: "fair", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
   ];
-  let items: Summary[] = made.map((item, i) => ({ ...item, passwordSince: now - 86400 * [90, 1500, 1500, 30, 200, 5, 60, 400, 900, 1500][i] }));
+  /** The secret fields' values, by "id:field": as in the app, the list never has them. */
+  const secrets = new Map<string, string>();
+  const field = (id: string, value: string, name = ""): FieldInfo => ({ id, name, value, hidden: false });
+  const secret = (id: string, name = ""): FieldInfo => ({ id, name, value: null, hidden: true });
+  let items: Summary[] = made.map((item, i) => ({
+    ...item, kind: "login", card: null, tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
+    fields: i === 0 ? [field("f1", "thomas-dev", "Organization"), secret("f2", "Recovery phrase")] : [],
+    passwordSince: now - 86400 * [90, 1500, 1500, 30, 200, 5, 60, 400, 900, 1500][i],
+  }));
+  secrets.set("1:f2", "apple river stone");
+  const other = (id: string, kind: string, title: string, fields: FieldInfo[], more: Partial<Summary> = {}): Summary => ({
+    id, kind, title, username: "", urls: [], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 6, hasPassword: false, strength: "none",
+    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, ...more,
+  });
+  const month = (ahead: number) => { const at = new Date(); at.setMonth(at.getMonth() + ahead, 1); return `${String(at.getMonth() + 1).padStart(2, "0")}/${at.getFullYear()}`; };
+  const cardFields = (holder: string, expiry: string) => [field("card.holder", holder), secret("card.number"), field("card.expiry", expiry), secret("card.cvv")];
+  items.push(
+    other("20", "card", "Everyday card", cardFields("THOMAS T", month(30)), { card: { brand: "visa", last4: "1111" }, tags: ["bank"], favorite: true }),
+    other("21", "card", "Old Mastercard", cardFields("THOMAS T", month(-2)), { card: { brand: "mastercard", last4: "4444" }, tags: ["bank"] }),
+    other("22", "note", "Alarm codes", [], { notes: "Front door: 1 2 3 4\nGarage: ask Maria\n\nThe panel locks after three tries.", folder: "Home" }),
+    other("23", "identity", "Home", [field("identity.firstName", "Thomas"), field("identity.lastName", "Example"), field("identity.email", "thomas@example.com"), field("identity.street", "Odos 1"), field("identity.city", "Athens"), secret("identity.passport")]),
+    other("24", "wifi", "Home Wi-Fi", [field("wifi.name", "MYLE-5G"), secret("wifi.password"), field("wifi.security", "WPA")], { folder: "Home" }),
+    other("25", "license", "WinRAR", [secret("license.key"), field("license.version", "7.x"), field("license.email", "thomas@example.com"), field("license.bought", "2024-03-05")], { urls: ["https://www.win-rar.com"] }),
+  );
+  for (const [key, value] of [["20:card.number", "4111111111111111"], ["20:card.cvv", "123"], ["21:card.number", "5555555555554444"], ["21:card.cvv", "321"], ["23:identity.passport", "AB1234567"], ["24:wifi.password", "maple-river-42"], ["25:license.key", "ABCDE-12345-FGHIJ-67890"]]) secrets.set(key, value);
   let trash: { entry: Summary; at: number }[] = [];
   let kept: string | null = null;
   let clipboardSeconds = 30;
@@ -120,8 +145,16 @@ export function previewApi(): PasswordsApi {
     async list() {
       return items.map((i) => ({ ...i }));
     },
-    async reveal(id) {
-      return passwords.get(id) ?? "";
+    async reveal(id, field) {
+      return (field ? secrets.get(`${id}:${field}`) : passwords.get(id)) ?? "";
+    },
+    async wifiQr() {
+      // Not a real code: squares that look like one.
+      const size = 29;
+      const eye = (x: number, y: number) => `M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5zM${x + 2} ${y + 2}h3v3h-3z`;
+      let path = eye(0, 0) + eye(22, 0) + eye(0, 22);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if ((x > 7 || (y > 7 && y < 21)) && (x < 21 || y > 7) && (x * 7 + y * 13 + x * y) % 5 < 2) path += `M${x} ${y}h1v1h-1z`;
+      return { size, path };
     },
     async history(id) {
       return id === "1" ? [{ password: "old-github-pass", changedAt: now - 86400 * 90 }] : [];
@@ -167,11 +200,22 @@ export function previewApi(): PasswordsApi {
       const id = entry.id ?? String(Date.now());
       if (entry.password !== undefined) passwords.set(id, entry.password);
       const password = passwords.get(id) ?? "";
-      const { totp, ...fields } = entry;
+      const { totp, fields: sent, tags, ...rest } = entry;
       const before = items.find((i) => i.id === id);
+      const fields = sent?.map((input): FieldInfo => {
+        const own = { ...input, id: input.id || crypto.randomUUID() };
+        if (own.hidden && own.value !== null) secrets.set(`${id}:${own.id}`, own.value);
+        return own.hidden ? { ...own, value: null } : own;
+      });
+      const number = secrets.get(`${id}:card.number`) ?? "";
+      const kind = before?.kind ?? entry.kind ?? "login";
       const summary: Summary = {
-        ...fields,
+        ...rest,
         id,
+        kind,
+        fields: fields ?? before?.fields ?? [],
+        tags: tags ?? before?.tags ?? [],
+        card: kind === "card" ? { brand: { 3: "amex", 4: "visa", 5: "mastercard" }[number[0]] ?? "", last4: number.slice(-4) } : null,
         updatedAt: Math.floor(Date.now() / 1000),
         hasPassword: !!password,
         strength: rate(password),
@@ -194,7 +238,7 @@ export function previewApi(): PasswordsApi {
       return ids.length;
     },
     async deleted() {
-      return trash.map(({ entry, at }): DeletedEntry => ({ id: entry.id, title: entry.title, username: entry.username, urls: entry.urls, deletedAt: at, goneAt: at + 30 * 86400 }));
+      return trash.map(({ entry, at }): DeletedEntry => ({ id: entry.id, kind: entry.kind, title: entry.title, username: entry.username, urls: entry.urls, deletedAt: at, goneAt: at + 30 * 86400 }));
     },
     async deletedRestore(ids) {
       items = [...items, ...trash.filter((t) => ids.includes(t.entry.id)).map((t) => t.entry)];
@@ -239,7 +283,7 @@ export function previewApi(): PasswordsApi {
       return rate(password);
     },
     async importPick() {
-      return { path: "C:\\Users\\You\\Downloads\\Chrome Passwords.csv", backup: false, count: 42, sample: [["reddit.com", "me"], ["Netflix", "me@example.com"]], withTotp: 6, withPasskeys: 2, withHistory: 11, leftOut: ["3 cards", "1 secure note"] };
+      return { path: "C:\\Users\\You\\Downloads\\Chrome Passwords.csv", backup: false, count: 42, logins: 38, sample: [["reddit.com", "me"], ["Netflix", "me@example.com"]], withTotp: 6, withPasskeys: 2, withHistory: 11, leftOut: ["1 SSH key"] };
     },
     async importFile() {
       await wait(400);

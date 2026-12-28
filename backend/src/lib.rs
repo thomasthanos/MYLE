@@ -379,6 +379,7 @@ pub fn run() {
             passwords::icons::passwords_icons,
             passwords::passwords_list,
             passwords::passwords_reveal,
+            passwords::passwords_wifi_qr,
             passwords::passwords_history,
             passwords::passwords_copy,
             passwords::passwords_copy_text,

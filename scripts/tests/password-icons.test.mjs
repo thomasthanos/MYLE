@@ -14,6 +14,7 @@ const transpile = (text, module = ModuleKind.ESNext) => transpileModule(text, {
 const executable = transpile(compileModule(transpile(source) + "\nglobalThis.vault = passwords;", {
   filename: "password-icons.svelte.js", generate: "client",
 }).js.code, ModuleKind.CommonJS);
+const kinds = await import(new URL("../../frontend/app/pages/password-manager/kinds.ts", import.meta.url));
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const retryAfter = 5 * 60_000;
 function harness(icons) {
@@ -26,7 +27,7 @@ function harness(icons) {
     lock: async () => {}, setWebsiteIcons: async () => {}, draft: async () => null, touch: async () => {}, sync: async () => ({ state: "nothing" }),
   };
   const context = vm.createContext({
-    message: (error) => (error instanceof Error ? error.message : String(error)),
+    ...kinds, message: (error) => (error instanceof Error ? error.message : String(error)),
     require: createRequire(import.meta.url), exports: {}, URL,
     Date: class extends Date { static now() { return now; } },
     readJson: (_key, fallback) => fallback, readFlag: () => false,
@@ -225,7 +226,7 @@ test("an invalidated unlock's completion cannot clear a newer unlock's busy stat
 });
 
 const written = (id, more = {}) => ({ id, title: "Example", username: "me", password: "just generated", urls: [], apps: [], notes: "", folder: "", favorite: false, totp: "", totpRemoved: false, ...more });
-const login = (id, more = {}) => ({ id, title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
+const login = (id, more = {}) => ({ id, kind: "login", fields: [], tags: [], card: null, title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
 
 test("a login being written is kept a moment after the last key, and asked about before something takes its place", async () => {
   const h = harness(() => ({}));
@@ -330,4 +331,63 @@ test("only the user's own hand keeps the vault open, and not on every move", asy
   await h.advance(6000);
   h.state.used({ isTrusted: true });
   assert.equal(touched, 2);
+});
+
+const card = (id, more = {}) => login(id, {
+  kind: "card", hasPassword: false, strength: "none", card: { brand: "visa", last4: "1111" },
+  fields: [{ id: "card.holder", name: "", value: "Ana", hidden: false }, { id: "card.number", name: "", value: null, hidden: true }], ...more,
+});
+
+test("the list is narrowed by kind and by tag, and found by what may be seen of a card", async () => {
+  const h = harness(() => ({}));
+  h.api.list = async () => [login("Mail", { tags: ["Work"] }), card("Bank", { tags: ["work", "Money"] }), card("Gift")];
+  await h.state.refresh();
+  const titles = () => Array.from(h.state.visible, (entry) => entry.title);
+  assert.deepEqual(Array.from(h.state.tags), ["Money", "work"], "one tag, whatever its letters");
+  assert.deepEqual([h.state.things, h.state.countOf(h.state.entries), h.state.countOf([card("x"), card("y")])], ["items", "3 items", "2 cards"]);
+  h.state.kind = "card";
+  assert.deepEqual(titles(), ["Bank", "Gift"]);
+  h.state.tag = "Work";
+  assert.deepEqual(titles(), ["Bank"]);
+  h.state.clearSearch();
+  assert.equal(titles().length, 3);
+  for (const [words, found] of [["visa 1111", 2], ["ana", 2], ["money", 1], ["card", 2]]) {
+    h.state.query = words;
+    assert.equal(titles().length, found, words);
+  }
+  h.state.kind = "card"; h.state.tag = "Work";
+  await h.state.lock();
+  assert.deepEqual([h.state.kind, h.state.tag], [null, null]);
+});
+
+test("a card's number is shown and copied on its own, and hides again", async () => {
+  const h = harness(() => ({}));
+  const asked = [];
+  h.api.list = async () => [card("bank")];
+  h.api.reveal = async (id, field) => { asked.push([id, field]); return "4111111111111111"; };
+  h.api.copy = async (id, field) => { asked.push([id, field]); };
+  await h.state.refresh(); await settle();
+  h.timers.clear();
+  await h.state.toggleReveal("bank", "card.number");
+  assert.deepEqual(Object.keys(h.state.revealed), ["bank:card.number"]);
+  await h.advance(30_000);
+  assert.equal(Object.keys(h.state.revealed).length, 0, "after half a minute");
+  await h.state.copy("bank", "card.number");
+  assert.deepEqual(asked, [["bank", "card.number"], ["bank", "card.number"]]);
+  assert.equal(h.said.at(-1).content, "Card number copied. The clipboard clears in 30 seconds.");
+  await h.state.toggleReveal("bank", "card.number");
+  h.api.save = async () => "bank";
+  await h.state.save({ id: "bank" });
+  assert.equal(Object.keys(h.state.revealed).length, 0, "nothing old stays on screen once it is saved");
+});
+
+test("a login written before there was anything else is still picked up", async () => {
+  const h = harness(() => ({}));
+  h.state.status = "locked";
+  h.api.unlock = async () => {}; h.api.status = async () => ({ status: "unlocked", autoLockMinutes: 5, damaged: 0, websiteIcons: true });
+  h.api.draft = async () => JSON.stringify(written(null));
+  await h.state.unlock("fictional"); await settle();
+  const draft = h.state.draftOf(null);
+  assert.equal(draft.password, "just generated");
+  assert.deepEqual([draft.kind, draft.fields.length, draft.tags.length], ["login", 0, 0]);
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  /* The logins, as the search and the filters leave them. Only those in sight are drawn, so thousands of them scroll like ten. */
+  /* What the vault holds, as the search and the filters leave them. Only those in sight are drawn, so thousands of them scroll like ten. */
   import AppWindow from "@lucide/svelte/icons/app-window";
   import ArrowDownAZ from "@lucide/svelte/icons/arrow-down-a-z";
   import Check from "@lucide/svelte/icons/check";
@@ -20,8 +20,9 @@
   import EmptyState from "../../../lib/components/EmptyState.svelte";
   import Popover from "../../../lib/components/Popover.svelte";
   import { ANDROID, MOBILE } from "../../../lib/platform";
-  import Favicon from "./Favicon.svelte";
+  import EntryIcon from "./EntryIcon.svelte";
   import FolderField from "./FolderField.svelte";
+  import { expiryNote, isLogin, kindOf, labelOf, subtitleOf } from "./kinds";
   import { iconHost, passwords as p, spanOf } from "./state.svelte";
   import type { Summary } from "./api";
 
@@ -63,7 +64,7 @@
 
   // Another search, filter or order starts at the top.
   $effect(() => {
-    void [p.query, p.filter, p.folder, p.sort];
+    void [p.query, p.filter, p.folder, p.kind, p.tag, p.sort];
     scroller?.scrollTo({ top: 0 });
   });
 
@@ -123,10 +124,20 @@
     }
   }
 
-  const under = (entry: Summary) => entry.username || iconHost(entry.urls[0] ?? "") || entry.urls[0] || "No user name";
+  const under = (entry: Summary) => !isLogin(entry) ? subtitleOf(entry) : entry.username || iconHost(entry.urls[0] ?? "") || entry.urls[0] || "No user name";
   const isCopied = (id: string, field: string) => p.copied === `${id}:${field}`;
   const needsChange = (entry: Summary) =>
-    p.leakOf(entry) ? "This password is in a known leak" : entry.strength === "weak" ? "This password is easy to guess" : entry.reused ? "Another login has the same password" : null;
+    p.leakOf(entry) ? "This password is in a known leak" : entry.strength === "weak" ? "This password is easy to guess" : entry.reused ? "Another login has the same password" : (expiryNote(entry)?.text ?? null);
+  /** The buttons that copy without opening it: a login's user name and password, a card's number. */
+  function quick(entry: Summary): { field: string; what: string; secret: boolean }[] {
+    const main = kindOf(entry.kind).main;
+    const own = entry.fields.find((field) => field.id === main);
+    return [
+      ...(entry.username ? [{ field: "username", what: "user name", secret: false }] : []),
+      ...(entry.hasPassword ? [{ field: "password", what: "password", secret: true }] : []),
+      ...(own ? [{ field: own.id, what: labelOf(own), secret: own.hidden }] : []),
+    ];
+  }
 </script>
 
 <div class="head">
@@ -154,7 +165,7 @@
   <ul
     class="scroll"
     class:selecting={p.selecting}
-    aria-label="Saved logins"
+    aria-label="Saved {p.things}"
     bind:this={scroller}
     bind:clientHeight={height}
     onscroll={() => (top = scroller?.scrollTop ?? 0)}
@@ -166,6 +177,7 @@
     {#each shown as entry, i (entry.id)}
       {@const chosen = p.selected.includes(entry.id)}
       {@const warning = needsChange(entry)}
+      {@const copies = MOBILE || p.selecting ? [] : quick(entry)}
       <li class="item" class:open={!p.selecting && selectedId === entry.id} class:chosen data-id={entry.id} aria-setsize={total} aria-posinset={first + i + 1}>
         <button
           class="item-main"
@@ -174,7 +186,7 @@
           onclick={(event) => onRowClick(event, entry)}
         >
           {#if p.selecting}<span class="tick" class:on={chosen} aria-hidden="true">{#if chosen}<Check size={13} strokeWidth={2.6} />{/if}</span>{/if}
-          <Favicon title={entry.title} urls={entry.urls} size={36} />
+          <EntryIcon {entry} size={36} />
           <span class="text"><strong>{entry.title}</strong><small>{under(entry)}</small></span>
           <span class="marks">
             {#if entry.apps.length && !MOBILE}<span title="Linked to a Windows program"><AppWindow size={13} /></span>{/if}
@@ -184,27 +196,22 @@
             {#if warning}<span class="warning" class:leaked={p.leakOf(entry) > 0} title={warning}><ShieldAlert size={13} /></span>{/if}
           </span>
         </button>
-        {#if !MOBILE && !p.selecting && (entry.username || entry.hasPassword)}
+        {#if copies.length}
           <span class="quick">
-            {#if entry.username}
-              <button class="quick-btn" class:done={isCopied(entry.id, "username")} title="Copy the user name" aria-label="Copy the user name of {entry.title}" onclick={() => p.copy(entry.id, "username")}>
-                {#if isCopied(entry.id, "username")}<Check size={14} />{:else}<Copy size={14} />{/if}
+            {#each copies as { field, what, secret } (field)}
+              <button class="quick-btn" class:done={isCopied(entry.id, field)} title="Copy the {what}{secret ? ` (the clipboard clears in ${spanOf(p.clipboardSeconds)})` : ''}" aria-label="Copy the {what} of {entry.title}" onclick={() => p.copy(entry.id, field)}>
+                {#if isCopied(entry.id, field)}<Check size={14} />{:else if secret}<KeySquare size={14} />{:else}<Copy size={14} />{/if}
               </button>
-            {/if}
-            {#if entry.hasPassword}
-              <button class="quick-btn" class:done={isCopied(entry.id, "password")} title="Copy the password (the clipboard clears in {spanOf(p.clipboardSeconds)})" aria-label="Copy the password of {entry.title}" onclick={() => p.copy(entry.id, "password")}>
-                {#if isCopied(entry.id, "password")}<Check size={14} />{:else}<KeySquare size={14} />{/if}
-              </button>
-            {/if}
+            {/each}
           </span>
         {/if}
       </li>
     {/each}
   </ul>
 {:else if p.entries.length}
-  <EmptyState icon={Search} title="No matching logins">
+  <EmptyState icon={Search} title="No matching {p.things}">
     Try other words, or another filter.
-    {#snippet actions()}<button class="btn small" onclick={() => p.clearSearch()}>Show all logins</button>{/snippet}
+    {#snippet actions()}<button class="btn small" onclick={() => p.clearSearch()}>Show all {p.things}</button>{/snippet}
   </EmptyState>
 {:else}
   <EmptyState icon={KeyRound} title="Your vault is empty">

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::crypto::{self, KdfParams, Key};
+use super::kinds::{self, CardInfo, Field, FieldInfo, FieldInput};
 use super::strength::{Strength, strength, strength_near};
 use super::{merge, store};
 
@@ -419,6 +420,7 @@ pub struct DeleteAll {
 #[serde(rename_all = "camelCase")]
 pub struct DeletedInfo {
     pub id: String,
+    pub kind: String,
     pub title: String,
     pub username: String,
     pub urls: Vec<String>,
@@ -443,6 +445,10 @@ pub struct Added {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, Zeroize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Entry {
+    /// What it is (`kinds`): empty for a login, as in every vault from before
+    /// there was anything else. A kind only a newer MYLE knows stays as it is.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
     pub title: String,
     pub username: String,
     pub password: String,
@@ -456,6 +462,11 @@ pub struct Entry {
     pub totp: String,
     /// The site's passkeys for this login.
     pub passkeys: Vec<super::passkeys::Passkey>,
+    /// Its kind's own fields and those the user added.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub created_at: u64,
     pub updated_at: u64,
     /// What a newer MYLE keeps in an entry: saved back as it was, so an
@@ -465,11 +476,25 @@ pub struct Entry {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// What the page lists: everything but the password and its history.
+impl Entry {
+    pub fn kind(&self) -> &str {
+        if self.kind.is_empty() { kinds::LOGIN } else { &self.kind }
+    }
+
+    /// Only a login has a password, fills in and counts in the security check.
+    pub fn is_login(&self) -> bool {
+        self.kind() == kinds::LOGIN
+    }
+}
+
+/// What the page lists: everything but the password, its history and the
+/// values of secret fields.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub id: String,
+    /// `login`, `card`, `note`… (`kinds`).
+    pub kind: String,
     pub title: String,
     pub username: String,
     pub urls: Vec<String>,
@@ -489,6 +514,11 @@ pub struct Summary {
     pub has_totp: bool,
     /// Its passkeys (never their keys).
     pub passkeys: Vec<super::passkeys::PasskeyInfo>,
+    /// Its fields, the secret ones without their values.
+    pub fields: Vec<FieldInfo>,
+    pub tags: Vec<String>,
+    /// What a card's number says about it.
+    pub card: Option<CardInfo>,
 }
 
 /// A new or changed entry from the page. `password: None` keeps it.
@@ -497,6 +527,9 @@ pub struct Summary {
 pub struct EntryInput {
     #[serde(default)]
     pub id: Option<String>,
+    /// What a new entry is; one that is there stays what it is.
+    #[serde(default)]
+    pub kind: String,
     pub title: String,
     #[serde(default)]
     pub username: String,
@@ -516,6 +549,11 @@ pub struct EntryInput {
     /// empty removes it.
     #[serde(default)]
     pub totp: Option<String>,
+    /// Every field it is to have; `None` keeps them as they are.
+    #[serde(default)]
+    pub fields: Option<Vec<FieldInput>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 struct Unlocked {
@@ -1156,8 +1194,10 @@ impl Vault {
     }
 
     /// The logins themselves, for looking through them without copying any.
+    /// Only logins: a website is never offered a card or a note as one.
     pub fn logins(&mut self) -> Result<impl Iterator<Item = (&str, &Entry)>, String> {
-        Ok(self.unlocked()?.entries.iter().map(|(id, entry)| (id.as_str(), &**entry)))
+        let entries = self.unlocked()?.entries.iter();
+        Ok(entries.filter(|(_, entry)| entry.is_login()).map(|(id, entry)| (id.as_str(), &**entry)))
     }
 
     /// The websites (by the part one owner controls) MYLE never offers to
@@ -1205,6 +1245,19 @@ impl Vault {
             .get(id)
             .ok_or("That entry no longer exists.")?;
         Ok(entry.username.clone())
+    }
+
+    /// The value of one of the entry's fields, by the field's id.
+    pub fn field(&mut self, id: &str, field: &str) -> Result<Zeroizing<String>, String> {
+        let entry = self.unlocked()?.entries.get(id).ok_or("That entry no longer exists.")?;
+        let field = entry.fields.iter().find(|f| f.id == field).ok_or("That field is no longer there.")?;
+        Ok(Zeroizing::new(field.value.clone()))
+    }
+
+    /// The QR code that joins the entry's Wi-Fi network.
+    pub fn wifi_qr(&mut self, id: &str) -> Result<super::qr::Drawn, String> {
+        let entry = self.unlocked()?.entries.get(id).ok_or("That entry no longer exists.")?;
+        super::qr::drawn(&kinds::wifi_text(&entry.fields)?)
     }
 
     /// The passkeys for the relying party `rp_id`, only those in `allow`
@@ -1429,10 +1482,12 @@ impl Vault {
             .get(&id)
             .map(|e| (**e).clone())
             .unwrap_or_else(|| Entry {
+                kind: kinds::kept(&input.kind),
                 created_at: now,
                 ..Entry::default()
             });
-        if let Some(password) = &input.password
+        let login = entry.is_login();
+        if let Some(password) = input.password.as_ref().filter(|_| login)
             && *password != entry.password
         {
             if !entry.password.is_empty() {
@@ -1450,8 +1505,11 @@ impl Vault {
             entry.password = password.clone();
         }
         entry.title = title.to_string();
-        entry.username = input.username.trim().to_string();
-        if let Some(totp) = &input.totp {
+        if login {
+            entry.username = input.username.trim().to_string();
+            entry.apps = input.apps.clone();
+        }
+        if let Some(totp) = input.totp.as_ref().filter(|_| login) {
             entry.totp = if totp.trim().is_empty() {
                 String::new()
             } else {
@@ -1460,8 +1518,13 @@ impl Vault {
                 key.to_link().to_string()
             };
         }
+        if let Some(fields) = &input.fields {
+            entry.fields = kinds::saved(&entry.fields, fields)?;
+        }
+        if let Some(tags) = &input.tags {
+            entry.tags = clean_tags(tags);
+        }
         entry.urls = clean_list(&input.urls);
-        entry.apps = input.apps.clone();
         entry.notes = input.notes.clone();
         entry.favorite = input.favorite;
         entry.folder = input.folder.trim().to_string();
@@ -1624,6 +1687,7 @@ impl Vault {
                 let entry = Zeroizing::new(open_entry(&unlocked.key, &t.id, t.revision, &t.ciphertext)?);
                 Some(DeletedInfo {
                     id: t.id.clone(),
+                    kind: entry.kind().to_string(),
                     title: entry.title.clone(),
                     username: entry.username.clone(),
                     urls: entry.urls.clone(),
@@ -1713,6 +1777,7 @@ impl Vault {
         }
         for mut entry in new {
             entry.urls = clean_list(&entry.urls);
+            entry.tags = clean_tags(&entry.tags);
             if entry.created_at == 0 {
                 entry.created_at = now;
             }
@@ -2065,6 +2130,7 @@ fn rated(strengths: &mut HashMap<String, Strength>, id: &str, entry: &Entry) -> 
 fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary {
     Summary {
         id: id.to_string(),
+        kind: e.kind().to_string(),
         title: e.title.clone(),
         username: e.username.clone(),
         urls: e.urls.clone(),
@@ -2080,6 +2146,9 @@ fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary 
         password_since: e.history.first().map_or(e.created_at, |old| old.changed_at),
         has_totp: !e.totp.is_empty(),
         passkeys: e.passkeys.iter().map(super::passkeys::Passkey::info).collect(),
+        fields: e.fields.iter().map(FieldInfo::from).collect(),
+        tags: e.tags.clone(),
+        card: (e.kind == kinds::CARD).then(|| kinds::card_info(&e.fields)).flatten(),
     }
 }
 
@@ -2226,6 +2295,12 @@ fn clean_list(values: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The same for tags, where only the letters' case does not make another one.
+fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    clean_list(tags).into_iter().filter(|tag| seen.insert(tag.to_lowercase())).collect()
+}
+
 /// The site of an address or passkey relying party, as its registrable
 /// domain: `https://accounts.google.com/x` and `google.com` are one site.
 fn site_of(text: &str) -> Option<String> {
@@ -2234,14 +2309,34 @@ fn site_of(text: &str) -> Option<String> {
 }
 
 /// The same login, whatever each program calls it: the same user name and
-/// password on the same website, or under the same name without one.
+/// password on the same website, or under the same name without one. For
+/// anything but a login: `same_item`.
 fn same_entry(a: &Entry, b: &Entry) -> bool {
+    if !a.is_login() || !b.is_login() {
+        return same_item(a, b);
+    }
     let hosts = |entry: &Entry| entry.urls.iter().filter_map(|url| super::import::host_of(url)).collect::<Vec<_>>();
     let (ours, theirs) = (hosts(a), hosts(b));
     a.username.trim().eq_ignore_ascii_case(b.username.trim())
         && a.password == b.password
         && (ours.iter().any(|host| theirs.contains(host))
             || a.title.trim() == b.title.trim() && (a.urls == b.urls || ours.is_empty() || theirs.is_empty()))
+}
+
+/// The same card, note or identity: one name, and nothing that says otherwise
+/// (another number, another text). One may know more than the other.
+fn same_item(a: &Entry, b: &Entry) -> bool {
+    let in_both: Vec<bool> = a
+        .fields
+        .iter()
+        .filter_map(|field| Some(b.fields.iter().find(|other| other.same_as(field))?.value == field.value))
+        .collect();
+    let (ours, theirs) = (a.notes.trim(), b.notes.trim());
+    a.kind == b.kind
+        && a.title.trim() == b.title.trim()
+        && in_both.iter().all(|same| *same)
+        && (!in_both.is_empty() || a.fields.is_empty() || b.fields.is_empty())
+        && (ours == theirs || a.kind != kinds::NOTE && (ours.is_empty() || theirs.is_empty()))
 }
 
 /// Gives `had` what only `from` has. Whether there was anything.
@@ -2271,6 +2366,18 @@ fn complete(had: &mut Entry, from: &Entry) -> bool {
             changed = true;
         }
     }
+    for field in &from.fields {
+        if !had.fields.iter().any(|known| known.same_as(field)) {
+            had.fields.push(field.clone());
+            changed = true;
+        }
+    }
+    for tag in &from.tags {
+        if !had.tags.iter().any(|known| known.to_lowercase() == tag.to_lowercase()) {
+            had.tags.push(tag.clone());
+            changed = true;
+        }
+    }
     for old in &from.history {
         if had.history.len() < HISTORY && old.password != had.password && !had.history.iter().any(|h| h.password == old.password) {
             had.history.push(old.clone());
@@ -2284,6 +2391,9 @@ fn complete(had: &mut Entry, from: &Entry) -> bool {
 /// The same account on the same site: a kept passkey entry and an imported
 /// login with its password.
 fn same_login(had: &Entry, imported: &Entry) -> bool {
+    if !had.is_login() || !imported.is_login() {
+        return false;
+    }
     let theirs: Vec<String> = imported.urls.iter().filter_map(|u| site_of(u)).collect();
     if theirs.is_empty() {
         return false;
@@ -2328,6 +2438,9 @@ mod tests {
             favorite: false,
             folder: String::new(),
             totp: None,
+            kind: String::new(),
+            fields: None,
+            tags: None,
         }
     }
 
@@ -2955,6 +3068,121 @@ mod tests {
         assert_eq!(vault.summaries().unwrap().len(), 2);
         // A changed password is a different login: it is added.
         assert_eq!(vault.add_all(vec![imported("Mail", "p3")]).unwrap().added, 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn card(title: &str, number: &str) -> EntryInput {
+        let field = |id: &str, name: &str, value: &str| FieldInput { id: id.into(), name: name.into(), value: Some(value.into()), hidden: false };
+        let mut card = input(title, "nor this");
+        card.kind = "card".into();
+        card.username = "not for a card".into();
+        card.urls = Vec::new();
+        card.fields = Some(vec![field("card.holder", "", "Ana"), field("card.number", "", number), field("", "Branch", "Athens")]);
+        card.tags = Some(vec!["Bank".into(), "bank".into(), " Trips ".into()]);
+        card
+    }
+
+    /// `card` again as the page sends an edit: `fields` and nothing about tags.
+    fn card_edit(id: &str, title: &str, fields: Vec<FieldInput>) -> EntryInput {
+        let mut edit = card(title, "");
+        (edit.id, edit.kind, edit.fields, edit.tags) = (Some(id.into()), "login".into(), Some(fields), None);
+        edit
+    }
+
+    #[test]
+    fn a_card_is_kept_whole_and_listed_without_its_number() {
+        let (path, mut vault) = temp_vault();
+        vault.create("correct horse battery", KdfParams::cheap_for_tests()).unwrap();
+        let id = vault.save(&card("Visa", "4111 1111 1111 1111")).unwrap();
+        let login = vault.save(&input("GitHub", "s3cret")).unwrap();
+        vault.lock();
+        vault.unlock("correct horse battery").unwrap();
+
+        let listed = vault.summary(&id).unwrap().unwrap();
+        assert_eq!((listed.kind.as_str(), listed.username.as_str(), listed.has_password), ("card", "", false));
+        assert_eq!(listed.tags, ["Bank", "Trips"]);
+        assert_eq!(listed.card, Some(CardInfo { brand: "visa", last4: "1111".into() }));
+        let shown = serde_json::to_string(&vault.summaries().unwrap()).unwrap();
+        assert!(!shown.contains("4111111111111111") && shown.contains("Athens"), "{shown}");
+        assert_eq!(vault.field(&id, "card.number").unwrap().as_str(), "4111111111111111");
+        assert!(vault.field(&id, "card.pin").is_err() && vault.field("gone", "card.number").is_err());
+
+        // The page edits it without ever having had the number.
+        let fields = listed.fields.iter().map(|f| FieldInput { id: f.id.clone(), name: f.name.clone(), value: f.value.clone(), hidden: f.hidden });
+        let edit = card_edit(&id, "Visa, new name", fields.collect());
+        vault.save(&edit).unwrap();
+        let after = vault.summary(&id).unwrap().unwrap();
+        assert_eq!((after.kind.as_str(), after.title.as_str(), after.tags.len()), ("card", "Visa, new name", 2), "it stays a card");
+        assert_eq!(vault.field(&id, "card.number").unwrap().as_str(), "4111111111111111");
+
+        // The page's star sends back the whole entry as it was listed: nothing it never had is lost.
+        let whole = serde_json::to_value(vault.summary(&id).unwrap().unwrap()).unwrap();
+        vault.save(&serde_json::from_value::<EntryInput>(whole).unwrap()).unwrap();
+        assert_eq!(vault.field(&id, "card.number").unwrap().as_str(), "4111111111111111");
+
+        // A login is kept as it always was, and the websites see only logins.
+        assert_eq!(vault.logins().unwrap().map(|(id, _)| id.to_string()).collect::<Vec<_>>(), std::slice::from_ref(&login));
+        let plain = serde_json::to_value(&**vault.unlocked().unwrap().entries.get(&login).unwrap()).unwrap();
+        for new in ["kind", "fields", "tags"] {
+            assert!(plain.get(new).is_none(), "{new}");
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_card_changed_on_two_devices_keeps_both_changes() {
+        let (path_a, mut a) = temp_vault();
+        a.create("correct horse battery", KdfParams::cheap_for_tests()).unwrap();
+        let id = a.save(&card("Visa", "4111111111111111")).unwrap();
+        send_all(&mut a);
+        let (header, items) = account_copy(&a);
+        let (path_b, mut b) = temp_vault();
+        b.adopt(header, items).unwrap();
+        b.unlock("correct horse battery").unwrap();
+
+        let with = |vault: &mut Vault, field: &str, value: &str| {
+            let listed = vault.summary(&id).unwrap().unwrap();
+            let mut fields: Vec<FieldInput> = listed.fields.iter().map(|f| FieldInput { id: f.id.clone(), name: f.name.clone(), value: None, hidden: f.hidden }).collect();
+            fields.retain(|f| f.id != field);
+            fields.push(FieldInput { id: field.into(), name: String::new(), value: Some(value.into()), hidden: false });
+            vault.save(&card_edit(&id, "Visa", fields)).unwrap();
+        };
+        with(&mut a, "card.expiry", "03/2029");
+        with(&mut b, "card.number", "5555 5555 5555 4444");
+        let (_, theirs) = account_copy(&a);
+        b.merge(theirs).unwrap();
+        assert_eq!(b.field(&id, "card.expiry").unwrap().as_str(), "03/2029");
+        assert_eq!(b.field(&id, "card.number").unwrap().as_str(), "5555555555554444");
+        assert_eq!(b.field(&id, "card.holder").unwrap().as_str(), "Ana");
+        let _ = (std::fs::remove_file(path_a), std::fs::remove_file(path_b));
+    }
+
+    #[test]
+    fn an_import_never_takes_a_card_or_a_note_for_a_login_or_for_another() {
+        let (path, mut vault) = temp_vault();
+        vault.create("correct horse battery", KdfParams::cheap_for_tests()).unwrap();
+        let item = |kind: &str, title: &str, notes: &str, fields: Vec<Field>| Entry {
+            kind: kind.into(),
+            title: title.into(),
+            notes: notes.into(),
+            fields,
+            ..Entry::default()
+        };
+        let file = || {
+            vec![
+                Entry { title: "Bank".into(), username: "me".into(), ..Entry::default() },
+                item("card", "Bank", "", vec![Field::own("card.number", "4111111111111111"), Field::named("PIN", "1", true)]),
+                item("card", "Bank", "", vec![Field::own("card.number", "5555555555554444")]),
+                item("note", "Bank", "one", Vec::new()),
+                item("note", "Bank", "two", Vec::new()),
+            ]
+        };
+        assert_eq!(vault.add_all(file()).unwrap(), Added { added: 5, completed: 0, same: 0 });
+        assert_eq!(vault.add_all(file()).unwrap(), Added { added: 0, completed: 0, same: 5 }, "again adds nothing");
+        // What a card lacks is filled in, as for a login.
+        let more = item("card", "Bank", "", vec![Field::own("card.number", "5555555555554444"), Field::own("card.cvv", "123")]);
+        assert_eq!(vault.add_all(vec![more]).unwrap(), Added { added: 0, completed: 1, same: 0 });
+        assert_eq!(vault.logins().unwrap().count(), 1);
         let _ = std::fs::remove_file(path);
     }
 

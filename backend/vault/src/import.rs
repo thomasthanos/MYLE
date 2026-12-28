@@ -8,6 +8,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::crypto::{self, KdfParams};
+use super::kinds::{self, Field};
 use super::passkeys::{self, Passkey};
 use super::totp::Totp;
 use super::vault::{Entry, HISTORY, OldPassword};
@@ -16,7 +17,7 @@ const BACKUP_FORMAT: &str = "myle-vault-backup";
 const BACKUP_AAD: &str = "myle-backup";
 
 /// What an export holds, and what of it the vault has no place for, said as
-/// the user reads it ("3 cards").
+/// the user reads it ("3 SSH keys").
 #[derive(Debug, Default)]
 pub struct Parsed {
     pub entries: Vec<Entry>,
@@ -88,19 +89,17 @@ fn bitwarden_json(json: &Value) -> Result<Parsed, String> {
     let mut left = LeftOut::default();
     let mut entries = Vec::new();
     for item in items {
-        match item.get("type").and_then(Value::as_u64) {
-            Some(1) => {}
-            Some(2) => {
-                left.add("secure note", "secure notes");
-                continue;
-            }
+        let mut fields = Vec::new();
+        let kind = match item.get("type").and_then(Value::as_u64) {
+            Some(1) => kinds::LOGIN,
+            Some(2) => kinds::NOTE,
             Some(3) => {
-                left.add("card", "cards");
-                continue;
+                bitwarden_card(item.get("card").unwrap_or(&Value::Null), &mut fields);
+                kinds::CARD
             }
             Some(4) => {
-                left.add("identity", "identities");
-                continue;
+                bitwarden_identity(item.get("identity").unwrap_or(&Value::Null), &mut fields);
+                kinds::IDENTITY
             }
             Some(5) => {
                 left.add("SSH key", "SSH keys");
@@ -110,22 +109,18 @@ fn bitwarden_json(json: &Value) -> Result<Parsed, String> {
                 left.add("other item", "other items");
                 continue;
             }
-        }
+        };
         let login = item.get("login").cloned().unwrap_or(Value::Null);
         let title = text_of(item, "name").unwrap_or_default();
         let username = text_of(&login, "username").unwrap_or_default();
         let folder = text_of(item, "folderId")
             .and_then(|id| folders.iter().find(|(f, _)| *f == id).map(|(_, name)| name.clone()))
             .unwrap_or_default();
-        let mut notes = text_of(item, "notes").unwrap_or_default();
-        for field in list(item, "fields") {
-            // Type 1 is hidden: not to be shown among the notes.
-            if field.get("type").and_then(Value::as_u64) == Some(1) {
-                left.add("hidden field", "hidden fields");
-            } else if let (Some(name), Some(value)) = (text_of(&field, "name"), text_of(&field, "value")) {
-                notes.push_str(&format!("{}{name}: {value}", if notes.is_empty() { "" } else { "\n" }));
-            }
-        }
+        // Type 1 is hidden. One that only points at another field of the login has no value of its own.
+        fields.extend(list(item, "fields").iter().filter_map(|field| {
+            let hidden = field.get("type").and_then(Value::as_u64) == Some(1);
+            Some(Field::named(&text_of(field, "name").unwrap_or_else(|| "Field".into()), text_of(field, "value")?, hidden))
+        }));
         let mut history: Vec<OldPassword> = list(item, "passwordHistory")
             .iter()
             .filter_map(|old| Some(OldPassword { password: text_of(old, "password")?, changed_at: time_of(old, "lastUsedDate") }))
@@ -140,12 +135,14 @@ fn bitwarden_json(json: &Value) -> Result<Parsed, String> {
             }
         }
         entries.push(Entry {
+            kind: kinds::kept(kind),
+            fields,
             totp: left.totp(&text_of(&login, "totp").unwrap_or_default(), &title, &username),
             title,
             username,
             password: text_of(&login, "password").unwrap_or_default(),
             urls: list(&login, "uris").iter().filter_map(|u| text_of(u, "uri")).collect(),
-            notes,
+            notes: text_of(item, "notes").unwrap_or_default(),
             favorite: item
                 .get("favorite")
                 .and_then(Value::as_bool)
@@ -158,6 +155,43 @@ fn bitwarden_json(json: &Value) -> Result<Parsed, String> {
         });
     }
     Ok(finish(entries, left))
+}
+
+fn bitwarden_card(card: &Value, fields: &mut Vec<Field>) {
+    let expiry = match (text_of(card, "expMonth"), text_of(card, "expYear")) {
+        (Some(month), Some(year)) => Some(format!("{month:0>2}/{}", if year.len() == 2 { format!("20{year}") } else { year })),
+        (None, year) => year,
+        (month, None) => month,
+    };
+    let own = [("card.holder", text_of(card, "cardholderName")), ("card.number", text_of(card, "number")), ("card.expiry", expiry), ("card.cvv", text_of(card, "code"))];
+    fields.extend(own.into_iter().filter_map(|(id, value)| Some(Field::own(id, value?))));
+}
+
+fn bitwarden_identity(who: &Value, fields: &mut Vec<Field>) {
+    let joined = |keys: &[&str], between: &str| {
+        let parts: Vec<String> = keys.iter().filter_map(|key| text_of(who, key)).collect();
+        (!parts.is_empty()).then(|| parts.join(between))
+    };
+    for (id, value) in [
+        ("identity.firstName", joined(&["firstName", "middleName"], " ")),
+        ("identity.lastName", text_of(who, "lastName")),
+        ("identity.email", text_of(who, "email")),
+        ("identity.phone", text_of(who, "phone")),
+        ("identity.company", text_of(who, "company")),
+        ("identity.street", joined(&["address1", "address2", "address3"], ", ")),
+        ("identity.city", text_of(who, "city")),
+        ("identity.region", text_of(who, "state")),
+        ("identity.postcode", text_of(who, "postalCode")),
+        ("identity.country", text_of(who, "country")),
+        ("identity.socialNumber", text_of(who, "ssn")),
+        ("identity.passport", text_of(who, "passportNumber")),
+        ("identity.drivingLicense", text_of(who, "licenseNumber")),
+    ] {
+        fields.extend(value.map(|value| Field::own(id, value)));
+    }
+    for (name, key) in [("Title", "title"), ("User name", "username")] {
+        fields.extend(text_of(who, key).map(|value| Field::named(name, value, false)));
+    }
 }
 
 /// A passkey as Bitwarden writes it, if it is of the kind MYLE uses. One that
@@ -231,6 +265,8 @@ fn csv_entries(text: &str) -> Result<Parsed, String> {
     let favorite = of(&["favorite", "fav"]);
     let totp = of(&["login_totp", "totp", "otpauth", "otpurl", "otpsecret"]);
     let kind = of(&["type"]);
+    let fields = of(&["fields"]);
+    let tags = of(&["tags"]);
 
     // The first of its columns with something in it.
     let cell = |row: &[String], columns: &[usize]| {
@@ -244,10 +280,8 @@ fn csv_entries(text: &str) -> Result<Parsed, String> {
         }
         let address = cell(&row, &url);
         // LastPass writes its notes as logins of a made-up address.
-        if address == "http://sn" || matches!(cell(&row, &kind).to_lowercase().as_str(), "note" | "securenote") {
-            left.add("secure note", "secure notes");
-            continue;
-        }
+        let note = address == "http://sn" || matches!(cell(&row, &kind).to_lowercase().as_str(), "note" | "securenote");
+        let address = if note { String::new() } else { address };
         // Bitwarden puts every address of a login in one cell.
         let urls: Vec<String> = match address.split(',').map(str::trim).collect::<Vec<_>>() {
             parts if parts.len() > 1 && parts.iter().all(|part| part.contains("://")) => {
@@ -264,6 +298,9 @@ fn csv_entries(text: &str) -> Result<Parsed, String> {
         let username = cell(&row, &username);
         let folder = cell(&row, &folder);
         entries.push(Entry {
+            kind: kinds::kept(if note { kinds::NOTE } else { kinds::LOGIN }),
+            fields: csv_fields(&cell(&row, &fields)),
+            tags: cell(&row, &tags).split([',', ';']).map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_string).collect(),
             totp: left.totp(&cell(&row, &totp), &title, &username),
             title,
             username,
@@ -282,12 +319,37 @@ fn csv_entries(text: &str) -> Result<Parsed, String> {
     Ok(finish(entries, left))
 }
 
-/// Leaves out rows with nothing to sign in with, and names the nameless.
+/// Bitwarden's custom fields in its CSV, `name: value` on a line each. The
+/// file does not say which were hidden there, so all of them are here. A line
+/// that names nothing goes on with the value above it.
+fn csv_fields(text: &str) -> Vec<Field> {
+    let mut fields: Vec<Field> = Vec::new();
+    // The last one may have no value, and the cell came trimmed.
+    let text = Zeroizing::new(if text.ends_with(':') { format!("{text} ") } else { text.to_string() });
+    for line in text.lines() {
+        if let Some((name, value)) = line.split_once(": ") {
+            fields.push(Field::named(name, value, true));
+        } else if let Some(field) = fields.last_mut() {
+            field.value.push('\n');
+            field.value.push_str(line);
+        }
+    }
+    fields.retain(|field| !field.value.trim().is_empty());
+    fields
+}
+
+/// Leaves out rows with nothing to sign in with (or nothing at all, for what
+/// is not a login), and names the nameless.
 fn finish(entries: Vec<Entry>, mut left: LeftOut) -> Parsed {
     let mut kept = Vec::with_capacity(entries.len());
     for mut entry in entries {
-        if entry.password.is_empty() && entry.username.is_empty() && entry.totp.is_empty() && entry.passkeys.is_empty() {
-            left.add("row without a login", "rows without a login");
+        if entry.is_login() {
+            if entry.password.is_empty() && entry.username.is_empty() && entry.totp.is_empty() && entry.passkeys.is_empty() {
+                left.add("row without a login", "rows without a login");
+                continue;
+            }
+        } else if entry.fields.is_empty() && entry.notes.trim().is_empty() {
+            left.add("empty item", "empty items");
             continue;
         }
         if entry.title.trim().is_empty() {
@@ -295,7 +357,15 @@ fn finish(entries: Vec<Entry>, mut left: LeftOut) -> Parsed {
                 .urls
                 .first()
                 .and_then(|u| host_of(u))
-                .unwrap_or_else(|| "Imported login".into());
+                .unwrap_or_else(|| {
+                    match entry.kind() {
+                        kinds::CARD => "Imported card",
+                        kinds::NOTE => "Imported note",
+                        kinds::IDENTITY => "Imported identity",
+                        _ => "Imported login",
+                    }
+                    .into()
+                });
         }
         kept.push(entry);
     }
@@ -419,8 +489,11 @@ mod tests {
                         https://steam.example,me,pw,steam://ABCDEF,,Steam,,0\n\
                         https://empty.example,,,,,Nothing,,0\n";
         let parsed = parse(lastpass).unwrap();
-        assert_eq!(parsed.entries.len(), 1);
-        assert_eq!(parsed.left_out, ["1 secure note", "1 2FA key MYLE cannot make codes with", "1 row without a login"]);
+        assert_eq!(parsed.entries.len(), 2);
+        let note = &parsed.entries[0];
+        assert_eq!((note.kind(), note.title.as_str(), note.notes.as_str()), ("note", "My note", "secret note"));
+        assert!(note.urls.is_empty(), "its made-up address stays behind");
+        assert_eq!(parsed.left_out, ["1 2FA key MYLE cannot make codes with", "1 row without a login"]);
     }
 
     #[test]
@@ -448,13 +521,15 @@ mod tests {
               "login": { "username": "me", "password": "pw", "totp": KEY, "uris": [{ "uri": "https://mail.example" }],
                 "fido2Credentials": [credential("b64.Y3JlZA", "0", &made.key), credential("3f2504e0-4f89-11d3-9a0c-0305e82c3301", "0", &made.key),
                   credential("b64.YQ", "7", &made.key), credential("b64.Yg", "0", "AAAA")] } },
-            { "type": 2, "name": "Note" }, { "type": 3, "name": "Card" }, { "type": 3, "name": "Card 2" }, { "type": 4, "name": "Me" },
+            { "type": 5, "name": "Key" },
         ] }).to_string();
         let parsed = parse(&text).unwrap();
-        assert_eq!(parsed.left_out, ["1 hidden field", "2 passkeys MYLE cannot use", "1 secure note", "2 cards", "1 identity"]);
+        assert_eq!(parsed.left_out, ["2 passkeys MYLE cannot use", "1 SSH key"]);
         let entry = &parsed.entries[0];
-        assert!(!entry.totp.is_empty());
-        assert_eq!(entry.notes, "note\nRoom: 7");
+        assert!(!entry.totp.is_empty() && entry.is_login());
+        assert_eq!(entry.notes, "note");
+        let fields: Vec<_> = entry.fields.iter().map(|f| (f.name.as_str(), f.value.as_str(), f.hidden)).collect();
+        assert_eq!(fields, [("PIN", "1234", true), ("Room", "7", false)]);
         assert_eq!(entry.created_at, 86_401);
         let old: Vec<_> = entry.history.iter().map(|h| (h.password.as_str(), h.changed_at)).collect();
         assert_eq!(old, [("newer", 1_709_164_800), ("older", 1_577_836_800)]);
@@ -462,6 +537,48 @@ mod tests {
         assert_eq!(entry.passkeys[0].credential_id, "Y3JlZA");
         assert_eq!(passkeys::unb64(&entry.passkeys[1].credential_id).unwrap()[..4], [0x3f, 0x25, 0x04, 0xe0]);
         assert!(passkeys::sign_in(&entry.passkeys[0], "Y2hhbGxlbmdlLWNoYWxsZW5nZS0zMi1ieXRlcy0wMA", "https://mail.example", true).is_ok());
+    }
+
+    #[test]
+    fn bitwarden_cards_notes_and_identities_come_in_whole() {
+        let text = serde_json::json!({ "encrypted": false, "folders": [{ "id": "f", "name": "Home" }], "items": [
+            { "type": 2, "name": "Wifi box", "notes": "under the stairs", "folderId": "f", "secureNote": { "type": 0 } },
+            { "type": 3, "name": "Bank", "notes": null, "favorite": true, "card": { "cardholderName": "Ana P", "brand": "Visa",
+                "number": "4111 1111 1111 1111", "expMonth": "3", "expYear": "2029", "code": "123" },
+              "fields": [{ "name": "PIN", "value": "9999", "type": 1 }, { "name": "Linked", "value": null, "type": 3, "linkedId": 100 }] },
+            { "type": 4, "name": "Me", "identity": { "title": "Ms", "firstName": "Ana", "middleName": "M", "lastName": "P", "address1": "Odos 1",
+                "address2": "2nd floor", "city": "Athens", "postalCode": "11111", "country": "GR", "email": "ana@example.com", "phone": "210", "passportNumber": "AB1" } },
+            { "type": 3, "name": "Nothing in it", "card": {} },
+        ] }).to_string();
+        let parsed = parse(&text).unwrap();
+        assert_eq!(parsed.left_out, ["1 empty item"]);
+        let [note, card, me] = &parsed.entries[..] else { panic!("{:?}", parsed.entries.len()) };
+        assert_eq!((note.kind(), note.notes.as_str(), note.folder.as_str()), ("note", "under the stairs", "Home"));
+        let value = |entry: &Entry, id: &str| entry.fields.iter().find(|f| f.id == id).map(|f| f.value.clone()).unwrap_or_default();
+        assert_eq!((card.kind(), card.favorite), ("card", true));
+        assert_eq!(value(card, "card.holder"), "Ana P");
+        assert_eq!(value(card, "card.number"), "4111111111111111");
+        assert_eq!(value(card, "card.expiry"), "03/2029");
+        assert_eq!(value(card, "card.cvv"), "123");
+        assert_eq!(card.fields.last().map(|f| (f.name.as_str(), f.secret())), Some(("PIN", true)), "a linked field has nothing to bring");
+        assert_eq!(me.kind(), "identity");
+        assert_eq!(value(me, "identity.firstName"), "Ana M");
+        assert_eq!(value(me, "identity.street"), "Odos 1, 2nd floor");
+        assert_eq!(value(me, "identity.passport"), "AB1");
+        assert!(me.fields.iter().any(|f| f.name == "Title" && f.value == "Ms"));
+    }
+
+    #[test]
+    fn a_csvs_custom_fields_and_tags_come_along() {
+        let bitwarden = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+                         ,,login,Mail,,\"PIN: 1234\nRoom: 7: left\nup the stairs\nEmpty: \",0,https://mail.example,me,pw,\n\
+                         ,,note,Box,under the stairs,,0,,,,\n";
+        let entries = entries_of(bitwarden);
+        let fields: Vec<_> = entries[0].fields.iter().map(|f| (f.name.as_str(), f.value.as_str(), f.hidden)).collect();
+        assert_eq!(fields, [("PIN", "1234", true), ("Room", "7: left\nup the stairs", true)]);
+        assert_eq!((entries[1].kind(), entries[1].notes.as_str()), ("note", "under the stairs"));
+        let one_password = "Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nMail,https://mail.example,me,pw,,false,false,work;mail,\n";
+        assert_eq!(entries_of(one_password)[0].tags, ["work", "mail"]);
     }
 
     #[test]
@@ -507,7 +624,7 @@ mod tests {
         let text = r#"{"encrypted":false,"folders":[{"id":"f1","name":"Work"}],
             "items":[{"type":1,"name":"Mail","folderId":"f1","favorite":true,
                       "login":{"username":"me","password":"pw","uris":[{"uri":"https://mail.example"}]}},
-                     {"type":3,"name":"Card"}]}"#;
+                     {"type":9,"name":"Unheard of"}]}"#;
         let entries = entries_of(text);
         assert_eq!(entries.len(), 1);
         assert_eq!(
@@ -551,7 +668,9 @@ pub enum CsvLayout {
     Browser,
 }
 
-/// Every entry as a CSV, one web address each: any others go into the notes.
+/// Every login as a CSV, one web address each: any others go into the notes,
+/// and so do its own fields. Those files have no place for anything else (a
+/// card, a note): the page says so.
 /// Plain text: the caller must say so and have the file deleted after the
 /// import.
 pub fn csv(entries: &[Entry], layout: CsvLayout) -> String {
@@ -563,14 +682,22 @@ pub fn csv(entries: &[Entry], layout: CsvLayout) -> String {
         CsvLayout::Apple => "Title,URL,Username,Password,Notes,OTPAuth\n",
         CsvLayout::Browser => "name,url,username,password,note,totp\n",
     });
-    for entry in entries {
+    for entry in entries.iter().filter(|entry| entry.is_login()) {
         let url = entry.urls.first().map(String::as_str).unwrap_or("");
         let mut notes = Zeroizing::new(entry.notes.clone());
-        if entry.urls.len() > 1 {
+        let mut line = |name: &str, value: &str| {
             if !notes.is_empty() {
                 notes.push('\n');
             }
-            notes.push_str(&format!("Other sites: {}", entry.urls[1..].join(", ")));
+            for part in [name, ": ", value] {
+                notes.push_str(part);
+            }
+        };
+        if entry.urls.len() > 1 {
+            line("Other sites", &entry.urls[1..].join(", "));
+        }
+        for field in &entry.fields {
+            line(if field.name.is_empty() { &field.id } else { &field.name }, &field.value);
         }
         out.push_str(&Zeroizing::new(row([&entry.title, url, &entry.username, &entry.password, &notes, &entry.totp])));
     }
@@ -582,6 +709,17 @@ mod csv_tests {
     use super::*;
 
     const KEY: &str = "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ";
+
+    #[test]
+    fn a_csv_has_the_logins_with_their_fields_and_nothing_else() {
+        let entries = [
+            Entry { title: "Mail".into(), password: "pw".into(), notes: "mine".into(), fields: vec![Field::named("PIN", "1234", true)], ..Entry::default() },
+            Entry { kind: "card".into(), title: "Bank".into(), fields: vec![Field::own("card.number", "4111111111111111")], ..Entry::default() },
+        ];
+        let csv = csv(&entries, CsvLayout::Browser);
+        assert!(csv.contains("\"mine\nPIN: 1234\""), "{csv}");
+        assert!(!csv.contains("Bank") && !csv.contains("4111"), "{csv}");
+    }
 
     #[test]
     fn a_csv_quotes_and_keeps_extra_sites() {

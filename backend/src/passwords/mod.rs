@@ -9,7 +9,7 @@ mod session;
 pub mod windows_fill;
 // The vault itself, shared with MYLE Passwords for phones.
 use myle_vault::cell::Idle;
-use myle_vault::{VaultCell, crypto, generator, import, leaks, passkeys, strength, sync, totp, vault};
+use myle_vault::{VaultCell, crypto, generator, import, kinds, leaks, passkeys, strength, sync, totp, vault};
 pub use windows_fill::WindowsFillState;
 pub fn start_windows_fill(app: AppHandle, target: WindowsFillState) {
     windows_fill::start(app, target);
@@ -750,10 +750,14 @@ pub fn passwords_list(state: State<'_, PasswordsState>) -> Result<Vec<Summary>, 
     // Read again after every sync, so it says nothing about the user.
     state.with_quiet(Vault::summaries)
 }
-/// The password itself, for the page to show while "Show" is on.
+/// The password itself, or the value of one of the entry's fields, for the
+/// page to show while "Show" is on.
 #[tauri::command(async)]
-pub fn passwords_reveal(state: State<'_, PasswordsState>, id: String) -> Result<String, String> {
-    state.with(|vault| Ok(vault.password(&id)?.to_string()))
+pub fn passwords_reveal(state: State<'_, PasswordsState>, id: String, field: Option<String>) -> Result<String, String> {
+    state.with(|vault| match &field {
+        Some(field) => Ok(vault.field(&id, field)?.to_string()),
+        None => Ok(vault.password(&id)?.to_string()),
+    })
 }
 #[tauri::command(async)]
 pub fn passwords_history(
@@ -762,7 +766,7 @@ pub fn passwords_history(
 ) -> Result<Vec<OldPassword>, String> {
     state.with(|vault| vault.history(&id))
 }
-/// Copies an entry's password or user name straight from the vault.
+/// Copies one of an entry's values straight from the vault.
 #[tauri::command(async)]
 pub fn passwords_copy(
     state: State<'_, PasswordsState>,
@@ -773,9 +777,15 @@ pub fn passwords_copy(
         "password" => Ok(vault.password(&id)?),
         "username" => Ok(zeroize::Zeroizing::new(vault.username(&id)?)),
         "totp" => Ok(zeroize::Zeroizing::new(vault.totp(&id)?.now().code)),
-        _ => Err("Unknown field.".into()),
+        // One of the entry's own, by its id.
+        field => vault.field(&id, field),
     })?;
     clipboard::copy_secret(&text, state.clipboard_time())
+}
+/// The QR code a phone joins the entry's Wi-Fi network with.
+#[tauri::command(async)]
+pub fn passwords_wifi_qr(state: State<'_, PasswordsState>, id: String) -> Result<myle_vault::qr::Drawn, String> {
+    state.with(|vault| vault.wifi_qr(&id))
 }
 /// The entry's 2FA code now; the page asks again when it runs out. Showing
 /// it does not keep the vault open: only the user's clicks do.
@@ -944,6 +954,8 @@ pub struct ImportPreview {
     /// The app's own backup: it needs its password before anything shows.
     backup: bool,
     count: usize,
+    /// How many of them are logins; the rest are cards, notes and identities.
+    logins: usize,
     /// A few titles and user names, to check it is the right file.
     sample: Vec<(String, String)>,
     /// Logins that bring a 2FA key, passkeys or earlier passwords along.
@@ -986,6 +998,7 @@ pub async fn passwords_import_pick(
             path,
             backup: true,
             count: 0,
+            logins: 0,
             sample: Vec::new(),
             with_totp: 0,
             with_passkeys: 0,
@@ -1000,6 +1013,7 @@ pub async fn passwords_import_pick(
         path,
         backup: false,
         count: entries.len(),
+        logins: with(vault::Entry::is_login),
         with_totp: with(|entry| !entry.totp.is_empty()),
         with_passkeys: with(|entry| !entry.passkeys.is_empty()),
         with_history: with(|entry| !entry.history.is_empty()),

@@ -16,10 +16,13 @@
   import { MOBILE } from "../../../lib/platform";
   import { scanner } from "../../../mobile/camera.svelte";
   import { passwordsApi as api, type AppLink, type Strength, type TotpInfo } from "./api";
+  import FieldsEditor from "./FieldsEditor.svelte";
   import FolderField from "./FolderField.svelte";
   import Generator from "./Generator.svelte";
+  import { editable, isLogin, kindOf, saveable, type EditField } from "./kinds";
   import { iconHost, passwords as p, type Draft } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
+  import TagField from "./TagField.svelte";
 
   /** The website fields as saved: trimmed, empty ones dropped, each address once. */
   const cleanUrls = (list: string[]) => [...new Set(list.map((u) => u.trim()).filter(Boolean))];
@@ -33,6 +36,12 @@
   /** What was being written here when the page was left, or the vault locked. */
   const kept = untrack(() => p.draftOf(id));
   const before = kept ?? existing;
+  /** What it is: that never changes, once it is there. */
+  const kind = untrack(() => existing?.kind ?? kept?.kind ?? (p.panel.kind === "edit" ? p.panel.of : undefined) ?? "login");
+  const spec = kindOf(kind);
+  const login = isLogin({ kind });
+  /** In twos, the folder stands next to the kind's last field when they are odd: the tags then have a row of their own. */
+  const tagsAlone = spec.fields.filter((field) => !field.wide).length % 2 === 1;
   let title = $state(before?.title ?? program?.name ?? "");
   let username = $state(before?.username ?? "");
   /** `null` until typed or loaded: an unchanged password is not sent back. */
@@ -43,6 +52,11 @@
   // A new login goes where the list is looking.
   let folder = $state(before?.folder ?? untrack(() => (id ? "" : (p.folder ?? ""))));
   let favorite = $state(before?.favorite ?? false);
+  let tags = $state<string[]>(before ? [...before.tags] : untrack(() => (!id && p.tag ? [p.tag] : [])));
+  let fields = $state<EditField[]>(editable(kind, before?.fields ?? []));
+  /** Secret fields the user had shown, and what they hold. */
+  let loaded = $state<Record<string, string>>({});
+  const secrets = new Set((existing?.fields ?? []).filter((field) => field.value === null).map((field) => field.id));
   let show = $state(false);
   let strength = $state<Strength>(existing?.strength ?? "none");
   let generatorOpen = $state(false);
@@ -64,13 +78,15 @@
   /** The saved password, as loaded: changing it is a change. */
   let loadedPassword = $state<string | null>(null);
 
+  /** The fields as they are saved: one that was only shown is as it was. */
+  const fieldsNow = () => saveable(fields.map((field) => (field.value !== null && field.value === loaded[field.id] ? { ...field, value: null } : field)));
   /** What the form says, to tell whether anything was changed. */
   const snapshot = () =>
-    JSON.stringify({ title: title.trim(), username, urls: cleanUrls(urls), apps, notes, folder, favorite });
+    JSON.stringify({ title: title.trim(), username, urls: cleanUrls(urls), apps, notes, folder, favorite, tags, fields: fieldsNow() });
   /** As it is saved; a new one, as it starts. */
   const initial = untrack(() =>
     kept
-      ? JSON.stringify({ title: existing?.title.trim() ?? "", username: existing?.username ?? "", urls: cleanUrls(existing?.urls ?? []), apps: existing?.apps ?? [], notes: existing?.notes ?? "", folder: existing?.folder ?? "", favorite: existing?.favorite ?? false })
+      ? JSON.stringify({ title: existing?.title.trim() ?? "", username: existing?.username ?? "", urls: cleanUrls(existing?.urls ?? []), apps: existing?.apps ?? [], notes: existing?.notes ?? "", folder: existing?.folder ?? "", favorite: existing?.favorite ?? false, tags: existing?.tags ?? [], fields: saveable(editable(kind, existing?.fields ?? [])) })
       : snapshot(),
   );
   const dirty = $derived(
@@ -80,19 +96,20 @@
   // What is not saved is kept by the app, sealed: another page, a lock or a closed MYLE does not lose it.
   $effect(() => {
     const draft: Draft | null = dirty && !saving
-      ? { id, title, username, password: password === loadedPassword ? null : password, urls: [...urls], apps: apps.map((a) => ({ ...a })), notes, folder, favorite, totp: totpText, totpRemoved }
+      ? { id, kind, title, username, password: password === loadedPassword ? null : password, urls: [...urls], apps: apps.map((a) => ({ ...a })), notes, folder, favorite, totp: totpText, totpRemoved, tags: [...tags], fields: fieldsNow() }
       : null;
     untrack(() => p.keepDraft(draft));
   });
 
   /** Another login with this user name for the same website, if there is one. */
   const duplicate = $derived.by(() => {
+    if (!login) return null;
     const user = username.trim().toLowerCase();
     const hosts = urls.map(iconHost).filter((h): h is string => !!h);
     if (!user || !hosts.length) return null;
     return (
       p.entries.find(
-        (e) => e.id !== id && e.username.trim().toLowerCase() === user && e.urls.some((u) => hosts.includes(iconHost(u) ?? "")),
+        (e) => e.id !== id && isLogin(e) && e.username.trim().toLowerCase() === user && e.urls.some((u) => hosts.includes(iconHost(u) ?? "")),
       ) ?? null
     );
   });
@@ -199,6 +216,7 @@
     saving = true;
     await p.save({
       id: id ?? undefined,
+      kind,
       title,
       username,
       password: password ?? undefined,
@@ -208,6 +226,8 @@
       folder,
       favorite,
       totp: totpText.trim() ? totpText.trim() : totpRemoved ? "" : undefined,
+      fields: fieldsNow(),
+      tags: [...tags],
     });
     saving = false;
   }
@@ -232,7 +252,7 @@
 <form class="editor" onsubmit={submit} onkeydown={onKeydown} bind:this={form}>
   <div class="scroll">
   <header>
-    <h2>{id ? "Edit login" : "New login"}{#if kept}<span class="unsaved">not saved yet</span>{/if}</h2>
+    <h2>{id ? "Edit" : "New"} {spec.one}{#if kept}<span class="unsaved">not saved yet</span>{/if}</h2>
     <button
       type="button"
       class="icon-btn star"
@@ -244,12 +264,15 @@
     >
   </header>
 
-  <div class="grid">
+  <div class="grid" class:login>
   <label class="field name">
     <span>Name</span>
-    <input class="input" bind:value={title} bind:this={titleInput} placeholder="GitHub, Steam, Bank…" required />
+    <input class="input" bind:value={title} bind:this={titleInput} placeholder={spec.example} required />
   </label>
 
+  {#if !login}
+    <FieldsEditor {id} bind:fields bind:loaded saved={secrets} part="own" />
+  {:else}
   <label class="field user">
     <span>Email or user name</span>
     <input class="input" bind:value={username} autocomplete="off" spellcheck="false" />
@@ -343,9 +366,11 @@
       {/if}
     {/if}
   </div>
+  {/if}
 
+  {#if spec.websites}
   <div class="field sites">
-    <span>Websites</span>
+    <span>{login ? "Websites" : "Website"}</span>
     {#each urls as _, i (i)}
       <div class="row">
         <input class="input" bind:value={urls[i]} placeholder="https://example.com" spellcheck="false" onblur={() => i === 0 && nameFromSite(urls[0])} />
@@ -356,9 +381,10 @@
     {/each}
     <button type="button" class="add" onclick={() => (urls = [...urls, ""])}><Plus size={13} /> Another website</button>
   </div>
+  {/if}
 
   <!-- Filling Windows programs is MYLE's on the PC; a phone keeps the links as they are. -->
-  {#if !MOBILE}
+  {#if login && !MOBILE}
   <div class="field apps-field">
     <span>Windows programs <small>Its full .exe path: then Ctrl+Shift+L in it fills this login</small></span>
     {#if apps.length}
@@ -394,10 +420,17 @@
     <FolderField bind:value={folder} />
   </div>
 
-  <label class="field notes-field">
-    <span>Notes</span>
-    <textarea class="input notes" bind:value={notes} rows="3"></textarea>
+  <div class="field tags" class:whole={tagsAlone}>
+    <span>Tags</span>
+    <TagField bind:value={tags} />
+  </div>
+
+  <label class="field notes-field" class:whole={kind === "note"}>
+    <span>{kind === "note" ? "Note" : "Notes"}</span>
+    <textarea class="input notes" bind:value={notes} rows={kind === "note" ? 12 : 3}></textarea>
   </label>
+
+  <FieldsEditor {id} bind:fields bind:loaded saved={secrets} part="more" />
   </div>
   </div>
 
@@ -424,22 +457,33 @@
   @container editor (min-width: 600px) {
     .grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 16px;
+    }
+
+    .grid.login {
       grid-template-areas:
         "name folder"
         "user password"
         "sites apps"
-        "totp notes";
-      column-gap: 16px;
+        "totp notes"
+        "tags tags";
     }
 
-    .name { grid-area: name; }
-    .folder { grid-area: folder; }
-    .user { grid-area: user; }
-    .password { grid-area: password; }
-    .sites { grid-area: sites; }
-    .apps-field { grid-area: apps; }
-    .notes-field { grid-area: notes; }
-    .totp { grid-area: totp; }
+    .login > .name { grid-area: name; }
+    .login > .folder { grid-area: folder; }
+    .login > .user { grid-area: user; }
+    .login > .password { grid-area: password; }
+    .login > .sites { grid-area: sites; }
+    .login > .apps-field { grid-area: apps; }
+    .login > .notes-field { grid-area: notes; }
+    .login > .totp { grid-area: totp; }
+    .login > .tags { grid-area: tags; }
+
+    /* Anything else: its name, its own fields in twos, where it is kept, and its notes. */
+    .grid:not(.login) > .name,
+    .grid:not(.login) > .notes-field,
+    .grid:not(.login) > .tags.whole,
+    .grid:not(.login) > .sites { grid-column: 1 / -1; }
   }
 
   header { display: flex; align-items: center; justify-content: space-between; }
@@ -527,7 +571,7 @@
       gap: 4px;
     }
 
-    .notes {
+    .notes-field:not(.whole) .notes {
       min-height: 58px;
       height: 58px;
     }

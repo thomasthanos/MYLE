@@ -54,7 +54,7 @@ const defs = [
     description: "Free games, this week's picks and the best deals on Steam." },
   { id: "password-manager", label: "Password Manager", group: "data", icon: IconPasswords, fill: true,
     outline: "panes", load: () => import("./password-manager/PasswordManager.svelte"),
-    description: "Your logins, encrypted on this PC before they are saved or synced." },
+    description: "Your logins, cards and notes, encrypted on this PC before they are saved or synced." },
   { id: "game-saves", label: "Game Saves", group: "data", icon: IconGameSaves,
     outline: "list", load: () => import("./game-saves/GameSaves.svelte"),
     description: "Back up your game progress and restore it when you need." },
