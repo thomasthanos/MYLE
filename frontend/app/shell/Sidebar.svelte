@@ -155,7 +155,34 @@
 </nav>
 
 <style>
-  .setup { color: var(--text-3); font-size: 10px; white-space: nowrap; margin-left: auto; }
+  .setup {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    margin-left: auto;
+    margin-right: 11px;
+    padding: 0 7px;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: 7px;
+    background: rgb(255 255 255 / 0.06);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+    color: var(--text-2);
+    font: 600 10.5px/1 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+  }
+  .item:hover .setup {
+    background: rgb(var(--accent-rgb) / 0.16);
+    border-color: rgb(var(--accent-rgb) / 0.35);
+    color: var(--text-1);
+  }
+  .item.active .setup {
+    background: rgb(var(--accent-rgb) / 0.2);
+    border-color: rgb(var(--accent-rgb) / 0.4);
+    color: var(--text-1);
+  }
   .sidebar { container: navigation / size; grid-area: side; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0; min-height: 0; padding: 12px 9px; border-radius: var(--radius-lg); background: var(--sidebar-fill); }
   /* On a short window the page list scrolls; Settings and the toggle stay. */
   .top { min-height: 0; padding-top: clamp(0px, calc(3cqh - 15px), 12px); overflow-x: hidden; overflow-y: auto; --fade-top: 0px; --fade-bottom: 0px; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%); }
