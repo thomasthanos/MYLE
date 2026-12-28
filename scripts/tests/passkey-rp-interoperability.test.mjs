@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { verifyRegistrationResponse, verifyAuthenticationResponse } from "@simplewebauthn/server";
+// Long enough to build it from nothing on a small CI machine, as after a change of libraries.
 const result = spawnSync("cargo", ["run", "--quiet", "--locked", "--manifest-path", "backend/Cargo.toml", "-p", "myle-vault", "--example", "rp-vectors"], {
-  cwd: new URL("../../", import.meta.url), encoding: "utf8", windowsHide: true, timeout: 180_000, maxBuffer: 2 * 1024 * 1024,
+  cwd: new URL("../../", import.meta.url), encoding: "utf8", windowsHide: true, timeout: 900_000, maxBuffer: 2 * 1024 * 1024,
 });
 assert.equal(result.status, 0, result.error?.message ?? result.stderr);
 const vectors = JSON.parse(result.stdout);
