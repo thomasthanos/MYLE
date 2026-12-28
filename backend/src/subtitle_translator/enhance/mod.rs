@@ -34,6 +34,10 @@ impl Exports {
         }
     }
 
+    pub(super) fn set_preview(&mut self, path: PathBuf) {
+        self.preview = Some(path);
+    }
+
     pub fn rename(&mut self, moves: &[(PathBuf, PathBuf)]) {
         for path in [&mut self.preview, &mut self.video].into_iter().flatten() {
             if let Some((_, renamed)) = moves.iter().find(|(old, _)| old == path) {
@@ -890,7 +894,7 @@ async fn verify_delivery(
     Ok(())
 }
 
-fn timestamp_expression(pts: &[i64], start: usize) -> String {
+pub(super) fn timestamp_expression(pts: &[i64], start: usize) -> String {
     let first = pts[0];
     if pts.len() == 1 {
         return first.to_string();

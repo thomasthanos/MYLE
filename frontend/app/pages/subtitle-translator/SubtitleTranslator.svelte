@@ -21,6 +21,7 @@
   import { confirm } from "../../../lib/confirm.svelte";
   import SettingsDialog from "../github-releases/SettingsDialog.svelte";
   import type { AiView } from "../github-releases/api";
+  import BurnedDialog, { type BurnedOptions } from "./BurnedDialog.svelte";
   import EnhanceDialog, { type EnhancementFiles, type EnhancementKind, type EnhancementOptions } from "./EnhanceDialog.svelte";
   import PlayerDialog, { type PlayerSelection, type PlayerStart } from "./PlayerDialog.svelte";
   import { dropFinished, enhanceQueue, unfinished } from "./episode-queue";
@@ -44,6 +45,8 @@
   };
   type View = {
     video: { path: string; tracks: Track[]; selected: number | null } | null;
+    /** Chosen, and of no use to the translator before the subtitles in its picture are read. */
+    picture: string | null;
     output: Output | null;
     progress: { label: string; done: number; total: number | null; cancelling: boolean; waitingUntil: number | null; api: PassUsage | null } | null;
     error: string | null; notice: string | null; budgetCents: number; spentUsd: number; hasKey: boolean;
@@ -77,6 +80,7 @@
   let renamePreview = $state(false);
   let aiSettingsOpen = $state(false);
   let enhanceOpen = $state(false);
+  let burnedOpen = $state(false);
   let playerOpen = $state(false);
   let playerSelection = $state<PlayerSelection | null>(null);
   let playerEnhancement = $state<EnhancementKind | null>(null);
@@ -108,7 +112,9 @@
   const watchPaths = $derived((folder ? folder.episodes.map((episode) => folder.path.replace(/[\\/]+$/, "") + "\\" + episode.name) : source ? [source.path] : []).join("\n"));
   const watchedCount = $derived(watches.filter((watch) => watch.watched).length);
   const next = $derived(nextEpisode(watches));
-  const sourcePath = $derived(folder?.path ?? source?.path);
+  const sourcePath = $derived(folder?.path ?? source?.path ?? view?.picture);
+  /** Subtitles can only be in its picture: one video, without a track to translate. */
+  const onlyPicture = $derived(!!view && !folder && (!!view.picture || (!!source && !supported)));
   const selectedEpisode = $derived(folder?.selected == null ? null : folder.episodes[folder.selected]);
   const canRetry = $derived(folder?.episodes.some((episode) => episode.stage === "failed" || episode.stage === "skipped"));
   const cents = $derived(Math.round(budget * 100));
@@ -131,11 +137,13 @@
     if (importing) return importing === "folder" ? "Choosing a folder…" : "Choosing a video…";
     if (problem) return "It needs you";
     if (!view) return "Loading translator…";
+    if (view.notice?.startsWith("Preview ready, with ")) return "Preview ready";
     if (view.notice === "Enhanced video ready." || view.notice === "Enhancement preview ready.") return view.notice.replace(/\.$/, "");
     if (folder && doneCount === folder.episodes.length) return "All episodes translated";
     if (folder) return canRetry ? "Ready to try again" : "Ready to translate";
     if (result?.burned) return "Video export ready";
     if (result) return "Subtitles ready";
+    if (onlyPicture) return "No subtitle track in this file";
     if (source && !supported) return "No compatible subtitle track";
     return source ? "Ready to translate" : "";
   });
@@ -145,6 +153,7 @@
     }
     if (active) return "";
     if (view?.notice && view.notice !== `${statusHeading}.`) return view.notice;
+    if (onlyPicture) return "If you see English subtitles in the picture, MYLE can read them.";
     if (source && !supported) return "Choose a video with embedded ASS or SRT subtitles.";
     if (source && track === null) return "Select an English or Russian subtitle track.";
     return "";
@@ -180,6 +189,9 @@
       if (read === watchReads) watches = list;
     } catch { if (read === watchReads) watches = []; }
   }
+
+  // Once they are read there is a track, and nothing more to do in there.
+  $effect(() => { if (!onlyPicture) burnedOpen = false; });
 
   $effect(() => void readWatched(watchPaths));
 
@@ -371,6 +383,10 @@
     }
   }
 
+  function readPicture(options: BurnedOptions) {
+    return command("burned", { options });
+  }
+
   function showSubtitle(kind: Version) {
     return action(() => invoke<void>("subtitle_translator_show_file", {
       track, version: kind,
@@ -386,7 +402,7 @@
   }
 
   function openEnhancement(kind: EnhancementKind) {
-    enhanceOpen = false;
+    enhanceOpen = burnedOpen = false;
     if (kind === "video" && folder?.selected != null) return showPlayer(undefined, folder.selected);
     playerStart = null;
     playerSelection = null;
@@ -443,7 +459,7 @@
       </div>
     {:else}
       <EmptyState icon={Film} title="Choose what to translate">
-        A video (MKV) with English or Russian subtitles inside, or a folder with episodes.
+        A video with English or Russian subtitles, in the file (MKV) or in the picture, or a folder with episodes.
         {#snippet actions()}
           <button type="button" class="btn primary" disabled={locked} onclick={() => command("import")}><Film size={15} /> Choose a video</button>
           <button type="button" class="btn" disabled={locked} onclick={() => command("import_folder")}><Folder size={15} /> Choose a folder</button>
@@ -499,7 +515,9 @@
       <div class="actions">
         {#if active}
           <button type="button" class="btn danger" disabled={pending || active.cancelling} onclick={() => command("cancel")}><X size={15} /> {active.cancelling ? "Stopping…" : "Cancel"}</button>
-          {#if sourcePath}
+          {#if onlyPicture}
+            <button type="button" class="btn" aria-haspopup="dialog" onclick={() => burnedOpen = true}><ScanText size={15} /> Show the details</button>
+          {:else if sourcePath}
             <button type="button" class="btn" disabled={pending} aria-haspopup="dialog" onclick={() => showPlayer(undefined, enhancedCount ? "enhanced" : "continue")}>
               <Play size={15} /> {enhancedCount ? `Watch enhanced episodes (${enhancedCount})` : "Open player"}
             </button>
@@ -510,7 +528,9 @@
               <Play size={15} /> Continue{folder ? " " + (folder.episodes[next]?.shortName ?? folder.episodes[next]?.name ?? "").replace(/\.[^.]+$/, "") : ""}{watches[next]?.resume ? " at " + formatClock(watches[next].resume / 1000) : ""}
             </button>
           {/if}
-          {#if !folder || doneCount < folder.episodes.length}
+          {#if onlyPicture}
+            <button type="button" class="btn primary" disabled={locked} aria-haspopup="dialog" onclick={() => burnedOpen = true}><ScanText size={15} /> Read them from the picture</button>
+          {:else if !folder || doneCount < folder.episodes.length}
             <button type="button" class="btn" class:primary={!!folder || !result} disabled={locked || !validBudget || (folder ? remainingIncluded === 0 : track === null)} onclick={() => folder ? runFolder() : translate()}>
               <Languages size={15} /> {folder ? included.size < folder.episodes.length ? "Translate checked" : canRetry ? "Translate the rest" : "Translate the folder" : result ? "Translate again" : problem ? "Try again" : "Translate"}
             </button>
@@ -524,7 +544,7 @@
           {#if source}
             <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={() => openEnhance(null)}><Sparkles size={15} /> {folder ? "Enhance only this episode" : "Enhance the video"}</button>
           {/if}
-          {#if sourcePath && next === null}
+          {#if (folder || source) && next === null}
             <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer()}><Play size={15} /> Open player</button>
           {/if}
         {/if}
@@ -685,6 +705,11 @@
     onrun={startEnhancement} oncancel={() => command("cancel")}
     onopen={openEnhancement} onwatch={(preferEnhanced) => showPlayer(undefined, preferEnhanced ? "enhanced" : "continue")}
     onclose={() => enhanceOpen = false} />
+{/if}
+
+{#if burnedOpen && onlyPicture}
+  <BurnedDialog name={filename(sourcePath ?? "")} folder={view?.outputFolder ?? null} progress={active ?? null} {pending} error={problem} notice={view?.notice ?? null}
+    preview={!!view?.enhancements?.preview} onrun={readPicture} oncancel={() => command("cancel")} onopen={() => openEnhancement("preview")} onclose={() => burnedOpen = false} />
 {/if}
 
 {#if playerOpen}

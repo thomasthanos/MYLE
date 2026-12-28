@@ -1,0 +1,10 @@
+[package]
+name = "myle-burned"
+version = "1.0.0"
+edition = "2024"
+description = "Subtitles that are part of a video's picture: finds them, and works on the pixels they cover"
+publish = false
+
+# Its own crate because it goes over every pixel of every frame: it is built for
+# speed, while the app is built for size (see the profiles in ../Cargo.toml).
+[dependencies]

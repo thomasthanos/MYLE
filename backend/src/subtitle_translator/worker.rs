@@ -5,6 +5,7 @@
 //!   fails by itself instead of freezing Windows.
 
 use std::io;
+use std::os::windows::io::AsRawHandle;
 use std::sync::OnceLock;
 
 use tokio::process::{Child, Command};
@@ -23,6 +24,16 @@ pub(super) fn spawn_export(command: &mut Command) -> io::Result<Child> {
     let child = spawn(command)?;
     if let Some(process) = child.raw_handle() {
         yield_gpu(process);
+    }
+    Ok(child)
+}
+
+/// An export whose frames MYLE itself reads or writes, on a thread of its own.
+pub(super) fn spawn_frames(mut command: Command) -> io::Result<std::process::Child> {
+    command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    let child = command.as_std_mut().spawn()?;
+    if let Some(job) = job() {
+        job.assign(child.as_raw_handle());
     }
     Ok(child)
 }

@@ -143,6 +143,7 @@ backend/                      Rust + Tauri
   src/closing.rs              closing another program, and who has a file open
   installer/                  setup.exe + uninstall.exe (Rust, its own Tauri window)
   vault/                      myle-vault: the Password Manager's vault, sync and account
+  burned/                     myle-burned: finds subtitles in a video's picture (pixels only, built for speed)
   mobile/                     MYLE Passwords for Android and iPhone (gen/ is made by CI)
   mobile/plugin/              its native code (Kotlin, Swift)
   catalog/                    creative-apps.json, custom-apps.json (baked into the exe)
@@ -588,6 +589,18 @@ A page for everyone: what is free on Steam now, twelve weekly picks, every deal,
 ### Discord Quests
 
 Shelved: not built and not in the app. The code, tests and this section's notes are in [`shelved/discord-quests/`](../shelved/discord-quests/README.md), with the steps to bring it back.
+
+### AI Subtitle Translator
+
+Owner-only (`backend/src/subtitle_translator/`, page in `frontend/app/pages/subtitle-translator/`). Its translator takes ASS or SubRip tracks of an MKV. A video whose English subtitles are part of the picture is read first (`burned/`, "Read them from the picture"), which gives a new MKV in `MYLE Output` that has them as a track; the video itself is never changed.
+
+- **Finding** (`backend/burned/src/find.rs`). The lower 42 % of every frame, as if it were 720 high. A letter is a thin bright stroke with something dark right beside it, bright in all three colours, and a subtitle is many such pixels that began and ended within a few frames of each other. So nothing has to be known of the font, and what moves behind the letters falls away. A film is read in up to four parts at a time, which overlap by 12 seconds; the same words at the same time are one subtitle (`script.rs`).
+- **Reading** (`burned/read.rs`). PaddleOCR's small English network reads each line in up to three pictures of its time. Lines it is not sure of, and those much lower than the usual ones, are another language and left out.
+- **Removing** (`picture.rs`, `Cleaner`). LaMa, trained further on anime, paints what the letters, outlines and shadows cover, in all lines that stand with a subtitle. It works at 810 lines at most: measured on frames without subtitles that is as true to the original as at full size, in half the time. Only covered pixels change. It takes about as long as the video lasts on an RTX 5060 Ti.
+- **Cleaning** (`CLEANED` in `burned/video.rs`) is three FFmpeg filters on the new picture: a temporal denoiser with low limits, debanding, and light sharpening. More than that is what Enhance is for.
+- **The networks** run in Windows ML, which is part of Windows (`net.rs`), so nothing is shipped for them. Both are fetched the first time from their makers' pages at a fixed revision and kept only with the right SHA-256 (`models.rs`); both are under Apache 2.0. MI-GAN is smaller and does well too, but its weights are for research only.
+- **Timestamps** (`video.rs`). Some downloaded videos have frames with the time of the one before them, which Enhance refuses. A new picture gets them at a steady rate; what cannot be put right is refused, and the finished file is checked frame by frame.
+- **Trying it** on a video of your own: `cargo test a_real_video_is_read -- --ignored --nocapture` with `MYLE_TEST_VIDEO`, `MYLE_TEST_MODELS` (a folder with `models/`), and `MYLE_TEST_START=<second>` for a preview, `MYLE_TEST_KEEP=1` to only read, or `MYLE_TEST_CLEAN=1` to clean as well. `--profile fast` makes it as quick as the app.
 
 ### Steam Automation
 

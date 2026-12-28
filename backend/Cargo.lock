@@ -2855,6 +2855,7 @@ dependencies = [
  "futures-util",
  "icu_normalizer",
  "mslnk",
+ "myle-burned",
  "myle-vault",
  "notify",
  "png",
@@ -2876,6 +2877,7 @@ dependencies = [
  "uuid",
  "webview2-com",
  "windows 0.62.2",
+ "windows-collections 0.3.2",
  "windows-core 0.62.2",
  "windows-future 0.3.2",
  "windows-sys 0.61.2",
@@ -3019,6 +3021,10 @@ dependencies = [
  "thiserror 2.0.20",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "myle-burned"
+version = "1.0.0"
 
 [[package]]
 name = "myle-passwords"

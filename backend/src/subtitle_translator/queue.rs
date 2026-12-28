@@ -435,6 +435,7 @@ impl SubtitleTranslator {
                 episodes: files.into_iter().map(Episode::new).collect(),
             });
             session.video = None;
+            session.picture = None;
             session.output = None;
             session.enhancements = super::enhance::Exports::default();
             session.last_translation = None;

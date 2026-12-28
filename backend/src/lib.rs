@@ -324,6 +324,8 @@ pub fn run() {
             subtitle_translator::player::subtitle_translator_player_control,
             subtitle_translator::player::subtitle_translator_player_import_subtitles,
             subtitle_translator::player::subtitle_translator_player_close,
+            subtitle_translator::burned::subtitle_translator_burned_plan,
+            subtitle_translator::burned::subtitle_translator_burned,
             subtitle_translator::enhance::subtitle_translator_enhance_plan,
             subtitle_translator::enhance::subtitle_translator_locate_video2x,
             subtitle_translator::enhance::subtitle_translator_enhance,

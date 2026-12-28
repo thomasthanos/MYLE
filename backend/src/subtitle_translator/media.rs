@@ -239,6 +239,15 @@ async fn inspect(path: &Path) -> Result<Probe, String> {
     serde_json::from_slice(&bytes).map_err(error)
 }
 
+/// Whether this is a video FFmpeg can read, of any kind.
+pub(super) async fn has_picture(path: &Path) -> Result<(), String> {
+    ffmpeg()?;
+    let mut command = hidden(ffmpeg_tool("ffprobe.exe").ok_or("ffprobe was not found. Install FFmpeg from Install & Update Apps.")?);
+    command.args(["-v", "error", "-protocol_whitelist", "file", "-select_streams", "V:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", "-i"]).arg(path);
+    let bytes = capture(command, 64 * 1024, "Inspecting this video").await?;
+    if bytes.starts_with(b"video") { Ok(()) } else { Err("This file has no video in it.".into()) }
+}
+
 pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
     ffmpeg()?;
     let probe = inspect(&path).await?;

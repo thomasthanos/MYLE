@@ -1,4 +1,5 @@
 pub(crate) mod audio;
+pub(crate) mod burned;
 mod document;
 pub(crate) mod enhance;
 mod episodes;
@@ -59,6 +60,8 @@ pub(crate) struct SubtitleTranslator(Arc<Mutex<Session>>);
 
 struct Session {
     video: Option<Video>,
+    /// A video that has no subtitles the translator can use, only some in its picture.
+    picture: Option<PathBuf>,
     output: Option<Output>,
     enhancements: enhance::Exports,
     active: Option<watch::Sender<bool>>,
@@ -85,6 +88,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             video: None,
+            picture: None,
             output: None,
             enhancements: enhance::Exports::default(),
             active: None,
@@ -225,6 +229,8 @@ struct PassUsage {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
     video: Option<VideoView>,
+    /// Chosen, and not a video the translator can use before its picture was read.
+    picture: Option<PathBuf>,
     output: Option<OutputView>,
     progress: Option<Progress>,
     error: Option<String>,
@@ -287,6 +293,7 @@ impl SubtitleTranslator {
                 tracks: video.tracks.clone(),
                 selected: video.preferred_track(true).map(|track| track.index),
             }),
+            picture: session.picture.clone(),
             output: session.output.as_ref().map(|output| OutputView {
                 track: output.track,
                 source_language: output.source_language,
@@ -406,7 +413,7 @@ impl Session {
         self.folder
             .as_ref()
             .map(queue::Folder::path)
-            .or_else(|| self.video.as_ref().and_then(|video| video.path.parent()))
+            .or_else(|| self.video.as_ref().map(|video| &*video.path).or(self.picture.as_deref()).and_then(Path::parent))
             .map(media::output_folder)
     }
 }
@@ -455,8 +462,8 @@ pub(crate) async fn subtitle_translator_import(
     let path = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Import MKV")
-            .add_filter("Matroska video", &["mkv"])
+            .set_title("Choose a video")
+            .add_filter("Video", &[&["mkv"][..], &burned::video::OTHER_KINDS].concat())
             .blocking_pick_file()
     })
     .await
@@ -468,7 +475,7 @@ pub(crate) async fn subtitle_translator_import(
     let root = root()?;
     let (mut stop, budget) = {
         let mut session = state.lock();
-        (session.begin("Inspecting MKV…")?, session.budget_cents)
+        (session.begin("Inspecting the video…")?, session.budget_cents)
     };
     let leftovers = [Some(root.clone()), path.parent().map(media::output_folder)];
     let _ = tauri::async_runtime::spawn_blocking(move || {
@@ -478,17 +485,32 @@ pub(crate) async fn subtitle_translator_import(
             .for_each(|folder| media::sweep_scratch(folder));
     })
     .await;
+    let mkv = path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("mkv"));
     let result = tokio::select! {
         biased;
         _ = stop.wait_for(|cancel| *cancel) => Err("Import cancelled.".into()),
-        result = media::probe(path) => result,
+        // Only an MKV can hold subtitles for the translator; others are taken for what is in their picture.
+        result = async { if mkv { media::probe(path).await.map(Ok) } else { media::has_picture(&path).await.map(|()| Err(path)) } } => result,
     };
     let error = match result {
-        Ok(video) => {
+        Ok(Err(path)) => {
+            let mut session = state.lock();
+            session.folder = None;
+            session.interrupted = None;
+            session.video = None;
+            session.picture = Some(path);
+            session.output = None;
+            session.enhancements = enhance::Exports::default();
+            session.last_translation = None;
+            session.last_recheck = None;
+            None
+        }
+        Ok(Ok(video)) => {
             let spent = Ledger::load(&root, &video.fingerprint, budget).map(|ledger| ledger.usd());
             let mut session = state.lock();
             session.folder = None;
             session.interrupted = None;
+            session.picture = None;
             session.video = Some(video);
             session.output = None;
             session.enhancements = enhance::Exports::default();
