@@ -34,7 +34,7 @@
       "description": "Open MYLE's menu in the page's sign-in field"
     }
   },
-  "permissions": ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus"],
+  "permissions": ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus", "privacy"],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],

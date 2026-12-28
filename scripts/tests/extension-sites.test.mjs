@@ -979,3 +979,15 @@ test("a new address is made for the browser's own idea of the page, and never fo
   assert.equal(lines.length, 0, "a service that takes its time holds nothing else up");
   assert.equal((await context.handle({ type: "username" }, shop)).username, "olivecanyon47");
 });
+
+test("the browser's own suggestions are turned off, except where somebody else decides", async () => {
+  const { quietBrowser } = await background();
+  const setting = (value, levelOfControl) => ({ value, get: async function () { return { value: this.value, levelOfControl }; }, set: async function ({ value: to }) { this.value = to; } });
+  const run = vm.runInNewContext(`(ext, BROWSERS_OWN) => (${quietBrowser})()`);
+  const names = ["autofillAddressEnabled", "autofillCreditCardEnabled", "passwordSavingEnabled"];
+  const mine = "controllable_by_this_extension";
+  const services = { [names[0]]: setting(true, mine), [names[1]]: setting(true, "controlled_by_other_extensions"), [names[2]]: { get: async () => { throw new Error("not in this browser"); } } };
+  await run({ privacy: { services } }, names);
+  assert.deepEqual([services[names[0]].value, services[names[1]].value], [false, true]);
+  await run({}, names); // Firefox, which was not asked for it.
+});

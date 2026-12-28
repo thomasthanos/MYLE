@@ -65,6 +65,24 @@ ext.storage?.onChanged?.addListener((changes, area) => {
   numbered.clear();
 });
 
+// --- The browser's own suggestions ------------------------------------------------------------
+
+/* Its saved info, addresses and cards, and its own offer to keep a password, come up over MYLE's menu and card, where no extension can draw. So they are off in this browser while the extension is in it; turned off or removed, the browser goes by its own settings again. What another extension or an administrator decided stands. Only Chrome's manifest asks for the permission: Firefox has nothing of the kind to turn off but its offer to save. */
+const BROWSERS_OWN = ["autofillAddressEnabled", "autofillCreditCardEnabled", "passwordSavingEnabled"];
+
+async function quietBrowser() {
+  for (const name of BROWSERS_OWN) {
+    try {
+      const setting = ext.privacy?.services?.[name];
+      const { value, levelOfControl } = (await setting?.get({})) ?? {};
+      if (value === true && levelOfControl === "controllable_by_this_extension") await setting.set({ value: false });
+    } catch {
+      // A browser without this one: it stays as it is.
+    }
+  }
+}
+void quietBrowser();
+
 // --- The right click ------------------------------------------------------------------------- What it does happens in the page (content/menu.js), where the field is and where a word can be said.
 
 const MENU = [

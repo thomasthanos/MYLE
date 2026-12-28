@@ -6,14 +6,16 @@ const manifest = async (path) => JSON.parse(await readFile(new URL(`../../extens
 const chrome = await manifest("manifest.json");
 const firefox = await manifest("firefox/manifest.json");
 test("the extension asks only for what it needs, in both browsers", () => {
+  const both = ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus"];
+  assert.deepEqual(firefox.permissions, both);
+  assert.deepEqual(chrome.permissions, [...both, "privacy"], "to turn off the browser's own suggestions, which cover MYLE's menu");
   for (const each of [chrome, firefox]) {
-    assert.deepEqual(each.permissions, ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus"]);
     assert.equal(each.permissions.includes("webNavigation"), false);
     assert.equal(each.host_permissions, undefined);
   }
 });
 test("both manifests carry the same version, scripts and toolbar button", () => {
-  for (const key of ["version", "permissions", "content_scripts", "action", "commands"]) {
+  for (const key of ["version", "content_scripts", "action", "commands"]) {
     assert.equal(JSON.stringify(chrome[key]), JSON.stringify(firefox[key]), key);
   }
 });

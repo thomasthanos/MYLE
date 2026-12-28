@@ -73,15 +73,20 @@ function buildZip(entries) {
   end.writeUInt16LE(0, 20);
   return Buffer.concat([...localParts, ...centralParts, end]);
 }
-// The two manifests are edited by hand: they must say the same about what the extension may do and runs, or one store gets a build the code does not fit. webNavigation stays out: it would bring back an install warning and a longer store review, and nothing needs it (background.js learns frames by census).
+// The two manifests are edited by hand: they must say the same about what the extension may do and runs, or one store gets a build the code does not fit. webNavigation stays out: it would bring back an install warning and a longer store review, and nothing needs it (background.js learns frames by census). `privacy` is Chrome's alone, to turn off the browser's own suggestions (background/menus.js).
 const chromeSource = JSON.parse(await readFile(new URL("manifest.json", source), "utf8"));
 const firefoxSource = JSON.parse(await readFile(new URL("manifest.json", firefox), "utf8"));
-for (const key of ["version", "permissions", "content_scripts", "action", "commands", "host_permissions", "optional_permissions"]) {
+const CHROME_ONLY = ["privacy"];
+const inBoth = (permissions = []) => permissions.filter((permission) => !CHROME_ONLY.includes(permission));
+if (JSON.stringify(inBoth(chromeSource.permissions)) !== JSON.stringify(firefoxSource.permissions)) {
+  throw new Error('extension/manifest.json and extension/firefox/manifest.json differ in "permissions"');
+}
+for (const key of ["version", "content_scripts", "action", "commands", "host_permissions", "optional_permissions"]) {
   if (JSON.stringify(chromeSource[key]) !== JSON.stringify(firefoxSource[key])) {
     throw new Error(`extension/manifest.json and extension/firefox/manifest.json differ in "${key}"`);
   }
 }
-const ALLOWED_PERMISSIONS = ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus"];
+const ALLOWED_PERMISSIONS = ["nativeMessaging", "activeTab", "storage", "alarms", "contextMenus", ...CHROME_ONLY];
 for (const permission of chromeSource.permissions ?? []) {
   if (!ALLOWED_PERMISSIONS.includes(permission)) {
     throw new Error(`the extension asks for "${permission}": only ${ALLOWED_PERMISSIONS.join(", ")} are needed`);
