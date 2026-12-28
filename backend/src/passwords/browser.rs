@@ -20,6 +20,7 @@ use super::PasswordsState;
 use super::hello::Consent;
 use super::passkeys;
 use super::vault::{EntryInput, Status};
+use myle_vault::activity::What;
 use myle_vault::sites::saved_host;
 /// The native messaging host's name, as the extension asks for it.
 pub const HOST_NAME: &str = "com.thomasthanos.myle";
@@ -930,7 +931,8 @@ fn reply_wait(message: &Value) -> Duration {
 /// or a page asking to wake it. `message` is the host's envelope around the browser's request.
 fn may_come_forward(message: &Value) -> bool {
     match message.pointer("/request/type").and_then(Value::as_str) {
-        Some("open" | "passkeyGet" | "passkeyCreate") => true,
+        // Filling, a code or a copy may have Windows Hello ask first (a guarded login).
+        Some("open" | "passkeyGet" | "passkeyCreate" | "fill" | "totp" | "copy") => true,
         Some("passkeyList") => message.pointer("/request/wake").and_then(Value::as_bool) == Some(true),
         _ => false,
     }
@@ -1187,10 +1189,25 @@ async fn serve_client(app: AppHandle, state: PasswordsState, client: PipeServer)
                 }
             } else {
                 // The vault's lock, files and the clipboard block: not on the runtime's own threads.
-                let (app, state) = (app.clone(), state.clone());
-                tauri::async_runtime::spawn_blocking(move || answer(&app, &state, request))
-                    .await
-                    .unwrap_or_else(|_| json!({ "ok": false, "error": "failed" }))
+                let answered = async |request: Request| {
+                    let (app, state) = (app.clone(), state.clone());
+                    tauri::async_runtime::spawn_blocking(move || answer(&app, &state, request))
+                        .await
+                        .unwrap_or_else(|_| json!({ "ok": false, "error": "failed" }))
+                };
+                let again = request.for_a_secret();
+                let reply = answered(request).await;
+                match again {
+                    // A guarded login: the user confirms it is them first.
+                    Some((id, request)) if reply["error"] == super::vault::CONFIRM_FIRST => {
+                        if super::safety::confirmed_for_browser(&app, &state, &id).await {
+                            answered(request).await
+                        } else {
+                            json!({ "ok": false, "error": "notVerified" })
+                        }
+                    }
+                    _ => reply,
+                }
             }
         }
         Err(_) => refusal(&line),
@@ -1339,6 +1356,17 @@ enum Request {
     PasskeyCancel { url: String, operation_id: String },
 }
 impl Request {
+    /// The request again and the login it is about, for those that give one
+    /// of its secrets: a guarded login has the user asked in between.
+    fn for_a_secret(&self) -> Option<(String, Self)> {
+        let (id, again) = match self {
+            Self::Fill { id, url } => (id, Self::Fill { id: id.clone(), url: url.clone() }),
+            Self::Totp { id, url } => (id, Self::Totp { id: id.clone(), url: url.clone() }),
+            Self::Copy { id, url, field } => (id, Self::Copy { id: id.clone(), url: url.clone(), field: field.clone() }),
+            _ => return None,
+        };
+        Some((id.clone(), again))
+    }
     fn is_passkey(&self) -> bool {
         matches!(self, Self::PasskeyList { .. } | Self::PasskeyCreate { .. } | Self::PasskeyGet { .. } | Self::PasskeyCancel { .. })
     }
@@ -1574,6 +1602,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             let page = page_address(url).ok_or("insecure")?;
             let entry = login_for(vault, id, &page)?;
             let password = vault.password(id)?;
+            vault.note(What::Filled, id, "password", &page.host);
             vault.touch();
             Ok(json!({ "ok": true, "username": entry.username, "password": password.as_str() }))
         }
@@ -1614,7 +1643,8 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
         Request::Totp { id, url } => {
             let page = page_address(url).ok_or("insecure")?;
             login_for(vault, id, &page)?;
-            let code = vault.totp(id).map_err(|_| "noTotp".to_string())?.now();
+            let code = vault.totp(id).map_err(no_totp)?.now();
+            vault.note(What::Filled, id, "totp", &page.host);
             vault.touch();
             Ok(json!({ "ok": true, "code": code.code, "remaining": code.remaining, "period": code.period }))
         }
@@ -1623,7 +1653,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
             let same = same_login(vault, &page, username)?;
             let mut known = false;
             for id in &same.same_site {
-                if vault.password(id)?.as_str() == password {
+                if vault.password_is(id, password)? {
                     known = true;
                     break;
                 }
@@ -1675,6 +1705,7 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                         favorite: e.favorite,
                         folder: e.folder,
                         kind: String::new(),
+                        guarded: None,
                         totp: None,
                         fields: None,
                         tags: None,
@@ -1690,9 +1721,10 @@ fn from_vault(vault: &mut super::vault::Vault, request: &Request) -> Result<Valu
                     password: Some(password.clone()),
                     urls: vec![page.login_url()],
                     apps: Vec::new(),
-                    notes: String::new(),
+                    notes: None,
                     favorite: false,
                     folder: String::new(),
+                    guarded: None,
                     kind: String::new(),
                     totp: None,
                     fields: None,
@@ -1768,12 +1800,19 @@ fn copy_text(vault: &mut super::vault::Vault, id: &str, url: &str, field: &str) 
     let text = match field {
         "username" if !entry.username.is_empty() => Zeroizing::new(entry.username),
         "password" if entry.has_password => vault.password(id)?,
-        "totp" if entry.has_totp => Zeroizing::new(vault.totp(id).map_err(|_| "noTotp".to_string())?.now().code),
+        "totp" if entry.has_totp => Zeroizing::new(vault.totp(id).map_err(no_totp)?.now().code),
         "username" | "password" | "totp" => return Err("empty".to_string()),
         _ => return Err("badRequest".to_string()),
     };
+    if field != "username" {
+        vault.note(What::Copied, id, field, &page.host);
+    }
     vault.touch();
     Ok(text)
+}
+/// Why a login gave no 2FA code: it asks the user first, or it has none.
+fn no_totp(error: String) -> String {
+    if error == super::vault::CONFIRM_FIRST { error } else { "noTotp".into() }
 }
 const PASSKEY_VERIFY_WAIT: Duration = Duration::from_secs(120);
 const OPERATION_KEEP: Duration = Duration::from_secs(300);
@@ -1991,20 +2030,23 @@ async fn passkey_reply(app: &AppHandle, state: &PasswordsState, browser: &str, c
             let host = page_host(&url).ok_or("insecure")?;
             let origin = passkeys::origin_of(&url).ok_or("insecure")?;
             let rp_id = passkeys::rp_id_for(&host, rp_id.as_deref())?;
-            // Only whether it exists here: the key stays in the vault.
-            if state
-                .with_quiet(|vault| vault.passkey_infos_for(&rp_id, std::slice::from_ref(&credential_id)))?
-                .is_empty()
-            {
-                return Err("notFound".into());
-            }
+            // Only whether it exists here, and in which login: the key stays in the vault.
+            let (login, guarded) = state.with_quiet(|vault| {
+                let found = vault.passkey_infos_for(&rp_id, std::slice::from_ref(&credential_id))?;
+                let id = found.into_iter().next().map(|(id, _, _)| id).ok_or("notFound")?;
+                let guarded = vault.needs_confirming(&id)?;
+                Ok((id, guarded))
+            })?;
             let operation = start_operation(browser, copy, &url, operation_id)?;
-            let verified = operation.verify(verify_user(app, &user_verification, &rp_id)).await?;
+            // A guarded login has the user confirm it is them, whether the site cares or not.
+            let wanted = if guarded { "required" } else { user_verification.as_str() };
+            let verified = operation.verify(verify_user(app, wanted, &rp_id)).await?;
             // Signed inside the vault, after the user said yes: a vault that
             // locked during the prompt answers "locked" and signs nothing.
             let credential = operation.commit(|| {
                 state.with_quiet(|vault| {
                     let credential = vault.passkey_sign_in(&rp_id, &credential_id, &challenge, &origin, verified)?;
+                    vault.note(What::SignedIn, &login, "", &rp_id);
                     vault.touch();
                     Ok(credential)
                 })
@@ -2026,7 +2068,7 @@ async fn verify_user(app: &AppHandle, wanted: &str, site: &str) -> Result<bool, 
         Consent::Verified => Ok(true),
         Consent::Refused => Err("notVerified".into()),
         Consent::Unavailable if wanted == "required" => {
-            if super::ask_master(app, site).await { Ok(true) } else { Err("notVerified".into()) }
+            if super::ask_master(app, site, false).await { Ok(true) } else { Err("notVerified".into()) }
         }
         Consent::Unavailable => Ok(false),
     }
@@ -2515,6 +2557,47 @@ mod tests {
         }
         assert_eq!(copy_text(&mut vault, &card, url, "card.number").unwrap_err(), "notFound");
         assert_eq!(vault.field(&card, "card.number").unwrap().as_str(), "4111111111111111");
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn a_guarded_login_waits_for_the_user_and_what_is_given_is_written_down() {
+        let (path, mut vault) = browser_vault();
+        let url = "https://bank.example/login";
+        let bank: EntryInput = serde_json::from_value(json!({
+            "title": "Bank", "username": "ana", "password": "pw", "urls": [url], "totp": "JBSWY3DPEHPK3PXP", "guarded": true,
+        })).unwrap();
+        let id = vault.save(&bank).unwrap();
+        let fill = json!({ "type": "fill", "id": id, "url": url });
+        let code = json!({ "type": "totp", "id": id, "url": url });
+        let logins = asked(&mut vault, json!({ "type": "logins", "url": url }));
+        assert_eq!(logins["logins"][0]["username"], "ana", "it is offered like any other");
+        for request in [&fill, &code] {
+            assert_eq!(asked(&mut vault, request.clone())["error"], super::super::vault::CONFIRM_FIRST);
+            // The same request goes again once the user has confirmed, whole.
+            let parsed: Request = serde_json::from_value(request.clone()).unwrap();
+            let (asked_for, again) = parsed.for_a_secret().unwrap();
+            assert_eq!(asked_for, id);
+            assert_eq!(from_vault(&mut vault, &again).unwrap_err(), super::super::vault::CONFIRM_FIRST);
+        }
+        assert_eq!(copy_text(&mut vault, &id, url, "totp").unwrap_err(), super::super::vault::CONFIRM_FIRST);
+        // Another website is turned away before anyone is asked anything.
+        assert_eq!(asked(&mut vault, json!({ "type": "fill", "id": id, "url": "https://evil.example/" }))["error"], "wrongSite");
+        // A password the user has typed is known without asking, and a new one can be saved.
+        assert_eq!(asked(&mut vault, json!({ "type": "known", "url": url, "username": "ana", "password": "pw" }))["known"], true);
+        assert_eq!(asked(&mut vault, json!({ "type": "save", "url": url, "username": "ana", "password": "newer" }))["updated"], true);
+        vault.confirm(&id).unwrap();
+        assert_eq!(asked(&mut vault, fill)["password"], "newer");
+        assert_eq!(asked(&mut vault, code)["ok"], true);
+        let done: Vec<_> = vault.activity().unwrap().into_iter().map(|e| (e.what, e.field, e.place)).collect();
+        assert_eq!(done[..3], [
+            (What::Filled, "totp".to_string(), "bank.example".to_string()),
+            (What::Filled, "password".to_string(), "bank.example".to_string()),
+            (What::Changed, "password".to_string(), String::new()),
+        ]);
+        for other in [json!({ "type": "logins", "url": url }), json!({ "type": "generate" })] {
+            assert!(serde_json::from_value::<Request>(other).unwrap().for_a_secret().is_none());
+        }
+        let _ = std::fs::remove_file(path.with_file_name(format!("{}-activity.bin", path.file_stem().unwrap().to_string_lossy())));
         let _ = std::fs::remove_file(path);
     }
     #[test]

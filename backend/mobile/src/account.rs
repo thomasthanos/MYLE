@@ -32,6 +32,8 @@ pub(crate) const USER_AGENT: &str = "MYLE-Passwords";
 /// A sign-in finished with no page waiting for it (the browser's return
 /// started the app again).
 const SIGNED_IN_EVENT: &str = "account-signed-in";
+/// The phone was signed out, by the user or because it was taken off the vault.
+const SIGNED_OUT_EVENT: &str = "account-signed-out";
 
 type Waiter = oneshot::Sender<Result<Profile, String>>;
 
@@ -369,13 +371,27 @@ pub async fn account_cancel_sign_in(app: AppHandle, state: State<'_, AccountStat
 }
 
 #[tauri::command]
-pub async fn account_sign_out(app: AppHandle, state: State<'_, AccountState>, passwords: State<'_, crate::passwords::PasswordsState>) -> Result<(), String> {
+pub async fn account_sign_out(app: AppHandle, passwords: State<'_, crate::passwords::PasswordsState>) -> Result<(), String> {
     // Same lock order as sync: finish any running pass before deleting its
     // local files, and prevent refresh/OAuth from recreating the session.
     let _sync = crate::passwords::SYNCING.lock().await;
+    sign_out_and_clear(&app, &passwords).await
+}
+
+/// Signs out and leaves nothing of the vault on the phone, whoever asked for
+/// it. The caller holds `SYNCING`.
+pub(crate) async fn sign_out_and_clear(app: &AppHandle, passwords: &crate::passwords::PasswordsState) -> Result<(), String> {
+    // It leaves the list of devices too, when the account can be reached.
+    let leaving = async {
+        if let (Ok(Some(cloud)), Ok((vault, device))) = (cloud(app).await, passwords.cell.with_quiet(myle_vault::vault::Vault::device)) {
+            myle_vault::devices::gone(&cloud, &vault, &device).await;
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), leaving).await;
+    let state = app.state::<AccountState>();
     let _account = state.gate.lock().await;
     let session = state.session();
-    if let Err(error) = crate::unlock::passwords_hello_disable(app.clone(), passwords.clone()).await {
+    if let Err(error) = crate::unlock::passwords_hello_disable(app.clone(), app.state()).await {
         // The phone kept its key, but without the wrapped copy (removed
         // here) it opens nothing: signing out goes on.
         eprintln!("Quick unlock was not turned off cleanly: {error}");
@@ -386,7 +402,8 @@ pub async fn account_sign_out(app: AppHandle, state: State<'_, AccountState>, pa
     let export = app.path().app_cache_dir().map_err(err)?.join("export/MYLE Passwords.csv");
     remove_private(&export)?;
     state.clear_local()?;
-    crate::clipboard::clear(&app);
+    crate::clipboard::clear(app);
+    let _ = app.emit(SIGNED_OUT_EVENT, ());
     if let Some(session) = session {
         // Local cleanup works offline; token revocation is best effort.
         tauri::async_runtime::spawn(async move {

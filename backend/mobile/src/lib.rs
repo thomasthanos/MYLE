@@ -5,6 +5,7 @@
 mod account;
 mod clipboard;
 mod passwords;
+mod safety;
 mod unlock;
 mod update;
 
@@ -81,7 +82,6 @@ pub fn run() {
             passwords::passwords_move,
             passwords::passwords_draft_keep,
             passwords::passwords_draft,
-            passwords::passwords_check_leaks,
             passwords::passwords_shared,
             passwords::passwords_recovery_save,
             passwords::passwords_recovery_new,
@@ -102,6 +102,17 @@ pub fn run() {
             passwords::passwords_icons,
             passwords::passwords_list,
             passwords::passwords_reveal,
+            safety::passwords_confirm,
+            safety::passwords_activity,
+            safety::passwords_activity_set,
+            safety::passwords_activity_forget,
+            safety::passwords_devices,
+            safety::passwords_device_remove,
+            safety::passwords_leaks,
+            safety::passwords_check_leaks,
+            safety::passwords_set_weekly_leak_check,
+            safety::passwords_settle,
+            safety::passwords_change_address,
             passwords::passwords_wifi_qr,
             passwords::passwords_history,
             passwords::passwords_copy,

@@ -4,6 +4,7 @@
   import PageHeader from "../../../lib/components/PageHeader.svelte";
   import Skeleton from "../../../lib/components/Skeleton.svelte";
   import { DEVICE, MOBILE } from "../../../lib/platform";
+  import ConfirmEntry from "./ConfirmEntry.svelte";
   import LockNotice from "./LockNotice.svelte";
   import SetupVault from "./SetupVault.svelte";
   import { passwords as p } from "./state.svelte";
@@ -39,6 +40,11 @@
       {MOBILE ? "Sign in, and your vault comes back from your account." : "Sign in on the Settings page to get your vault back from your account, or make a new one here and import a backup into it."}
     </Banner>
   {/if}
+  {#if p.removed}
+    <Banner tone="warn" title="This {DEVICE} was removed from your vault" ondismiss={() => (p.removed = false)}>
+      It was taken off the list on another device, so MYLE deleted the copy here and signed out. Sign in again to have your vault here.
+    </Banner>
+  {/if}
   <SetupVault />
 {:else if p.status === "locked"}
   <UnlockVault />
@@ -46,6 +52,7 @@
   <VaultView />
 {/if}
 <LockNotice />
+{#if p.confirming}{#key p.confirming}<ConfirmEntry request={p.confirming} />{/key}{/if}
 
 <!-- Passkeys sign in through the browser extension, on Windows only. -->
 {#if !MOBILE}<VerifyPasskey />{/if}

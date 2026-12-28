@@ -170,7 +170,7 @@ export function subtitleOf(entry: Summary): string {
   switch (entry.kind) {
     case "card": return first(entry.card?.last4 ? `•••• ${entry.card.last4}` : "", visible(entry, "card.holder"));
     case "identity": return first(`${visible(entry, "identity.firstName")} ${visible(entry, "identity.lastName")}`, visible(entry, "identity.email"), visible(entry, "identity.phone"));
-    case "note": return first(entry.notes.trim().split("\n")[0]);
+    case "note": return entry.notes === null ? "Asks before it opens" : first(entry.notes.trim().split("\n")[0]);
     case "wifi": return first(visible(entry, "wifi.name"));
     case "license": return first(visible(entry, "license.version"), visible(entry, "license.email"));
     default: return first("");

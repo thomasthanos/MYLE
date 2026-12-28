@@ -37,6 +37,14 @@ class MobileAccount {
     }
     // The browser's return started the app again: the sign-in finished without anyone waiting for it.
     await listen<Profile>("account-signed-in", (event) => void this.#signedIn(event.payload, null)).catch(() => {});
+    // Signed out without anyone here asking for it: this phone was taken off the vault from another device.
+    await listen("account-signed-out", () => {
+      if (this.signingOut) return;
+      this.#authEpoch++;
+      this.profile = this.signingIn = null;
+      shell.settingsOpen = false;
+      this.resetVersion++;
+    }).catch(() => {});
     const profile = await accountApi.profile().catch(() => null);
     if (epoch === this.#authEpoch) this.profile = profile;
     this.loaded = true;

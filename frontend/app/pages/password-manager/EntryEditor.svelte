@@ -4,6 +4,7 @@
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import ImageUp from "@lucide/svelte/icons/image-up";
+  import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Plus from "@lucide/svelte/icons/plus";
   import ScanQrCode from "@lucide/svelte/icons/scan-qr-code";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
@@ -13,14 +14,14 @@
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import Popover from "../../../lib/components/Popover.svelte";
   import { errorMessage } from "../../../lib/errors";
-  import { MOBILE } from "../../../lib/platform";
+  import { MOBILE, QUICK_UNLOCK } from "../../../lib/platform";
   import { scanner } from "../../../mobile/camera.svelte";
   import { passwordsApi as api, type AppLink, type Strength, type TotpInfo } from "./api";
   import FieldsEditor from "./FieldsEditor.svelte";
   import FolderField from "./FolderField.svelte";
   import Generator from "./Generator.svelte";
   import { editable, isLogin, kindOf, saveable, type EditField } from "./kinds";
-  import { iconHost, passwords as p, type Draft } from "./state.svelte";
+  import { iconHost, passwords as p, sayError, type Draft } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
   import TagField from "./TagField.svelte";
 
@@ -48,7 +49,11 @@
   let password = $state<string | null>(kept?.password ?? null);
   let urls = $state<string[]>(before?.urls.length ? [...before.urls] : [""]);
   let apps = $state<AppLink[]>(before ? before.apps.map((a) => ({ ...a })) : program ? [{ ...program }] : []);
-  let notes = $state(before?.notes ?? "");
+  /** `null`: a guarded entry's saved ones, until the user asks to see them. */
+  let notes = $state<string | null>(before ? before.notes : "");
+  let loadedNotes = $state<string | null>(null);
+  /** Its secrets ask that it is the user, each time. A card always starts so. */
+  let guarded = $state(before?.guarded ?? kind === "card");
   // A new login goes where the list is looking.
   let folder = $state(before?.folder ?? untrack(() => (id ? "" : (p.folder ?? ""))));
   let favorite = $state(before?.favorite ?? false);
@@ -80,13 +85,15 @@
 
   /** The fields as they are saved: one that was only shown is as it was. */
   const fieldsNow = () => saveable(fields.map((field) => (field.value !== null && field.value === loaded[field.id] ? { ...field, value: null } : field)));
+  /** The notes the same way: null keeps the saved ones. */
+  const notesNow = () => (loadedNotes !== null && notes === loadedNotes ? null : notes);
   /** What the form says, to tell whether anything was changed. */
   const snapshot = () =>
-    JSON.stringify({ title: title.trim(), username, urls: cleanUrls(urls), apps, notes, folder, favorite, tags, fields: fieldsNow() });
+    JSON.stringify({ title: title.trim(), username, urls: cleanUrls(urls), apps, notes: notesNow(), folder, favorite, guarded, tags, fields: fieldsNow() });
   /** As it is saved; a new one, as it starts. */
   const initial = untrack(() =>
     kept
-      ? JSON.stringify({ title: existing?.title.trim() ?? "", username: existing?.username ?? "", urls: cleanUrls(existing?.urls ?? []), apps: existing?.apps ?? [], notes: existing?.notes ?? "", folder: existing?.folder ?? "", favorite: existing?.favorite ?? false, tags: existing?.tags ?? [], fields: saveable(editable(kind, existing?.fields ?? [])) })
+      ? JSON.stringify({ title: existing?.title.trim() ?? "", username: existing?.username ?? "", urls: cleanUrls(existing?.urls ?? []), apps: existing?.apps ?? [], notes: existing ? existing.notes : "", folder: existing?.folder ?? "", favorite: existing?.favorite ?? false, guarded: existing?.guarded ?? kind === "card", tags: existing?.tags ?? [], fields: saveable(editable(kind, existing?.fields ?? [])) })
       : snapshot(),
   );
   const dirty = $derived(
@@ -96,7 +103,7 @@
   // What is not saved is kept by the app, sealed: another page, a lock or a closed MYLE does not lose it.
   $effect(() => {
     const draft: Draft | null = dirty && !saving
-      ? { id, kind, title, username, password: password === loadedPassword ? null : password, urls: [...urls], apps: apps.map((a) => ({ ...a })), notes, folder, favorite, totp: totpText, totpRemoved, tags: [...tags], fields: fieldsNow() }
+      ? { id, kind, title, username, password: password === loadedPassword ? null : password, urls: [...urls], apps: apps.map((a) => ({ ...a })), notes: notesNow(), folder, favorite, guarded, totp: totpText, totpRemoved, tags: [...tags], fields: fieldsNow() }
       : null;
     untrack(() => p.keepDraft(draft));
   });
@@ -117,7 +124,8 @@
   onMount(async () => {
     // A phone's keyboard would cover the entry being edited.
     if (!MOBILE || !id) titleInput?.focus();
-    if (id && existing?.hasPassword) {
+    // A guarded login's password comes only when it is asked for.
+    if (id && existing?.hasPassword && !existing.guarded) {
       const saved = await api.reveal(id).catch(() => null);
       loadedPassword = saved;
       // Only if nothing was typed meanwhile.
@@ -125,6 +133,29 @@
     }
     if (totpText) checkTotp(totpText, true);
   });
+
+  /** Saved, and not here: a guarded login's password until it is shown. */
+  const passwordKept = $derived(password === null && !!existing?.hasPassword && !!existing.guarded);
+  async function toggleShow() {
+    if (!show && passwordKept) {
+      try {
+        loadedPassword = await api.reveal(id!);
+        password = loadedPassword;
+      } catch (error) {
+        sayError(error);
+        return;
+      }
+    }
+    show = !show;
+  }
+  async function showNotes() {
+    try {
+      loadedNotes = await api.reveal(id!, "notes");
+      notes = loadedNotes;
+    } catch (error) {
+      sayError(error);
+    }
+  }
 
   /** A new login named after its website, when it has no name yet. */
   function nameFromSite(url: string) {
@@ -222,9 +253,10 @@
       password: password ?? undefined,
       urls: cleanUrls(urls),
       apps,
-      notes,
+      notes: notesNow() ?? undefined,
       folder,
       favorite,
+      guarded,
       totp: totpText.trim() ? totpText.trim() : totpRemoved ? "" : undefined,
       fields: fieldsNow(),
       tags: [...tags],
@@ -288,11 +320,12 @@
         class="input mono"
         type={show ? "text" : "password"}
         value={password ?? ""}
-        oninput={(e) => (password = e.currentTarget.value)}
+        placeholder={passwordKept ? "Saved. Type to replace it" : ""}
+        oninput={(e) => (password = e.currentTarget.value === "" && loadedPassword === null && existing?.guarded ? null : e.currentTarget.value)}
         autocomplete="new-password"
         spellcheck="false"
       />
-      <button type="button" class="icon-btn" title={show ? "Hide" : "Show"} aria-label={show ? "Hide password" : "Show password"} onclick={() => (show = !show)}>
+      <button type="button" class="icon-btn" title={show ? "Hide" : "Show"} aria-label={show ? "Hide password" : "Show password"} onclick={toggleShow}>
         {#if show}<EyeOff size={15} />{:else}<Eye size={15} />{/if}
       </button>
       <Popover align="end" bind:open={generatorOpen}>
@@ -427,10 +460,20 @@
 
   <label class="field notes-field" class:whole={kind === "note"}>
     <span>{kind === "note" ? "Note" : "Notes"}</span>
-    <textarea class="input notes" bind:value={notes} rows={kind === "note" ? 12 : 3}></textarea>
+    {#if notes === null}
+      <button type="button" class="kept" onclick={showNotes}><Eye size={14} /> Show {kind === "note" ? "it" : "them"} to change {kind === "note" ? "it" : "them"}</button>
+    {:else}
+      <textarea class="input notes" bind:value={notes} rows={kind === "note" ? 12 : 3}></textarea>
+    {/if}
   </label>
 
   <FieldsEditor {id} bind:fields bind:loaded saved={secrets} part="more" />
+
+  <label class="guard">
+    <LockKeyhole size={16} aria-hidden="true" />
+    <span><strong>Ask that it is me</strong><small>{QUICK_UNLOCK} or your master password, each time this {spec.one} is shown, copied or filled in. Even while the vault is open.</small></span>
+    <input type="checkbox" class="switch" role="switch" bind:checked={guarded} />
+  </label>
   </div>
   </div>
 
@@ -558,6 +601,20 @@
   .totp-note.bad { color: var(--danger); }
 
   .notes { height: auto; padding: 9px 12px; resize: vertical; line-height: 1.45; }
+
+  .kept { display: flex; align-items: center; gap: 8px; min-height: var(--field-h); padding: 0 12px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--sunk); color: var(--text-2); font-size: var(--fs-md); }
+
+  .kept:hover { color: var(--text-1); }
+
+  .guard { display: flex; grid-column: 1 / -1; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+  .guard > :global(svg) { flex: none; color: var(--text-3); }
+
+  .guard span { display: grid; flex: 1; gap: 1px; min-width: 0; }
+
+  .guard strong { font-size: var(--fs-md); }
+
+  .guard small { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.4; }
 
   footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
 

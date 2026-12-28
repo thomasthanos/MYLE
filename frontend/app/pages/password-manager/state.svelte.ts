@@ -4,11 +4,14 @@ import { ANDROID, DEVICE, MOBILE, QUICK_UNLOCK } from "../../../lib/platform";
 import { readFlag, readJson, writeFlag, writeJson } from "../../../lib/storage";
 import { toast } from "../../../lib/toast.svelte";
 import {
+  NOT_CONFIRMED,
+  onConfirmFirst,
   passwordsApi as api,
   type AppLink,
   type DeletedEntry,
   type EntryInput,
   type FieldInput,
+  type LeakRecord,
   type Mishap,
   type Summary,
   type SyncResult,
@@ -18,7 +21,7 @@ import { errorMessage as message } from "../../../lib/errors";
 import { isLogin, kindOf, labelOf } from "./kinds";
 export type Filter = "all" | "favorites" | "totp";
 /** What fills the page while the vault is open. */
-export type Screen = "logins" | "settings" | "check" | "deleted" | "import";
+export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices";
 /** A login being written, as the app keeps it until it is saved. */
 export interface Draft {
   id: string | null;
@@ -29,13 +32,27 @@ export interface Draft {
   password: string | null;
   urls: string[];
   apps: AppLink[];
-  notes: string;
+  /** null: the saved ones, which a guarded entry gives only once asked for. */
+  notes: string | null;
   folder: string;
   favorite: boolean;
   totp: string;
   totpRemoved: boolean;
   fields: FieldInput[];
   tags: string[];
+  guarded: boolean;
+}
+/** Says what went wrong; that the user chose not to confirm it is them is only said, not an error. */
+export function sayError(error: unknown) {
+  const text = message(error);
+  if (text === NOT_CONFIRMED) toast.info(text);
+  else toast.error(text);
+}
+/** A guarded entry that asks for the master password. */
+export interface ConfirmRequest {
+  id: string;
+  title: string;
+  answer: (confirmed: boolean) => void;
 }
 /** A password this old is worth a thought. */
 const OLD_AFTER = 2 * 365 * 86_400;
@@ -74,7 +91,7 @@ function haystackOf(entry: Summary): string {
       entry.title,
       entry.username,
       entry.folder,
-      entry.notes,
+      entry.notes ?? "",
       ...entry.urls,
       ...entry.apps.flatMap((a) => [a.name, a.exe]),
       ...entry.passkeys.flatMap((k) => [k.rpId, k.userName]),
@@ -159,6 +176,16 @@ class PasswordsState {
   leaksCheckedAt = $state<number | null>(null);
   leaksProgress = $state<{ done: number; total: number } | null>(null);
   leaksError = $state<string | null>(null);
+  /** MYLE looks for leaks by itself every week. */
+  weeklyLeakCheck = $state(false);
+  /** What is done with the entries here is written down. */
+  keepActivity = $state(true);
+  /** The Activity screen shows this entry's alone; null: everything's. */
+  activityFor = $state<string | null>(null);
+  /** A guarded entry waits for the master password: there is no Windows Hello here (ConfirmEntry.svelte). */
+  confirming = $state<ConfirmRequest | null>(null);
+  /** This device was taken off the vault from another one. */
+  removed = $state(false);
   /** When the vault locks itself unless the user does something (ms); null: not soon. */
   lockingAt = $state<number | null>(null);
   mishap = $state<Mishap | null>(null);
@@ -198,6 +225,8 @@ class PasswordsState {
   #unlistenSync: (() => void) | null = null;
   #unlistenChanged: (() => void) | null = null;
   #unlistenLocking: (() => void) | null = null;
+  #unlistenLeaks: (() => void) | null = null;
+  #unlistenRemoved: (() => void) | null = null;
   #syncTimer: ReturnType<typeof setTimeout> | undefined;
   #dataEpoch = 0;
   /** Decrypted replies belong to the unlock that requested them. */
@@ -318,6 +347,12 @@ class PasswordsState {
   draftOf(id: string | null): Draft | null {
     return this.#draft && this.#draft.id === id ? this.#draft : null;
   }
+  /** What is read once the vault is open and its list is here. */
+  async #opened() {
+    this.removed = false;
+    await this.#readLeaks();
+    await this.#pickUpDraft();
+  }
   /** After the vault opens: the login it was locked, or MYLE closed, in the middle of. */
   async #pickUpDraft() {
     const epoch = this.#vaultEpoch;
@@ -325,7 +360,7 @@ class PasswordsState {
     if (!text || epoch !== this.#vaultEpoch || this.#draft) return;
     try {
       // One written before there was anything but logins says nothing of a kind.
-      const draft: Draft = { ...{ kind: "login", fields: [], tags: [] }, ...(JSON.parse(text) as Draft) };
+      const draft: Draft = { ...{ kind: "login", fields: [], tags: [], guarded: false }, ...(JSON.parse(text) as Draft) };
       // Deleted meanwhile: what was written is a new login.
       const id = draft.id && this.entry(draft.id) ? draft.id : null;
       this.#draft = { ...draft, id };
@@ -388,6 +423,8 @@ class PasswordsState {
         this.#syncSoon();
       })
       .catch(() => null);
+    this.#unlistenLeaks ??= await api.onLeaksFound((count) => void this.#leaksFound(count)).catch(() => null);
+    this.#unlistenRemoved ??= await api.onRemoved(() => this.#onRemoved()).catch(() => null);
     if (epoch !== this.#dataEpoch) return;
     await this.#readStatus();
     if (epoch !== this.#dataEpoch) return;
@@ -407,12 +444,16 @@ class PasswordsState {
       this.clipboardSeconds = info.clipboardSeconds;
       this.backupReminderDays = info.backupReminderDays;
       this.lastBackupAt = info.lastBackupAt;
+      this.keepActivity = info.keepActivity;
+      this.weeklyLeakCheck = info.weeklyLeakCheck;
       this.mishap = info.mishap;
       if (info.status !== "unlocked" && this.status === "unlocked") this.#onLocked(false);
       const opened = info.status === "unlocked" && this.status !== "unlocked";
       this.status = info.status;
       if (info.status === "unlocked") await this.refresh();
-      if (opened) await this.#pickUpDraft();
+      if (opened) {
+        await this.#opened();
+      }
     } catch (error) {
       if (epoch === this.#dataEpoch) this.error = message(error);
     }
@@ -457,7 +498,7 @@ class PasswordsState {
       this.siteWaiting = false;
       this.status = "unlocked";
       await this.refresh();
-      await this.#pickUpDraft();
+      await this.#opened();
       this.#syncSoon();
     } else {
       // Reset in Windows, or another vault: it may be off now.
@@ -637,7 +678,7 @@ class PasswordsState {
     if (ok) {
       this.status = "unlocked";
       await this.refresh();
-      await this.#pickUpDraft();
+      await this.#opened();
       // Merges what changed elsewhere while this PC was locked.
       this.#syncSoon();
       // Offered once: the menu (⋯) turns it on later.
@@ -660,7 +701,7 @@ class PasswordsState {
       this.status = "unlocked";
       toast.success("Your new master password is set.");
       await this.refresh();
-      await this.#pickUpDraft();
+      await this.#opened();
       this.#syncSoon();
     }
     return !!ok;
@@ -727,6 +768,8 @@ class PasswordsState {
     this.leaksProgress = null;
     this.leaksError = null;
     this.lockingAt = null;
+    this.activityFor = null;
+    this.confirming?.answer(false);
   }
   #onLocked(automatic: boolean) {
     this.#vaultEpoch++;
@@ -798,7 +841,7 @@ class PasswordsState {
         setTimeout(() => this.hide(key), 30_000),
       );
     } catch (error) {
-      if (epoch === this.#vaultEpoch) toast.error(message(error));
+      if (epoch === this.#vaultEpoch) sayError(error);
     }
   }
   /** Marks a Copy button as done for a moment. */
@@ -818,7 +861,7 @@ class PasswordsState {
       const what = field === "password" ? "Password" : field === "totp" ? "2FA code" : own ? labelOf(own) : "User name";
       toast.success(field === "username" ? "User name copied." : `${what} copied. The clipboard clears in ${spanOf(this.clipboardSeconds)}.`);
     } catch (error) {
-      toast.error(message(error));
+      sayError(error);
     }
   }
   async copyText(text: string) {
@@ -844,7 +887,7 @@ class PasswordsState {
       toast.success(entry.id ? "Saved." : "Added to your vault.");
       return true;
     } catch (error) {
-      toast.error(message(error));
+      sayError(error);
       return false;
     }
   }
@@ -990,10 +1033,9 @@ class PasswordsState {
       if (epoch === this.#vaultEpoch) this.leaksProgress = { done, total };
     }).catch(() => () => {});
     try {
-      const found = await api.checkLeaks();
+      const record = await api.checkLeaks();
       if (epoch !== this.#vaultEpoch) return;
-      this.leaks = Object.fromEntries(Object.entries(found).map(([id, count]) => [id, { count, since: this.entry(id)?.passwordSince ?? 0 }]));
-      this.leaksCheckedAt = Date.now();
+      this.#takeLeaks(record);
     } catch (error) {
       if (epoch === this.#vaultEpoch) this.leaksError = message(error);
     } finally {
@@ -1001,9 +1043,68 @@ class PasswordsState {
       if (epoch === this.#vaultEpoch) this.leaksProgress = null;
     }
   }
+  #takeLeaks(record: LeakRecord | null) {
+    this.leaks = record?.found ?? {};
+    this.leaksCheckedAt = record?.checkedAt ?? null;
+  }
+  /** What the last check found, whenever that was. */
+  async #readLeaks() {
+    const epoch = this.#vaultEpoch;
+    const record = await api.leaks().catch(() => null);
+    if (epoch === this.#vaultEpoch && this.status === "unlocked") this.#takeLeaks(record);
+  }
+  /** The weekly check, which runs by itself, is done. */
+  async #leaksFound(count: number) {
+    await this.#readLeaks();
+    if (!count || this.status !== "unlocked") return;
+    toast.error(
+      { title: count === 1 ? "One of your passwords is in a new leak" : `${count} of your passwords are in new leaks`, detail: "The weekly check found it. Change it before someone tries it." },
+      { label: "Show", run: () => void this.show({ kind: "none" }, "check") },
+    );
+  }
+  async setWeeklyLeakCheck(on: boolean) {
+    this.weeklyLeakCheck = on;
+    await api.setWeeklyLeakCheck(on).catch((error) => toast.error(message(error)));
+  }
+  async setKeepActivity(on: boolean) {
+    this.keepActivity = on;
+    await api.setActivity(on).catch((error) => toast.error(message(error)));
+  }
+  async settle(id: string, what: "2fa" | "passkey", settled: boolean) {
+    try {
+      await api.settle(id, what, settled);
+      await this.refresh();
+      this.#syncSoon();
+    } catch (error) {
+      toast.error(message(error));
+    }
+  }
+  /* The user confirms it is them, for a guarded entry: with Windows Hello, a face or a finger, else with the master password in a dialog. Whether they did. */
+  confirmIt = async (id: string): Promise<boolean> => {
+    if (await api.confirm(id)) return true;
+    this.confirming?.answer(false);
+    return new Promise((resolve) => {
+      this.confirming = {
+        id,
+        title: this.entry(id)?.title ?? "",
+        answer: (confirmed) => {
+          this.confirming = null;
+          resolve(confirmed);
+        },
+      };
+    });
+  };
+  #onRemoved() {
+    this.resetLocal();
+    this.removed = true;
+    this.checkedAccount = true;
+    // A phone goes back to its welcome, where the page's own notice is not seen.
+    if (MOBILE) toast.error({ title: `This ${DEVICE} was removed from your vault`, detail: "It was taken off the list on another device, so MYLE deleted the copy here. Sign in again to have your vault here." });
+  }
   /** A backup was saved now. */
   backedUp() {
     this.lastBackupAt = Math.floor(Date.now() / 1000);
   }
 }
 export const passwords = new PasswordsState();
+onConfirmFirst(passwords.confirmIt);

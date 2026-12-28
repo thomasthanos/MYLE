@@ -25,6 +25,8 @@ const VAULT_FILE: &str = "account.bin";
 const ACCESS_FILE: &str = "account-access.bin";
 /// Tells the page that the owner-only pages opened or closed.
 pub(crate) const ACCESS_EVENT: &str = "account-access";
+/// Tells the page that this PC was signed out, by the user or not.
+const SIGNED_OUT_EVENT: &str = "account-signed-out";
 const USER_AGENT: &str = "MakeYourLifeEasier-Account";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 #[derive(Default)]
@@ -301,17 +303,24 @@ fn cancel_browser_sign_in(state: &AccountState) {
     }
 }
 #[tauri::command]
-pub async fn account_sign_out(app: AppHandle, state: State<'_, AccountState>) -> Result<(), String> {
+pub async fn account_sign_out(app: AppHandle) -> Result<(), String> {
+    sign_out(&app).await
+}
+/// Signs this PC out, whoever asked for it, and tells the page.
+pub(crate) async fn sign_out(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AccountState>();
     let _session_gate = state.1.lock().await;
     cancel_browser_sign_in(&state);
-    if let Some(session) = state.session(&app) {
+    if let Some(session) = state.session(app) {
         // Revokes this PC's session only (`global` signed the phone out too);
         // the local sign-out happens regardless.
         myle_vault::account::logout_local(&client()?, &session).await;
         // The next account may have keys of its own.
         note_ai_keys(|ai| ai.keys_leaving.clear());
     }
-    state.store(&app, None)
+    state.store(app, None)?;
+    let _ = app.emit(SIGNED_OUT_EVENT, ());
+    Ok(())
 }
 /// This app's settings from the cloud, or `None` when none are saved yet.
 #[tauri::command]

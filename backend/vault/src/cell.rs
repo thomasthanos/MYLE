@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
-use crate::vault::{Status, Vault};
+use crate::vault::{Beside, Status, Vault};
 
 type PathFn = dyn Fn() -> Result<PathBuf, String> + Send + Sync;
 
@@ -120,12 +120,13 @@ impl VaultCell {
         let mut slot = self.lock();
         *slot = None; // Dropping the vault zeroizes its decrypted entries/key.
         let path = (self.path)()?;
-        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let icons = path.with_file_name(format!("{stem}-icons.bin"));
-        let draft = path.with_file_name(format!("{stem}-draft.bin"));
         let mut failure = None;
         let mut files = crate::store::copies(&path);
-        files.extend([path.with_extension("tmp"), icons.with_extension("tmp"), icons, draft.with_extension("tmp"), draft, path]);
+        for side in Beside::ALL {
+            let beside = side.path(&path);
+            files.extend([beside.with_extension("tmp"), beside]);
+        }
+        files.extend([path.with_extension("tmp"), path]);
         for file in files {
             if let Err(error) = std::fs::remove_file(&file)
                 && error.kind() != std::io::ErrorKind::NotFound

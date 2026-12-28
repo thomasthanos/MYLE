@@ -1,6 +1,7 @@
 // Typed bridge to the Rust vault (backend/src/passwords in MYLE, backend/mobile in MYLE Passwords for phones: the same commands). The vault key never comes here; a password does only when the user reveals it.
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { errorMessage } from "../../../lib/errors";
 export type VaultStatus = "new" | "locked" | "unlocked";
 export type Strength = "none" | "weak" | "fair" | "strong";
 interface StatusInfo {
@@ -16,6 +17,10 @@ interface StatusInfo {
   backupReminderDays: number;
   /** Seconds since 1970; 0 when no backup was ever saved. */
   lastBackupAt: number;
+  /** What is done with the entries here is written down. */
+  keepActivity: boolean;
+  /** Passwords are looked up in known leaks every week. */
+  weeklyLeakCheck: boolean;
   /** What happened to a vault file that could not be read. */
   mishap: Mishap | null;
 }
@@ -74,7 +79,8 @@ export interface Summary {
   username: string;
   urls: string[];
   apps: AppLink[];
-  notes: string;
+  /** null: a guarded entry has some, which `reveal` gives ("notes"). */
+  notes: string | null;
   favorite: boolean;
   folder: string;
   updatedAt: number;
@@ -91,6 +97,38 @@ export interface Summary {
   fields: FieldInfo[];
   tags: string[];
   card: CardInfo | null;
+  /** Its secrets ask that it is the user, each time. */
+  guarded: boolean;
+  /** What the security check no longer suggests for it: "2fa", "passkey". */
+  settled: string[];
+}
+/** Something done with an entry on this device. */
+export interface ActivityEvent {
+  at: number;
+  what: "shown" | "copied" | "filled" | "signedIn" | "added" | "changed" | "deleted" | "restored" | "exported" | "other";
+  /** Empty for several at once. */
+  id: string;
+  title: string;
+  /** "password", "totp", "notes", a kind's own field, or the user's name for theirs; empty for the entry itself. */
+  field: string;
+  /** The website or program it went to. */
+  place: string;
+}
+/** A device with this vault. */
+export interface VaultDevice {
+  id: string;
+  name: string;
+  system: string;
+  version: string;
+  seen: number;
+  this: boolean;
+  /** Since when it is to delete its copy; null: it is not. */
+  removedAt: number | null;
+}
+/** What the last check for leaks found, by entry; `since`: since when it had that password. */
+export interface LeakRecord {
+  checkedAt: number;
+  found: Record<string, { count: number; since: number }>;
 }
 /** A passkey a login holds, as the page sees it. */
 interface PasskeyInfo {
@@ -107,10 +145,11 @@ export interface WindowsMatch {
   /** Linked by the program's path; else by file name only (not enough to fill). */
   exact: boolean;
 }
-/** A passkey's site asks for the master password (no Windows Hello here). */
+/** The browser waits for the master password (no Windows Hello here): for a site's passkey, or for a guarded `entry` of this name. */
 export interface VerifyRequest {
   id: number;
   site: string;
+  entry?: boolean;
 }
 /** A 2FA code, and how long it still holds. */
 export interface TotpCode {
@@ -141,7 +180,8 @@ export interface EntryInput {
   password?: string;
   urls: string[];
   apps: AppLink[];
-  notes: string;
+  /** null, or left out: the saved ones stay. */
+  notes?: string | null;
   favorite: boolean;
   folder: string;
   /** The 2FA key or its otpauth:// link; leave out to keep it, "" removes it. */
@@ -149,6 +189,7 @@ export interface EntryInput {
   /** All it is to have; leave out to keep them as they are. */
   fields?: FieldInput[];
   tags?: string[];
+  guarded?: boolean;
 }
 export interface GeneratorOptions {
   /** Random characters, or random words (older apps know only the first). */
@@ -321,8 +362,29 @@ export interface PasswordsApi {
   deletedForget(ids: string[] | null): Promise<number>;
   /** The logins that share a password, one list for each such password. */
   shared(): Promise<string[][]>;
-  /** Which logins' passwords are in known leaks, and how often each was seen. */
-  checkLeaks(): Promise<Record<string, number>>;
+  /** Looks every password up in known leaks, and keeps what it found. */
+  checkLeaks(): Promise<LeakRecord>;
+  /** What the last check found; null: there was none. */
+  leaks(): Promise<LeakRecord | null>;
+  setWeeklyLeakCheck(on: boolean): Promise<void>;
+  /** The weekly check found leaks nobody knew of: how many. */
+  onLeaksFound(handler: (count: number) => void): Promise<() => void>;
+  /** The user confirms it is them, for a guarded entry: with Windows Hello (a face, a finger), or `master`. False: that cannot be asked here, so the master password is. */
+  confirm(id: string, master?: string): Promise<boolean>;
+  activity(): Promise<ActivityEvent[]>;
+  /** Off, what there is goes too. */
+  setActivity(on: boolean): Promise<void>;
+  activityForget(): Promise<void>;
+  /** null: nobody is signed in. */
+  devices(): Promise<VaultDevice[] | null>;
+  /** Has another device delete its copy of the vault the next time it is online. */
+  deviceRemove(id: string): Promise<void>;
+  /** This device was removed: its copy of the vault is gone, and it is signed out. */
+  onRemoved(handler: () => void): Promise<() => void>;
+  /** The security check stops suggesting `what` for a login, or starts again. */
+  settle(id: string, what: "2fa" | "passkey", settled: boolean): Promise<void>;
+  /** The website's own page for changing the password, if it has one. */
+  changeAddress(url: string): Promise<string | null>;
   onLeaksProgress(handler: (done: number, total: number) => void): Promise<() => void>;
   generate(options: GeneratorOptions): Promise<string>;
   /** How the user likes new passwords made, here and in the browser; null: never said. */
@@ -425,6 +487,18 @@ const tauriApi: PasswordsApi = {
   deletedForget: (ids) => invoke("passwords_deleted_forget", { ids }),
   shared: () => invoke("passwords_shared"),
   checkLeaks: () => invoke("passwords_check_leaks"),
+  leaks: () => invoke("passwords_leaks"),
+  setWeeklyLeakCheck: (on) => invoke("passwords_set_weekly_leak_check", { on }),
+  onLeaksFound: (handler) => listen<number>("passwords-leaks-found", (event) => handler(event.payload)),
+  confirm: (id, master) => invoke("passwords_confirm", { id, master }),
+  activity: () => invoke("passwords_activity"),
+  setActivity: (on) => invoke("passwords_activity_set", { on }),
+  activityForget: () => invoke("passwords_activity_forget"),
+  devices: () => invoke("passwords_devices"),
+  deviceRemove: (id) => invoke("passwords_device_remove", { id }),
+  onRemoved: (handler) => listen("passwords-removed", () => handler()),
+  settle: (id, what, settled) => invoke("passwords_settle", { id, what, settled }),
+  changeAddress: (url) => invoke("passwords_change_address", { url }),
   onLeaksProgress: (handler) => listen<[number, number]>("passwords-leaks", (event) => handler(...event.payload)),
   generate: (options) => invoke("passwords_generate", { options }),
   strength: (password) => invoke("passwords_strength", { password }),
@@ -467,6 +541,37 @@ const tauriApi: PasswordsApi = {
   updateInstall: (path) => invoke("mobile_update_install", { path }),
   onUpdateProgress: (handler) => listen<UpdateProgress>("mobile://update-progress", (event) => handler(event.payload)),
 };
+/** What a guarded entry's secret answers with until the user confirmed it is them. */
+export const CONFIRM_FIRST = "confirmFirst";
+/** What is thrown when they did not: their own choice, so nothing went wrong (`sayError`). */
+export const NOT_CONFIRMED = "You did not confirm it is you.";
+let confirmEntry: (id: string) => Promise<boolean> = async () => false;
+/** Who asks the user (the page's state). */
+export function onConfirmFirst(ask: (id: string) => Promise<boolean>) {
+  confirmEntry = ask;
+}
+/* Everything that gives out a secret of an entry, or takes its guard off, has the user asked when the entry says so, and then goes on: what calls it need not know. */
+function asking(api: PasswordsApi): PasswordsApi {
+  const confirmed = async <T>(id: string | undefined, work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (error) {
+      if (!id || errorMessage(error) !== CONFIRM_FIRST) throw error;
+      if (!(await confirmEntry(id))) throw new Error(NOT_CONFIRMED);
+      return work();
+    }
+  };
+  return {
+    ...api,
+    reveal: (id, field) => confirmed(id, () => api.reveal(id, field)),
+    history: (id) => confirmed(id, () => api.history(id)),
+    copy: (id, field) => confirmed(id, () => api.copy(id, field)),
+    wifiQr: (id) => confirmed(id, () => api.wifiQr(id)),
+    save: (entry) => confirmed(entry.id, () => api.save(entry)),
+    windowsFill: (id, field) => confirmed(id, () => api.windowsFill(id, field)),
+  };
+}
 /* A plain browser (`npx vite`) gets a vault in memory with made-up logins, to work on the page. It never ships. */
-export const passwordsApi: PasswordsApi =
-  import.meta.env.DEV && (!isTauri() || "myleSampleVault" in window) ? (await import("./preview-api")).previewApi() : tauriApi;
+export const passwordsApi: PasswordsApi = asking(
+  import.meta.env.DEV && (!isTauri() || "myleSampleVault" in window) ? (await import("./preview-api")).previewApi() : tauriApi,
+);

@@ -114,10 +114,10 @@ test("an old resume timer cannot cancel a new sign-in to the same provider", asy
   assert.equal(cancellations, 1);
 });
 
-test("repeated initialization registers one account-return listener", async () => {
+test("repeated initialization registers each account listener once", async () => {
   const h = harness();
   await Promise.all([h.account.init(), h.account.init()]);
-  assert.equal(h.listeners.length, 1);
+  assert.deepEqual(h.listeners.map(({ event }) => event), ["account-signed-in", "account-signed-out"]);
   assert.equal(h.account.loaded, true);
 });
 
@@ -185,4 +185,17 @@ test("an old browser-return event cannot invalidate a newer explicit sign-in", a
   await signingIn;
   assert.equal(h.account.profile?.id, "current");
   assert.equal(h.account.signingIn, null);
+});
+
+test("a phone taken off the vault from another device goes back to its welcome", async () => {
+  const saved = { id: "fixture", name: "Fixture" };
+  const h = harness({ profile: async () => saved });
+  await h.account.init();
+  assert.equal(h.account.profile.id, "fixture");
+  const signedOut = h.listeners.find(({ event }) => event === "account-signed-out").callback;
+  signedOut();
+  assert.equal(h.account.profile, null);
+  assert.equal(h.account.resetVersion, 1);
+  assert.equal(h.shell.settingsOpen, false);
+  assert.equal(h.questions.length + h.calls.length, 0, "nobody is asked, and nothing is signed out twice");
 });

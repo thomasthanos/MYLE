@@ -24,10 +24,10 @@ function harness(icons) {
   const api = {
     list: async () => [{ id: "fixture", title: "Example", urls: ["https://www.example.com/login"] }],
     icons: async (skip) => { calls++; return icons(skip); },
-    lock: async () => {}, setWebsiteIcons: async () => {}, draft: async () => null, touch: async () => {}, sync: async () => ({ state: "nothing" }),
+    leaks: async () => null, lock: async () => {}, setWebsiteIcons: async () => {}, draft: async () => null, touch: async () => {}, sync: async () => ({ state: "nothing" }),
   };
   const context = vm.createContext({
-    ...kinds, message: (error) => (error instanceof Error ? error.message : String(error)),
+    ...kinds, NOT_CONFIRMED: "not confirmed", onConfirmFirst() {}, message: (error) => (error instanceof Error ? error.message : String(error)),
     require: createRequire(import.meta.url), exports: {}, URL,
     Date: class extends Date { static now() { return now; } },
     readJson: (_key, fallback) => fallback, readFlag: () => false,
@@ -169,9 +169,9 @@ test("a save received after locking leaves the panel closed and does not reload 
 });
 
 function deferredLoad(h) {
-  const registrations = []; const calls = { locked: 0, synced: 0, icon: 0, changed: 0, locking: 0, status: 0 };
+  const registrations = []; const calls = { locked: 0, synced: 0, icon: 0, changed: 0, locking: 0, leaks: 0, removed: 0, status: 0 };
   h.api.onLocked = () => { calls.locked++; return new Promise(resolve => { registrations.push(resolve); }); };
-  for (const [method, key] of [["onSynced", "synced"], ["onIcon", "icon"], ["onChanged", "changed"], ["onLocking", "locking"]]) {
+  for (const [method, key] of [["onSynced", "synced"], ["onIcon", "icon"], ["onChanged", "changed"], ["onLocking", "locking"], ["onLeaksFound", "leaks"], ["onRemoved", "removed"]]) {
     h.api[method] = async () => { calls[key]++; return () => {}; };
   }
   h.api.helloStatus = async () => ({ available: false, enabled: false });
@@ -184,7 +184,7 @@ test("overlapping page loads share native listener registration and vault reads"
   const h = harness(() => ({})); const setup = deferredLoad(h);
   const first = h.state.load(); const second = h.state.load();
   setup.register(); await Promise.all([first, second]);
-  assert.deepEqual(setup.calls, { locked: 1, synced: 1, icon: 1, changed: 1, locking: 1, status: 1 });
+  assert.deepEqual(setup.calls, { locked: 1, synced: 1, icon: 1, changed: 1, locking: 1, leaks: 1, removed: 1, status: 1 });
 });
 
 test("a page opened after local reset rechecks its account once an earlier load finishes", async () => {
@@ -226,7 +226,7 @@ test("an invalidated unlock's completion cannot clear a newer unlock's busy stat
 });
 
 const written = (id, more = {}) => ({ id, title: "Example", username: "me", password: "just generated", urls: [], apps: [], notes: "", folder: "", favorite: false, totp: "", totpRemoved: false, ...more });
-const login = (id, more = {}) => ({ id, kind: "login", fields: [], tags: [], card: null, title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
+const login = (id, more = {}) => ({ id, kind: "login", fields: [], tags: [], card: null, guarded: false, settled: [], title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
 
 test("a login being written is kept a moment after the last key, and asked about before something takes its place", async () => {
   const h = harness(() => ({}));
@@ -303,7 +303,7 @@ test("a leaked password stops being one when it is changed", async () => {
   let since = 10;
   h.api.list = async () => [login("a", { passwordSince: since }), login("b", { strength: "weak", urls: ["http://shop.example/login"] })];
   h.api.onLeaksProgress = async () => () => {};
-  h.api.checkLeaks = async () => ({ a: 4 });
+  h.api.checkLeaks = async () => ({ checkedAt: 1000, found: { a: { count: 4, since } } });
   await h.state.refresh();
   assert.equal(h.state.findings.leaked.length, 0, "not asked, not said");
   await h.state.checkLeaks();
@@ -390,4 +390,51 @@ test("a login written before there was anything else is still picked up", async 
   const draft = h.state.draftOf(null);
   assert.equal(draft.password, "just generated");
   assert.deepEqual([draft.kind, draft.fields.length, draft.tags.length], ["login", 0, 0]);
+});
+
+test("a guarded entry is asked about once, in a dialog only where Windows Hello cannot ask", async () => {
+  const h = harness(() => ({}));
+  h.api.list = async () => [card("bank", { guarded: true })];
+  await h.state.refresh();
+  h.api.confirm = async () => true;
+  assert.equal(await h.state.confirmIt("bank"), true);
+  assert.equal(h.state.confirming, null, "Windows Hello asked by itself");
+  h.api.confirm = async () => false;
+  const first = h.state.confirmIt("bank"); await settle();
+  assert.equal(h.state.confirming.title, "bank");
+  const second = h.state.confirmIt("bank"); await settle();
+  assert.equal(await first, false, "a newer question takes the place of an older one");
+  h.state.confirming.answer(true);
+  assert.equal(await second, true);
+  assert.equal(h.state.confirming, null);
+  const third = h.state.confirmIt("bank"); await settle();
+  await h.state.lock();
+  assert.equal(await third, false, "a lock answers for the user");
+  assert.equal(h.state.confirming, null);
+});
+
+test("what a check for leaks found is there again when the vault opens", async () => {
+  const h = harness(() => ({}));
+  h.state.status = "locked";
+  h.api.unlock = async () => {};
+  h.api.list = async () => [login("mail"), login("changed", { passwordSince: 9 })];
+  h.api.leaks = async () => ({ checkedAt: 1000, found: { mail: { count: 5, since: 1 }, changed: { count: 7, since: 1 } } });
+  await h.state.unlock("fictional"); await settle();
+  assert.deepEqual(Array.from(h.state.findings.leaked, (e) => e.id), ["mail"], "one changed since is no leak");
+  assert.equal(h.state.leaksCheckedAt, 1000);
+  await h.state.lock();
+  assert.equal(h.state.leaksCheckedAt, null);
+});
+
+test("a device taken off the vault forgets everything and says why", async () => {
+  const h = harness(() => ({})); const setup = deferredLoad(h);
+  let removed;
+  h.api.onRemoved = async (handler) => { removed = handler; return () => {}; };
+  const loading = h.state.load(); setup.register(); await loading;
+  h.state.status = "unlocked"; h.state.entries = [login("mail")]; h.state.revealed = { mail: "x" };
+  removed();
+  assert.equal(h.state.status, "new");
+  assert.equal(h.state.entries.length, 0);
+  assert.equal(Object.keys(h.state.revealed).length, 0);
+  assert.deepEqual([h.state.removed, h.state.checkedAccount], [true, true], "the page offers a new start instead of waiting");
 });

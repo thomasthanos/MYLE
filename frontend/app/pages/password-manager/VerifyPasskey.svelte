@@ -71,7 +71,11 @@
 {#if request}
   {#key request.id}
     <Dialog title="Confirm it is you" icon={UserKey} width={420} {busy} onclose={() => void answer(false)} onsubmit={() => void answer(true)}>
-      <p><strong>{request.site}</strong> asks that it is really you, before your passkey signs you in. This PC has no Windows Hello, so type your master password.</p>
+      {#if request.entry}
+        <p>“{request.site}” asks that it is you before a website gets anything of it. This PC has no Windows Hello, so type your master password, then fill it in again.</p>
+      {:else}
+        <p><strong>{request.site}</strong> asks that it is really you, before your passkey signs you in. This PC has no Windows Hello, so type your master password.</p>
+      {/if}
       <PasswordInput bind:value={master} label="Master password" alone data-autofocus autocomplete="current-password" disabled={busy} />
       {#if error}<Banner tone="bad">{error}</Banner>{/if}
       {#snippet actions()}

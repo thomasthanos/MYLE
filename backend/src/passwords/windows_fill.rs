@@ -19,6 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindow, MSG, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_HOTKEY,
 };
 use zeroize::Zeroizing;
+use myle_vault::activity::What;
 use super::{PasswordsState, browser};
 const HOTKEY_ID: i32 = 0x4d59;
 /// Long enough to unlock the vault first.
@@ -434,6 +435,13 @@ pub fn passwords_windows_fill(
         }
     }
     *target.target.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    if field != "username" {
+        let program = selected.path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+        state.with(|vault| {
+            vault.note(What::Filled, &id, "password", &program);
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 /// Brings `window` forward (restored if minimized), as long as it takes.

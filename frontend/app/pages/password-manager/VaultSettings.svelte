@@ -8,10 +8,13 @@
   import FileText from "@lucide/svelte/icons/file-text";
   import Fingerprint from "@lucide/svelte/icons/fingerprint";
   import Globe from "@lucide/svelte/icons/globe";
+  import History from "@lucide/svelte/icons/history";
   import Image from "@lucide/svelte/icons/image";
   import Keyboard from "@lucide/svelte/icons/keyboard";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import LifeBuoy from "@lucide/svelte/icons/life-buoy";
+  import MonitorSmartphone from "@lucide/svelte/icons/monitor-smartphone";
+  import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import Timer from "@lucide/svelte/icons/timer";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
@@ -70,6 +73,16 @@
     {#snippet recovery()}<button class="btn" onclick={() => ondialog({ kind: "recovery" })}>Make a new one…</button>{/snippet}
     {@render row(ClipboardX, "Clear the clipboard after", "A copied password does not stay there, nor in Windows' clipboard history.", clipboard)}
     {#snippet clipboard()}<Select ariaLabel="Clear the clipboard after" align="end" minWidth="130px" options={clipboardTimes} value={String(p.clipboardSeconds)} onchange={(seconds) => p.setClipboardSeconds(Number(seconds))} />{/snippet}
+  </section>
+
+  <h3>Watching over it</h3>
+  <section class="rows glass">
+    {@render row(ShieldCheck, "Check for leaks every week", "Whether a password of yours was stolen from some website. MYLE tells you only when it finds something new.", weekly)}
+    {#snippet weekly()}<input type="checkbox" class="switch" role="switch" aria-label="Check for leaks every week" checked={p.weeklyLeakCheck} onchange={(event) => p.setWeeklyLeakCheck(event.currentTarget.checked)} />{/snippet}
+    {@render row(History, "Activity", p.keepActivity ? "When each password was shown, copied or filled in on this PC." : "Off: nothing is written down.", activity)}
+    {#snippet activity()}<button class="btn" onclick={() => p.show({ kind: "none" }, "activity")}>Open</button>{/snippet}
+    {@render row(MonitorSmartphone, "Devices", "Where your vault is, and taking it off one you lost or no longer use.", devices)}
+    {#snippet devices()}<button class="btn" onclick={() => p.show({ kind: "none" }, "devices")}>Open</button>{/snippet}
   </section>
 
   <h3>Backup and moving</h3>

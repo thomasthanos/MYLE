@@ -5,11 +5,13 @@ mod extension_folder;
 mod hello;
 pub mod icons;
 mod qr;
+pub mod safety;
 mod session;
 pub mod windows_fill;
 // The vault itself, shared with MYLE Passwords for phones.
+use myle_vault::activity::What;
 use myle_vault::cell::Idle;
-use myle_vault::{VaultCell, crypto, generator, import, kinds, leaks, passkeys, strength, sync, totp, vault};
+use myle_vault::{VaultCell, crypto, generator, import, kinds, passkeys, strength, sync, totp, vault};
 pub use windows_fill::WindowsFillState;
 pub fn start_windows_fill(app: AppHandle, target: WindowsFillState) {
     windows_fill::start(app, target);
@@ -31,8 +33,6 @@ const LOCKING_EVENT: &str = "passwords-locking";
 const CHANGED_EVENT: &str = "passwords-changed";
 /// Sent after a background sync, so an open page shows what came in.
 const SYNCED_EVENT: &str = "passwords-synced";
-/// How far the leak check is: questions answered, of how many.
-const LEAKS_EVENT: &str = "passwords-leaks";
 /// Asks the page for the master password, for a passkey (see `ask_master`).
 const VERIFY_EVENT: &str = "passwords-verify";
 const VERIFY_CANCELLED_EVENT: &str = "passwords-verify-cancelled";
@@ -42,7 +42,14 @@ const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
 static SYNCING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn sync_once(app: &AppHandle, state: &PasswordsState) -> Result<sync::SyncResult, String> {
     let _one = SYNCING.lock().await;
-    sync::run(crate::account::cloud(app).await?, &state.cell).await
+    let cloud = crate::account::cloud(app).await?;
+    let result = sync::run(cloud.clone(), &state.cell).await?;
+    if let (Some(cloud), sync::SyncResult::Synced { .. }) = (&cloud, &result)
+        && safety::check_in(app, state, cloud).await
+    {
+        return Ok(sync::SyncResult::SignedOut);
+    }
+    Ok(result)
 }
 /// Larger than any real export; a guard against picking the wrong file.
 const MAX_IMPORT_BYTES: u64 = 20 * 1024 * 1024;
@@ -150,6 +157,7 @@ pub fn watch(app: AppHandle, state: PasswordsState) {
             }
         }
     });
+    tauri::async_runtime::spawn(safety::watch_leaks(app.clone(), state.clone()));
     // At once, not at the next look: nothing should be open on a locked PC.
     let leaving = app.clone();
     session::on_leaving(move || lock_now(&leaving));
@@ -236,11 +244,8 @@ pub async fn passwords_unlock(
     master: String,
 ) -> Result<(), String> {
     let master = zeroize::Zeroizing::new(master);
-    state
-        .with_blocking(move |vault| vault.unlock(&master))
-        .await?;
-    vault_opened(&app, &state);
-    Ok(())
+    let result = state.with_blocking(move |vault| vault.unlock(&master)).await;
+    safety::opened(&app, &state, result).await
 }
 #[tauri::command]
 pub async fn passwords_recover(
@@ -251,11 +256,8 @@ pub async fn passwords_recover(
 ) -> Result<(), String> {
     let (code, master) = (zeroize::Zeroizing::new(code), zeroize::Zeroizing::new(master));
     check_master(&master)?;
-    state
-        .with_blocking(move |vault| vault.recover(&code, &master, KdfParams::new()))
-        .await?;
-    vault_opened(&app, &state);
-    Ok(())
+    let result = state.with_blocking(move |vault| vault.recover(&code, &master, KdfParams::new())).await;
+    safety::opened(&app, &state, result).await
 }
 #[tauri::command]
 pub async fn passwords_change_master(
@@ -336,9 +338,8 @@ pub async fn passwords_hello_unlock(app: AppHandle, state: State<'_, PasswordsSt
     let key = tauri::async_runtime::spawn_blocking(move || hello::unlock(&vault_id))
         .await
         .map_err(|e| e.to_string())??;
-    state.with(|vault| vault.unlock_with_key(key))?;
-    vault_opened(&app, &state);
-    Ok(())
+    let result = state.with(|vault| vault.unlock_with_key(key));
+    safety::opened(&app, &state, result).await
 }
 #[tauri::command(async)]
 pub fn passwords_lock(state: State<'_, PasswordsState>) -> Result<(), String> {
@@ -593,8 +594,11 @@ pub fn serve_browser(app: AppHandle, state: PasswordsState) {
 fn vault_opened(app: &AppHandle, state: &PasswordsState) {
     mend_browser_registration(state);
     let _ = app.emit("myle-feature-readiness", ());
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move { crate::account::settle_ai_keys(&app).await });
+    let (app, state) = (app.clone(), state.clone());
+    tauri::async_runtime::spawn(async move {
+        crate::account::settle_ai_keys(&app).await;
+        safety::look_if_due(&app, &state).await;
+    });
 }
 fn mend_browser_registration(state: &PasswordsState) {
     if state.with_quiet(|vault| Ok(vault.prefs().browser_filling)).unwrap_or(false) {
@@ -609,6 +613,8 @@ fn mend_browser_registration(state: &PasswordsState) {
 struct Verifying {
     id: u64,
     site: String,
+    /// It is for a guarded entry of this name, not for a site's passkey.
+    entry: bool,
     reply: tokio::sync::oneshot::Sender<bool>,
 }
 static VERIFYING: Mutex<Option<Verifying>> = Mutex::new(None);
@@ -646,7 +652,7 @@ mod verification_tests {
     #[tokio::test]
     async fn cancelling_master_verification_clears_only_its_own_waiter() {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        let mut slot = Some(Verifying { id: 2, site: "new.example".into(), reply });
+        let mut slot = Some(Verifying { id: 2, site: "new.example".into(), entry: false, reply });
         assert!(take_verification(&mut slot, 1).is_none(), "the newer prompt must survive an older cancellation");
         assert_eq!(slot.as_ref().unwrap().id, 2);
         drop(take_verification(&mut slot, 2));
@@ -667,17 +673,19 @@ impl Drop for VerificationGuard<'_> {
 pub struct VerifyRequest {
     id: u64,
     site: String,
+    entry: bool,
 }
 /// Brings MYLE forward to ask for the master password; true once the right
-/// one was typed, false when cancelled or after two minutes.
-pub(crate) async fn ask_master(app: &AppHandle, site: &str) -> bool {
+/// one was typed, false when cancelled or after two minutes. `site`: whose
+/// passkey it is for, or the name of a guarded `entry`.
+pub(crate) async fn ask_master(app: &AppHandle, site: &str, entry: bool) -> bool {
     let (reply, answer) = tokio::sync::oneshot::channel();
     let id = NEXT_VERIFY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // A newer request replaces an older one, which is refused.
-    *VERIFYING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Verifying { id, site: site.to_string(), reply });
+    *VERIFYING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Verifying { id, site: site.to_string(), entry, reply });
     let _guard = VerificationGuard { id, app };
     browser::open_vault(app);
-    let _ = app.emit(VERIFY_EVENT, VerifyRequest { id, site: site.to_string() });
+    let _ = app.emit(VERIFY_EVENT, VerifyRequest { id, site: site.to_string(), entry });
     matches!(tokio::time::timeout(VERIFY_WAIT, answer).await, Ok(Ok(true)))
 }
 /// The master password asked for, if a passkey waits for it (the page may
@@ -688,7 +696,7 @@ pub fn passwords_verify_pending() -> Option<VerifyRequest> {
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
-        .map(|pending| VerifyRequest { id: pending.id, site: pending.site.clone() })
+        .map(|pending| VerifyRequest { id: pending.id, site: pending.site.clone(), entry: pending.entry })
 }
 /// The page's answer: the master password, or `None` to cancel. A wrong
 /// password is an error and the request stays.
@@ -754,9 +762,15 @@ pub fn passwords_list(state: State<'_, PasswordsState>) -> Result<Vec<Summary>, 
 /// page to show while "Show" is on.
 #[tauri::command(async)]
 pub fn passwords_reveal(state: State<'_, PasswordsState>, id: String, field: Option<String>) -> Result<String, String> {
-    state.with(|vault| match &field {
-        Some(field) => Ok(vault.field(&id, field)?.to_string()),
-        None => Ok(vault.password(&id)?.to_string()),
+    state.with(|vault| {
+        let field = field.as_deref().unwrap_or("password");
+        let text = match field {
+            "password" => vault.password(&id)?,
+            "notes" => vault.notes(&id)?,
+            field => vault.field(&id, field)?,
+        };
+        vault.note(What::Shown, &id, field, "");
+        Ok(text.to_string())
     })
 }
 #[tauri::command(async)]
@@ -764,7 +778,11 @@ pub fn passwords_history(
     state: State<'_, PasswordsState>,
     id: String,
 ) -> Result<Vec<OldPassword>, String> {
-    state.with(|vault| vault.history(&id))
+    state.with(|vault| {
+        let old = vault.history(&id)?;
+        vault.note(What::Shown, &id, "history", "");
+        Ok(old)
+    })
 }
 /// Copies one of an entry's values straight from the vault.
 #[tauri::command(async)]
@@ -777,15 +795,27 @@ pub fn passwords_copy(
         "password" => Ok(vault.password(&id)?),
         "username" => Ok(zeroize::Zeroizing::new(vault.username(&id)?)),
         "totp" => Ok(zeroize::Zeroizing::new(vault.totp(&id)?.now().code)),
+        "notes" => vault.notes(&id),
         // One of the entry's own, by its id.
         field => vault.field(&id, field),
     })?;
-    clipboard::copy_secret(&text, state.clipboard_time())
+    clipboard::copy_secret(&text, state.clipboard_time())?;
+    if field != "username" {
+        state.with(|vault| {
+            vault.note(What::Copied, &id, &field, "");
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 /// The QR code a phone joins the entry's Wi-Fi network with.
 #[tauri::command(async)]
 pub fn passwords_wifi_qr(state: State<'_, PasswordsState>, id: String) -> Result<myle_vault::qr::Drawn, String> {
-    state.with(|vault| vault.wifi_qr(&id))
+    state.with(|vault| {
+        let code = vault.wifi_qr(&id)?;
+        vault.note(What::Shown, &id, "wifi.password", "");
+        Ok(code)
+    })
 }
 /// The entry's 2FA code now; the page asks again when it runs out. Showing
 /// it does not keep the vault open: only the user's clicks do.
@@ -884,21 +914,6 @@ pub fn passwords_draft(state: State<'_, PasswordsState>) -> Result<Option<String
 #[tauri::command(async)]
 pub fn passwords_shared(state: State<'_, PasswordsState>) -> Result<Vec<Vec<String>>, String> {
     state.with_quiet(Vault::shared_passwords)
-}
-/// Which logins' passwords are in known leaks, and how often each was seen
-/// (`leaks.rs` in the vault: no password and no whole hash leaves this PC).
-/// Only when the user asks.
-#[tauri::command]
-pub async fn passwords_check_leaks(
-    app: AppHandle,
-    state: State<'_, PasswordsState>,
-) -> Result<std::collections::HashMap<String, u64>, String> {
-    let passwords = state.with(Vault::passwords)?;
-    let client = crate::download::http_client(concat!("MYLE/", env!("CARGO_PKG_VERSION")))?;
-    leaks::check(&client, passwords, |done, total| {
-        let _ = app.emit(LEAKS_EVENT, (done, total));
-    })
-    .await
 }
 /// What was deleted lately, here or on another device, and can be brought back.
 #[tauri::command(async)]
@@ -1090,6 +1105,7 @@ pub async fn passwords_export(
             prefs.last_backup_at = vault::now();
             // The backup is there either way.
             let _ = vault.set_prefs(prefs);
+            safety::note_export(vault, "An encrypted backup");
             Ok(())
         })
         .await?;
@@ -1123,7 +1139,9 @@ pub async fn passwords_export_csv(
     state
         .with_blocking(move |vault| {
             let csv = zeroize::Zeroizing::new(import::csv(&vault.all_entries()?, import::CsvLayout::Browser));
-            std::fs::write(&target, csv.as_bytes()).map_err(|e| e.to_string())
+            std::fs::write(&target, csv.as_bytes()).map_err(|e| e.to_string())?;
+            safety::note_export(vault, "A CSV file, not encrypted");
+            Ok(())
         })
         .await?;
     let shown = path.to_string_lossy().into_owned();

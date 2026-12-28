@@ -2,14 +2,18 @@
   // A login's 2FA code, counting down to the next one. The key stays in the app; only the code comes here, asked again when it runs out.
   import Check from "@lucide/svelte/icons/check";
   import Copy from "@lucide/svelte/icons/copy";
+  import Eye from "@lucide/svelte/icons/eye";
   import { onDestroy, onMount } from "svelte";
-  import { passwordsApi as api, type TotpCode } from "./api";
+  import { errorMessage } from "../../../lib/errors";
+  import { CONFIRM_FIRST, passwordsApi as api, type TotpCode } from "./api";
   import { passwords as p } from "./state.svelte";
 
   let { id }: { id: string } = $props();
 
   let current = $state<TotpCode | null>(null);
   let failed = $state(false);
+  /** A guarded login: its codes show once the user confirmed it is them, for a minute. */
+  let asks = $state(false);
   /** Seconds left, counted here between the app's answers. */
   let left = $state(0);
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -18,11 +22,14 @@
     try {
       current = await api.totp(id);
       left = current.remaining;
-      failed = false;
-    } catch {
-      failed = true;
+      failed = asks = false;
+    } catch (error) {
+      current = null;
+      asks = errorMessage(error) === CONFIRM_FIRST;
+      failed = !asks;
     }
   }
+  const ask = async () => { if (await p.confirmIt(id).catch(() => false)) await load(); };
 
   onMount(() => {
     void load();
@@ -43,13 +50,17 @@
 <div class="row">
   <dt>2FA code</dt>
   <dd class="code" class:soon aria-live="polite">
-    {#if failed}<span class="failed">Could not make the code</span>{:else}{shown}{/if}
+    {#if failed}<span class="failed">Could not make the code</span>{:else if asks}••• •••{:else}{shown}{/if}
   </dd>
+  {#if asks}
+    <button class="icon-btn" title="Show" aria-label="Show 2FA code" onclick={ask}><Eye size={14} /></button>
+  {:else}
   <span class="ring" class:soon title="{Math.max(0, left)} seconds left" aria-hidden="true">
     <svg viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="8" /><circle class="left" cx="10" cy="10" r="8" style:stroke-dashoffset={50.27 * (1 - fraction)} /></svg>
     <small>{Math.max(0, left)}</small>
   </span>
-  <button class="icon-btn last" class:done={p.copied === `${id}:totp`} title="Copy" aria-label="Copy 2FA code" disabled={!current} onclick={() => p.copy(id, "totp")}>
+  {/if}
+  <button class="icon-btn last" class:done={p.copied === `${id}:totp`} title="Copy" aria-label="Copy 2FA code" disabled={!current && !asks} onclick={() => p.copy(id, "totp")}>
     {#if p.copied === `${id}:totp`}<Check size={14} />{:else}<Copy size={14} />{/if}
   </button>
 </div>

@@ -136,6 +136,8 @@ fn bitwarden_json(json: &Value) -> Result<Parsed, String> {
         }
         entries.push(Entry {
             kind: kinds::kept(kind),
+            // Bitwarden's "master password re-prompt"; a card always asks here, as one made in MYLE does.
+            guarded: kind == kinds::CARD || item.get("reprompt").and_then(Value::as_u64) == Some(1),
             fields,
             totp: left.totp(&text_of(&login, "totp").unwrap_or_default(), &title, &username),
             title,
@@ -266,6 +268,7 @@ fn csv_entries(text: &str) -> Result<Parsed, String> {
     let totp = of(&["login_totp", "totp", "otpauth", "otpurl", "otpsecret"]);
     let kind = of(&["type"]);
     let fields = of(&["fields"]);
+    let reprompt = of(&["reprompt"]);
     let tags = of(&["tags"]);
 
     // The first of its columns with something in it.
@@ -299,6 +302,7 @@ fn csv_entries(text: &str) -> Result<Parsed, String> {
         let folder = cell(&row, &folder);
         entries.push(Entry {
             kind: kinds::kept(if note { kinds::NOTE } else { kinds::LOGIN }),
+            guarded: cell(&row, &reprompt) == "1",
             fields: csv_fields(&cell(&row, &fields)),
             tags: cell(&row, &tags).split([',', ';']).map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_string).collect(),
             totp: left.totp(&cell(&row, &totp), &title, &username),
@@ -542,7 +546,7 @@ mod tests {
     #[test]
     fn bitwarden_cards_notes_and_identities_come_in_whole() {
         let text = serde_json::json!({ "encrypted": false, "folders": [{ "id": "f", "name": "Home" }], "items": [
-            { "type": 2, "name": "Wifi box", "notes": "under the stairs", "folderId": "f", "secureNote": { "type": 0 } },
+            { "type": 2, "name": "Wifi box", "notes": "under the stairs", "folderId": "f", "reprompt": 1, "secureNote": { "type": 0 } },
             { "type": 3, "name": "Bank", "notes": null, "favorite": true, "card": { "cardholderName": "Ana P", "brand": "Visa",
                 "number": "4111 1111 1111 1111", "expMonth": "3", "expYear": "2029", "code": "123" },
               "fields": [{ "name": "PIN", "value": "9999", "type": 1 }, { "name": "Linked", "value": null, "type": 3, "linkedId": 100 }] },
@@ -555,7 +559,7 @@ mod tests {
         let [note, card, me] = &parsed.entries[..] else { panic!("{:?}", parsed.entries.len()) };
         assert_eq!((note.kind(), note.notes.as_str(), note.folder.as_str()), ("note", "under the stairs", "Home"));
         let value = |entry: &Entry, id: &str| entry.fields.iter().find(|f| f.id == id).map(|f| f.value.clone()).unwrap_or_default();
-        assert_eq!((card.kind(), card.favorite), ("card", true));
+        assert_eq!((card.kind(), card.favorite, card.guarded, note.guarded), ("card", true, true, true));
         assert_eq!(value(card, "card.holder"), "Ana P");
         assert_eq!(value(card, "card.number"), "4111111111111111");
         assert_eq!(value(card, "card.expiry"), "03/2029");

@@ -7,6 +7,7 @@
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import History from "@lucide/svelte/icons/history";
+  import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
   import Pencil from "@lucide/svelte/icons/pencil";
   import QrCode from "@lucide/svelte/icons/qr-code";
   import Star from "@lucide/svelte/icons/star";
@@ -16,14 +17,12 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { ANDROID } from "../../../lib/platform";
   import { onDestroy } from "svelte";
-  import { errorMessage } from "../../../lib/errors";
-  import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api, type FieldInfo, type OldPassword } from "./api";
   import EntryIcon from "./EntryIcon.svelte";
   import { expiryNote, inOrder, isLogin, kindOf, labelOf, specOf } from "./kinds";
   import LargeType from "./LargeType.svelte";
   import SecretText from "./SecretText.svelte";
-  import { iconHost, isPlainHttp, passwords as p, spanOf } from "./state.svelte";
+  import { iconHost, isPlainHttp, passwords as p, sayError, spanOf } from "./state.svelte";
   import StrengthMeter from "./StrengthMeter.svelte";
   import TotpCode from "./TotpCode.svelte";
   import WifiQr from "./WifiQr.svelte";
@@ -71,7 +70,7 @@
     try {
       large = p.revealed[field ? `${id}:${field}` : id] ?? (await api.reveal(id, field));
     } catch (error) {
-      toast.error(errorMessage(error));
+      sayError(error);
     }
   }
 
@@ -96,6 +95,12 @@
     if (history) hideHistory = setTimeout(() => (history = null), 30_000);
   }
 
+  async function showActivity() {
+    // Its own name for it: this view is gone once the other is there.
+    const shown = id;
+    if (await p.show({ kind: "none" }, "activity")) p.activityFor = shown;
+  }
+
   function open(url: string) {
     const target = /^https?:\/\//i.test(url) ? url : `https://${url}`;
     void openUrl(target).catch(() => {});
@@ -106,6 +111,19 @@
   <button class="icon-btn last" class:done={copied(field)} title={secret ? `Copy (the clipboard clears in ${spanOf(p.clipboardSeconds)})` : "Copy"} aria-label="Copy {label}" onclick={() => p.copy(id, field)}>
     {#if copied(field)}<Check size={14} />{:else}<Copy size={14} />{/if}
   </button>
+{/snippet}
+
+{#snippet secretRow(field: string, label: string, hidden: string, as: (value: string) => string = (value) => value)}
+  {@const value = p.revealed[`${id}:${field}`]}
+  <div class="row">
+    <dt title={label}>{label}</dt>
+    <dd class="secret" class:wraps={value !== undefined} class:selectable={value !== undefined} data-sensitive>{#if value === undefined}{hidden}{:else if field === "notes"}<span class="notes">{value}</span>{:else}<SecretText text={as(value)} />{/if}</dd>
+    {#if field !== "notes"}<button class="icon-btn" title="Show it large" aria-label="Show {label} large" onclick={() => showLarge(field)}><Expand size={14} /></button>{/if}
+    <button class="icon-btn" title={value !== undefined ? "Hide" : "Show"} aria-label="{value !== undefined ? 'Hide' : 'Show'} {label}" onclick={() => p.toggleReveal(id, field)}>
+      {#if value !== undefined}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+    </button>
+    {@render copyButton(field, label, true)}
+  </div>
 {/snippet}
 
 {#if entry}
@@ -121,6 +139,7 @@
           {:else if entry.apps.length}
             <span>{entry.apps.map((app) => app.name).join(", ")}</span>
           {/if}
+          {#if entry.guarded}<span class="guarded" title="It asks that it is you before it shows, copies or fills anything in"><LockKeyhole size={12} /> Asks first</span>{/if}
           {#if entry.folder}<span class="folder">{entry.folder}</span>{/if}
           {#each entry.tags as tag (tag)}<button class="tag" title="Show everything with this tag" onclick={() => (p.clearSearch(), (p.tag = tag))}>#{tag}</button>{/each}
         </div>
@@ -166,20 +185,15 @@
       {/if}
       {#each inOrder(entry) as field (field.id)}
         {@const label = labelOf(field)}
-        {@const value = field.hidden ? p.revealed[`${id}:${field.id}`] : (field.value ?? "")}
-        <div class="row">
-          <dt title={label}>{label}</dt>
-          {#if field.hidden}
-            <dd class="secret" class:wraps={value !== undefined} class:selectable={value !== undefined} data-sensitive>{#if value !== undefined}<SecretText text={read(field, value)} />{:else}{mask(field)}{/if}</dd>
-            <button class="icon-btn" title="Show it large" aria-label="Show {label} large" onclick={() => showLarge(field.id)}><Expand size={14} /></button>
-            <button class="icon-btn" title={value !== undefined ? "Hide" : "Show"} aria-label="{value !== undefined ? 'Hide' : 'Show'} {label}" onclick={() => p.toggleReveal(id, field.id)}>
-              {#if value !== undefined}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
-            </button>
-          {:else}
-            <dd class="selectable wraps">{read(field, value ?? "") || "—"}</dd>
-          {/if}
-          {#if field.hidden || value}{@render copyButton(field.id, label, field.hidden)}{/if}
-        </div>
+        {#if field.hidden}
+          {@render secretRow(field.id, label, mask(field), (value) => read(field, value))}
+        {:else}
+          <div class="row">
+            <dt title={label}>{label}</dt>
+            <dd class="selectable wraps">{read(field, field.value ?? "") || "—"}</dd>
+            {#if field.value}{@render copyButton(field.id, label)}{/if}
+          </div>
+        {/if}
       {/each}
       {#if entry.kind === "wifi"}
         <div class="row">
@@ -202,12 +216,14 @@
           </dd>
         </div>
       {/if}
-      {#if entry.notes}
+      {#if entry.notes === null}
+        {@render secretRow("notes", entry.kind === "note" ? "Note" : "Notes", "••••••••")}
+      {:else if entry.notes}
         <div class="row">
           <dt>{entry.kind === "note" ? "Note" : "Notes"}</dt>
           <dd class="notes selectable">{entry.notes}</dd>
           {#if entry.kind === "note"}
-            <button class="icon-btn last" class:done={p.copied === "text"} title="Copy the note" aria-label="Copy the note" onclick={() => p.copyText(entry.notes)}>
+            <button class="icon-btn last" class:done={p.copied === "text"} title="Copy the note" aria-label="Copy the note" onclick={() => p.copyText(entry.notes ?? "")}>
               {#if p.copied === "text"}<Check size={14} />{:else}<Copy size={14} />{/if}
             </button>
           {/if}
@@ -244,7 +260,7 @@
     {/if}
 
     <footer>
-      <span class="updated" title={when(entry.updatedAt)}>Changed {ago(entry.updatedAt)}</span>
+      <span class="updated" title={when(entry.updatedAt)}>Changed {ago(entry.updatedAt)}{#if p.keepActivity}{" · "}<button class="activity" onclick={showActivity}>Activity</button>{/if}</span>
       <button class="btn" onclick={() => p.remove([id])}><Trash2 size={14} /> Delete</button>
       <button class="btn" onclick={() => p.show({ kind: "edit", id })}><Pencil size={14} /> Edit</button>
     </footer>
@@ -282,6 +298,10 @@
   .site { color: rgb(var(--accent-soft-rgb)); }
 
   .site:hover { text-decoration: underline; }
+
+  .guarded { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--ok); }
+
+  .activity:hover { color: var(--text-1); text-decoration: underline; }
 
   .folder { flex: none; padding: 1px 8px; border-radius: 999px; background: rgb(255 255 255 / 0.06); color: var(--text-2); font-size: var(--fs-sm); }
 
@@ -339,6 +359,8 @@
   .link small { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-size: var(--fs-xs); }
 
   .notes { padding: 8px 0; white-space: pre-wrap; }
+
+  .secret .notes { font-family: var(--font-sans); letter-spacing: 0; }
 
   .wraps { white-space: normal; overflow-wrap: anywhere; }
 

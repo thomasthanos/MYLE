@@ -55,6 +55,15 @@ export class AccountState {
       this.owner = event.payload === true && this.profile !== null;
       this.accessKnown = true;
     });
+    // Signed out without anyone here asking for it: this PC was taken off the vault from another device.
+    void listen("account-signed-out", () => {
+      if (this.#signingOut || !this.profile) return;
+      this.#authEpoch++;
+      clearTimeout(this.#pushTimer);
+      this.syncing = this.#applying = this.owner = false;
+      this.profile = this.signingIn = this.error = null;
+      this.accessKnown = true;
+    });
     // Checked again now and then (the backend skips it when it checked lately).
     window.addEventListener("focus", () => {
       if (this.accessKnown && this.profile) void this.refreshAccess();

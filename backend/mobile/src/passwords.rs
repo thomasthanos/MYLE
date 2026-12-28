@@ -12,7 +12,8 @@ use myle_vault::VaultCell;
 use myle_vault::cell::Idle;
 use myle_vault::crypto::KdfParams;
 use myle_vault::vault::{DeletedInfo, EntryInput, OldPassword, Status, StatusInfo, Summary, Vault, check_master};
-use myle_vault::{generator, icons, import, leaks, strength, sync, totp, vault};
+use myle_vault::activity::What;
+use myle_vault::{generator, icons, import, strength, sync, totp, vault};
 use tauri_plugin_myle_mobile::MobileExt;
 use tauri::{AppHandle, Emitter, Manager, State};
 use zeroize::Zeroizing;
@@ -23,8 +24,6 @@ const LOCKED_EVENT: &str = "passwords-locked";
 const LOCKING_EVENT: &str = "passwords-locking";
 /// Sent when an entry changed outside the page.
 const CHANGED_EVENT: &str = "passwords-changed";
-/// How far the leak check is: questions answered, of how many.
-const LEAKS_EVENT: &str = "passwords-leaks";
 /// Sent after a background sync, so an open page shows what came in.
 const SYNCED_EVENT: &str = "passwords-synced";
 /// How often the vault syncs by itself while the app is open.
@@ -58,7 +57,7 @@ impl PasswordsState {
         }
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Vault) -> Result<T, String>) -> Result<T, String> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Vault) -> Result<T, String>) -> Result<T, String> {
         self.cell.with(f)
     }
 
@@ -73,7 +72,7 @@ impl PasswordsState {
     }
 
     /// The same, off the async runtime: deriving a key takes a moment.
-    async fn with_blocking<T: Send + 'static>(
+    pub(crate) async fn with_blocking<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Vault) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
@@ -116,13 +115,21 @@ impl PasswordsState {
 
 async fn sync_once(app: &AppHandle, state: &PasswordsState) -> Result<sync::SyncResult, String> {
     let _one = SYNCING.lock().await;
-    sync::run(crate::account::cloud(app).await?, &state.cell).await
+    let cloud = crate::account::cloud(app).await?;
+    let result = sync::run(cloud.clone(), &state.cell).await?;
+    if let (Some(cloud), sync::SyncResult::Synced { .. }) = (&cloud, &result)
+        && crate::safety::check_in(app, state, cloud).await
+    {
+        return Ok(sync::SyncResult::SignedOut);
+    }
+    Ok(result)
 }
 
 /// Locks the vault after the chosen idle time, and syncs it every few
 /// minutes. A phone pauses the app in the background: both catch up when it
 /// comes back.
 pub fn watch(app: AppHandle, state: PasswordsState) {
+    tauri::async_runtime::spawn(crate::safety::watch_leaks(app.clone(), state.clone()));
     let (sync_app, sync_state) = (app.clone(), state.clone());
     tauri::async_runtime::spawn(async move {
         loop {
@@ -196,22 +203,23 @@ pub async fn passwords_create(state: State<'_, PasswordsState>, master: String) 
 }
 
 #[tauri::command]
-pub async fn passwords_unlock(state: State<'_, PasswordsState>, master: String) -> Result<(), String> {
+pub async fn passwords_unlock(app: AppHandle, state: State<'_, PasswordsState>, master: String) -> Result<(), String> {
     let master = Zeroizing::new(master);
-    state.with_blocking(move |vault| vault.unlock(&master)).await
+    let result = state.with_blocking(move |vault| vault.unlock(&master)).await;
+    crate::safety::opened(&app, &state, result).await
 }
 
 #[tauri::command]
 pub async fn passwords_recover(
+    app: AppHandle,
     state: State<'_, PasswordsState>,
     code: String,
     master: String,
 ) -> Result<(), String> {
     let (code, master) = (Zeroizing::new(code), Zeroizing::new(master));
     check_master(&master)?;
-    state
-        .with_blocking(move |vault| vault.recover(&code, &master, KdfParams::new()))
-        .await
+    let result = state.with_blocking(move |vault| vault.recover(&code, &master, KdfParams::new())).await;
+    crate::safety::opened(&app, &state, result).await
 }
 
 #[tauri::command]
@@ -344,15 +352,25 @@ pub fn passwords_deleted_forget(state: State<'_, PasswordsState>, ids: Option<Ve
 /// page to show while "Show" is on.
 #[tauri::command(async)]
 pub fn passwords_reveal(state: State<'_, PasswordsState>, id: String, field: Option<String>) -> Result<String, String> {
-    state.with(|vault| match &field {
-        Some(field) => Ok(vault.field(&id, field)?.to_string()),
-        None => Ok(vault.password(&id)?.to_string()),
+    state.with(|vault| {
+        let field = field.as_deref().unwrap_or("password");
+        let text = match field {
+            "password" => vault.password(&id)?,
+            "notes" => vault.notes(&id)?,
+            field => vault.field(&id, field)?,
+        };
+        vault.note(What::Shown, &id, field, "");
+        Ok(text.to_string())
     })
 }
 
 #[tauri::command(async)]
 pub fn passwords_history(state: State<'_, PasswordsState>, id: String) -> Result<Vec<OldPassword>, String> {
-    state.with(|vault| vault.history(&id))
+    state.with(|vault| {
+        let old = vault.history(&id)?;
+        vault.note(What::Shown, &id, "history", "");
+        Ok(old)
+    })
 }
 
 /// Copies one of an entry's values straight from the vault.
@@ -367,16 +385,28 @@ pub fn passwords_copy(
         "password" => Ok(vault.password(&id)?),
         "username" => Ok(Zeroizing::new(vault.username(&id)?)),
         "totp" => Ok(Zeroizing::new(vault.totp(&id)?.now().code)),
+        "notes" => vault.notes(&id),
         // One of the entry's own, by its id.
         field => vault.field(&id, field),
     })?;
-    crate::clipboard::copy_secret(&app, &text, state.clipboard_time())
+    crate::clipboard::copy_secret(&app, &text, state.clipboard_time())?;
+    if field != "username" {
+        state.with(|vault| {
+            vault.note(What::Copied, &id, &field, "");
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 /// The QR code another phone joins the entry's Wi-Fi network with.
 #[tauri::command(async)]
 pub fn passwords_wifi_qr(state: State<'_, PasswordsState>, id: String) -> Result<myle_vault::qr::Drawn, String> {
-    state.with(|vault| vault.wifi_qr(&id))
+    state.with(|vault| {
+        let code = vault.wifi_qr(&id)?;
+        vault.note(What::Shown, &id, "wifi.password", "");
+        Ok(code)
+    })
 }
 
 /// Copies text the page already has (a generated password), the same way.
@@ -467,19 +497,6 @@ pub fn passwords_draft(state: State<'_, PasswordsState>) -> Result<Option<String
 #[tauri::command(async)]
 pub fn passwords_shared(state: State<'_, PasswordsState>) -> Result<Vec<Vec<String>>, String> {
     state.with_quiet(Vault::shared_passwords)
-}
-
-/// Which logins' passwords are in known leaks, and how often each was seen
-/// (`leaks.rs` in the vault: no password and no whole hash leaves the phone).
-/// Only when the user asks.
-#[tauri::command]
-pub async fn passwords_check_leaks(app: AppHandle, state: State<'_, PasswordsState>) -> Result<HashMap<String, u64>, String> {
-    let passwords = state.with(Vault::passwords)?;
-    let client = myle_vault::http::client(crate::account::USER_AGENT)?;
-    leaks::check(&client, passwords, |done, total| {
-        let _ = app.emit(LEAKS_EVENT, (done, total));
-    })
-    .await
 }
 
 /// Hands the recovery code the page shows to the share sheet, as a small
@@ -620,6 +637,7 @@ pub async fn passwords_export_apple(
     let csv = state
         .with_blocking(move |vault| {
             vault.verify_master(&master)?;
+            crate::safety::note_export(vault, "A CSV file for Apple Passwords, not encrypted");
             Ok(Zeroizing::new(import::csv(&vault.all_entries()?, import::CsvLayout::Apple)))
         })
         .await?;

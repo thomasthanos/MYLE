@@ -81,6 +81,7 @@ pub fn now() -> u64 {
 
 /// A signed-in connection to the account's tables (the Password Manager's),
 /// with the session's token and row security.
+#[derive(Clone)]
 pub struct Cloud {
     pub user_id: String,
     token: String,

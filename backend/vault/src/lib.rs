@@ -8,8 +8,10 @@
 //! and its unlock with Windows Hello or biometrics.
 
 pub mod account;
+pub mod activity;
 pub mod cell;
 pub mod crypto;
+pub mod devices;
 pub mod generator;
 pub mod http;
 pub mod icons;
@@ -17,6 +19,7 @@ pub mod import;
 pub mod kinds;
 pub mod leaks;
 mod merge;
+pub mod change;
 pub mod passkeys;
 pub mod qr;
 pub mod sites;

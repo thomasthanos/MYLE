@@ -24,7 +24,7 @@
 
 <section class="screen">
   <header>
-    <button class="icon-btn" title="Back to your vault (Esc)" aria-label="Back to your logins" onclick={back}><ArrowLeft size={18} /></button>
+    <button class="icon-btn" title="Back to your vault (Esc)" aria-label="Back to your vault" onclick={back}><ArrowLeft size={18} /></button>
     <div class="titles">
       <h2 bind:this={heading} tabindex="-1">{title}</h2>
       {#if subtitle}<p>{subtitle}</p>{/if}

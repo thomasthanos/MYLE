@@ -71,7 +71,7 @@ fn public_name(host: &str) -> bool {
 /// address asked, the site's own and those its answers point to (redirects,
 /// its page's links), so none of them can send the app to this PC or the
 /// local network.
-fn may_ask(url: &Url) -> bool {
+pub(crate) fn may_ask(url: &Url) -> bool {
     url.scheme() == "https" && url.host_str().is_some_and(public_name)
 }
 
@@ -274,7 +274,7 @@ async fn fetch_all(state: &VaultCell, hosts: &[String], on_icon: impl Fn(Fetched
     true
 }
 
-fn client() -> Result<reqwest::Client, reqwest::Error> {
+pub(crate) fn client() -> Result<reqwest::Client, reqwest::Error> {
     crate::http::builder()
         // Some sites answer an unknown program with an error page.
         .user_agent(

@@ -8,7 +8,7 @@
   import SearchField from "../../../lib/components/SearchField.svelte";
   import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api, type WindowsMatch } from "./api";
-  import { passwords as p } from "./state.svelte";
+  import { passwords as p, sayError } from "./state.svelte";
   import { isLogin } from "./kinds";
   import { errorMessage } from "../../../lib/errors";
 
@@ -70,7 +70,7 @@
       await api.windowsFill(id, field);
       p.windowsTarget = null;
     } catch (error) {
-      toast.error(errorMessage(error));
+      sayError(error);
     } finally {
       busy = false;
     }

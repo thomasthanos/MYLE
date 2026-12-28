@@ -5,9 +5,11 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import History from "@lucide/svelte/icons/history";
   import Image from "@lucide/svelte/icons/image";
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import Lock from "@lucide/svelte/icons/lock";
+  import MonitorSmartphone from "@lucide/svelte/icons/monitor-smartphone";
   import Plus from "@lucide/svelte/icons/plus";
   import Shapes from "@lucide/svelte/icons/shapes";
   import Tag from "@lucide/svelte/icons/tag";
@@ -25,7 +27,9 @@
   import { toast } from "../../../lib/toast.svelte";
   import { shell } from "../../../mobile/shell.svelte";
   import { passwordsApi as api } from "./api";
+  import Activity from "./Activity.svelte";
   import BrowserFilling from "./BrowserFilling.svelte";
+  import Devices from "./Devices.svelte";
   import EntryEditor from "./EntryEditor.svelte";
   import EntryIcon from "./EntryIcon.svelte";
   import EntryView from "./EntryView.svelte";
@@ -148,6 +152,10 @@
     <VaultSettings {hotkey} ondialog={(kind) => (dialog = kind)} onbrowser={() => (browserOpen = true)} />
   {:else if p.screen === "check"}
     <SecurityCheck />
+  {:else if p.screen === "activity"}
+    <Activity />
+  {:else if p.screen === "devices"}
+    <Devices />
   {:else if p.screen === "deleted"}
     <RecentlyDeleted />
   {:else if p.screen === "import" && !MOBILE}
@@ -181,6 +189,8 @@
           {#snippet children({ close })}
             <div class="menu">
               <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "check"))}><ShieldCheck size={15} /> Security check</button>
+              <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "activity"))}><History size={15} /> Activity</button>
+              <button class="menu-item" onclick={() => (close(), p.show({ kind: "none" }, "devices"))}><MonitorSmartphone size={15} /> Devices</button>
               <button class="menu-item" onclick={() => (close(), (p.selecting = true))}><ListChecks size={15} /> Select {p.things}</button>
               <button class="menu-item" onclick={() => (close(), p.setWebsiteIcons(!p.websiteIcons))}><Image size={15} /> {p.websiteIcons ? "Hide website icons" : "Show website icons"}</button>
               <!-- A phone's master password, quick unlock and lock time are in Settings. -->

@@ -187,6 +187,7 @@ pub async fn passwords_hello_disable(app: AppHandle, state: State<'_, PasswordsS
 pub async fn passwords_hello_unlock(app: AppHandle, state: State<'_, PasswordsState>) -> Result<(), String> {
     let id = vault_id(&state)?;
     let file = path(&app)?;
+    let app_again = app.clone();
     let stored = read(&file)
         .filter(|stored| stored.vault_id == id)
         .ok_or("Unlocking this way is off. Use the master password.")?;
@@ -217,7 +218,15 @@ pub async fn passwords_hello_unlock(app: AppHandle, state: State<'_, PasswordsSt
             vault_key
         }
     };
-    state.cell.with(|vault| vault.unlock_with_key(vault_key))
+    let result = state.cell.with(|vault| vault.unlock_with_key(vault_key));
+    crate::safety::opened(&app_again, &state, result).await
+}
+
+/// Has the user show their face or finger. `false`: none is set up, or they
+/// did not.
+pub(crate) async fn ask(app: &AppHandle, reason: &'static str) -> bool {
+    let app = app.clone();
+    blocking(move || if biometry::available(&app) { biometry::confirm(&app, reason) } else { Err(String::new()) }).await.is_ok()
 }
 
 /// Whether the phone has a face or fingerprint set up, and asking for it

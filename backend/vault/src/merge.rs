@@ -48,6 +48,8 @@ pub fn entries(base: Option<&Entry>, ours: Entry, theirs: Entry) -> Entry {
         }),
         fields: fields(base.map(|b| &b.fields), &new.fields, &old.fields),
         tags: list(base.map(|b| &b.tags), &new.tags, &old.tags, |a, b| a.to_lowercase() == b.to_lowercase()),
+        guarded: if base.is_some_and(|b| b.guarded == new.guarded) { old.guarded } else { new.guarded },
+        settled: list(base.map(|b| &b.settled), &new.settled, &old.settled, |a, b| a == b),
         created_at: match (new.created_at, old.created_at) {
             (0, at) | (at, 0) => at,
             (a, b) => a.min(b),
@@ -152,6 +154,8 @@ mod tests {
             totp: "otpauth://totp/x?secret=ABC".into(),
             urls: vec!["https://mail.example".into(), "https://old.example".into(), "https://new.example".into()],
             favorite: true,
+            guarded: true,
+            settled: vec!["2fa".into()],
             updated_at: 20,
             ..base.clone()
         };
@@ -169,7 +173,8 @@ mod tests {
             assert_eq!(merged.passkeys.len(), 1);
             assert_eq!(merged.totp, "otpauth://totp/x?secret=ABC");
             assert_eq!(merged.urls.len(), 3);
-            assert!(merged.favorite);
+            assert!(merged.favorite && merged.guarded);
+            assert_eq!(merged.settled, ["2fa"]);
             assert_eq!(merged.notes, "from the start");
             assert_eq!(merged.updated_at, 30);
             let old: Vec<_> = merged.history.iter().map(|p| p.password.as_str()).collect();

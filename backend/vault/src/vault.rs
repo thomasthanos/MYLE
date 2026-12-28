@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::crypto::{self, KdfParams, Key};
+use super::activity::{Event, What, part_changed};
 use super::kinds::{self, CardInfo, Field, FieldInfo, FieldInput};
 use super::strength::{Strength, strength, strength_near};
 use super::{merge, store};
@@ -193,6 +194,13 @@ pub struct Prefs {
     /// When a backup was last saved (seconds since 1970); 0 never.
     #[serde(default)]
     pub last_backup_at: u64,
+    /// What is done with the entries here is written down (`activity`).
+    #[serde(default = "shown")]
+    pub keep_activity: bool,
+    /// Every week, while the vault is open, its passwords are looked up in
+    /// known leaks (`leaks`). Only when the user turned it on.
+    #[serde(default)]
+    pub weekly_leak_check: bool,
     /// How the user likes new passwords made, in the app and in the browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<super::generator::Options>,
@@ -220,6 +228,8 @@ impl Default for Prefs {
             clipboard_seconds: clipboard_seconds(),
             backup_reminder_days: backup_reminder_days(),
             last_backup_at: 0,
+            keep_activity: true,
+            weekly_leak_check: false,
             generator: None,
         }
     }
@@ -294,6 +304,17 @@ pub struct VaultFile {
     pub only_code_dirty: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trash: Vec<Trashed>,
+    /// What the account's list of devices calls this one (`devices`): made
+    /// here, for this copy of the vault, and gone with it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_id: String,
+    /// When it last told that list it is here.
+    #[serde(default)]
+    pub said_here_at: u64,
+    /// A note from the account that this device was removed, which only the
+    /// vault key can tell from a made-up one: it waits for the next unlock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_removal: Option<String>,
 }
 
 impl VaultFile {
@@ -467,6 +488,15 @@ pub struct Entry {
     pub fields: Vec<Field>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Its secrets are given only once the user confirms it is them, even
+    /// while the vault is open (`Vault::confirm`). An older MYLE keeps this
+    /// and does not know to ask.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guarded: bool,
+    /// What the security check is not to suggest for it any more (`2fa`,
+    /// `passkey`): the user has it elsewhere, or does not want it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub settled: Vec<String>,
     pub created_at: u64,
     pub updated_at: u64,
     /// What a newer MYLE keeps in an entry: saved back as it was, so an
@@ -499,7 +529,8 @@ pub struct Summary {
     pub username: String,
     pub urls: Vec<String>,
     pub apps: Vec<AppLink>,
-    pub notes: String,
+    /// `None`: a guarded entry has some, which `Vault::notes` gives.
+    pub notes: Option<String>,
     pub favorite: bool,
     pub folder: String,
     pub updated_at: u64,
@@ -519,6 +550,8 @@ pub struct Summary {
     pub tags: Vec<String>,
     /// What a card's number says about it.
     pub card: Option<CardInfo>,
+    pub guarded: bool,
+    pub settled: Vec<String>,
 }
 
 /// A new or changed entry from the page. `password: None` keeps it.
@@ -539,8 +572,9 @@ pub struct EntryInput {
     pub urls: Vec<String>,
     #[serde(default)]
     pub apps: Vec<AppLink>,
+    /// `None` keeps them: the page has a guarded entry's only once asked for.
     #[serde(default)]
-    pub notes: String,
+    pub notes: Option<String>,
     #[serde(default)]
     pub favorite: bool,
     #[serde(default)]
@@ -554,6 +588,8 @@ pub struct EntryInput {
     pub fields: Option<Vec<FieldInput>>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub guarded: Option<bool>,
 }
 
 struct Unlocked {
@@ -571,11 +607,13 @@ struct Unlocked {
     strengths: HashMap<String, Strength>,
     /// A recovery code shown to the user, not in use before they have it.
     new_code: Option<Key>,
+    /// Guarded entries the user confirmed it is them for, and when.
+    confirmed: HashMap<String, Instant>,
 }
 
 impl Unlocked {
     fn new(key: Key) -> Self {
-        Self { key, entries: BTreeMap::new(), never: None, damaged: 0, icons: None, strengths: HashMap::new(), new_code: None }
+        Self { key, entries: BTreeMap::new(), never: None, damaged: 0, icons: None, strengths: HashMap::new(), new_code: None, confirmed: HashMap::new() }
     }
 
     /// Shows an entry in the open vault, or takes it out.
@@ -640,8 +678,50 @@ pub struct CachedIcon {
     pub revision: u8,
 }
 
-const ICONS_AAD: &str = "myle-vault|icons";
-const DRAFT_AAD: &str = "myle-vault|draft";
+/// The error a guarded entry's secret answers with until the user confirms it
+/// is them (`Vault::confirm`): the apps ask, and try again.
+pub const CONFIRM_FIRST: &str = "confirmFirst";
+/// The error an unlock answers with once this device was taken off the vault
+/// (`devices`): the app then deletes this copy.
+pub const REMOVED: &str = "deviceRemoved";
+/// How long a confirmation lasts, for that entry alone.
+const CONFIRMED_FOR: Duration = Duration::from_secs(60);
+
+/// What is kept beside the vault, in files of its own (`passwords-icons.bin`):
+/// only this device's, never synced, and sealed with the vault key.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Beside {
+    Icons,
+    /// The login being written.
+    Draft,
+    /// What was done with the entries here (`activity`).
+    Activity,
+    /// What the last check for leaks found (`leaks`).
+    Leaks,
+}
+
+impl Beside {
+    pub(crate) const ALL: [Self; 4] = [Self::Icons, Self::Draft, Self::Activity, Self::Leaks];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Icons => "icons",
+            Self::Draft => "draft",
+            Self::Activity => "activity",
+            Self::Leaks => "leaks",
+        }
+    }
+
+    /// Its file, next to the vault's.
+    pub(crate) fn path(self, vault: &std::path::Path) -> PathBuf {
+        let stem = vault.file_stem().unwrap_or_default().to_string_lossy();
+        vault.with_file_name(format!("{stem}-{}.bin", self.name()))
+    }
+
+    fn aad(self) -> String {
+        format!("myle-vault|{}", self.name())
+    }
+}
 
 pub struct Vault {
     path: PathBuf,
@@ -678,6 +758,8 @@ pub struct StatusInfo {
     clipboard_seconds: u32,
     backup_reminder_days: u32,
     last_backup_at: u64,
+    keep_activity: bool,
+    weekly_leak_check: bool,
     /// Entries that did not open with the key; shown as a warning.
     damaged: usize,
     mishap: Option<Mishap>,
@@ -693,6 +775,8 @@ impl Vault {
             clipboard_seconds: prefs.clipboard_seconds,
             backup_reminder_days: prefs.backup_reminder_days,
             last_backup_at: prefs.last_backup_at,
+            keep_activity: prefs.keep_activity,
+            weekly_leak_check: prefs.weekly_leak_check,
             damaged: self.damaged(),
             mishap: self.mishap,
         }
@@ -803,6 +887,9 @@ impl Vault {
             pending_header: None,
             only_code_dirty: false,
             trash: Vec::new(),
+            device_id: String::new(),
+            said_here_at: 0,
+            pending_removal: None,
         };
         file.seal(&vault_key, HeaderSeal { epoch: 1, recovery: 0 })?;
         self.file = Some(file);
@@ -903,6 +990,15 @@ impl Vault {
     }
 
     fn finish_unlock(&mut self, key: Key, from: KeyFrom) -> Result<(), String> {
+        if let Some(file) = &self.file
+            && let Some(note) = &file.pending_removal
+        {
+            if super::devices::read_removal(&key, &file.vault_id, &file.device_id, note).is_some() {
+                return Err(REMOVED.into());
+            }
+            // Not written with this vault's key: worth nothing.
+            self.file.as_mut().expect("read above").pending_removal = None;
+        }
         self.settle_header(&key, from)?;
         let file = self.file.as_mut().ok_or("There is no vault yet.")?;
         let mut open = Unlocked::new(key);
@@ -991,6 +1087,49 @@ impl Vault {
         self.file.as_ref().map(|file| file.vault_id.clone())
     }
 
+    /// The vault, and what this device is called in its list of devices.
+    pub fn device(&mut self) -> Result<(String, String), String> {
+        let file = self.file.as_mut().ok_or("There is no vault yet.")?;
+        let new = file.device_id.is_empty();
+        if new {
+            file.device_id = uuid::Uuid::new_v4().to_string();
+        }
+        let names = (file.vault_id.clone(), file.device_id.clone());
+        if new {
+            self.write()?;
+        }
+        Ok(names)
+    }
+
+    pub(crate) fn said_here_at(&self) -> u64 {
+        self.file.as_ref().map_or(0, |file| file.said_here_at)
+    }
+
+    pub(crate) fn said_here(&mut self) -> Result<(), String> {
+        self.file.as_mut().ok_or("There is no vault yet.")?.said_here_at = now();
+        self.write()
+    }
+
+    /// The account says this device was removed. `true`: it was, and this
+    /// copy is to go. While locked nothing can tell, so it is kept for the
+    /// next unlock, which answers `REMOVED`.
+    pub(crate) fn take_removal(&mut self, note: String) -> Result<bool, String> {
+        let file = self.file.as_mut().ok_or("There is no vault yet.")?;
+        if let Some(open) = &self.unlocked {
+            return Ok(super::devices::read_removal(&open.key, &file.vault_id, &file.device_id, &note).is_some());
+        }
+        if file.pending_removal.as_ref() != Some(&note) {
+            file.pending_removal = Some(note);
+            self.write()?;
+        }
+        Ok(false)
+    }
+
+    /// Something about an entry; `None` when there is none.
+    pub(crate) fn about<T>(&mut self, id: &str, read: impl FnOnce(&Entry) -> T) -> Result<Option<T>, String> {
+        Ok(self.unlocked()?.entries.get(id).map(|entry| read(entry)))
+    }
+
     /// A copy of the open vault's key, to wrap for Windows Hello.
     pub fn key_copy(&mut self) -> Result<Key, String> {
         Ok(self.unlocked()?.key.clone())
@@ -1009,26 +1148,32 @@ impl Vault {
         self.unlocked = None;
     }
 
-    /// `passwords-icons.bin` next to `passwords.vault`.
-    fn icons_path(&self) -> PathBuf {
-        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
-        self.path.with_file_name(format!("{stem}-icons.bin"))
+    /// What a side file holds; `None` without one, or with one that does not
+    /// open (another vault's, say).
+    pub(crate) fn read_beside(&self, side: Beside) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
+        let sealed = std::fs::read_to_string(side.path(&self.path)).ok();
+        Ok(sealed.and_then(|sealed| crypto::open(&unlocked.key, &side.aad(), sealed.trim()).ok()))
+    }
+
+    pub(crate) fn write_beside(&self, side: Beside, plain: &[u8]) -> Result<(), String> {
+        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
+        let sealed = crypto::seal(&unlocked.key, &side.aad(), plain)?;
+        store::replace(&side.path(&self.path), sealed.as_bytes())
+    }
+
+    pub(crate) fn forget_beside(&self, side: Beside) {
+        let _ = std::fs::remove_file(side.path(&self.path));
     }
 
     /// The icon cache, read (and opened with the vault key) on first use. A
     /// cache that does not open, from another vault say, starts over empty.
     pub fn icons(&mut self) -> Result<&mut IconCache, String> {
-        let path = self.icons_path();
-        let unlocked = self.unlocked.as_mut().ok_or("The vault is locked.")?;
-        if unlocked.icons.is_none() {
-            let cache = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|sealed| crypto::open(&unlocked.key, ICONS_AAD, sealed.trim()).ok())
-                .and_then(|plain| serde_json::from_slice(&plain).ok())
-                .unwrap_or_default();
-            unlocked.icons = Some(cache);
+        if self.unlocked()?.icons.is_none() {
+            let cache = self.read_beside(Beside::Icons)?.and_then(|plain| serde_json::from_slice(&plain).ok());
+            self.unlocked()?.icons = Some(cache.unwrap_or_default());
         }
-        Ok(unlocked.icons.as_mut().expect("read above"))
+        Ok(self.unlocked()?.icons.as_mut().expect("read above"))
     }
 
     /// Icons already loaded by the UI. Browser autofill can use them without disk I/O.
@@ -1040,34 +1185,27 @@ impl Vault {
         let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
         let Some(cache) = &unlocked.icons else { return Ok(()) };
         let plain = Zeroizing::new(serde_json::to_vec(cache).map_err(|e| e.to_string())?);
-        let sealed = crypto::seal(&unlocked.key, ICONS_AAD, &plain)?;
-        store::replace(&self.icons_path(), sealed.as_bytes())
-    }
-
-    fn draft_path(&self) -> PathBuf {
-        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
-        self.path.with_file_name(format!("{stem}-draft.bin"))
+        self.write_beside(Beside::Icons, &plain)
     }
 
     /// Keeps a login the user has not saved yet, sealed, in place of the one
     /// kept before (`None`: it was saved, or thrown away). It is still there
     /// when the vault locks in the middle of it, or MYLE closes.
     pub fn keep_draft(&self, draft: Option<&str>) -> Result<(), String> {
-        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
-        let Some(draft) = draft else {
-            let _ = std::fs::remove_file(self.draft_path());
-            return Ok(());
-        };
-        let sealed = crypto::seal(&unlocked.key, DRAFT_AAD, draft.as_bytes())?;
-        store::replace(&self.draft_path(), sealed.as_bytes())
+        match draft {
+            Some(draft) => self.write_beside(Beside::Draft, draft.as_bytes()),
+            None if self.unlocked.is_none() => Err("The vault is locked.".into()),
+            None => {
+                self.forget_beside(Beside::Draft);
+                Ok(())
+            }
+        }
     }
 
     /// The login kept so, if it is this vault's.
     pub fn draft(&self) -> Result<Option<Zeroizing<String>>, String> {
-        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
-        let Ok(sealed) = std::fs::read_to_string(self.draft_path()) else { return Ok(None) };
-        let Ok(plain) = crypto::open(&unlocked.key, DRAFT_AAD, sealed.trim()) else { return Ok(None) };
-        Ok(std::str::from_utf8(&plain).ok().map(|text| Zeroizing::new(text.to_string())))
+        let plain = self.read_beside(Beside::Draft)?;
+        Ok(plain.and_then(|plain| std::str::from_utf8(&plain).ok().map(|text| Zeroizing::new(text.to_string()))))
     }
 
     /// Deletes the icon cache (website icons were turned off).
@@ -1075,7 +1213,7 @@ impl Vault {
         if let Some(unlocked) = self.unlocked.as_mut() {
             unlocked.icons = None;
         }
-        let _ = std::fs::remove_file(self.icons_path());
+        self.forget_beside(Beside::Icons);
     }
 
     pub fn change_master(
@@ -1229,13 +1367,48 @@ impl Vault {
         self.put(NEVER_ID, entry)
     }
 
-    pub fn password(&mut self, id: &str) -> Result<Zeroizing<String>, String> {
+    /// The entry, for giving out one of its secrets: every way to one goes
+    /// through here, so none can forget to ask. A guarded entry answers
+    /// `CONFIRM_FIRST` unless the user confirmed it is them just now.
+    fn entry_for_secret(&mut self, id: &str) -> Result<&Entry, String> {
         let unlocked = self.unlocked()?;
-        let entry = unlocked
-            .entries
-            .get(id)
-            .ok_or("That entry no longer exists.")?;
-        Ok(Zeroizing::new(entry.password.clone()))
+        let entry = unlocked.entries.get(id).ok_or("That entry no longer exists.")?;
+        let confirmed = unlocked.confirmed.get(id).is_some_and(|at| at.elapsed() < CONFIRMED_FOR);
+        if entry.guarded && !confirmed {
+            return Err(CONFIRM_FIRST.into());
+        }
+        Ok(entry)
+    }
+
+    /// The user confirmed it is them (Windows Hello, a face or finger, the
+    /// master password), for this entry and for a minute.
+    pub fn confirm(&mut self, id: &str) -> Result<(), String> {
+        let unlocked = self.unlocked()?;
+        unlocked.confirmed.retain(|_, at| at.elapsed() < CONFIRMED_FOR);
+        if unlocked.entries.contains_key(id) {
+            unlocked.confirmed.insert(id.to_string(), Instant::now());
+        }
+        Ok(())
+    }
+
+    /// Whether the user has to confirm it is them before this entry gives
+    /// anything secret.
+    pub fn needs_confirming(&mut self, id: &str) -> Result<bool, String> {
+        Ok(matches!(self.entry_for_secret(id), Err(error) if error == CONFIRM_FIRST))
+    }
+
+    pub fn password(&mut self, id: &str) -> Result<Zeroizing<String>, String> {
+        Ok(Zeroizing::new(self.entry_for_secret(id)?.password.clone()))
+    }
+
+    /// Whether `password` is this entry's: a yes or no gives nothing away to
+    /// someone who has typed it already, so it is never asked about.
+    pub fn password_is(&mut self, id: &str, password: &str) -> Result<bool, String> {
+        Ok(self.unlocked()?.entries.get(id).is_some_and(|entry| entry.password == password))
+    }
+
+    pub fn notes(&mut self, id: &str) -> Result<Zeroizing<String>, String> {
+        Ok(Zeroizing::new(self.entry_for_secret(id)?.notes.clone()))
     }
 
     pub fn username(&mut self, id: &str) -> Result<String, String> {
@@ -1249,15 +1422,20 @@ impl Vault {
 
     /// The value of one of the entry's fields, by the field's id.
     pub fn field(&mut self, id: &str, field: &str) -> Result<Zeroizing<String>, String> {
+        let find = |entry: &Entry| entry.fields.iter().find(|f| f.id == field).cloned();
         let entry = self.unlocked()?.entries.get(id).ok_or("That entry no longer exists.")?;
-        let field = entry.fields.iter().find(|f| f.id == field).ok_or("That field is no longer there.")?;
-        Ok(Zeroizing::new(field.value.clone()))
+        let mut found = find(entry).ok_or("That field is no longer there.")?;
+        // One the list shows anyway is not asked about.
+        if found.secret() {
+            found.value.zeroize();
+            found = find(self.entry_for_secret(id)?).ok_or("That field is no longer there.")?;
+        }
+        Ok(Zeroizing::new(found.value))
     }
 
     /// The QR code that joins the entry's Wi-Fi network.
     pub fn wifi_qr(&mut self, id: &str) -> Result<super::qr::Drawn, String> {
-        let entry = self.unlocked()?.entries.get(id).ok_or("That entry no longer exists.")?;
-        super::qr::drawn(&kinds::wifi_text(&entry.fields)?)
+        super::qr::drawn(&kinds::wifi_text(&self.entry_for_secret(id)?.fields)?)
     }
 
     /// The passkeys for the relying party `rp_id`, only those in `allow`
@@ -1315,8 +1493,10 @@ impl Vault {
         user_verified: bool,
     ) -> Result<serde_json::Value, String> {
         let mut found = self.passkeys_for(rp_id, &[credential_id.to_string()])?;
+        // Signing is what a passkey's secret is for: a guarded one asks too, unless the site had it asked just now.
+        let allowed = |vault: &mut Self, id: &str| if user_verified { Ok(()) } else { vault.entry_for_secret(id).map(drop) };
         let signed = match found.first() {
-            Some((_, _, key)) => super::passkeys::sign_in(key, challenge, origin, user_verified),
+            Some((id, _, key)) => allowed(self, id).and_then(|()| super::passkeys::sign_in(key, challenge, origin, user_verified)),
             None => Err("notFound".into()),
         };
         for (_, _, key) in &mut found {
@@ -1445,11 +1625,7 @@ impl Vault {
 
     /// The entry's 2FA key.
     pub fn totp(&mut self, id: &str) -> Result<super::totp::Totp, String> {
-        let unlocked = self.unlocked()?;
-        let entry = unlocked
-            .entries
-            .get(id)
-            .ok_or("That entry no longer exists.")?;
+        let entry = self.entry_for_secret(id)?;
         if entry.totp.is_empty() {
             return Err("This login has no 2FA key.".into());
         }
@@ -1457,12 +1633,22 @@ impl Vault {
     }
 
     pub fn history(&mut self, id: &str) -> Result<Vec<OldPassword>, String> {
-        let unlocked = self.unlocked()?;
-        let entry = unlocked
-            .entries
-            .get(id)
-            .ok_or("That entry no longer exists.")?;
-        Ok(entry.history.clone())
+        Ok(self.entry_for_secret(id)?.history.clone())
+    }
+
+    /// Whether anything about the entry `what` (`2fa`, `passkey`) is settled:
+    /// the security check no longer suggests it.
+    pub fn settle(&mut self, id: &str, what: &str, settled: bool) -> Result<(), String> {
+        let mut entry = self.unlocked()?.entries.get(id).map(|e| (**e).clone()).ok_or("That entry no longer exists.")?;
+        if entry.settled.iter().any(|known| known == what) == settled {
+            return Ok(());
+        }
+        entry.settled.retain(|known| known != what);
+        if settled {
+            entry.settled.push(what.to_string());
+        }
+        entry.updated_at = now();
+        self.put(id, entry)
     }
 
     /// Adds or changes an entry and returns its id.
@@ -1487,6 +1673,7 @@ impl Vault {
                 ..Entry::default()
             });
         let login = entry.is_login();
+        let before = entry.clone();
         if let Some(password) = input.password.as_ref().filter(|_| login)
             && *password != entry.password
         {
@@ -1525,14 +1712,30 @@ impl Vault {
             entry.tags = clean_tags(tags);
         }
         entry.urls = clean_list(&input.urls);
-        entry.notes = input.notes.clone();
+        if let Some(notes) = &input.notes {
+            entry.notes.clone_from(notes);
+        }
+        if let Some(guarded) = input.guarded {
+            entry.guarded = guarded;
+        }
+        // Taking the guard off, or making a secret field a plain one, shows what it guards.
+        let opened = |field: &Field| !field.secret() && before.fields.iter().any(|had| had.id == field.id && had.secret() && had.value == field.value && !had.value.is_empty());
+        if before.guarded && (!entry.guarded || entry.fields.iter().any(opened)) {
+            self.entry_for_secret(&id)?;
+        }
         entry.favorite = input.favorite;
         entry.folder = input.folder.trim().to_string();
         entry.updated_at = now;
         if sealed_length(&entry)? > MAX_SYNCED_CIPHERTEXT {
             return Err("This entry is too large to sync: shorten its notes.".into());
         }
+        let part = if input.id.is_some() { part_changed(&before, &entry) } else { None };
         self.put(&id, entry)?;
+        match part {
+            Some(part) => self.note(What::Changed, &id, part, ""),
+            None if input.id.is_none() => self.note(What::Added, &id, "", ""),
+            None => {}
+        }
         Ok(id)
     }
 
@@ -1582,9 +1785,22 @@ impl Vault {
 
     /// Deletes these. Returns how many there were.
     pub fn delete_many(&mut self, ids: &[String]) -> Result<usize, String> {
+        let titles: Vec<(String, String)> =
+            self.unlocked()?.entries.iter().filter(|(id, _)| ids.contains(id)).map(|(id, e)| (id.clone(), e.title.clone())).collect();
         let count = self.bury(ids)?;
         self.write()?;
+        self.note_these(What::Deleted, titles);
         Ok(count)
+    }
+
+    /// A line for each of a few, one for many together.
+    fn note_these(&mut self, what: What, titles: Vec<(String, String)>) {
+        if titles.len() > 5 {
+            return self.note_many(what, format!("{} entries", titles.len()));
+        }
+        for (id, title) in titles {
+            self.write_down(Event { at: now(), what, id, title, ..Event::default() });
+        }
     }
 
     /// Puts these in `folder`, or in none for an empty name. Returns how many moved.
@@ -1613,6 +1829,11 @@ impl Vault {
         Ok(entries.map(|(id, entry)| (id.clone(), Zeroizing::new(entry.password.clone()))).collect())
     }
 
+    /// Since when each has the password it has.
+    pub fn password_times(&mut self) -> Result<HashMap<String, u64>, String> {
+        Ok(self.unlocked()?.entries.iter().map(|(id, entry)| (id.clone(), password_since(entry))).collect())
+    }
+
     /// "Delete all passwords". Entries with passkeys stay, with their
     /// password and its history removed (and resealed, so other devices get
     /// the change), unless `with_passkeys`; every other entry becomes a
@@ -1632,6 +1853,7 @@ impl Vault {
         let kept = unlocked.entries.values().filter(|e| !e.passkeys.is_empty()).count();
         let damaged = self.damaged();
         let deleted = self.bury(&bury)?;
+        self.note_many(What::Deleted, format!("{deleted} entries"));
         let stripped = strip.len();
         for (id, mut entry) in strip {
             entry.password.zeroize();
@@ -1711,12 +1933,14 @@ impl Vault {
             .filter_map(|t| Some((t.id.clone(), open_entry(&unlocked.key, &t.id, t.revision, &t.ciphertext)?)))
             .collect();
         let count = back.len();
+        let titles = back.iter().map(|(id, entry)| (id.clone(), entry.title.clone())).collect();
         for (id, mut entry) in back {
             entry.updated_at = now();
             self.put_unwritten(&id, entry)?;
         }
         if count > 0 {
             self.write()?;
+            self.note_these(What::Restored, titles);
         }
         Ok(count)
     }
@@ -1786,6 +2010,7 @@ impl Vault {
         }
         // One write for the whole import, not one per entry.
         self.write()?;
+        self.note_many(What::Added, format!("{} entries from a file", done.added + done.completed));
         Ok(done)
     }
 
@@ -1959,6 +2184,9 @@ impl Vault {
             pending_header: None,
             only_code_dirty: false,
             trash: Vec::new(),
+            device_id: String::new(),
+            said_here_at: 0,
+            pending_removal: None,
         });
         self.write()?;
         self.mishap = None;
@@ -2126,6 +2354,10 @@ fn rated(strengths: &mut HashMap<String, Strength>, id: &str, entry: &Entry) -> 
     strength
 }
 
+fn password_since(entry: &Entry) -> u64 {
+    entry.history.first().map_or(entry.created_at, |old| old.changed_at)
+}
+
 /// What the page and the browsers see of a login: everything but its secrets.
 fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary {
     Summary {
@@ -2135,7 +2367,7 @@ fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary 
         username: e.username.clone(),
         urls: e.urls.clone(),
         apps: e.apps.clone(),
-        notes: e.notes.clone(),
+        notes: (!e.guarded || e.notes.is_empty()).then(|| e.notes.clone()),
         favorite: e.favorite,
         folder: e.folder.clone(),
         updated_at: e.updated_at,
@@ -2143,12 +2375,14 @@ fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary 
         strength,
         reused,
         history_count: e.history.len(),
-        password_since: e.history.first().map_or(e.created_at, |old| old.changed_at),
+        password_since: password_since(e),
         has_totp: !e.totp.is_empty(),
         passkeys: e.passkeys.iter().map(super::passkeys::Passkey::info).collect(),
         fields: e.fields.iter().map(FieldInfo::from).collect(),
         tags: e.tags.clone(),
         card: (e.kind == kinds::CARD).then(|| kinds::card_info(&e.fields)).flatten(),
+        guarded: e.guarded,
+        settled: e.settled.clone(),
     }
 }
 
@@ -2434,10 +2668,11 @@ mod tests {
             password: Some(password.into()),
             urls: vec!["https://example.com".into()],
             apps: Vec::new(),
-            notes: String::new(),
+            notes: None,
             favorite: false,
             folder: String::new(),
             totp: None,
+            guarded: None,
             kind: String::new(),
             fields: None,
             tags: None,
@@ -2732,9 +2967,9 @@ mod tests {
         let (path, mut vault) = temp_vault();
         vault.create("master one", KdfParams::cheap_for_tests()).unwrap();
         let mut big = input("Notes", "p1");
-        big.notes = "x".repeat(200 * 1024);
+        big.notes = Some("x".repeat(200 * 1024));
         assert!(vault.save(&big).unwrap_err().contains("too large to sync"));
-        big.notes = "x".repeat(150 * 1024);
+        big.notes = Some("x".repeat(150 * 1024));
         vault.save(&big).unwrap();
         // The estimate never undercounts what the account is sent.
         let sealed = vault.file.as_ref().unwrap().records.iter().map(|r| r.ciphertext.len()).max().unwrap();
@@ -3126,6 +3361,84 @@ mod tests {
         for new in ["kind", "fields", "tags"] {
             assert!(plain.get(new).is_none(), "{new}");
         }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_guarded_entry_gives_no_secret_before_the_user_confirms_it_is_them() {
+        let (path, mut vault) = temp_vault();
+        vault.create("correct horse battery", KdfParams::cheap_for_tests()).unwrap();
+        let mut bank = input("Bank", "s3cret-password");
+        bank.notes = Some("the safe word".into());
+        bank.totp = Some("JBSWY3DPEHPK3PXP".into());
+        bank.guarded = Some(true);
+        bank.fields = Some(vec![
+            FieldInput { name: "PIN".into(), value: Some("9182".into()), hidden: true, ..FieldInput::default() },
+            FieldInput { name: "Branch".into(), value: Some("Athens".into()), ..FieldInput::default() },
+        ]);
+        let id = vault.save(&bank).unwrap();
+        let other = vault.save(&input("Mail", "another one")).unwrap();
+        let (key, _) = crate::passkeys::create("example.com", "Bank", &crate::passkeys::User { handle: "aGk".into(), name: "me@example.com".into(), display_name: String::new() }, "Y2hhbGxlbmdlLWNoYWxsZW5nZQ", "https://example.com", true, 1).unwrap();
+        let credential = key.credential_id.clone();
+        vault.add_passkey(Some(&id), key, "Bank", "https://example.com").unwrap();
+        let listed = vault.summary(&id).unwrap().unwrap();
+        let field = |name: &str| listed.fields.iter().find(|f| f.name == name).unwrap().id.clone();
+        let (pin, branch) = (field("PIN"), field("Branch"));
+        assert_eq!((listed.guarded, listed.notes.is_none(), listed.username.as_str()), (true, true, "me@example.com"));
+        assert!(!serde_json::to_string(&vault.summaries().unwrap()).unwrap().contains("safe word"));
+
+        // Every way to a secret, before and after.
+        let sign = |vault: &mut Vault, verified| vault.passkey_sign_in("example.com", &credential, "Y2hhbGxlbmdlLWNoYWxsZW5nZQ", "https://example.com", verified).map(drop);
+        type Way<'a> = Box<dyn FnMut(&mut Vault) -> Result<(), String> + 'a>;
+        let mut ways: Vec<(&str, Way)> = vec![
+            ("password", Box::new(|v| v.password(&id).map(drop))),
+            ("notes", Box::new(|v| v.notes(&id).map(drop))),
+            ("history", Box::new(|v| v.history(&id).map(drop))),
+            ("2FA code", Box::new(|v| v.totp(&id).map(drop))),
+            ("secret field", Box::new(|v| v.field(&id, &pin).map(drop))),
+            ("passkey", Box::new(|v| sign(v, false))),
+        ];
+        for (what, way) in &mut ways {
+            assert_eq!(way(&mut vault).unwrap_err(), CONFIRM_FIRST, "{what}");
+        }
+        assert_eq!(vault.wifi_qr(&id).unwrap_err(), CONFIRM_FIRST);
+        // What gives nothing away is not asked about.
+        assert_eq!(vault.field(&id, &branch).unwrap().as_str(), "Athens");
+        assert_eq!(vault.username(&id).unwrap(), "me@example.com");
+        assert!(vault.password_is(&id, "s3cret-password").unwrap() && !vault.password_is(&id, "x").unwrap());
+        assert!(sign(&mut vault, true).is_ok(), "the site had it asked just now");
+        // Confirming another entry opens that one alone.
+        vault.confirm(&other).unwrap();
+        assert!(vault.needs_confirming(&id).unwrap());
+
+        // Nor can the guard be taken off, or a secret made plain, without it. Its name and its star can change.
+        let whole = |change: serde_json::Value| {
+            let mut all = serde_json::to_value(&listed).unwrap();
+            all.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            serde_json::from_value::<EntryInput>(all).unwrap()
+        };
+        assert_eq!(vault.save(&whole(serde_json::json!({ "guarded": false }))).unwrap_err(), CONFIRM_FIRST);
+        assert_eq!(vault.save(&whole(serde_json::json!({ "fields": [{ "id": pin, "name": "PIN", "value": null, "hidden": false }] }))).unwrap_err(), CONFIRM_FIRST);
+        vault.save(&whole(serde_json::json!({ "favorite": true, "title": "My bank" }))).unwrap();
+
+        vault.confirm(&id).unwrap();
+        for (what, way) in &mut ways {
+            assert!(way(&mut vault).is_ok(), "{what}");
+        }
+        drop(ways);
+        assert_eq!(vault.notes(&id).unwrap().as_str(), "the safe word", "a save that did not have them kept them");
+        assert_eq!(vault.field(&id, &pin).unwrap().as_str(), "9182");
+        // For a minute, and never past a lock.
+        vault.unlocked().unwrap().confirmed.insert(id.clone(), Instant::now() - CONFIRMED_FOR);
+        assert!(vault.needs_confirming(&id).unwrap());
+        vault.confirm(&id).unwrap();
+        vault.lock();
+        vault.unlock("correct horse battery").unwrap();
+        assert!(vault.needs_confirming(&id).unwrap());
+        vault.confirm(&id).unwrap();
+        vault.save(&whole(serde_json::json!({ "guarded": false }))).unwrap();
+        assert!(!vault.needs_confirming(&id).unwrap());
+        assert_eq!(vault.summary(&id).unwrap().unwrap().notes.as_deref(), Some("the safe word"));
         let _ = std::fs::remove_file(path);
     }
 
@@ -3526,7 +3839,7 @@ mod tests {
         let (path, mut vault) = temp_vault();
         vault.create("m", KdfParams::cheap_for_tests()).unwrap();
         let mut mine = input("My mail", "p1");
-        mine.notes = "mine".into();
+        mine.notes = Some("mine".into());
         let id = vault.save(&mine).unwrap();
         // The same login under the name another program gave it.
         let from_file = Entry {
@@ -3555,14 +3868,14 @@ mod tests {
         vault.keep_draft(Some(r#"{"password":"half typed"}"#)).unwrap();
         vault.lock();
         assert!(vault.draft().is_err() && vault.keep_draft(None).is_err());
-        assert!(!std::fs::read_to_string(vault.draft_path()).unwrap().contains("half typed"));
+        assert!(!std::fs::read_to_string(Beside::Draft.path(&vault.path)).unwrap().contains("half typed"));
         let mut vault = Vault::open(path).unwrap();
         vault.unlock("master one").unwrap();
         assert_eq!(vault.draft().unwrap().unwrap().as_str(), r#"{"password":"half typed"}"#);
         vault.unlocked.as_mut().unwrap().key = Key::random();
         assert!(vault.draft().unwrap().is_none(), "another vault's");
         vault.keep_draft(None).unwrap();
-        assert!(!vault.draft_path().exists());
+        assert!(!Beside::Draft.path(&vault.path).exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3917,7 +4230,7 @@ mod tests {
             CachedIcon { data: Some("data:image/png;base64,AAAA".into()), at: 1, revision: 0 },
         );
         vault.save_icons().unwrap();
-        let on_disk = std::fs::read_to_string(vault.icons_path()).unwrap();
+        let on_disk = std::fs::read_to_string(Beside::Icons.path(&vault.path)).unwrap();
         assert!(!on_disk.contains("github"), "the sites are not readable on disk");
 
         vault.lock();
@@ -3926,7 +4239,7 @@ mod tests {
         assert!(vault.icons().unwrap().icons.contains_key("github.com"), "read back with the key");
 
         vault.forget_icons();
-        assert!(!vault.icons_path().exists());
+        assert!(!Beside::Icons.path(&vault.path).exists());
         assert!(vault.icons().unwrap().icons.is_empty());
         let _ = std::fs::remove_file(path);
     }

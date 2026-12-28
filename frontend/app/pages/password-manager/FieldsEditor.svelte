@@ -8,10 +8,9 @@
   import X from "@lucide/svelte/icons/x";
   import { tick } from "svelte";
   import Select from "../../../lib/components/Select.svelte";
-  import { errorMessage } from "../../../lib/errors";
-  import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api } from "./api";
   import { labelOf, specOf, type EditField } from "./kinds";
+  import { sayError } from "./state.svelte";
 
   let { id, fields = $bindable(), loaded = $bindable(), saved, part }: {
     /** The entry they are saved in; null: a new one. */
@@ -46,7 +45,7 @@
         loaded = { ...loaded, [field.id]: value };
         set(field, { value });
       } catch (error) {
-        toast.error(errorMessage(error));
+        sayError(error);
         return;
       }
     }

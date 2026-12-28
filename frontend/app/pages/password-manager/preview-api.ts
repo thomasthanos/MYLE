@@ -1,5 +1,5 @@
 // A vault in memory with made-up logins, for working on the page in a plain browser (`npx vite`). Loaded only by a development build (api.ts).
-import type { DeletedEntry, FieldInfo, PasswordsApi, VaultStatus, Summary, Strength } from "./api";
+import type { ActivityEvent, DeletedEntry, FieldInfo, LeakRecord, PasswordsApi, VaultDevice, VaultStatus, Summary, Strength } from "./api";
 export function previewApi(): PasswordsApi {
   let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
   let websiteIcons = true;
@@ -29,7 +29,7 @@ export function previewApi(): PasswordsApi {
     ["9", "admin"],
     ["10", "hunter2"],
   ]);
-  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card">;
+  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card" | "guarded" | "settled">;
   const made: Bare[] = [
     { id: "1", title: "GitHub", username: "thomas@example.com", urls: ["https://github.com/login"], apps: [], notes: "", favorite: true, folder: "Work", updatedAt: now - 3600, hasPassword: true, strength: "strong", reused: false, historyCount: 2, hasTotp: true, passkeys: [{ credentialId: "pk1", rpId: "github.com", userName: "thomas", userDisplayName: "Thomas", createdAt: now - 86400 * 4 }] },
     { id: "2", title: "Old forum", username: "tommy", urls: ["https://forum.example.org"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 40, hasPassword: true, strength: "weak", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
@@ -47,19 +47,19 @@ export function previewApi(): PasswordsApi {
   const field = (id: string, value: string, name = ""): FieldInfo => ({ id, name, value, hidden: false });
   const secret = (id: string, name = ""): FieldInfo => ({ id, name, value: null, hidden: true });
   let items: Summary[] = made.map((item, i) => ({
-    ...item, kind: "login", card: null, tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
+    ...item, kind: "login", card: null, guarded: i === 6, settled: [], tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
     fields: i === 0 ? [field("f1", "thomas-dev", "Organization"), secret("f2", "Recovery phrase")] : [],
     passwordSince: now - 86400 * [90, 1500, 1500, 30, 200, 5, 60, 400, 900, 1500][i],
   }));
   secrets.set("1:f2", "apple river stone");
   const other = (id: string, kind: string, title: string, fields: FieldInfo[], more: Partial<Summary> = {}): Summary => ({
     id, kind, title, username: "", urls: [], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 6, hasPassword: false, strength: "none",
-    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, ...more,
+    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, guarded: false, settled: [], ...more,
   });
   const month = (ahead: number) => { const at = new Date(); at.setMonth(at.getMonth() + ahead, 1); return `${String(at.getMonth() + 1).padStart(2, "0")}/${at.getFullYear()}`; };
   const cardFields = (holder: string, expiry: string) => [field("card.holder", holder), secret("card.number"), field("card.expiry", expiry), secret("card.cvv")];
   items.push(
-    other("20", "card", "Everyday card", cardFields("THOMAS T", month(30)), { card: { brand: "visa", last4: "1111" }, tags: ["bank"], favorite: true }),
+    other("20", "card", "Everyday card", cardFields("THOMAS T", month(30)), { card: { brand: "visa", last4: "1111" }, tags: ["bank"], favorite: true, guarded: true }),
     other("21", "card", "Old Mastercard", cardFields("THOMAS T", month(-2)), { card: { brand: "mastercard", last4: "4444" }, tags: ["bank"] }),
     other("22", "note", "Alarm codes", [], { notes: "Front door: 1 2 3 4\nGarage: ask Maria\n\nThe panel locks after three tries.", folder: "Home" }),
     other("23", "identity", "Home", [field("identity.firstName", "Thomas"), field("identity.lastName", "Example"), field("identity.email", "thomas@example.com"), field("identity.street", "Odos 1"), field("identity.city", "Athens"), secret("identity.passport")]),
@@ -79,13 +79,40 @@ export function previewApi(): PasswordsApi {
   for (let i = 0; i < Number(query.get("logins") ?? 0); i++) {
     items.push({ ...items[i % 10], id: `many-${i}`, title: `Site ${i + 1}`, username: `user${i}@example.com`, favorite: false, folder: ["", "Work", "Games"][i % 3], strength: "strong", reused: false });
   }
+  let keepActivity = true;
+  let weeklyLeakCheck = false;
+  let leakRecord: LeakRecord | null = null;
+  /** Guarded entries confirmed just now, and until when. */
+  const confirmed = new Map<string, number>();
+  const guard = (id: string) => {
+    if (items.find((i) => i.id === id)?.guarded && (confirmed.get(id) ?? 0) < Date.now()) throw new Error("confirmFirst");
+  };
+  const secretNotes = new Map<string, string>();
+  let done: ActivityEvent[] = [
+    { at: now - 1800, what: "filled", id: "1", title: "GitHub", field: "password", place: "github.com" },
+    { at: now - 1795, what: "filled", id: "1", title: "GitHub", field: "totp", place: "github.com" },
+    { at: now - 5400, what: "copied", id: "20", title: "Everyday card", field: "card.number", place: "" },
+    { at: now - 90_000, what: "filled", id: "3", title: "Riot Games", field: "password", place: "RiotClientUx" },
+    { at: now - 91_000, what: "signedIn", id: "1", title: "GitHub", field: "", place: "github.com" },
+    { at: now - 86400 * 4, what: "deleted", id: "gone", title: "Old shop", field: "", place: "" },
+    { at: now - 86400 * 4 - 60, what: "exported", id: "", title: "An encrypted backup", field: "", place: "" },
+  ];
+  const note = (what: ActivityEvent["what"], id: string, field = "") => {
+    const entry = items.find((i) => i.id === id);
+    if (keepActivity && entry) done = [{ at: Math.floor(Date.now() / 1000), what, id, title: entry.title, field: entry.fields.find((f) => f.id === field)?.name || field, place: "" }, ...done];
+  };
+  let devices: VaultDevice[] = [
+    { id: "d1", name: "THOMAS-PC", system: "Windows", version: "13.3.0", seen: now, this: true, removedAt: null },
+    { id: "d2", name: "iPhone", system: "iPhone", version: "13.3.0", seen: now - 7200, this: false, removedAt: null },
+    { id: "d3", name: "OLD-LAPTOP", system: "Windows", version: "13.3.0", seen: now - 86400 * 50, this: false, removedAt: now - 86400 * 2 },
+  ];
   let progress: ((done: number, total: number) => void) | null = null;
   const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
   const rate = (p: string): Strength => (!p ? "none" : p.length < 10 ? "weak" : p.length < 16 ? "fair" : "strong");
   return {
     async status() {
       const mishap = query.has("restored") ? ({ kind: "restored", at: now - 7200 } as const) : query.has("lost") ? ({ kind: "lost" } as const) : null;
-      return { status, autoLockMinutes, damaged: 0, websiteIcons, clipboardSeconds, backupReminderDays, lastBackupAt, mishap };
+      return { status, autoLockMinutes, damaged: 0, websiteIcons, clipboardSeconds, backupReminderDays, lastBackupAt, keepActivity, weeklyLeakCheck, mishap };
     },
     async create() {
       await wait(600);
@@ -146,6 +173,9 @@ export function previewApi(): PasswordsApi {
       return items.map((i) => ({ ...i }));
     },
     async reveal(id, field) {
+      guard(id);
+      note("shown", id, field ?? "password");
+      if (field === "notes") return secretNotes.get(id) ?? "";
       return (field ? secrets.get(`${id}:${field}`) : passwords.get(id)) ?? "";
     },
     async wifiQr() {
@@ -157,10 +187,15 @@ export function previewApi(): PasswordsApi {
       return { size, path };
     },
     async history(id) {
+      guard(id);
       return id === "1" ? [{ password: "old-github-pass", changedAt: now - 86400 * 90 }] : [];
     },
-    async copy() {},
-    async totp() {
+    async copy(id, field) {
+      guard(id);
+      if (field !== "username") note("copied", id, field);
+    },
+    async totp(id) {
+      guard(id);
       // A stand-in that changes like a real one.
       const now = Math.floor(Date.now() / 1000);
       const step = Math.floor(now / 30);
@@ -198,9 +233,10 @@ export function previewApi(): PasswordsApi {
     async copyText() {},
     async save(entry) {
       const id = entry.id ?? String(Date.now());
+      if (entry.id && entry.guarded === false) guard(id);
       if (entry.password !== undefined) passwords.set(id, entry.password);
       const password = passwords.get(id) ?? "";
-      const { totp, fields: sent, tags, ...rest } = entry;
+      const { totp, fields: sent, tags, notes, guarded, ...rest } = entry;
       const before = items.find((i) => i.id === id);
       const fields = sent?.map((input): FieldInfo => {
         const own = { ...input, id: input.id || crypto.randomUUID() };
@@ -209,10 +245,16 @@ export function previewApi(): PasswordsApi {
       });
       const number = secrets.get(`${id}:card.number`) ?? "";
       const kind = before?.kind ?? entry.kind ?? "login";
+      const asks = guarded ?? before?.guarded ?? false;
+      const text = notes ?? before?.notes ?? secretNotes.get(id) ?? "";
+      secretNotes.set(id, text);
       const summary: Summary = {
         ...rest,
         id,
         kind,
+        guarded: asks,
+        settled: before?.settled ?? [],
+        notes: asks && text ? null : text,
         fields: fields ?? before?.fields ?? [],
         tags: tags ?? before?.tags ?? [],
         card: kind === "card" ? { brand: { 3: "amex", 4: "visa", 5: "mastercard" }[number[0]] ?? "", last4: number.slice(-4) } : null,
@@ -226,6 +268,7 @@ export function previewApi(): PasswordsApi {
         passkeys: before?.passkeys ?? [],
       };
       items = entry.id ? items.map((i) => (i.id === id ? summary : i)) : [...items, summary];
+      note(entry.id ? "changed" : "added", id, entry.password === undefined ? "" : "password");
       return id;
     },
     async removeMany(ids) {
@@ -258,7 +301,54 @@ export function previewApi(): PasswordsApi {
         progress?.(done, 8);
         await wait(180);
       }
-      return { "2": 17043, "3": 17043, "10": 17043, "9": 42_000_000 };
+      const seen = { "2": 17043, "3": 17043, "10": 17043, "9": 42_000_000 };
+      leakRecord = { checkedAt: Math.floor(Date.now() / 1000), found: Object.fromEntries(Object.entries(seen).map(([id, count]) => [id, { count, since: items.find((i) => i.id === id)?.passwordSince ?? 0 }])) };
+      return leakRecord;
+    },
+    async leaks() {
+      return leakRecord;
+    },
+    async setWeeklyLeakCheck(on) {
+      weeklyLeakCheck = on;
+    },
+    async onLeaksFound() {
+      return () => {};
+    },
+    async confirm(id, master) {
+      // ?no-hello: a PC without Windows Hello.
+      if (master === undefined && query.has("no-hello")) return false;
+      await wait(400);
+      if (master !== undefined && master !== "preview") throw new Error("Wrong master password. (Type “preview” here.)");
+      confirmed.set(id, Date.now() + 60_000);
+      return true;
+    },
+    async activity() {
+      return [...done];
+    },
+    async setActivity(on) {
+      keepActivity = on;
+      if (!on) done = [];
+    },
+    async activityForget() {
+      done = [];
+    },
+    async devices() {
+      await wait(300);
+      if (query.has("no-devices")) throw new Error("The list of devices is not set up in the account's database yet.");
+      return query.has("signed-out") ? null : devices;
+    },
+    async deviceRemove(id) {
+      devices = devices.map((d) => (d.id === id ? { ...d, removedAt: Math.floor(Date.now() / 1000) } : d));
+    },
+    async onRemoved() {
+      return () => {};
+    },
+    async settle(id, what, settled) {
+      items = items.map((i) => (i.id === id ? { ...i, settled: settled ? [...i.settled, what] : i.settled.filter((had) => had !== what) } : i));
+    },
+    async changeAddress(url) {
+      await wait(500);
+      return url.includes("github.com") ? "https://github.com/.well-known/change-password" : null;
     },
     async onLeaksProgress(handler) {
       progress = handler;

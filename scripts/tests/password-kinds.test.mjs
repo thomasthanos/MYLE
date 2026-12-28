@@ -6,7 +6,7 @@ const page = "../../frontend/app/pages/password-manager/";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const { KINDS, cardNumberProblem, editable, expiryNote, groupedNumber, inOrder, isLogin, kindOf, labelOf, saveable, subtitleOf, tidyExpiry } = await import(new URL(`${page}kinds.ts`, import.meta.url));
 const field = (id, value, name = "") => ({ id, name, value, hidden: value === null });
-const entry = (kind, fields = [], more = {}) => ({ id: "e", kind, title: "Entry", username: "", urls: [], notes: "", tags: [], fields, card: null, ...more });
+const entry = (kind, fields = [], more = {}) => ({ id: "e", kind, title: "Entry", username: "", urls: [], notes: "", tags: [], fields, card: null, guarded: false, settled: [], ...more });
 
 test("the page hides exactly the fields the app keeps secret", () => {
   const rust = /const SECRET: &\[&str\] = &\[([\s\S]*?)\];/.exec(read("../../backend/vault/src/kinds.rs"))[1];
@@ -66,6 +66,7 @@ test("each kind has a second line in the list, and an unknown one is still shown
   assert.equal(subtitleOf(entry("card", [field("card.holder", "Ana")], { card: { brand: "", last4: "" } })), "Ana");
   assert.equal(subtitleOf(entry("identity", [field("identity.lastName", "P")])), "P");
   assert.equal(subtitleOf(entry("note", [], { notes: "\nfirst\nsecond" })), "first");
+  assert.equal(subtitleOf(entry("note", [], { notes: null, guarded: true })), "Asks before it opens");
   assert.equal(subtitleOf(entry("wifi")), "Wi-Fi network");
   const later = entry("sshKey", [field("sshKey.public", "ssh-ed25519")]);
   assert.equal(subtitleOf(later), "Item");
