@@ -176,6 +176,21 @@ pub fn seal(key: &Key, aad: &str, plain: &[u8]) -> Result<String, String> {
     ))
 }
 
+/// The same as bytes, for what is too large to be text (`files.rs`): the
+/// nonce, then the sealed data.
+pub(crate) fn seal_bytes(key: &Key, aad: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
+    let mut nonce = [0u8; 24];
+    OsRng.fill_bytes(&mut nonce);
+    let sealed = key.cipher().encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad: aad.as_bytes() }).map_err(|_| "Encryption failed.".to_string())?;
+    Ok([&nonce[..], &sealed].concat())
+}
+
+pub(crate) fn open_bytes(key: &Key, aad: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+    let damaged = || "The encrypted data is damaged.".to_string();
+    let (nonce, data) = sealed.split_at_checked(24).ok_or_else(damaged)?;
+    key.cipher().decrypt(XNonce::from_slice(nonce), Payload { msg: data, aad: aad.as_bytes() }).map(Zeroizing::new).map_err(|_| damaged())
+}
+
 /// The plaintext, or an error when the key is wrong, the data was changed,
 /// or it belongs to something else (`aad`).
 pub fn open(key: &Key, aad: &str, sealed: &str) -> Result<Zeroizing<Vec<u8>>, String> {

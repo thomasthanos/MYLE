@@ -14,6 +14,8 @@ pub const LOGIN: &str = "login";
 pub const CARD: &str = "card";
 pub const NOTE: &str = "note";
 pub const IDENTITY: &str = "identity";
+/// An SSH key (`ssh`).
+pub const SSH: &str = "sshKey";
 
 /// The most fields one entry holds.
 const FIELDS_MOST: usize = 100;
@@ -33,6 +35,7 @@ const SECRET: &[&str] = &[
     "identity.socialNumber",
     "wifi.password",
     "license.key",
+    "sshKey.private",
 ];
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, Zeroize, PartialEq, Eq)]

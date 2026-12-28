@@ -226,7 +226,7 @@ test("an invalidated unlock's completion cannot clear a newer unlock's busy stat
 });
 
 const written = (id, more = {}) => ({ id, title: "Example", username: "me", password: "just generated", urls: [], apps: [], notes: "", folder: "", favorite: false, totp: "", totpRemoved: false, ...more });
-const login = (id, more = {}) => ({ id, kind: "login", fields: [], tags: [], card: null, guarded: false, settled: [], title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
+const login = (id, more = {}) => ({ id, kind: "login", fields: [], tags: [], card: null, guarded: false, settled: [], files: [], title: id, username: "", urls: [], apps: [], passkeys: [], notes: "", folder: "", favorite: false, hasPassword: true, hasTotp: false, strength: "strong", reused: false, passwordSince: 1, updatedAt: 1, ...more });
 
 test("a login being written is kept a moment after the last key, and asked about before something takes its place", async () => {
   const h = harness(() => ({}));

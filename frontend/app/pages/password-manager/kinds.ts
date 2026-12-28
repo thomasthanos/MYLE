@@ -1,12 +1,14 @@
 // What a vault keeps: logins, cards, notes and the rest, and the fields each comes with. One table for the editor, the view, the list and the search. The app (backend/vault/src/kinds.rs) keeps the same fields secret.
 import type { FieldInfo, FieldInput, Summary } from "./api";
 
-export type Kind = "login" | "card" | "identity" | "note" | "wifi" | "license";
+export type Kind = "login" | "card" | "identity" | "note" | "wifi" | "license" | "sshKey";
 export interface FieldSpec {
   id: string;
   label: string;
   /** Its value stays in the app until it is asked for. */
   hidden?: true;
+  /** It is what it is: shown, and never edited. */
+  fixed?: true;
   /** Takes a whole row in the editor. */
   wide?: true;
   input?: "tel" | "email" | "date";
@@ -119,6 +121,14 @@ export const KINDS: KindSpec[] = [
       { id: "license.expires", label: "Expires on", input: "date", show: shownDate },
     ],
   },
+  {
+    id: "sshKey", one: "SSH key", many: "SSH keys", example: "GitHub, my server…", about: "For GitHub, servers and Git", main: "sshKey.public",
+    fields: [
+      { id: "sshKey.public", label: "Public key", fixed: true },
+      { id: "sshKey.fingerprint", label: "Fingerprint", fixed: true },
+      { id: "sshKey.private", label: "Private key", hidden: true, fixed: true },
+    ],
+  },
 ];
 /** What only a newer MYLE knows is shown and kept, without fields of its own. */
 const UNKNOWN: Omit<KindSpec, "id"> = { one: "item", many: "items", example: "", about: "", fields: [] };
@@ -141,11 +151,11 @@ export interface EditField {
 }
 /** Every field of the kind, then those the entry has besides. */
 export function editable(kind: string, saved: FieldInfo[]): EditField[] {
-  const own = kindOf(kind).fields.map((spec): EditField => {
+  const own = kindOf(kind).fields.filter((spec) => !spec.fixed).map((spec): EditField => {
     const had = saved.find((field) => field.id === spec.id);
     return { id: spec.id, name: "", value: had ? had.value : "", hidden: !!spec.hidden };
   });
-  const more = saved.filter((field) => !own.some((spec) => spec.id === field.id));
+  const more = saved.filter((field) => !own.some((spec) => spec.id === field.id) && !specOf(field.id)?.fixed);
   return [...own, ...more.map((field): EditField => ({ id: field.id, name: field.name, value: field.value, hidden: field.hidden }))];
 }
 /** As they are saved: tidied, and without the empty ones. */
@@ -172,6 +182,7 @@ export function subtitleOf(entry: Summary): string {
     case "identity": return first(`${visible(entry, "identity.firstName")} ${visible(entry, "identity.lastName")}`, visible(entry, "identity.email"), visible(entry, "identity.phone"));
     case "note": return entry.notes === null ? "Asks before it opens" : first(entry.notes.trim().split("\n")[0]);
     case "wifi": return first(visible(entry, "wifi.name"));
+    case "sshKey": return first(visible(entry, "sshKey.fingerprint"));
     case "license": return first(visible(entry, "license.version"), visible(entry, "license.email"));
     default: return first("");
   }

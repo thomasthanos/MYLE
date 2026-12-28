@@ -16,10 +16,11 @@
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import UserKey from "@lucide/svelte/icons/user-key";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { ANDROID } from "../../../lib/platform";
+  import { ANDROID, MOBILE } from "../../../lib/platform";
   import { onDestroy } from "svelte";
   import { passwordsApi as api, type FieldInfo, type OldPassword } from "./api";
   import EntryIcon from "./EntryIcon.svelte";
+  import Files from "./Files.svelte";
   import { expiryNote, inOrder, isLogin, kindOf, labelOf, specOf } from "./kinds";
   import LargeType from "./LargeType.svelte";
   import SecretText from "./SecretText.svelte";
@@ -235,6 +236,12 @@
       {/if}
     </dl>
 
+    {#if entry.kind === "sshKey"}
+      <p class="use">Give the public key to the website or server you sign in to (on GitHub: Settings → SSH and GPG keys).{#if !MOBILE}{" "}ssh and Git on this PC use the private one through MYLE: <button class="link-btn" onclick={() => p.show({ kind: "none" }, "ssh")}>SSH agent</button>.{/if}</p>
+    {/if}
+
+    <Files {id} files={entry.files} />
+
     {#if !ANDROID && entry.passkeys.length}
       <section class="passkeys" aria-label="Passkeys">
         <h3><UserKey size={13} /> Passkeys</h3>
@@ -375,6 +382,12 @@
   .apps { display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
 
   .app { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.12); font-size: var(--fs-sm); }
+
+  .use { color: var(--text-3); font-size: var(--entry-label); line-height: 1.5; }
+
+  .use .link-btn { color: rgb(var(--accent-soft-rgb)); }
+
+  .use .link-btn:hover { text-decoration: underline; }
 
   .passkeys { display: grid; gap: 4px; }
 

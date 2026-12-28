@@ -6,6 +6,7 @@
   import IdCard from "@lucide/svelte/icons/id-card";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import Shapes from "@lucide/svelte/icons/shapes";
+  import SquareTerminal from "@lucide/svelte/icons/square-terminal";
   import StickyNote from "@lucide/svelte/icons/sticky-note";
   import Wifi from "@lucide/svelte/icons/wifi";
   import type { Summary } from "./api";
@@ -24,6 +25,7 @@
     note: { icon: StickyNote, hue: 42 },
     wifi: { icon: Wifi, hue: 190 },
     license: { icon: FileKey, hue: 285 },
+    sshKey: { icon: SquareTerminal, hue: 120 },
   };
   const names: Record<string, string> = { visa: "VISA", amex: "AMEX", discover: "DISC", diners: "DINERS", jcb: "JCB", unionpay: "UPAY" };
   const look = $derived(looks[entry.kind ?? ""] ?? { icon: Shapes, hue: 225 });

@@ -23,6 +23,7 @@
   import Banner from "../../../lib/components/Banner.svelte";
   import Dialog from "../../../lib/components/Dialog.svelte";
   import { errorMessage } from "../../../lib/errors";
+  import { formatBytes } from "../../../lib/format";
   import { ANDROID, DEVICE, IOS, MOBILE } from "../../../lib/platform";
   import { toast } from "../../../lib/toast.svelte";
   import { passwordsApi as api } from "./api";
@@ -71,6 +72,9 @@
       default: return !!master;
     }
   });
+  /** The files on entries, for a backup to take along or not. */
+  let withFiles = $state(true);
+  const filesHere = $derived(p.entries.flatMap((entry) => entry.files).reduce((all, file) => ({ count: all.count + 1, size: all.size + file.size }), { count: 0, size: 0 }));
   const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
   /** What the file holds: "42 logins", "40 logins and 2 other items". */
   const holds = $derived.by(() => {
@@ -112,10 +116,12 @@
         void p.show({ kind: "none" });
         onclose();
       } else if (dialog.kind === "export") {
-        const path = await api.exportBackup(fresh, master);
-        if (path) {
+        const saved = await api.exportBackup(fresh, master, withFiles && filesHere.count > 0);
+        if (saved) {
           p.backedUp();
-          toast.success({ title: "Backup saved, and checked that it opens", detail: "Keep its password: it is not your master password." });
+          const missing = saved.filesMissing;
+          if (missing) toast.info({ title: `Backup saved, without ${plural(missing, "file")}`, detail: `${missing === 1 ? "It is" : "They are"} neither here nor in your account yet: open MYLE where ${missing === 1 ? "it was" : "they were"} added.` });
+          else toast.success({ title: "Backup saved, and checked that it opens", detail: "Keep its password: it is not your master password." });
           onclose();
         }
       } else if (dialog.kind === "csv") {
@@ -183,6 +189,9 @@
     <p>Everything in your vault in one file, encrypted with a password you choose now. Import it in MYLE on any PC to get them back.</p>
     <PasswordInput label="Your master password" autocomplete="current-password" data-autofocus bind:value={master} />
     <NewPassword label="Password for this backup" hint="Different from your master password, and one you will still find in a few years." bind:value={fresh} bind:ready={freshReady} />
+    {#if filesHere.count}
+      <label class="with"><input type="checkbox" bind:checked={withFiles} /> <span>With the {plural(filesHere.count, "file")} on your entries <small>({formatBytes(filesHere.size)}, encrypted too)</small></span></label>
+    {/if}
   {:else if dialog.kind === "csv"}
     {#if exported}
       <Banner tone="warn" title="Delete it as soon as you have imported it">Anyone who opens this file can read every password.</Banner>
@@ -245,6 +254,10 @@
 </Dialog>
 
 <style>
+  .with { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: var(--fs-md); cursor: pointer; }
+
+  .with small { color: var(--text-3); font-size: var(--fs-sm); }
+
   p { color: var(--text-2); font-size: var(--fs-md); line-height: 1.5; }
 
   .path { overflow: hidden; color: var(--text-3); font: var(--fs-xs) / 1.5 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }

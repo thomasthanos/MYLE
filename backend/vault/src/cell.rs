@@ -134,6 +134,12 @@ impl VaultCell {
                 failure.get_or_insert_with(|| format!("Could not clear {}: {error}", file.display()));
             }
         }
+        // The files on entries, in a folder of their own.
+        if let Err(error) = std::fs::remove_dir_all(crate::files::folder(&(self.path)()?))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            failure.get_or_insert_with(|| format!("Could not clear the vault's files: {error}"));
+        }
         failure.map_or(Ok(()), Err)
     }
 }

@@ -122,6 +122,10 @@ async fn sync_once(app: &AppHandle, state: &PasswordsState) -> Result<sync::Sync
     {
         return Ok(sync::SyncResult::SignedOut);
     }
+    if let (Some(cloud), sync::SyncResult::Synced { .. }) = (&cloud, &result) {
+        // Extra, like the list of devices: the page says of each file where it is.
+        let _ = myle_vault::files::sync(cloud, &state.cell).await;
+    }
     Ok(result)
 }
 
@@ -645,7 +649,7 @@ pub async fn passwords_export_apple(
 }
 
 /// Opens the share sheet over a file made for it, and deletes that file.
-async fn share_file(app: &AppHandle, name: &str, bytes: &[u8]) -> Result<bool, String> {
+pub(crate) async fn share_file(app: &AppHandle, name: &str, bytes: &[u8]) -> Result<bool, String> {
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("export");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);

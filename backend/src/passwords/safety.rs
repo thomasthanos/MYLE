@@ -64,7 +64,7 @@ pub(super) async fn confirmed_for_browser(app: &AppHandle, state: &PasswordsStat
             Ok(Consent::Verified) => true,
             Ok(Consent::Unavailable) => {
                 let title = state.with_quiet(|vault| Ok(vault.summary(&id)?.map(|entry| entry.title))).ok().flatten().unwrap_or_default();
-                ask_master(&app, &title, true).await && state.with_quiet(|vault| vault.confirm(&id)).is_ok()
+                ask_master(&app, &title, super::Confirming::Entry).await && state.with_quiet(|vault| vault.confirm(&id)).is_ok()
             }
             _ => false,
         }

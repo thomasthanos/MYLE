@@ -16,6 +16,7 @@
   import LifeBuoy from "@lucide/svelte/icons/life-buoy";
   import MonitorSmartphone from "@lucide/svelte/icons/monitor-smartphone";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
+  import SquareTerminal from "@lucide/svelte/icons/square-terminal";
   import Timer from "@lucide/svelte/icons/timer";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
@@ -106,6 +107,8 @@
     {#snippet aliases()}<button class="btn" onclick={() => p.show({ kind: "none" }, "aliases")}>Set up…</button>{/snippet}
     {@render row(Keyboard, "Windows programs", hotkey === null ? "Off: other programs hold both Ctrl+Shift+L and Ctrl+Alt+Shift+L." : "Press the keys in a program's sign-in to fill the login linked to it.", keys)}
     {#snippet keys()}{#if hotkey}<span class="keys">{#each hotkey.split("+") as key (key)}<kbd>{key}</kbd>{/each}</span>{/if}{/snippet}
+    {@render row(SquareTerminal, "SSH agent", "ssh and Git use the SSH keys in your vault, asking you each time.", agent)}
+    {#snippet agent()}<button class="btn" onclick={() => p.show({ kind: "none" }, "ssh")}>Set up…</button>{/snippet}
     {@render row(Image, "Website icons", "Each website is asked for its own icon. Off, MYLE shows its first letter.", icons)}
     {#snippet icons()}<input type="checkbox" class="switch" role="switch" aria-label="Website icons" checked={p.websiteIcons} onchange={(event) => p.setWebsiteIcons(event.currentTarget.checked)} />{/snippet}
   </section>

@@ -3,6 +3,8 @@
 //! Apple Passwords, KeePassXC, Dashlane, Proton Pass, NordPass), Bitwarden's
 //! JSON export, and the app's own encrypted backup (`.myle-vault`).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -102,8 +104,13 @@ fn bitwarden_json(json: &Value) -> Result<Parsed, String> {
                 kinds::IDENTITY
             }
             Some(5) => {
-                left.add("SSH key", "SSH keys");
-                continue;
+                let key = item.get("sshKey").and_then(|key| text_of(key, "privateKey")).map(Zeroizing::new);
+                let Some(own) = key.and_then(|key| super::ssh::fields_of(&key, "").ok()) else {
+                    left.add("SSH key MYLE cannot use", "SSH keys MYLE cannot use");
+                    continue;
+                };
+                fields.extend(own);
+                kinds::SSH
             }
             _ => {
                 left.add("other item", "other items");
@@ -427,10 +434,14 @@ struct Backup {
     version: u32,
     kdf: KdfParams,
     data: String,
+    /// The files on the entries, by id: encrypted already, each with the key
+    /// its entry keeps (`files.rs`). An older MYLE passes them by.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    files: BTreeMap<String, String>,
 }
 
 /// The app's own backup: every entry, sealed under a password of its own.
-pub fn backup(entries: &[Entry], password: &str, kdf: KdfParams) -> Result<Vec<u8>, String> {
+pub fn backup(entries: &[Entry], files: &BTreeMap<String, String>, password: &str, kdf: KdfParams) -> Result<Vec<u8>, String> {
     let key = crypto::derive(password, &kdf)?;
     let plain = Zeroizing::new(serde_json::to_vec(entries).map_err(|e| e.to_string())?);
     let backup = Backup {
@@ -438,6 +449,7 @@ pub fn backup(entries: &[Entry], password: &str, kdf: KdfParams) -> Result<Vec<u
         version: 1,
         kdf,
         data: crypto::seal(&key, BACKUP_AAD, &plain)?,
+        files: files.clone(),
     };
     serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())
 }
@@ -446,13 +458,15 @@ pub fn is_backup(text: &str) -> bool {
     serde_json::from_str::<Backup>(text).is_ok_and(|b| b.format == BACKUP_FORMAT)
 }
 
-pub fn restore(text: &str, password: &str) -> Result<Vec<Entry>, String> {
+/// The entries of a backup, and the files that came with them.
+pub fn restore(text: &str, password: &str) -> Result<(Vec<Entry>, BTreeMap<String, String>), String> {
     let backup: Backup = serde_json::from_str(text)
         .map_err(|_| "That is not a MYLE backup.".to_string())?;
     let key = crypto::derive(password, &backup.kdf)?;
     let plain = crypto::open(&key, BACKUP_AAD, &backup.data)
         .map_err(|_| "Wrong backup password, or the file was changed.".to_string())?;
-    serde_json::from_slice(&plain).map_err(|_| "The backup is damaged.".to_string())
+    let entries = serde_json::from_slice(&plain).map_err(|_| "The backup is damaged.".to_string())?;
+    Ok((entries, backup.files))
 }
 
 #[cfg(test)]
@@ -518,6 +532,7 @@ mod tests {
                 "rpId": "mail.example", "userHandle": "aGFuZGxl", "userName": "me", "counter": counter, "rpName": "Mail",
                 "userDisplayName": "Me", "discoverable": "true", "creationDate": "2024-03-05T10:20:30.123Z" })
         };
+        let ssh = super::super::ssh::tests_key();
         let text = serde_json::json!({ "encrypted": false, "folders": [], "items": [
             { "type": 1, "name": "Mail", "notes": "note", "creationDate": "1970-01-02T00:00:01Z",
               "fields": [{ "name": "PIN", "value": "1234", "type": 1 }, { "name": "Room", "value": "7", "type": 0 }],
@@ -526,9 +541,13 @@ mod tests {
                 "fido2Credentials": [credential("b64.Y3JlZA", "0", &made.key), credential("3f2504e0-4f89-11d3-9a0c-0305e82c3301", "0", &made.key),
                   credential("b64.YQ", "7", &made.key), credential("b64.Yg", "0", "AAAA")] } },
             { "type": 5, "name": "Key" },
+            { "type": 5, "name": "Server", "sshKey": { "privateKey": ssh.as_str(), "publicKey": "not looked at" } },
         ] }).to_string();
         let parsed = parse(&text).unwrap();
-        assert_eq!(parsed.left_out, ["2 passkeys MYLE cannot use", "1 SSH key"]);
+        assert_eq!(parsed.left_out, ["2 passkeys MYLE cannot use", "1 SSH key MYLE cannot use"]);
+        let key = &parsed.entries[1];
+        assert_eq!((key.kind(), key.title.as_str()), ("sshKey", "Server"));
+        assert!(key.fields.iter().any(|field| field.id == "sshKey.public" && field.value.starts_with("ssh-ed25519 ")), "made from the private half");
         let entry = &parsed.entries[0];
         assert!(!entry.totp.is_empty() && entry.is_login());
         assert_eq!(entry.notes, "note");
@@ -645,10 +664,10 @@ mod tests {
             password: "pw".into(),
             ..Entry::default()
         }];
-        let bytes = backup(&entries, "backup pass", KdfParams::cheap_for_tests()).unwrap();
+        let bytes = backup(&entries, &BTreeMap::new(), "backup pass", KdfParams::cheap_for_tests()).unwrap();
         let text = String::from_utf8(bytes).unwrap();
         assert!(is_backup(&text) && !text.contains("\"pw\""));
-        assert_eq!(restore(&text, "backup pass").unwrap()[0].title, "A");
+        assert_eq!(restore(&text, "backup pass").unwrap().0[0].title, "A");
         assert!(restore(&text, "wrong").is_err());
     }
 

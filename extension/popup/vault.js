@@ -3,6 +3,7 @@
 /** Each kind of item: what it is called, and its icon. */
 const KINDS = {
   login: ["Login", "key"], card: ["Card", "card"], note: ["Secure note", "note"], identity: ["Identity", "user"], wifi: ["Wi-Fi", "wifi"], license: ["License", "license"],
+  sshKey: ["SSH key", "key"],
 };
 const kindOfItem = (item) => KINDS[item.kind] ?? ["Item", "key"];
 const FIELD_NAMES = {
@@ -12,6 +13,7 @@ const FIELD_NAMES = {
   "identity.country": "Country", "identity.idNumber": "ID number", "identity.passport": "Passport", "identity.drivingLicense": "Driving license",
   "identity.taxNumber": "Tax number", "identity.socialNumber": "Social security number", "wifi.name": "Network", "wifi.password": "Password", "wifi.security": "Security",
   "license.key": "License key", "license.version": "Version", "license.email": "Registered to", "license.bought": "Bought on", "license.expires": "Expires on",
+  "sshKey.public": "Public key", "sshKey.fingerprint": "Fingerprint", "sshKey.private": "Private key",
 };
 const fieldName = (field) => field.name || FIELD_NAMES[field.id] || "Field";
 const DOTS = "••••••••";

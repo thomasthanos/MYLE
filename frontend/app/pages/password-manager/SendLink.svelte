@@ -26,7 +26,7 @@
       { field: "username", name: "User name", has: login && !!entry.username, usual: true },
       { field: "password", name: "Password", has: login && entry.hasPassword, usual: true },
       { field: "website", name: "Website", has: entry.urls.length > 0, usual: login },
-      ...inOrder(entry).map((field) => ({ field: field.id, name: labelOf(field), has: field.hidden || !!field.value, usual: !login && !["card.cvv", "card.pin"].includes(field.id) })),
+      ...inOrder(entry).map((field) => ({ field: field.id, name: labelOf(field), has: field.hidden || !!field.value, usual: !login && !["card.cvv", "card.pin", "sshKey.private"].includes(field.id) })),
       { field: "notes", name: entry.kind === "note" ? "Note" : "Notes", has: entry.notes !== "", usual: entry.kind === "note" },
     ].filter((part) => part.has);
   });

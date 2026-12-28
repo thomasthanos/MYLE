@@ -6,7 +6,7 @@ const page = "../../frontend/app/pages/password-manager/";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const { KINDS, cardNumberProblem, editable, expiryNote, groupedNumber, inOrder, isLogin, kindOf, labelOf, saveable, subtitleOf, tidyExpiry } = await import(new URL(`${page}kinds.ts`, import.meta.url));
 const field = (id, value, name = "") => ({ id, name, value, hidden: value === null });
-const entry = (kind, fields = [], more = {}) => ({ id: "e", kind, title: "Entry", username: "", urls: [], notes: "", tags: [], fields, card: null, guarded: false, settled: [], ...more });
+const entry = (kind, fields = [], more = {}) => ({ id: "e", kind, title: "Entry", username: "", urls: [], notes: "", tags: [], fields, card: null, guarded: false, settled: [], files: [], ...more });
 
 test("the page hides exactly the fields the app keeps secret", () => {
   const rust = /const SECRET: &\[&str\] = &\[([\s\S]*?)\];/.exec(read("../../backend/vault/src/kinds.rs"))[1];
@@ -22,7 +22,7 @@ test("every field belongs to one kind, by its id", () => {
   for (const kind of KINDS) for (const spec of kind.fields) assert.ok(spec.id.startsWith(`${kind.id}.`), spec.id);
   for (const kind of KINDS) if (kind.main) assert.ok(kind.fields.some((spec) => spec.id === kind.main), kind.main);
   // What an import brings has a place and a name on the page.
-  const imported = [...read("../../backend/vault/src/import.rs").matchAll(/"((?:card|identity|wifi|license)\.[A-Za-z0-9]+)"/g)].map((match) => match[1]);
+  const imported = [...read("../../backend/vault/src/import.rs").matchAll(/"((?:card|identity|wifi|license|sshKey)\.[A-Za-z0-9]+)"/g)].map((match) => match[1]);
   assert.ok(imported.length > 10);
   for (const id of new Set(imported)) assert.ok(ids.includes(id), id);
 });
@@ -68,10 +68,11 @@ test("each kind has a second line in the list, and an unknown one is still shown
   assert.equal(subtitleOf(entry("note", [], { notes: "\nfirst\nsecond" })), "first");
   assert.equal(subtitleOf(entry("note", [], { notes: null, guarded: true })), "Asks before it opens");
   assert.equal(subtitleOf(entry("wifi")), "Wi-Fi network");
-  const later = entry("sshKey", [field("sshKey.public", "ssh-ed25519")]);
+  // One a newer MYLE made, and this one does not know.
+  const later = entry("future", [field("future.thing", "x")]);
   assert.equal(subtitleOf(later), "Item");
-  assert.equal(kindOf("sshKey").many, "items");
-  assert.equal(labelOf(inOrder(later)[0]), "sshKey.public");
+  assert.equal(kindOf("future").many, "items");
+  assert.equal(labelOf(inOrder(later)[0]), "future.thing");
   assert.ok(!isLogin(later) && isLogin({}) && isLogin({ kind: "login" }));
 });
 

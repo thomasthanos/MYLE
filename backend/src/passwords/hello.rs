@@ -220,6 +220,10 @@ static PROMPTS: std::sync::LazyLock<tokio::sync::Mutex<()>> = std::sync::LazyLoc
 /// over the window in front (the browser, for a passkey). Dropping the future
 /// before it answers (the sign-in was cancelled) closes the prompt.
 pub async fn verify(message: String) -> Consent {
+    // A debug copy's prompt could not be told from the installed MYLE's: it asks for its own master password.
+    if crate::one_copy::trial().is_some() {
+        return Consent::Unavailable;
+    }
     let _turn = PROMPTS.lock().await;
     let started = tauri::async_runtime::spawn_blocking(move || start_verification(&message)).await;
     let operation = match started {

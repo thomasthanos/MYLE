@@ -49,6 +49,7 @@ pub fn entries(base: Option<&Entry>, ours: Entry, theirs: Entry) -> Entry {
         fields: fields(base.map(|b| &b.fields), &new.fields, &old.fields),
         tags: list(base.map(|b| &b.tags), &new.tags, &old.tags, |a, b| a.to_lowercase() == b.to_lowercase()),
         guarded: if base.is_some_and(|b| b.guarded == new.guarded) { old.guarded } else { new.guarded },
+        files: list(base.map(|b| &b.files), &new.files, &old.files, |a, b| a.id == b.id),
         settled: list(base.map(|b| &b.settled), &new.settled, &old.settled, |a, b| a == b),
         created_at: match (new.created_at, old.created_at) {
             (0, at) | (at, 0) => at,

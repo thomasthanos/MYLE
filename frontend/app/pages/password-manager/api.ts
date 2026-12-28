@@ -101,6 +101,42 @@ export interface Summary {
   guarded: boolean;
   /** What the security check no longer suggests for it: "2fa", "passkey". */
   settled: string[];
+  files: FileInfo[];
+}
+/** A file on an entry. What is in it, and its key, stay in Rust. */
+export interface FileInfo {
+  id: string;
+  name: string;
+  size: number;
+  addedAt: number;
+}
+/** Where a file is: one that is only here is lost with this device. */
+export interface FilePlace {
+  id: string;
+  here: boolean;
+  inAccount: boolean;
+}
+export interface Picture {
+  name: string;
+  /** A `data:` address. */
+  source: string;
+}
+export interface SshAgentStatus {
+  on: boolean;
+  listening: boolean;
+  /** Another program answers for SSH keys on this PC. */
+  taken: boolean;
+  /** It is Windows' own service. */
+  windowsAgent: boolean;
+  /** Windows' own ssh is on this PC. */
+  windowsSsh: boolean;
+  /** null: Git is not installed. */
+  git: { ready: boolean; other: string | null } | null;
+}
+/** A backup that was saved, and how many files could not go in it. */
+export interface SavedBackup {
+  path: string;
+  filesMissing: number;
 }
 /** Something done with an entry on this device. */
 export interface ActivityEvent {
@@ -180,11 +216,11 @@ export interface WindowsMatch {
   /** Linked by the program's path; else by file name only (not enough to fill). */
   exact: boolean;
 }
-/** The browser waits for the master password (no Windows Hello here): for a site's passkey, or for a guarded `entry` of this name. */
+/** Something waits for the master password (no Windows Hello here): a website's passkey, a guarded entry of this name, or a signature (then `site` says who wants to sign what). */
 export interface VerifyRequest {
   id: number;
   site: string;
-  entry?: boolean;
+  what?: "passkey" | "entry" | "signature";
 }
 /** A 2FA code, and how long it still holds. */
 export interface TotpCode {
@@ -429,6 +465,21 @@ export interface PasswordsApi {
   shareCopy(id: string): Promise<void>;
   /** From now on the link opens nothing. */
   shareEnd(id: string): Promise<void>;
+  /** `data`: what is in the file, as base64. */
+  fileAdd(id: string, name: string, data: string): Promise<FileInfo>;
+  fileRemove(id: string, file: string): Promise<void>;
+  filePlaces(id: string): Promise<FilePlace[]>;
+  fileShow(id: string, file: string): Promise<Picture>;
+  /** Where the user says (a phone: the share sheet); null when they changed their mind. */
+  fileSave(id: string, file: string): Promise<string | null>;
+  /** A new SSH key, as an entry: its id. */
+  sshMake(title: string, comment: string): Promise<string>;
+  /** One the user has. Rejects with `NEEDS_PASSPHRASE` until its passphrase is given. */
+  sshImport(title: string, text: string, passphrase: string): Promise<string>;
+  sshAgent(): Promise<SshAgentStatus>;
+  sshAgentSet(on: boolean): Promise<SshAgentStatus>;
+  /** Git uses Windows' ssh, which asks the agent, or its own again. */
+  sshGit(on: boolean): Promise<SshAgentStatus>;
   /** Two random words and a number. */
   username(): Promise<string>;
   aliasInfo(): Promise<AliasInfo | null>;
@@ -446,7 +497,7 @@ export interface PasswordsApi {
   importPick(): Promise<ImportPreview | null>;
   importFile(path: string, backupPassword?: string): Promise<ImportResult>;
   /** Every entry, encrypted with `password`; the master password again first. */
-  exportBackup(password: string, master: string): Promise<string | null>;
+  exportBackup(password: string, master: string, withFiles: boolean): Promise<SavedBackup | null>;
   /** Every login in a CSV anyone can read; its path. The master password first. */
   exportCsv(master: string): Promise<string | null>;
   /** Deletes the CSV just exported. */
@@ -556,6 +607,16 @@ const tauriApi: PasswordsApi = {
   shares: () => invoke("passwords_shares"),
   shareCopy: (id) => invoke("passwords_share_copy", { id }),
   shareEnd: (id) => invoke("passwords_share_end", { id }),
+  fileAdd: (id, name, data) => invoke("passwords_file_add", { id, name, data }),
+  fileRemove: (id, file) => invoke("passwords_file_remove", { id, file }),
+  filePlaces: (id) => invoke("passwords_file_places", { id }),
+  fileShow: (id, file) => invoke("passwords_file_show", { id, file }),
+  fileSave: (id, file) => invoke("passwords_file_save", { id, file }),
+  sshMake: (title, comment) => invoke("passwords_ssh_make", { title, comment }),
+  sshImport: (title, text, passphrase) => invoke("passwords_ssh_import", { title, text, passphrase }),
+  sshAgent: () => invoke("passwords_ssh_agent"),
+  sshAgentSet: (on) => invoke("passwords_ssh_agent_set", { on }),
+  sshGit: (on) => invoke("passwords_ssh_git", { on }),
   username: () => invoke("passwords_username"),
   aliasInfo: () => invoke("passwords_alias_info"),
   aliasConnect: (service, key) => invoke("passwords_alias_connect", { service, key }),
@@ -566,7 +627,7 @@ const tauriApi: PasswordsApi = {
   strength: (password) => invoke("passwords_strength", { password }),
   importPick: () => invoke("passwords_import_pick"),
   importFile: (path, backupPassword) => invoke("passwords_import", { path, backupPassword }),
-  exportBackup: (password, master) => invoke("passwords_export", { password, master }),
+  exportBackup: (password, master, withFiles) => invoke("passwords_export", { password, master, withFiles }),
   exportCsv: (master) => invoke("passwords_export_csv", { master }),
   exportCsvDelete: () => invoke("passwords_export_csv_delete"),
   deleteAll: (master, withPasskeys) => invoke("passwords_delete_all", { master, withPasskeys }),
@@ -603,6 +664,8 @@ const tauriApi: PasswordsApi = {
   updateInstall: (path) => invoke("mobile_update_install", { path }),
   onUpdateProgress: (handler) => listen<UpdateProgress>("mobile://update-progress", (event) => handler(event.payload)),
 };
+/** What an SSH key locked with a passphrase answers with until it is given. */
+export const NEEDS_PASSPHRASE = "needsPassphrase";
 /** What a guarded entry's secret answers with until the user confirmed it is them. */
 export const CONFIRM_FIRST = "confirmFirst";
 /** What is thrown when they did not: their own choice, so nothing went wrong (`sayError`). */
@@ -630,6 +693,8 @@ function asking(api: PasswordsApi): PasswordsApi {
     copy: (id, field) => confirmed(id, () => api.copy(id, field)),
     wifiQr: (id) => confirmed(id, () => api.wifiQr(id)),
     save: (entry) => confirmed(entry.id, () => api.save(entry)),
+    fileShow: (id, file) => confirmed(id, () => api.fileShow(id, file)),
+    fileSave: (id, file) => confirmed(id, () => api.fileSave(id, file)),
     shareSend: (order) => confirmed(order.id ?? undefined, () => api.shareSend(order)),
     windowsFill: (id, field) => confirmed(id, () => api.windowsFill(id, field)),
   };

@@ -39,11 +39,13 @@
   import Generator from "./Generator.svelte";
   import ImportGuide from "./ImportGuide.svelte";
   import { KINDS, kindOf } from "./kinds";
+  import NewSshKey from "./NewSshKey.svelte";
   import LoginList from "./LoginList.svelte";
   import Overview from "./Overview.svelte";
   import RecentlyDeleted from "./RecentlyDeleted.svelte";
   import SecurityCheck from "./SecurityCheck.svelte";
   import SentLinks from "./SentLinks.svelte";
+  import SshAgent from "./SshAgent.svelte";
   import { passwords as p, type Filter } from "./state.svelte";
   import SyncStatus from "./SyncStatus.svelte";
   import VaultDialog, { type DialogKind } from "./VaultDialog.svelte";
@@ -55,6 +57,8 @@
   let list = $state<LoginList>();
   let browserOpen = $state(false);
   let choosing = $state(false);
+  /** A key is made or read whole, not written in the editor. */
+  let sshOpen = $state(false);
   let foldersOpen = $state(false);
   let kindsOpen = $state(false);
   let tagsOpen = $state(false);
@@ -140,7 +144,9 @@
 
   /** A new one of what the list shows, unless it shows everything. */
   function add(of?: string) {
-    void p.show({ kind: "edit", id: null, of: of ?? (p.kind && KINDS.some((spec) => spec.id === p.kind) ? p.kind : "login") });
+    const kind = of ?? (p.kind && KINDS.some((spec) => spec.id === p.kind) ? p.kind : "login");
+    if (kind === "sshKey") void p.mayLeave().then((may) => (sshOpen = may));
+    else void p.show({ kind: "edit", id: null, of: kind });
   }
 
   function pickFolder(folder: string | null) {
@@ -164,6 +170,8 @@
     <SentLinks />
   {:else if p.screen === "aliases"}
     <Aliases />
+  {:else if p.screen === "ssh" && !MOBILE}
+    <SshAgent />
   {:else if p.screen === "deleted"}
     <RecentlyDeleted />
   {:else if p.screen === "import" && !MOBILE}
@@ -319,6 +327,7 @@
 {#if dialog}
   {#key dialog.kind}<VaultDialog {dialog} onclose={() => (dialog = null)} />{/key}
 {/if}
+{#if sshOpen}<NewSshKey onclose={() => (sshOpen = false)} />{/if}
 {#if browserOpen}
   <BrowserFilling onclose={() => (browserOpen = false)} />
 {/if}

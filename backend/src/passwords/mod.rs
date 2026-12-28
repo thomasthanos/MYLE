@@ -3,12 +3,14 @@ pub mod browser;
 mod browser_vault;
 pub(crate) mod clipboard;
 mod extension_folder;
+pub mod files;
 mod hello;
 pub mod icons;
 mod qr;
 pub mod safety;
 pub mod send;
 mod session;
+pub mod ssh_agent;
 pub mod windows_fill;
 // The vault itself, shared with MYLE Passwords for phones.
 use myle_vault::activity::What;
@@ -51,10 +53,16 @@ async fn sync_once(app: &AppHandle, state: &PasswordsState) -> Result<sync::Sync
     {
         return Ok(sync::SyncResult::SignedOut);
     }
+    if let (Some(cloud), sync::SyncResult::Synced { .. }) = (&cloud, &result) {
+        // Extra, like the list of devices: the page says of each file where it is.
+        let _ = myle_vault::files::sync(cloud, &state.cell).await;
+    }
     Ok(result)
 }
-/// Larger than any real export; a guard against picking the wrong file.
+/// Larger than any real export; a guard against picking the wrong file. A
+/// backup of MYLE's own may have files in it (`vault/src/files.rs`).
 const MAX_IMPORT_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_BACKUP_BYTES: u64 = 450 * 1024 * 1024;
 #[derive(Clone)]
 pub struct PasswordsState {
     cell: VaultCell,
@@ -577,6 +585,9 @@ pub fn passwords_open_extension_dir(app: AppHandle) -> Result<(), String> {
 /// at this program while filling is on.
 pub fn serve_browser(app: AppHandle, state: PasswordsState) {
     tauri::async_runtime::spawn_blocking(move || {
+        if storage::has_passwords_vault().unwrap_or(false) {
+            ssh_agent::start_if_on(&app, &state);
+        }
         // A new installation still answers explicit browser requests, without
         // instantiating a vault or changing any existing browser registrations.
         let enabled = match storage::has_passwords_vault() {
@@ -616,7 +627,7 @@ struct Verifying {
     id: u64,
     site: String,
     /// It is for a guarded entry of this name, not for a site's passkey.
-    entry: bool,
+    what: Confirming,
     reply: tokio::sync::oneshot::Sender<bool>,
 }
 static VERIFYING: Mutex<Option<Verifying>> = Mutex::new(None);
@@ -654,7 +665,7 @@ mod verification_tests {
     #[tokio::test]
     async fn cancelling_master_verification_clears_only_its_own_waiter() {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        let mut slot = Some(Verifying { id: 2, site: "new.example".into(), entry: false, reply });
+        let mut slot = Some(Verifying { id: 2, site: "new.example".into(), what: Confirming::Passkey, reply });
         assert!(take_verification(&mut slot, 1).is_none(), "the newer prompt must survive an older cancellation");
         assert_eq!(slot.as_ref().unwrap().id, 2);
         drop(take_verification(&mut slot, 2));
@@ -675,19 +686,30 @@ impl Drop for VerificationGuard<'_> {
 pub struct VerifyRequest {
     id: u64,
     site: String,
-    entry: bool,
+    what: Confirming,
+}
+/// What the master password is asked for.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Confirming {
+    /// A website's passkey.
+    Passkey,
+    /// Something of a guarded entry, for a website.
+    Entry,
+    /// A signature with an SSH key.
+    Signature,
 }
 /// Brings MYLE forward to ask for the master password; true once the right
 /// one was typed, false when cancelled or after two minutes. `site`: whose
-/// passkey it is for, or the name of a guarded `entry`.
-pub(crate) async fn ask_master(app: &AppHandle, site: &str, entry: bool) -> bool {
+/// passkey it is for, the name of a guarded entry, or who wants to sign what.
+pub(crate) async fn ask_master(app: &AppHandle, site: &str, what: Confirming) -> bool {
     let (reply, answer) = tokio::sync::oneshot::channel();
     let id = NEXT_VERIFY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // A newer request replaces an older one, which is refused.
-    *VERIFYING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Verifying { id, site: site.to_string(), entry, reply });
+    *VERIFYING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Verifying { id, site: site.to_string(), what, reply });
     let _guard = VerificationGuard { id, app };
     browser::open_vault(app);
-    let _ = app.emit(VERIFY_EVENT, VerifyRequest { id, site: site.to_string(), entry });
+    let _ = app.emit(VERIFY_EVENT, VerifyRequest { id, site: site.to_string(), what });
     matches!(tokio::time::timeout(VERIFY_WAIT, answer).await, Ok(Ok(true)))
 }
 /// The master password asked for, if a passkey waits for it (the page may
@@ -698,7 +720,7 @@ pub fn passwords_verify_pending() -> Option<VerifyRequest> {
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
-        .map(|pending| VerifyRequest { id: pending.id, site: pending.site.clone(), entry: pending.entry })
+        .map(|pending| VerifyRequest { id: pending.id, site: pending.site.clone(), what: pending.what })
 }
 /// The page's answer: the master password, or `None` to cancel. A wrong
 /// password is an error and the request stays.
@@ -984,7 +1006,8 @@ pub struct ImportPreview {
 }
 fn read_import(path: &str) -> Result<String, String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if size > MAX_IMPORT_BYTES {
+    let backup = Path::new(path).extension().is_some_and(|kind| kind.eq_ignore_ascii_case("myle-vault"));
+    if size > if backup { MAX_BACKUP_BYTES } else { MAX_IMPORT_BYTES } {
         return Err("That file is too large to be a password export.".into());
     }
     std::fs::read_to_string(path).map_err(|_| "That file could not be read as text.".to_string())
@@ -1059,12 +1082,14 @@ pub async fn passwords_import(
     let added = state
         .with_blocking(move |vault| {
             let text = zeroize::Zeroizing::new(read_import(&path)?);
-            let entries = if import::is_backup(&text) {
+            let (entries, files) = if import::is_backup(&text) {
                 import::restore(&text, &backup_password)?
             } else {
-                import::parse(&text)?.entries
+                (import::parse(&text)?.entries, Default::default())
             };
-            vault.add_all(entries)
+            let added = vault.add_all(entries)?;
+            vault.files_from_backup(&files)?;
+            Ok(added)
         })
         .await?;
     *picked() = None;
@@ -1072,19 +1097,22 @@ pub async fn passwords_import(
 }
 /// Writes an encrypted backup of every entry, under its own password. Every
 /// password leaves the vault this way, so the master password is asked
-/// again first, even while the vault is open.
+/// again first, even while the vault is open. `with_files`: the files on the
+/// entries go in too, the ones that are only in the account fetched first.
 #[tauri::command]
 pub async fn passwords_export(
     app: AppHandle,
     state: State<'_, PasswordsState>,
     password: String,
     master: String,
-) -> Result<Option<String>, String> {
+    with_files: bool,
+) -> Result<Option<SavedBackup>, String> {
     let (password, master) = (zeroize::Zeroizing::new(password), zeroize::Zeroizing::new(master));
     check_master(&password)?;
     state
         .with_blocking(move |vault| vault.verify_master(&master))
         .await?;
+    let cloud = if with_files { crate::account::cloud(&app).await.unwrap_or(None) } else { None };
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
@@ -1098,20 +1126,31 @@ pub async fn passwords_export(
     .await
     .map_err(|e| e.to_string())??;
     let Some(path) = picked else { return Ok(None) };
+    if let Some(cloud) = &cloud {
+        myle_vault::files::fetch_all(cloud, &state.cell).await?;
+    }
     let target = path.clone();
-    state
+    let files_missing = state
         .with_blocking(move |vault| {
             let entries = vault.all_entries()?;
-            write_backup(&target, &entries, &password, KdfParams::new())?;
+            let (files, missing) = if with_files { vault.files_for_backup()? } else { Default::default() };
+            write_backup(&target, &entries, &files, &password, KdfParams::new())?;
             let mut prefs = vault.prefs();
             prefs.last_backup_at = vault::now();
             // The backup is there either way.
             let _ = vault.set_prefs(prefs);
             safety::note_export(vault, "An encrypted backup");
-            Ok(())
+            Ok(missing)
         })
         .await?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    Ok(Some(SavedBackup { path: path.to_string_lossy().into_owned(), files_missing }))
+}
+/// A backup that was saved, and how many files could not go in it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedBackup {
+    path: String,
+    files_missing: usize,
 }
 /// Writes every login as a CSV other password managers import: readable by
 /// anyone who opens it, so the master password is asked for again and the page
@@ -1185,9 +1224,9 @@ pub async fn passwords_recovery_save(app: AppHandle, code: String) -> Result<boo
 }
 /// Writes the backup and opens it again as a restore would. Only then does it
 /// take its name, so one that does not open never replaces one that does.
-fn write_backup(path: &Path, entries: &[vault::Entry], password: &str, kdf: KdfParams) -> Result<(), String> {
+fn write_backup(path: &Path, entries: &[vault::Entry], files: &std::collections::BTreeMap<String, String>, password: &str, kdf: KdfParams) -> Result<(), String> {
     use std::io::Write;
-    let bytes = import::backup(entries, password, kdf)?;
+    let bytes = import::backup(entries, files, password, kdf)?;
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
@@ -1196,9 +1235,10 @@ fn write_backup(path: &Path, entries: &[vault::Entry], password: &str, kdf: KdfP
         file.write_all(&bytes).and_then(|()| file.sync_all()).map_err(|e| e.to_string())?;
         drop(file);
         let written = std::fs::read_to_string(&part).map_err(|e| e.to_string())?;
-        let restored = zeroize::Zeroizing::new(import::restore(&written, password)?);
+        let (restored, files_back) = import::restore(&written, password)?;
+        let restored = zeroize::Zeroizing::new(restored);
         let plain = |entries: &[vault::Entry]| serde_json::to_vec(entries).map(zeroize::Zeroizing::new).map_err(|e| e.to_string());
-        if plain(&restored)? != plain(entries)? {
+        if plain(&restored)? != plain(entries)? || files_back != *files {
             return Err("it did not hold every password".to_string());
         }
         std::fs::rename(&part, path).map_err(|e| e.to_string())
@@ -1226,13 +1266,13 @@ mod tests {
         let mut kdf = KdfParams::new();
         (kdf.memory, kdf.iterations) = (256, 1);
         let entries = vec![vault::Entry { title: "Mail".into(), password: "secret".into(), ..Default::default() }];
-        write_backup(&path, &entries, "backup password", kdf.clone()).unwrap();
+        write_backup(&path, &entries, &Default::default(), "backup password", kdf.clone()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(import::restore(&text, "backup password").unwrap()[0].password, "secret");
+        assert_eq!(import::restore(&text, "backup password").unwrap().0[0].password, "secret");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "nothing else is left beside it");
         // No room for a new one: the earlier backup stays as it was.
         std::fs::create_dir(folder.join("passwords.myle-vault.part")).unwrap();
-        assert!(write_backup(&path, &entries, "another", kdf).unwrap_err().starts_with("The backup was not saved"));
+        assert!(write_backup(&path, &entries, &Default::default(), "another", kdf).unwrap_err().starts_with("The backup was not saved"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 

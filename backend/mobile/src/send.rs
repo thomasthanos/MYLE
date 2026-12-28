@@ -66,3 +66,13 @@ pub fn passwords_alias_forget(state: State<'_, PasswordsState>) -> Result<(), St
 pub async fn passwords_alias_make(state: State<'_, PasswordsState>, site: String) -> Result<String, String> {
     aliases::make(&client()?, &state.cell, &site).await
 }
+/// A new Ed25519 key, as an entry: its id. A phone has no agent to use it with.
+#[tauri::command(async)]
+pub fn passwords_ssh_make(state: State<'_, PasswordsState>, title: String, comment: String) -> Result<String, String> {
+    state.with(|vault| vault.ssh_make(&title, &comment))
+}
+#[tauri::command(async)]
+pub fn passwords_ssh_import(state: State<'_, PasswordsState>, title: String, text: String, passphrase: String) -> Result<String, String> {
+    let (text, passphrase) = (zeroize::Zeroizing::new(text), zeroize::Zeroizing::new(passphrase));
+    state.with(|vault| vault.ssh_import(&title, &text, &passphrase))
+}

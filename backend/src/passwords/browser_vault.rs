@@ -62,6 +62,7 @@ fn subtitle(entry: &Entry) -> String {
         }
         "wifi" => visible(entry, "wifi.name").to_string(),
         "license" => visible(entry, "license.version").to_string(),
+        kinds::SSH => visible(entry, "sshKey.fingerprint").to_string(),
         _ => String::new(),
     }
 }
@@ -71,6 +72,7 @@ fn main_field(entry: &Entry) -> Option<&'static str> {
         kinds::CARD => "card.number",
         "wifi" => "wifi.password",
         "license" => "license.key",
+        kinds::SSH => myle_vault::ssh::PUBLIC,
         _ => return None,
     };
     entry.fields.iter().any(|field| field.id == id).then_some(id)
@@ -99,6 +101,10 @@ pub(super) fn search(vault: &mut Vault, query: &str) -> Result<Value, String> {
             for field in entry.fields.iter().filter(|field| !field.secret()) {
                 text.push('\n');
                 text.push_str(&field.value);
+            }
+            for file in &entry.files {
+                text.push('\n');
+                text.push_str(&file.name);
             }
             if !entry.is_login() {
                 text.push('\n');

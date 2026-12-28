@@ -10,10 +10,11 @@ const VERBS: Record<ActivityEvent["what"], string> = {
 function partOf(field: string): string {
   const spec = specOf(field);
   if (spec) return `the ${spec.label[0].toLowerCase()}${spec.label.slice(1)}`;
-  return { username: "the user name", website: "the website", password: "the password", totp: "the 2FA code", notes: "the notes", history: "the earlier passwords", "": "" }[field] ?? `“${field}”`;
+  return { username: "the user name", website: "the website", password: "the password", totp: "the 2FA code", notes: "the notes", files: "its files", history: "the earlier passwords", "": "" }[field] ?? `“${field}”`;
 }
 /** "Copied the password", "Filled in the 2FA code on github.com". */
 export function sayEvent(event: ActivityEvent): string {
+  if (event.what === "signedIn" && event.field === "sshKey.private") return `Signed with it for ${event.place}`;
   const changedKey = event.what === "changed" && event.field === "totp" ? "the 2FA key" : partOf(event.field);
   return [VERBS[event.what] ?? VERBS.other, changedKey, event.what === "sent" && "by a link", event.place && `${event.place.includes(".") ? "on" : "in"} ${event.place}`].filter(Boolean).join(" ");
 }

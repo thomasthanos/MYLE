@@ -2230,7 +2230,7 @@ async fn verify_user(app: &AppHandle, wanted: &str, site: &str) -> Result<bool, 
         Consent::Verified => Ok(true),
         Consent::Refused => Err("notVerified".into()),
         Consent::Unavailable if wanted == "required" => {
-            if super::ask_master(app, site, false).await { Ok(true) } else { Err("notVerified".into()) }
+            if super::ask_master(app, site, super::Confirming::Passkey).await { Ok(true) } else { Err("notVerified".into()) }
         }
         Consent::Unavailable => Ok(false),
     }

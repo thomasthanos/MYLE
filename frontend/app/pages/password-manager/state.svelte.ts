@@ -21,7 +21,7 @@ import { errorMessage as message } from "../../../lib/errors";
 import { isLogin, kindOf, labelOf } from "./kinds";
 export type Filter = "all" | "favorites" | "totp";
 /** What fills the page while the vault is open. */
-export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices" | "sent" | "aliases";
+export type Screen = "logins" | "settings" | "check" | "deleted" | "import" | "activity" | "devices" | "sent" | "aliases" | "ssh";
 /** A login being written, as the app keeps it until it is saved. */
 export interface Draft {
   id: string | null;
@@ -96,6 +96,7 @@ function haystackOf(entry: Summary): string {
       ...entry.apps.flatMap((a) => [a.name, a.exe]),
       ...entry.passkeys.flatMap((k) => [k.rpId, k.userName]),
       ...entry.tags,
+      ...entry.files.map((file) => file.name),
       ...entry.fields.flatMap((field) => [field.name, field.value ?? ""]),
       ...(isLogin(entry) ? [] : [kindOf(entry.kind).one, entry.card?.brand ?? "", entry.card?.last4 ?? ""]),
     ]

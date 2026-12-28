@@ -111,6 +111,11 @@ impl Cloud {
         reqwest::Url::parse_with_params(&format!("{}/rest/v1/{path}", self.base), query).map_err(err)
     }
 
+    /// `storage/v1/<path>`: the account's files (`files.rs`).
+    pub fn storage_url(&self, path: &str) -> Result<reqwest::Url, String> {
+        reqwest::Url::parse(&format!("{}/storage/v1/{path}", self.base)).map_err(err)
+    }
+
     pub fn request(&self, method: reqwest::Method, url: reqwest::Url) -> reqwest::RequestBuilder {
         self.client
             .request(method, url)

@@ -14,6 +14,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::crypto::{self, KdfParams, Key};
 use super::activity::{Event, What, part_changed};
+use super::files::{Attached, FileInfo};
 use super::kinds::{self, CardInfo, Field, FieldInfo, FieldInput};
 use super::strength::{Strength, strength, strength_near};
 use super::{merge, store};
@@ -204,6 +205,10 @@ pub struct Prefs {
     /// known leaks (`leaks`). Only when the user turned it on.
     #[serde(default)]
     pub weekly_leak_check: bool,
+    /// The vault's SSH keys are offered to `ssh` and `git` on this PC, each
+    /// signature asked for. Only when the user turned it on.
+    #[serde(default)]
+    pub ssh_agent: bool,
     /// How the user likes new passwords made, in the app and in the browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<super::generator::Options>,
@@ -233,6 +238,7 @@ impl Default for Prefs {
             last_backup_at: 0,
             keep_activity: true,
             weekly_leak_check: false,
+            ssh_agent: false,
             generator: None,
         }
     }
@@ -500,6 +506,9 @@ pub struct Entry {
     /// `passkey`): the user has it elsewhere, or does not want it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub settled: Vec<String>,
+    /// The files on it: their names and keys, not what is in them (`files`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
     pub created_at: u64,
     pub updated_at: u64,
     /// What a newer MYLE keeps in an entry: saved back as it was, so an
@@ -555,6 +564,7 @@ pub struct Summary {
     pub card: Option<CardInfo>,
     pub guarded: bool,
     pub settled: Vec<String>,
+    pub files: Vec<FileInfo>,
 }
 
 /// A new or changed entry from the page. `password: None` keeps it.
@@ -701,10 +711,12 @@ pub(crate) enum Beside {
     Activity,
     /// What the last check for leaks found (`leaks`).
     Leaks,
+    /// Which of the vault's files are here and in the account (`files`).
+    Files,
 }
 
 impl Beside {
-    pub(crate) const ALL: [Self; 4] = [Self::Icons, Self::Draft, Self::Activity, Self::Leaks];
+    pub(crate) const ALL: [Self; 5] = [Self::Icons, Self::Draft, Self::Activity, Self::Leaks, Self::Files];
 
     fn name(self) -> &'static str {
         match self {
@@ -712,6 +724,7 @@ impl Beside {
             Self::Draft => "draft",
             Self::Activity => "activity",
             Self::Leaks => "leaks",
+            Self::Files => "files",
         }
     }
 
@@ -1422,7 +1435,7 @@ impl Vault {
     /// The entry, for giving out one of its secrets: every way to one goes
     /// through here, so none can forget to ask. A guarded entry answers
     /// `CONFIRM_FIRST` unless the user confirmed it is them just now.
-    fn entry_for_secret(&mut self, id: &str) -> Result<&Entry, String> {
+    pub(crate) fn entry_for_secret(&mut self, id: &str) -> Result<&Entry, String> {
         let unlocked = self.unlocked()?;
         let entry = unlocked.entries.get(id).ok_or("That entry no longer exists.")?;
         let confirmed = unlocked.confirmed.get(id).is_some_and(|at| at.elapsed() < CONFIRMED_FOR);
@@ -1759,6 +1772,12 @@ impl Vault {
         }
         if let Some(fields) = &input.fields {
             entry.fields = kinds::saved(&entry.fields, fields)?;
+            // A key's two halves and its fingerprint belong together: none of them is edited.
+            if entry.kind() == kinds::SSH {
+                let own = |field: &&Field| field.id.starts_with("sshKey.");
+                entry.fields.retain(|field| !own(&field));
+                entry.fields.splice(0..0, before.fields.iter().filter(own).cloned());
+            }
         }
         if let Some(tags) = &input.tags {
             entry.tags = clean_tags(tags);
@@ -1789,6 +1808,32 @@ impl Vault {
             None => {}
         }
         Ok(id)
+    }
+
+    /// Where the vault's file is; what lies beside it goes by its name.
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// An entry to change something in that the page does not send (`files`).
+    pub(crate) fn entry_copy(&mut self, id: &str) -> Result<Entry, String> {
+        self.unlocked()?.entries.get(id).map(|entry| (**entry).clone()).ok_or_else(|| "That entry no longer exists.".into())
+    }
+
+    pub(crate) fn put_changed(&mut self, id: &str, mut entry: Entry) -> Result<(), String> {
+        entry.updated_at = now();
+        if sealed_length(&entry)? > MAX_SYNCED_CIPHERTEXT {
+            return Err("This entry is too large to sync: shorten its notes.".into());
+        }
+        self.put(id, entry)
+    }
+
+    /// The files of the deleted entries that can still be brought back.
+    pub(crate) fn trashed_files(&self) -> Result<Vec<String>, String> {
+        let unlocked = self.unlocked.as_ref().ok_or("The vault is locked.")?;
+        let file = self.file.as_ref().ok_or("There is no vault yet.")?;
+        let entries = file.trash.iter().filter_map(|t| open_entry(&unlocked.key, &t.id, t.revision, &t.ciphertext)).map(Zeroizing::new);
+        Ok(entries.flat_map(|entry| entry.files.iter().map(|file| file.id.clone()).collect::<Vec<_>>()).collect())
     }
 
     /// Seals `entry` as the next revision of `id` and writes the vault.
@@ -1999,7 +2044,7 @@ impl Vault {
 
     /// Deletes these for good before their time (all of them, for `None`).
     pub fn forget_deleted(&mut self, ids: Option<&[String]>) -> Result<usize, String> {
-        self.unlocked()?;
+        let before_files = self.trashed_files()?;
         let file = self.file.as_mut().ok_or("There is no vault yet.")?;
         let before = file.trash.len();
         file.trash.retain(|t| ids.is_some_and(|ids| !ids.contains(&t.id)));
@@ -2008,6 +2053,10 @@ impl Vault {
             self.write()?;
             // They are in the copies too.
             self.copies_start_over();
+            // And their files, but one another entry has as well.
+            if !before_files.is_empty() {
+                self.files_forget(&before_files)?;
+            }
         }
         Ok(gone)
     }
@@ -2435,6 +2484,7 @@ fn summary_of(id: &str, e: &Entry, reused: bool, strength: Strength) -> Summary 
         card: (e.kind == kinds::CARD).then(|| kinds::card_info(&e.fields)).flatten(),
         guarded: e.guarded,
         settled: e.settled.clone(),
+        files: e.files.iter().map(FileInfo::from).collect(),
     }
 }
 
@@ -2655,6 +2705,12 @@ fn complete(had: &mut Entry, from: &Entry) -> bool {
     for field in &from.fields {
         if !had.fields.iter().any(|known| known.same_as(field)) {
             had.fields.push(field.clone());
+            changed = true;
+        }
+    }
+    for file in &from.files {
+        if !had.files.iter().any(|known| known.id == file.id) {
+            had.files.push(file.clone());
             changed = true;
         }
     }

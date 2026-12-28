@@ -71,7 +71,9 @@
 {#if request}
   {#key request.id}
     <Dialog title="Confirm it is you" icon={UserKey} width={420} {busy} onclose={() => void answer(false)} onsubmit={() => void answer(true)}>
-      {#if request.entry}
+      {#if request.what === "signature"}
+        <p><strong>{request.site}</strong>. If that was not you, cancel. This PC has no Windows Hello, so type your master password.</p>
+      {:else if request.what === "entry"}
         <p>“{request.site}” asks that it is you before a website gets anything of it. This PC has no Windows Hello, so type your master password, then fill it in again.</p>
       {:else}
         <p><strong>{request.site}</strong> asks that it is really you, before your passkey signs you in. This PC has no Windows Hello, so type your master password.</p>

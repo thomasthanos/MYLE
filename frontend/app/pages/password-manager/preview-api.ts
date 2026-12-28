@@ -1,5 +1,5 @@
 // A vault in memory with made-up logins, for working on the page in a plain browser (`npx vite`). Loaded only by a development build (api.ts).
-import type { ActivityEvent, AliasInfo, DeletedEntry, FieldInfo, LeakRecord, PasswordsApi, SentLink, VaultDevice, VaultStatus, Summary, Strength } from "./api";
+import type { ActivityEvent, AliasInfo, DeletedEntry, SshAgentStatus, FieldInfo, LeakRecord, PasswordsApi, SentLink, VaultDevice, VaultStatus, Summary, Strength } from "./api";
 export function previewApi(): PasswordsApi {
   let status: VaultStatus = new URLSearchParams(location.search).has("new-vault") ? "new" : "locked";
   let websiteIcons = true;
@@ -29,7 +29,7 @@ export function previewApi(): PasswordsApi {
     ["9", "admin"],
     ["10", "hunter2"],
   ]);
-  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card" | "guarded" | "settled">;
+  type Bare = Omit<Summary, "passwordSince" | "kind" | "fields" | "tags" | "card" | "guarded" | "settled" | "files">;
   const made: Bare[] = [
     { id: "1", title: "GitHub", username: "thomas@example.com", urls: ["https://github.com/login"], apps: [], notes: "", favorite: true, folder: "Work", updatedAt: now - 3600, hasPassword: true, strength: "strong", reused: false, historyCount: 2, hasTotp: true, passkeys: [{ credentialId: "pk1", rpId: "github.com", userName: "thomas", userDisplayName: "Thomas", createdAt: now - 86400 * 4 }] },
     { id: "2", title: "Old forum", username: "tommy", urls: ["https://forum.example.org"], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 40, hasPassword: true, strength: "weak", reused: true, historyCount: 0, hasTotp: false, passkeys: [] },
@@ -47,14 +47,14 @@ export function previewApi(): PasswordsApi {
   const field = (id: string, value: string, name = ""): FieldInfo => ({ id, name, value, hidden: false });
   const secret = (id: string, name = ""): FieldInfo => ({ id, name, value: null, hidden: true });
   let items: Summary[] = made.map((item, i) => ({
-    ...item, kind: "login", card: null, guarded: i === 6, settled: [], tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
+    ...item, kind: "login", card: null, guarded: i === 6, settled: [], files: [], tags: i === 0 ? ["dev", "2FA on phone"] : i < 4 ? ["games"] : [],
     fields: i === 0 ? [field("f1", "thomas-dev", "Organization"), secret("f2", "Recovery phrase")] : [],
     passwordSince: now - 86400 * [90, 1500, 1500, 30, 200, 5, 60, 400, 900, 1500][i],
   }));
   secrets.set("1:f2", "apple river stone");
   const other = (id: string, kind: string, title: string, fields: FieldInfo[], more: Partial<Summary> = {}): Summary => ({
     id, kind, title, username: "", urls: [], apps: [], notes: "", favorite: false, folder: "", updatedAt: now - 86400 * 6, hasPassword: false, strength: "none",
-    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, guarded: false, settled: [], ...more,
+    reused: false, historyCount: 0, passwordSince: 0, hasTotp: false, passkeys: [], fields, tags: [], card: null, guarded: false, settled: [], files: [], ...more,
   });
   const month = (ahead: number) => { const at = new Date(); at.setMonth(at.getMonth() + ahead, 1); return `${String(at.getMonth() + 1).padStart(2, "0")}/${at.getFullYear()}`; };
   const cardFields = (holder: string, expiry: string) => [field("card.holder", holder), secret("card.number"), field("card.expiry", expiry), secret("card.cvv")];
@@ -62,7 +62,8 @@ export function previewApi(): PasswordsApi {
     other("20", "card", "Everyday card", cardFields("THOMAS T", month(30)), { card: { brand: "visa", last4: "1111" }, tags: ["bank"], favorite: true, guarded: true }),
     other("21", "card", "Old Mastercard", cardFields("THOMAS T", month(-2)), { card: { brand: "mastercard", last4: "4444" }, tags: ["bank"] }),
     other("22", "note", "Alarm codes", [], { notes: "Front door: 1 2 3 4\nGarage: ask Maria\n\nThe panel locks after three tries.", folder: "Home" }),
-    other("23", "identity", "Home", [field("identity.firstName", "Thomas"), field("identity.lastName", "Example"), field("identity.email", "thomas@example.com"), field("identity.street", "Odos 1"), field("identity.city", "Athens"), secret("identity.passport")]),
+    other("23", "identity", "Home", [field("identity.firstName", "Thomas"), field("identity.lastName", "Example"), field("identity.email", "thomas@example.com"), field("identity.street", "Odos 1"), field("identity.city", "Athens"), secret("identity.passport")], { files: [{ id: "file1", name: "passport.png", size: 1_840_000, addedAt: now - 86400 }, { id: "file2", name: "Birth certificate.pdf", size: 412_000, addedAt: now - 86400 * 9 }, { id: "file3", name: "old photo.jpg", size: 96_000, addedAt: now - 86400 * 30 }] }),
+    other("26", "sshKey", "GitHub key", [field("sshKey.public", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ0nOtARealKeyJustAnExampleOfHowLongOneIs thomas@example.com"), field("sshKey.fingerprint", "SHA256:0k7sExampleOfAFingerprintThatIsNotReal00000"), secret("sshKey.private")], { guarded: true, tags: ["dev"] }),
     other("24", "wifi", "Home Wi-Fi", [field("wifi.name", "MYLE-5G"), secret("wifi.password"), field("wifi.security", "WPA")], { folder: "Home" }),
     other("25", "license", "WinRAR", [secret("license.key"), field("license.version", "7.x"), field("license.email", "thomas@example.com"), field("license.bought", "2024-03-05")], { urls: ["https://www.win-rar.com"] }),
   );
@@ -113,6 +114,7 @@ export function previewApi(): PasswordsApi {
     { id: "l3", title: "Home Wi-Fi", password: false, opensLeft: 0, opened: 1, openedAt: iso(-170_000), wrong: 0, createdAt: iso(-172_800), expiresAt: iso(-86_400) },
   ];
   let aliasService: AliasInfo | null = null;
+  let ssh: SshAgentStatus = { on: false, listening: false, taken: false, windowsAgent: false, windowsSsh: true, git: { ready: false, other: null } };
   let progress: ((done: number, total: number) => void) | null = null;
   const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
   const rate = (p: string): Strength => (!p ? "none" : p.length < 10 ? "weak" : p.length < 16 ? "fair" : "strong");
@@ -261,8 +263,10 @@ export function previewApi(): PasswordsApi {
         kind,
         guarded: asks,
         settled: before?.settled ?? [],
+        files: before?.files ?? [],
         notes: asks && text ? null : text,
-        fields: fields ?? before?.fields ?? [],
+        // As in the app, an SSH key's own are never edited.
+        fields: [...(kind === "sshKey" ? (before?.fields ?? []).filter((had) => had.id.startsWith("sshKey.")) : []), ...(fields ?? before?.fields ?? [])],
         tags: tags ?? before?.tags ?? [],
         card: kind === "card" ? { brand: { 3: "amex", 4: "visa", 5: "mastercard" }[number[0]] ?? "", last4: number.slice(-4) } : null,
         updatedAt: Math.floor(Date.now() / 1000),
@@ -369,6 +373,53 @@ export function previewApi(): PasswordsApi {
     async shareEnd(id) {
       links = links.filter((link) => link.id !== id);
     },
+    async fileAdd(id, name, data) {
+      await wait(400);
+      const file = { id: crypto.randomUUID(), name, size: Math.floor(data.length * 0.75), addedAt: Math.floor(Date.now() / 1000) };
+      items = items.map((i) => (i.id === id ? { ...i, files: [...i.files, file] } : i));
+      return file;
+    },
+    async fileRemove(id, file) {
+      items = items.map((i) => (i.id === id ? { ...i, files: i.files.filter((had) => had.id !== file) } : i));
+    },
+    async filePlaces(id) {
+      return (items.find((i) => i.id === id)?.files ?? []).map((file) => ({ id: file.id, here: file.id !== "file3", inAccount: file.id !== "file2" }));
+    },
+    async fileShow(id, file) {
+      guard(id);
+      await wait(300);
+      return { name: items.find((i) => i.id === id)?.files.find((f) => f.id === file)?.name ?? "", source: mark("#4a6fa5", "ID") };
+    },
+    async fileSave(id) {
+      guard(id);
+      await wait(300);
+      return "C:\\Users\\You\\Downloads\\passport.png";
+    },
+    async sshMake(title, comment) {
+      await wait(300);
+      const id = crypto.randomUUID();
+      items = [...items, other(id, "sshKey", title.trim(), [field("sshKey.public", `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpForThePreviewOfThePageOnly0000000000 ${comment || title}`), field("sshKey.fingerprint", "SHA256:madeUpForThePreviewOfThePageOnly0000000000"), secret("sshKey.private")], { guarded: true })];
+      secrets.set(`${id}:sshKey.private`, "-----BEGIN OPENSSH PRIVATE KEY-----\nmade up for the preview\n-----END OPENSSH PRIVATE KEY-----");
+      return id;
+    },
+    async sshImport(title, text, passphrase) {
+      if (!text.includes("OPENSSH PRIVATE KEY")) throw new Error("This is not an SSH private key.");
+      if (text.includes("locked") && !passphrase) throw new Error("needsPassphrase");
+      return this.sshMake(title, "");
+    },
+    async sshAgent() {
+      await wait(200);
+      return ssh;
+    },
+    async sshAgentSet(on) {
+      await wait(300);
+      const taken = query.has("agent-taken");
+      return (ssh = { ...ssh, on, listening: on && !taken, taken: on && taken, windowsAgent: taken });
+    },
+    async sshGit(on) {
+      await wait(300);
+      return (ssh = { ...ssh, git: { ready: on, other: null } });
+    },
     async username() {
       const words = ["olive", "canyon", "silver", "maple", "rocket", "harbor", "pixel", "meadow"];
       const pick = () => words[Math.floor(Math.random() * words.length)];
@@ -443,10 +494,10 @@ export function previewApi(): PasswordsApi {
       return "C:\\Users\\You\\Documents\\passwords.csv";
     },
     async exportCsvDelete() {},
-    async exportBackup() {
+    async exportBackup(_password, _master, withFiles) {
       await wait(400);
       lastBackupAt = Math.floor(Date.now() / 1000);
-      return "C:\\Users\\You\\Documents\\passwords.myle-vault";
+      return { path: "C:\\Users\\You\\Documents\\passwords.myle-vault", filesMissing: withFiles && query.has("files-away") ? 1 : 0 };
     },
     async sync() {
       await wait(300);
