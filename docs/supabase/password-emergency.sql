@@ -3,8 +3,8 @@
 -- Run once in the Supabase dashboard, after password-spaces.sql (whose
 -- invitations it uses): SQL Editor > New query > paste > Run. Safe to run
 -- again. Without it everything else works, and emergency access says it is not
--- set up. The emails need supabase/functions/emergency as well; the reminder
--- the day before needs the last part of this file filled in.
+-- set up. The emails need supabase/functions/emergency as well, and the
+-- reminder the day before password-emergency-reminders.sql.
 --
 -- The server keeps a copy of what the contact is to see, encrypted for them
 -- alone: it cannot read it, and they do not get it before the time is up or
@@ -136,7 +136,7 @@ begin
 end;
 $$;
 
--- Only the function that sends the emails calls these three.
+-- Only the function that sends the emails calls these four.
 
 -- Whom to write to when this contact asks, if they may ask now: not while a
 -- request is open, nor within three days of a "no".
@@ -200,9 +200,23 @@ begin
 end;
 $$;
 
+-- Whether it is the database's own schedule that calls for the reminders: by a
+-- secret only the two of them share (password-emergency-reminders.sql).
+create or replace function public.password_emergency_clock(p_secret text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  return coalesce(length(p_secret) >= 32 and p_secret = (select decrypted_secret from vault.decrypted_secrets where name = 'emergency_cron'), false);
+end;
+$$;
+
 revoke execute on function
   public.password_emergency_make(uuid, integer, uuid), public.password_emergency_copy(uuid, uuid), public.password_emergency_days(uuid, integer),
-  public.password_emergency_answer(uuid, boolean), public.password_emergency_deny(uuid, text),
+  public.password_emergency_answer(uuid, boolean), public.password_emergency_deny(uuid, text), public.password_emergency_clock(text),
   public.password_emergency_who(uuid, uuid), public.password_emergency_ask(uuid, uuid, text), public.password_emergency_remind(uuid, text)
   from public, anon, authenticated;
 grant execute on function
@@ -210,7 +224,8 @@ grant execute on function
   public.password_emergency_answer(uuid, boolean) to authenticated;
 grant execute on function public.password_emergency_deny(uuid, text) to anon, authenticated;
 grant execute on function
-  public.password_emergency_who(uuid, uuid), public.password_emergency_ask(uuid, uuid, text), public.password_emergency_remind(uuid, text) to service_role;
+  public.password_emergency_who(uuid, uuid), public.password_emergency_ask(uuid, uuid, text), public.password_emergency_remind(uuid, text),
+  public.password_emergency_clock(text) to service_role;
 
 -- The copies: <contact's row>/<copy>, for the owner to write and the contact to
 -- read, and that only once it is open, and only the latest.
@@ -249,18 +264,3 @@ create policy "add emergency copies" on storage.objects
 drop policy if exists "delete emergency copies" on storage.objects;
 create policy "delete emergency copies" on storage.objects
   for delete to authenticated using (bucket_id = 'password-emergency' and public.password_emergency_may(name, true));
-
--- The email the day before. Once, by hand, with the function deployed and the
--- same secret set there as CRON_SECRET (it can do nothing but send reminders
--- that are due):
---
---   create extension if not exists pg_cron;
---   create extension if not exists pg_net with schema extensions;
---   select vault.create_secret('<a long random text>', 'emergency_cron');
---   select cron.schedule('emergency-reminders', '17 * * * *', $$
---     select net.http_post(
---       url := 'https://oofcywdbmhmqpowmwykz.supabase.co/functions/v1/emergency',
---       headers := jsonb_build_object('Content-Type', 'application/json',
---         'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'emergency_cron')),
---       body := '{"action":"remind"}'::jsonb)
---   $$);

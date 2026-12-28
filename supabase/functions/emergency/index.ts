@@ -6,8 +6,8 @@
 // ever comes here: only who asked, and until when to say no.
 //
 // Deploy with JWT checks off (reminders come without one); who asks is checked
-// below. Secrets: RESEND_API_KEY, MAIL_FROM ("MYLE <myle@example.com>") and
-// CRON_SECRET. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are there by themselves.
+// below. Secrets: RESEND_API_KEY and MAIL_FROM ("MYLE <myle@example.com>").
+// SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are there by themselves.
 
 export type Env = (name: string) => string | undefined;
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -61,8 +61,7 @@ export async function handle(request: Request, env: Env, call: Fetch = fetch): P
   if (!ready) return json({ error: "notSetUp" }, 503);
   try {
     if (body?.action === "remind") {
-      const secret = env("CRON_SECRET") ?? "";
-      if (secret.length < 16 || request.headers.get("x-cron-secret") !== secret) return json({ error: "refused" }, 403);
+      if ((await rpc("password_emergency_clock", { p_secret: request.headers.get("x-cron-secret") ?? "" })) !== true) return json({ error: "refused" }, 403);
       let sent = 0;
       for (const id of (await rpc("password_emergency_remind", { p_id: null, p_hash: null })) as string[]) {
         const due = (await rpc("password_emergency_remind", { p_id: id, p_hash: null })) as { to: string; from: string; opens: string } | null;

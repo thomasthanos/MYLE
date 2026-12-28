@@ -11,7 +11,7 @@ const { daysText, stateOf } = await import(new URL("../../frontend/app/pages/pas
 
 const ID = "0f4c1c5e-6f43-4a53-9d0e-2b8f3c1d7a90";
 const CONTACT = "22222222-2222-4222-8222-222222222222";
-const VARS = { SUPABASE_URL: "http://db", SUPABASE_SERVICE_ROLE_KEY: "service", RESEND_API_KEY: "mail", MAIL_FROM: "MYLE <m@example.invalid>", CRON_SECRET: "a long enough secret" };
+const VARS = { SUPABASE_URL: "http://db", SUPABASE_SERVICE_ROLE_KEY: "service", RESEND_API_KEY: "mail", MAIL_FROM: "MYLE <m@example.invalid>" };
 /** The function, with the account and the mail service played by `answers`; what it called, in order. */
 async function run(body, { answers = {}, headers = { authorization: "Bearer good" }, vars = VARS } = {}) {
   const calls = [];
@@ -42,18 +42,22 @@ test("nobody asks without being the contact, or before it is set up", async () =
   assert.equal((await run({ action: "ask", id: "1 or 1=1" })).status, 400);
   assert.equal((await run({ action: "ready" })).body.ready, true);
 });
-test("reminders go out only on the secret, and one that was not taken is tried again", async () => {
-  assert.equal((await run({ action: "remind" })).status, 403);
-  assert.equal((await run({ action: "remind" }, { headers: { "x-cron-secret": "" }, vars: { ...VARS, CRON_SECRET: "" } })).status, 403, "none set is none known");
+test("reminders go out only for the database's own schedule, and one that was not taken is tried again", async () => {
+  for (const said of [false, null, "true"]) {
+    const refused = await run({ action: "remind" }, { answers: { password_emergency_clock: said }, headers: { "x-cron-secret": "guess" } });
+    assert.deepEqual([refused.status, refused.names], [403, ["password_emergency_clock"]]);
+    assert.deepEqual(refused.calls[0][1], { p_secret: "guess" });
+  }
   const due = (args) => Response.json(args.p_id === null ? [ID] : args.p_hash === null ? { to: "ana@example.invalid", from: "ben@example.invalid", opens: "2027-01-04T10:00:00Z" } : true);
   for (const [status, sent, calls] of [[200, 1, 4], [500, 0, 3]]) {
     const seen = [];
     const call = async (url, init) => {
+      if (url.endsWith("password_emergency_clock")) return Response.json(true);
       if (url.includes("resend")) return seen.push("mail") && new Response("{}", { status });
       seen.push(JSON.parse(init.body));
       return due(JSON.parse(init.body));
     };
-    const answer = await handle(new Request("http://f", { method: "POST", headers: { "x-cron-secret": VARS.CRON_SECRET }, body: '{"action":"remind"}' }), (name) => VARS[name], call);
+    const answer = await handle(new Request("http://f", { method: "POST", headers: { "x-cron-secret": "its own" }, body: '{"action":"remind"}' }), (name) => VARS[name], call);
     assert.deepEqual([(await answer.json()).sent, seen.length], [sent, calls], "marked only once it was taken");
   }
 });
@@ -93,7 +97,7 @@ test("only the function may ask, and a signed-out visitor may only say no", () =
   const sql = read("../../docs/supabase/password-emergency.sql");
   const grants = [...sql.matchAll(/grant execute on function([\s\S]*?)to ([\w, ]+);/g)].map(([, functions, to]) => [functions, to.trim()]);
   const to = (name) => grants.filter(([functions]) => functions.includes(`public.${name}(`)).map(([, roles]) => roles);
-  for (const name of ["password_emergency_who", "password_emergency_ask", "password_emergency_remind"]) assert.deepEqual(to(name), ["service_role"], name);
+  for (const name of ["password_emergency_who", "password_emergency_ask", "password_emergency_remind", "password_emergency_clock"]) assert.deepEqual(to(name), ["service_role"], name);
   assert.deepEqual(grants.filter(([, roles]) => roles.includes("anon")).map(([functions]) => functions.trim()), ["public.password_emergency_deny(uuid, text)"]);
   for (const [body] of sql.matchAll(/security definer[\s\S]{0,40}/g)) assert.match(body, /set search_path = ''/);
 });
