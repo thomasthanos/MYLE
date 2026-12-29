@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type PlayerSelection = { track: number; version: "original" | "reviewed" | "burned" };
+  export type PlayerSelection = { track: number; version: "original" | "reviewed" | "carried" | "burned" };
   /** The episode to open on: its place in the folder, the one to go on with, or the first enhanced one still to watch. */
   export type PlayerStart = number | "continue" | "enhanced" | null;
 </script>

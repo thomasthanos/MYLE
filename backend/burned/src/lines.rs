@@ -74,6 +74,22 @@ fn marks(strokes: &[u8], Size { width, height }: Size) -> Vec<(Area, usize)> {
     found
 }
 
+/// Without the letters that something bright behind them has become a part of. One that
+/// reaches far out of its line would make two lines one, or too high to be one.
+fn without_joined(letters: Vec<Area>) -> Vec<Area> {
+    let joined = |letter: &Area| {
+        let mut beside: Vec<usize> = letters
+            .iter()
+            // Drops and sparks are smaller than any letter.
+            .filter(|other| *other != letter && other.height() >= 12 && other.left <= letter.right + 200 && letter.left <= other.right + 200 && letter.shared_rows(other) * 2 >= other.height())
+            .map(Area::height)
+            .collect();
+        beside.sort_unstable();
+        beside.len() >= 4 && letter.height() >= 2 * beside[beside.len() / 2] + 4
+    };
+    letters.iter().filter(|letter| !joined(letter)).copied().collect()
+}
+
 /// The lines of text among the strokes, from top to bottom.
 pub fn lines(strokes: &[u8], size: Size) -> Vec<Area> {
     let marks = marks(strokes, size);
@@ -83,6 +99,7 @@ pub fn lines(strokes: &[u8], size: Size) -> Vec<Area> {
         .map(|(area, _)| *area)
         .collect();
     letters.sort_by_key(|area| area.left);
+    let letters = without_joined(letters);
     let mut parts: Vec<(Area, usize)> = Vec::new();
     for letter in letters {
         let fits = |line: &Area| {
@@ -266,6 +283,22 @@ mod tests {
             }
         }
         [&plane[..]; 3].concat()
+    }
+
+    #[test]
+    fn a_letter_that_grew_together_with_the_picture_does_not_lose_the_line() {
+        let size = Size { width: 640, height: 200 };
+        let mut strokes = vec![0; size.pixels()];
+        let mut bar = |left: usize, top: usize, bottom: usize| (top..bottom).for_each(|y| strokes[y * size.width + left..y * size.width + left + 3].fill(1));
+        // One line, a smaller one below it, and a letter of the first that a collar behind it reaches down from.
+        (0..20).for_each(|i| bar(220 + 10 * i, 120, if i == 8 { 174 } else { 140 }));
+        (0..14).for_each(|i| bar(250 + 10 * i, 150, 164));
+        let both = [Area { left: 220, top: 120, right: 413, bottom: 140 }, Area { left: 250, top: 150, right: 383, bottom: 164 }];
+        assert_eq!(lines(&strokes, size), both);
+        // Small things around it make no letter too high.
+        let mut bar = |left: usize, top: usize, bottom: usize| (top..bottom).for_each(|y| strokes[y * size.width + left..y * size.width + left + 3].fill(1));
+        (0..30).for_each(|i| bar(20 + 6 * i, 126, 134));
+        assert_eq!(lines(&strokes, size)[0].right, 413);
     }
 
     #[test]

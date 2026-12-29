@@ -1,5 +1,5 @@
-//! The two networks, fetched once from where their makers publish them and
-//! kept with the translator's own files. Both may be used freely (Apache 2.0).
+//! The networks, fetched once from where their makers publish them and
+//! kept with the translator's own files. All may be used freely (Apache 2.0, MIT).
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use crate::download;
 
-pub(super) struct Model {
+pub(crate) struct Model {
     file: &'static str,
     url: &'static str,
     sha256: &'static str,
@@ -28,6 +28,15 @@ pub(super) const PAINTER: Model = Model {
     url: "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/ee4ed4a8447b6730fc41d34f90876b6c48af925a/lama-manga-dynamic.onnx",
     sha256: "de31ffa5ba26916b8ea35319f6c12151ff9654d4261bccf0583a69bb095315f9",
     size: 206_291_843,
+};
+
+/// OpenAI's Whisper (large-v3-turbo) as whisper.cpp runs it. The whole large-v3 hears hardly better
+/// (measured on five minutes of a film against its subtitles), at twice the size and a third of the speed.
+pub(crate) const EAR: Model = Model {
+    file: "ggml-large-v3-turbo-q5_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+    sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    size: 574_041_195,
 };
 
 impl Model {

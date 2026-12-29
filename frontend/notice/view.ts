@@ -1,7 +1,7 @@
 // What a notice says: its page, tone, words and button, worked out from what the backend sent.
 import { timeLeft } from "../app/pages/steam-helper/model";
 
-export type NoticeKind = "backedUp" | "nothingNew" | "failed" | "freeOnSteam" | "questDone" | "questSignedOut";
+export type NoticeKind = "backedUp" | "nothingNew" | "failed" | "freeOnSteam" | "questDone" | "questSignedOut" | "videoReady";
 
 export interface NoticeData {
   kind: NoticeKind;
@@ -20,7 +20,7 @@ export interface NoticeData {
 
 interface NoticeView {
   /** The page it is about, which a click opens. */
-  page: "Game Saves" | "Steam Game Helper" | "Discord Quests";
+  page: "Game Saves" | "Steam Game Helper" | "Discord Quests" | "AI Subtitle Translator";
   tone: "good" | "bad" | "calm";
   title: string;
   text: string;
@@ -82,6 +82,10 @@ export function noticeView(notice: NoticeData, now: number): NoticeView {
         stay: 10,
       };
     }
+    case "videoReady":
+      return notice.error
+        ? { page: "AI Subtitle Translator", tone: "bad", title: notice.title || "It stopped", text: notice.error, action: "See what happened", count: 0, stay: 14 }
+        : { page: "AI Subtitle Translator", tone: "good", title: notice.title || "It is done", text: "It is ready. You can watch it in Greek.", action: "Open it", count: 0, stay: 10 };
     case "questSignedOut":
       return { page: "Discord Quests", tone: "bad", title: "Discord signed MYLE out", text: "Auto-Pilot waits until you connect your account again.", action: "Connect again", count: 0, stay: 14 };
   }

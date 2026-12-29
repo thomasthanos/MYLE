@@ -4,16 +4,15 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::watch;
 
 use super::{
-    JobOptions, Ledger, Output, PassUsage, Progress, Session, SubtitleTranslator, Video, View,
-    check_budget, episodes, media, root,
+    Ledger, Output, PassUsage, Progress, Session, SubtitleTranslator, Video, View,
+    episodes, media, root, words::Words,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Stage {
+pub(super) enum Stage {
     Pending,
     Running,
     Done,
@@ -124,6 +123,25 @@ fn display_name(path: &Path) -> String {
 impl Folder {
     pub(super) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(super) fn new(path: PathBuf, files: Vec<PathBuf>) -> Self {
+        Self { path, selected: None, episodes: files.into_iter().map(Episode::new).collect() }
+    }
+
+    /// Its first episode, which tells the series.
+    pub(super) fn first(&self) -> Option<&Path> {
+        self.episodes.first().map(|episode| &*episode.path)
+    }
+
+    /// The episodes that have Greek subtitles.
+    pub(super) fn translated(&self) -> Vec<PathBuf> {
+        self.episodes.iter().filter(|episode| episode.translated).map(|episode| episode.path.clone()).collect()
+    }
+
+    /// Those that have no Greek subtitles yet.
+    pub(super) fn unfinished(&self, indices: Vec<usize>) -> Vec<usize> {
+        indices.into_iter().filter(|&index| self.episodes[index].stage() != Stage::Done).collect()
     }
 
     pub fn view(&self) -> FolderView {
@@ -240,8 +258,14 @@ impl Session {
         }
     }
 
+    pub(super) fn set_stage(&mut self, stage: Stage, detail: Option<String>) {
+        if let Some(episode) = self.folder.as_mut().and_then(Folder::focused) {
+            (episode.stage, episode.detail) = (stage, detail);
+        }
+    }
+
     pub(super) fn select_episode(&mut self, index: usize) -> Result<PathBuf, String> {
-        let folder = self.folder.as_mut().ok_or("Import a folder first.")?;
+        let folder = self.folder.as_mut().ok_or("Choose a folder first.")?;
         let episode = folder
             .episodes
             .get(index)
@@ -274,7 +298,16 @@ impl Session {
 pub(crate) async fn subtitle_translator_import_folder(
     app: AppHandle,
     state: State<'_, SubtitleTranslator>,
+    path: Option<PathBuf>,
 ) -> Result<View, String> {
+    if let Some(path) = path {
+        if !path.is_absolute() || !path.is_dir() {
+            return Err("Choose a folder on this PC.".into());
+        }
+        state.load_folder(path).await?;
+        state.save_open_folder(&root()?);
+        return Ok(state.view());
+    }
     let path = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
@@ -298,10 +331,10 @@ pub(crate) async fn subtitle_translator_pick_episode(
     index: usize,
 ) -> Result<View, String> {
     let root = root()?;
-    let (path, mut stop, budget, loaded, reopen) = {
+    let (path, mut stop, loaded, reopen) = {
         let mut session = state.lock();
         if session.active.is_some() {
-            return Err("A subtitle task is already running.".into());
+            return Err("Something is running already. Wait for it, or stop it first.".into());
         }
         session.remember_episode();
         let path = session.select_episode(index)?;
@@ -311,22 +344,23 @@ pub(crate) async fn subtitle_translator_pick_episode(
                 .as_mut()
                 .and_then(Folder::focused)
                 .is_some_and(|episode| episode.translated);
-        let stop = session.begin("Inspecting MKV…")?;
-        (path, stop, session.budget_cents, session.video.clone(), reopen)
+        let stop = session.begin("Looking at the video…")?;
+        (path, stop, session.video.clone(), reopen)
     };
     let (video, error) = if loaded.is_some() {
         (loaded, None)
     } else {
         let result = tokio::select! {
             biased;
-            _ = stop.wait_for(|cancel| *cancel) => Err("Import cancelled.".into()),
+            _ = stop.wait_for(|cancel| *cancel) => Err("Stopped. The episode was not opened.".into()),
             result = media::probe(path) => result,
         };
         match result {
             Ok(video) => {
                 let spent =
-                    Ledger::load(&root, &video.fingerprint, budget).map(|ledger| ledger.usd());
+                    Ledger::load(&root, &video.fingerprint, 0).map(|ledger| ledger.usd());
                 let mut session = state.lock();
+                session.words = Words::of(&video);
                 session.video = Some(video.clone());
                 session.spent_usd = spent.as_ref().copied().unwrap_or(0.0);
                 (Some(video), spent.err())
@@ -350,60 +384,6 @@ pub(crate) async fn subtitle_translator_pick_episode(
     Ok(state.view())
 }
 
-#[tauri::command(async)]
-pub(crate) fn subtitle_translator_run_folder(
-    state: State<'_, SubtitleTranslator>,
-    budget_cents: u32,
-    off_peak_only: Option<bool>,
-    russian_fallback: Option<bool>,
-    selected: Option<Vec<usize>>,
-    agreed: bool,
-) -> Result<View, String> {
-    check_budget(budget_cents)?;
-    let root = root()?;
-    let off_peak_only = off_peak_only.unwrap_or(false);
-    let (indices, stop, russian_fallback) = {
-        let mut session = state.lock();
-        if session.active.is_some() {
-            return Err("A subtitle task is already running.".into());
-        }
-        session.remember_episode();
-        let folder = session.folder.as_ref().ok_or("Import a folder first.")?;
-        let indices: Vec<_> = folder
-            .choose_indices(selected.as_deref())?
-            .into_iter()
-            .filter(|&index| folder.episodes[index].stage() != Stage::Done)
-            .collect();
-        if indices.is_empty() {
-            return Err("The selected episodes already have a translation.".into());
-        }
-        let stop = session.begin("Inspecting MKV…")?;
-        session.budget_cents = budget_cents;
-        session.off_peak_only = off_peak_only;
-        session.russian_fallback = russian_fallback.unwrap_or(session.russian_fallback);
-        (indices, stop, session.russian_fallback)
-    };
-    let job = state.inner().clone();
-    tauri::async_runtime::spawn(async move {
-        let options = JobOptions {
-            root: &root,
-            budget: budget_cents,
-            off_peak_only,
-            resume: true,
-        };
-        let result = job
-            .run_folder(indices, stop, &options, russian_fallback, agreed)
-            .await;
-        if result.is_ok() {
-            job.lock().notice = Some(
-                "Folder processing finished. Check the episode list for individual results.".into(),
-            );
-        }
-        job.finish(result.err());
-    });
-    Ok(state.view())
-}
-
 impl SubtitleTranslator {
     /// Opens the folder at `path` in place of what is open.
     pub(super) async fn load_folder(&self, path: PathBuf) -> Result<(), String> {
@@ -412,30 +392,27 @@ impl SubtitleTranslator {
         let files = tauri::async_runtime::spawn_blocking(move || {
             if idle {
                 media::sweep_scratch(&media::output_folder(&scan_path));
+                super::burned::pieces::sweep(&media::output_folder(&scan_path));
             }
             episodes::scan(&scan_path)
         })
         .await
         .map_err(|error| error.to_string())??;
         if files.is_empty() {
-            return Err("This folder contains no MKV videos.".into());
+            return Err("There are no videos in this folder.".into());
         }
         {
             let mut session = self.lock();
             if session.active.is_some() {
-                return Err("A subtitle task is already running.".into());
+                return Err("Something is running already. Wait for it, or stop it first.".into());
             }
             // The same folder chosen again keeps the offer to go on with it.
             if session.folder.as_ref().is_none_or(|open| open.path != path) {
                 session.interrupted = None;
             }
-            session.folder = Some(Folder {
-                path,
-                selected: None,
-                episodes: files.into_iter().map(Episode::new).collect(),
-            });
+            session.folder = Some(Folder::new(path, files));
             session.video = None;
-            session.picture = None;
+            session.words = Words::default();
             session.output = None;
             session.enhancements = super::enhance::Exports::default();
             session.last_translation = None;
@@ -448,87 +425,7 @@ impl SubtitleTranslator {
         Ok(())
     }
 
-    async fn run_folder(
-        &self,
-        indices: Vec<usize>,
-        mut stop: watch::Receiver<bool>,
-        options: &JobOptions<'_>,
-        russian_fallback: bool,
-        agreed: bool,
-    ) -> Result<(), String> {
-        for index in indices {
-            let path = {
-                let mut session = self.lock();
-                let path = session.select_episode(index)?;
-                session.progress = Some(Progress::new("Inspecting MKV…"));
-                if let Some(episode) = session.folder.as_mut().and_then(Folder::focused) {
-                    episode.stage = Stage::Running;
-                    episode.detail = None;
-                }
-                path
-            };
-            let scan = media::probe(path);
-            let video = match tokio::select! {
-                biased;
-                _ = stop.wait_for(|cancel| *cancel) => return self.cancel_folder_episode(),
-                result = scan => result,
-            } {
-                Ok(video) => video,
-                Err(error) => {
-                    self.finish_episode(Stage::Failed, Some(error));
-                    continue;
-                }
-            };
-            self.lock().video = Some(video.clone());
-            if let Err(detail) = video.spoken.check(agreed) {
-                self.finish_episode(Stage::Skipped, Some(detail));
-                continue;
-            }
-            let Some(track) = video.preferred_track(russian_fallback) else {
-                let languages = if russian_fallback {
-                    "English or Russian"
-                } else {
-                    "English"
-                };
-                let detail = format!(
-                    "No full {languages} ASS or SRT track was detected. Select this episode to check its tracks."
-                );
-                self.finish_episode(Stage::Skipped, Some(detail));
-                continue;
-            };
-            let run = self.translate_episode(&video, track, None, options);
-            let result = tokio::select! {
-                biased;
-                _ = stop.wait_for(|cancel| *cancel) => {
-                    self.record_usage(options.root, &video, options.budget);
-                    return self.cancel_folder_episode();
-                }
-                result = run => result,
-            };
-            self.record_usage(options.root, &video, options.budget);
-            match result {
-                Ok(output) => {
-                    self.lock().output = Some(output);
-                    self.finish_episode(Stage::Done, None);
-                }
-                Err(error) => {
-                    self.finish_episode(Stage::Failed, Some(error.clone()));
-                    if error.starts_with("Add a DeepSeek key")
-                        || error.starts_with("DeepSeek rejected the saved key")
-                        || error.contains("insufficient credit")
-                        || error.starts_with("Couldn't reach DeepSeek")
-                        || error.starts_with("DeepSeek is temporarily unavailable")
-                        || error.starts_with("DeepSeek is rate-limiting")
-                    {
-                        return Err(error);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn finish_episode(&self, stage: Stage, detail: Option<String>) {
+    pub(super) fn finish_episode(&self, stage: Stage, detail: Option<String>) {
         let mut session = self.lock();
         session.remember_episode();
         if let Some(episode) = session.folder.as_mut().and_then(Folder::focused) {
@@ -537,9 +434,9 @@ impl SubtitleTranslator {
         }
     }
 
-    fn cancel_folder_episode(&self) -> Result<(), String> {
+    pub(super) fn cancel_folder_episode(&self) -> Result<(), String> {
         self.finish_episode(Stage::Pending, None);
-        Err("Folder processing was canceled. Completed episodes are available in the list.".into())
+        Err("Stopped. The finished episodes are in the list.".into())
     }
 }
 
@@ -550,10 +447,10 @@ pub(crate) async fn subtitle_translator_rename_folder(
     let (paths, stop) = {
         let mut session = state.lock();
         if session.active.is_some() {
-            return Err("A subtitle task is already running.".into());
+            return Err("Something is running already. Wait for it, or stop it first.".into());
         }
         session.remember_episode();
-        let folder = session.folder.as_ref().ok_or("Import a folder first.")?;
+        let folder = session.folder.as_ref().ok_or("Choose a folder first.")?;
         let paths: Vec<_> = folder
             .episodes
             .iter()
@@ -830,85 +727,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "uses a local MKV and the installed FFmpeg tools"]
-    async fn runs_numbered_episodes_in_order_and_keeps_each_result() {
-        let sample = PathBuf::from(
-            std::env::var_os("MYLE_TEST_SUBTITLE_VIDEO").expect("path to the sample episode"),
-        );
-        let work = crate::test_dirs::temp_dir("subtitle-folder-queue");
-        let folder = work.join("episodes");
-        std::fs::create_dir(&folder).unwrap();
-        for name in [
-            "Wangan Midnight - 10 - Dogfight.mkv",
-            "Wangan Midnight - 02 - Blackbird.mkv",
-        ] {
-            let path = folder.join(name);
-            std::fs::hard_link(&sample, &path)
-                .or_else(|_| std::fs::copy(&sample, &path).map(|_| ()))
-                .unwrap();
-        }
-        let video = media::probe(sample).await.unwrap();
-        let track = video.preferred_track(false).unwrap();
-        let format = track.format.unwrap();
-        let source = media::extract(&video, track.index, format).await.unwrap();
-        let document = Document::parse(format, source).unwrap();
-        translate::seed_test_cues(&work, &document, SourceLanguage::English);
-
-        let job = SubtitleTranslator::default();
-        let stop = {
-            let mut session = job.lock();
-            session.folder = Some(Folder {
-                path: folder.clone(),
-                selected: None,
-                episodes: episodes::scan(&folder)
-                    .unwrap()
-                    .into_iter()
-                    .map(Episode::new)
-                    .collect(),
-            });
-            session.begin("Inspecting MKV…").unwrap()
-        };
-        let options = JobOptions {
-            root: &work,
-            budget: 0,
-            off_peak_only: true,
-            resume: true,
-        };
-        job.run_folder(vec![0, 1], stop, &options, true, true)
-            .await
-            .unwrap();
-        let mut session = job.lock();
-        assert_eq!(session.output_folder(), Some(folder.join("MYLE Output")));
-        let queue = session.folder.as_ref().unwrap();
-        assert_eq!(queue.selected, Some(1));
-        assert!(
-            queue.episodes[0]
-                .path
-                .ends_with("Wangan Midnight - 02 - Blackbird.mkv")
-        );
-        for episode in &queue.episodes {
-            assert!(episode.stage == Stage::Done);
-            let subtitle = &episode.output.as_ref().unwrap().original.path;
-            assert!(subtitle.is_file());
-            assert_eq!(
-                subtitle.parent(),
-                Some(folder.join("MYLE Output/Subtitles").as_path())
-            );
-            assert_eq!(episode.translation.unwrap().requests, 0);
-        }
-        session.select_episode(0).unwrap();
-        assert!(
-            session
-                .output
-                .as_ref()
-                .unwrap()
-                .original
-                .path
-                .ends_with("Wangan Midnight - 02 - Blackbird.el.ass")
-        );
-    }
-
-    #[tokio::test]
     #[ignore = "reads a local folder with the four Russian tracks and existing Greek exports"]
     async fn uses_full_russian_dialogue_and_recovers_existing_greek_exports() {
         let folder = PathBuf::from(
@@ -920,7 +738,7 @@ mod tests {
             let video = media::probe(path).await.unwrap();
             let track = video.preferred_track(true).unwrap();
             let format = track.format.unwrap();
-            let source = media::extract(&video, track.index, format).await.unwrap();
+            let source = media::extract(&video, track, &std::env::temp_dir()).await.unwrap();
             let document = Document::parse(format, source).unwrap();
             let existing =
                 media::published_subtitle_paths(&video.path, format).find(|path| path.is_file());

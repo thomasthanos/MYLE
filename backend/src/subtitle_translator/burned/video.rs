@@ -166,12 +166,12 @@ impl Source {
         Ok(Frames { child, out, bytes })
     }
 
-    /// Starts writing a part of the video with other pictures: its frames go to the sink.
-    pub fn write(&self, part: Part, whole: bool, clean: bool, subtitles: &Path, output: &Path) -> Result<Sink, String> {
+    /// Starts writing a part of the video with other pictures: its frames go to the sink. With
+    /// `subtitles` it is a video by itself, with its sound; without, a piece that is joined later.
+    pub fn write(&self, part: Part, clean: bool, subtitles: Option<&Path>, output: &Path) -> Result<Sink, String> {
         let times = &self.times[part.from..part.from + part.count];
-        // A part by itself begins at 0, the whole video where it always did.
-        let begins = if whole { 0 } else { times[0] };
-        let times: Vec<i64> = times.iter().map(|time| time - begins).collect();
+        // A part by itself begins at 0.
+        let times: Vec<i64> = times.iter().map(|time| time - times[0]).collect();
         let tags = [("color_primaries", &self.primaries), ("color_trc", &self.transfer)]
             .into_iter()
             .filter_map(|(name, value)| Some(format!(":{name}={}", value.as_ref()?)))
@@ -182,18 +182,15 @@ impl Source {
         std::fs::write(&script, graph).map_err(|error| error.to_string())?;
         let mut command = hidden(media::ffmpeg()?);
         command.args(["-hide_banner", "-loglevel", "error"]);
-        if whole {
-            command.arg("-copyts");
-        }
         command.args(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", &format!("{}x{}", self.size.width, self.size.height), "-framerate", "25", "-i", "pipe:0"]);
-        if !whole {
+        if let Some(subtitles) = subtitles {
             let seconds = (times[times.len() - 1] + 40) as f64 / 1000.0;
             command.args(["-ss", &format!("{:.4}", self.before(part.from)), "-t", &format!("{seconds:.3}")]);
+            command.arg("-i").arg(&self.path).arg("-i").arg(subtitles);
         }
-        command.arg("-i").arg(&self.path).arg("-i").arg(subtitles);
         command.arg("-/filter_complex").arg(script).args(["-map", "[out]"]);
-        self.rest(&mut command, 1, 2);
-        if !whole {
+        if subtitles.is_some() {
+            self.rest(&mut command, 1, Some(2));
             // Copied sound begins where the file can be entered, up to seconds before the first frame.
             command.args(["-c:a", "aac", "-b:a", "192k"]);
         }
@@ -219,11 +216,16 @@ impl Source {
         Ok(Sink { child, into: Some(into), said: Some(said) })
     }
 
-    /// The same video, untouched, with the subtitles beside it.
-    pub fn with_subtitles(&self, subtitles: &Path, output: &Path) -> Result<tokio::process::Command, String> {
+    /// The pieces of a new picture as one video, with everything the old one has besides.
+    pub fn joined(&self, pieces: &Path, subtitles: Option<&Path>, output: &Path) -> Result<tokio::process::Command, String> {
         let mut command = hidden(media::ffmpeg()?);
-        command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts", "-copyts", "-i"]).arg(&self.path).arg("-i").arg(subtitles).args(["-map", "0:V:0"]);
-        self.rest(&mut command, 0, 1);
+        command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-progress", "pipe:1", "-copyts"]);
+        command.args(["-itsoffset", &format!("{:.3}", self.times[0] as f64 / 1000.0), "-f", "concat", "-i"]).arg(pieces).arg("-i").arg(&self.path);
+        if let Some(subtitles) = subtitles {
+            command.arg("-i").arg(subtitles);
+        }
+        command.args(["-map", "0:v:0"]);
+        self.rest(&mut command, 1, subtitles.map(|_| 2));
         command.args(["-c:v", "copy", "-n"]).arg(output);
         Ok(command)
     }
@@ -231,8 +233,11 @@ impl Source {
     /// Everything but the picture: sound, the new subtitles first, chapters, and what an MKV had besides.
     /// A video that was cut can hold sound from before its beginning, marked for players to skip: it
     /// has to come along, or they skip as much of what follows.
-    fn rest(&self, command: &mut tokio::process::Command, original: u32, subtitles: u32) {
-        command.args(["-map", &format!("{original}:a?"), "-map", &format!("{subtitles}:s:0")]);
+    fn rest(&self, command: &mut tokio::process::Command, original: u32, subtitles: Option<u32>) {
+        command.args(["-map", &format!("{original}:a?")]);
+        if let Some(subtitles) = subtitles {
+            command.args(["-map", &format!("{subtitles}:s:0")]);
+        }
         if self.path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("mkv")) {
             command.args(["-map", &format!("{original}:s?"), "-map", &format!("{original}:t?")]);
         }
@@ -243,15 +248,12 @@ impl Source {
             &original.to_string(),
             "-c",
             "copy",
-            "-metadata:s:s:0",
-            "language=eng",
-            "-metadata:s:s:0",
-            "title=English, read from the picture",
-            "-disposition:s:0",
-            "default",
             "-avoid_negative_ts",
             "disabled",
         ]);
+        if subtitles.is_some() {
+            command.args(["-metadata:s:s:0", "language=eng", "-metadata:s:s:0", &format!("title={}", media::READ_TITLE), "-disposition:s:0", "default"]);
+        }
     }
 }
 
@@ -281,7 +283,8 @@ fn stamps(packets: &str) -> Result<Vec<i64>, String> {
 }
 
 /// The times without the slips some files have: frames at the time of the one
-/// before them, in a video that otherwise has a steady rate.
+/// before them. A video that has a steady rate otherwise gets it back; in another
+/// one they share the time until the next frame.
 fn steadied(stamps: &[i64]) -> Result<Vec<i64>, String> {
     if stamps.windows(2).all(|pair| pair[0] < pair[1]) {
         return Ok(stamps.to_vec());
@@ -290,7 +293,20 @@ fn steadied(stamps: &[i64]) -> Result<Vec<i64>, String> {
     let step = (stamps[stamps.len() - 1] as f64 - first) / (stamps.len() - 1) as f64;
     let steady: Vec<i64> = (0..stamps.len()).map(|frame| (first + frame as f64 * step).round() as i64).collect();
     let slipped = steady.iter().zip(stamps).all(|(steady, stamp)| (steady - stamp).abs() as f64 <= 2.5 * step);
-    if step >= 4.0 && slipped { Ok(steady) } else { Err("This video has several frames at the same time. Convert it to MKV first.".into()) }
+    if step >= 4.0 && slipped {
+        return Ok(steady);
+    }
+    let mut spread = stamps.to_vec();
+    let mut at = 0;
+    while at < stamps.len() {
+        let alike = stamps[at..].iter().take_while(|time| **time == stamps[at]).count();
+        let next = stamps.get(at + alike).copied().unwrap_or(stamps[at] + (step.round() as i64).max(1) * alike as i64);
+        for i in 0..alike {
+            spread[at + i] = stamps[at] + (next - stamps[at]) * i as i64 / alike as i64;
+        }
+        at += alike;
+    }
+    if spread.windows(2).all(|pair| pair[0] < pair[1]) { Ok(spread) } else { Err("This video has too many frames at the same time to be read.".into()) }
 }
 
 pub(super) struct Frames {
@@ -364,7 +380,8 @@ mod tests {
     fn frames_that_slipped_go_back_to_their_place() {
         assert_eq!(steadied(&[0, 0, 83, 125, 125, 208]).unwrap(), [0, 42, 83, 125, 166, 208]);
         assert_eq!(steadied(&[0, 40, 400, 440]).unwrap(), [0, 40, 400, 440], "a rate that changes stays");
-        assert!(steadied(&[0, 0, 0, 0, 0, 0, 0, 0, 400]).is_err());
+        assert_eq!(steadied(&[0, 0, 0, 0, 0, 0, 0, 0, 400, 402]).unwrap(), [0, 50, 100, 150, 200, 250, 300, 350, 400, 402]);
+        assert!(steadied(&[0, 0, 0, 0, 0, 2, 900]).is_err());
     }
 
     #[test]

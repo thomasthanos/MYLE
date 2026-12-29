@@ -171,7 +171,7 @@ pub(crate) fn ensure_room(folder: &Path, needed: u64, what: &str) -> Result<(), 
     }
     Ok(())
 }
-fn free_space(folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     // The nearest folder that exists: the target's own may be created later.
     let existing = folder.ancestors().find(|path| path.is_dir())?;

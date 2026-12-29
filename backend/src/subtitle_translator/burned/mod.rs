@@ -1,8 +1,9 @@
 //! Videos whose subtitles are part of the picture: reads them into a track the
 //! translator can use, and paints over them if the user wants them gone.
 
-mod models;
+pub(super) mod models;
 mod net;
+pub(super) mod pieces;
 mod read;
 pub(super) mod video;
 
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::watch;
 
-use super::{Progress, SubtitleTranslator, View, enhance, media, root, worker};
+use super::{Progress, SubtitleTranslator, View, media, root, worker};
 use myle_burned::lines::cover;
 use myle_burned::picture::{Frame, Request};
 use myle_burned::script::{self, Read};
@@ -32,11 +33,14 @@ const LEAD_SECONDS: f64 = 2.0;
 const OVERLAP_SECONDS: f64 = 12.0;
 /// Frames before and after a subtitle in which it may still be fading.
 const FADE: u32 = 8;
-const CANCELLED: &str = "Stopped. Nothing was saved.";
+const CANCELLED: &str = "Stopped. What is done is kept, and it goes on from there.";
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Options {
+    /// Read English subtitles in the picture into a track. Without, there are none to read.
+    #[serde(default = "yes")]
+    read: bool,
     /// Take them out of the picture as well.
     remove: bool,
     /// Clean the picture a little.
@@ -45,7 +49,21 @@ pub(crate) struct Options {
     preview_start: Option<f64>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 impl Options {
+    /// For a whole video.
+    pub(super) fn of(remove: bool, clean: bool) -> Self {
+        Self { read: true, remove, clean, preview_start: None }
+    }
+
+    /// Only to clean the picture of a video that has its words elsewhere.
+    pub(super) fn cleaning() -> Self {
+        Self { read: false, remove: false, clean: true, preview_start: None }
+    }
+
     /// Whether the picture changes, and not only what is beside it.
     fn new_picture(self) -> bool {
         self.remove || self.clean
@@ -63,7 +81,7 @@ pub(crate) struct Plan {
 
 fn chosen(state: &SubtitleTranslator) -> Result<PathBuf, String> {
     let session = state.lock();
-    session.picture.clone().or_else(|| session.video.as_ref().map(|video| video.path.clone())).ok_or_else(|| "Choose a video first.".into())
+    session.video.as_ref().map(|video| video.path.clone()).ok_or_else(|| "Choose a video first.".into())
 }
 
 #[tauri::command]
@@ -101,17 +119,16 @@ pub(crate) fn subtitle_translator_burned(state: State<'_, SubtitleTranslator>, o
                         None
                     }
                     Some(Ok(video)) => {
-                        session.picture = None;
                         session.folder = None;
-                        session.video = Some(video);
-                        session.output = None;
-                        session.enhancements = enhance::Exports::default();
+                        session.open(video);
                         session.notice = Some(format!("Read {} from the picture. They are ready to translate.", counted(done.count)));
                         None
                     }
                     Some(Err(error)) => Some(error),
                 }
             }
+            // Pieces are only kept of a whole new picture.
+            Err(error) if error == CANCELLED && (options.preview_start.is_some() || !options.new_picture()) => Some("Stopped. Nothing was changed.".into()),
             Err(error) => Some(error),
         };
         job.finish(error);
@@ -119,46 +136,104 @@ pub(crate) fn subtitle_translator_burned(state: State<'_, SubtitleTranslator>, o
     Ok(state.view())
 }
 
+/// How many places of a video are looked at to tell whether it has subtitles in its picture, and for how long.
+const GLANCES: usize = 16;
+const GLANCE_SECONDS: f64 = 3.0;
+
+/// Whether a video shows English subtitles, by a look at places all over it.
+pub(super) async fn glance(path: PathBuf, root: &Path, stop: watch::Receiver<bool>, progress: &(impl Fn(&str, f64) + Sync)) -> Result<bool, String> {
+    let label = "Looking for subtitles in the picture…";
+    progress(label, 0.0);
+    let source = Source::open(path).await?;
+    let reader = models::READER.get(root, &stop, |done| progress("Downloading the text reader…", done)).await?;
+    let (places, done) = (places(source.seconds(source.times.len() - 1)), AtomicUsize::new(0));
+    let size = looked(source.size);
+    tokio::task::block_in_place(|| {
+        let next = AtomicUsize::new(0);
+        let look = || -> Result<usize, String> {
+            let mut shown = 0;
+            while let Some(&start) = places.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let read = read_piece(&source, source.part(start, GLANCE_SECONDS), 0, size, &reader, &|| *stop.borrow(), &|| {})?;
+                shown += usize::from(!script::subtitles(&read).is_empty());
+                progress(label, (done.fetch_add(1, Ordering::Relaxed) + 1) as f64 / places.len() as f64);
+            }
+            Ok(shown)
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 4).clamp(1, 4));
+        let shown = std::thread::scope(|scope| {
+            let looks: Vec<_> = (0..threads).map(|_| scope.spawn(look)).collect();
+            looks.into_iter().map(|look| look.join().unwrap_or_else(|_| Err("The picture could not be looked at.".into()))).sum::<Result<usize, String>>()
+        })?;
+        // One alone is a sign or a title as a rule.
+        Ok(shown >= 2 || (places.len() < 4 && shown > 0))
+    })
+}
+
+/// Where a video of so many seconds is looked at: evenly, without its very beginning and end.
+fn places(duration: f64) -> Vec<f64> {
+    let count = ((duration / (2.0 * GLANCE_SECONDS)) as usize).clamp(1, GLANCES);
+    (0..count).map(|at| ((at as f64 + 0.5) / count as f64 * duration - GLANCE_SECONDS / 2.0).max(0.0)).collect()
+}
+
+#[cfg(not(test))]
+fn piece_seconds() -> f64 {
+    pieces::SECONDS
+}
+
+/// A trial of a short video wants short pieces.
+#[cfg(test)]
+fn piece_seconds() -> f64 {
+    std::env::var("MYLE_TEST_PIECE").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(pieces::SECONDS)
+}
+
 fn counted(count: usize) -> String {
     format!("{count} {}", if count == 1 { "subtitle" } else { "subtitles" })
 }
 
 #[derive(Debug)]
-struct Done {
-    path: PathBuf,
+pub(super) struct Done {
+    pub path: PathBuf,
     /// Where it begins in the video, in seconds.
     start: f64,
     count: usize,
 }
 
-async fn run(path: PathBuf, options: Options, root: &Path, stop: watch::Receiver<bool>, progress: &(impl Fn(&str, f64) + Sync)) -> Result<Done, String> {
+pub(super) async fn run(path: PathBuf, options: Options, root: &Path, stop: watch::Receiver<bool>, progress: &(impl Fn(&str, f64) + Sync)) -> Result<Done, String> {
+    let whole = options.preview_start.is_none();
+    let key = pieces::key(&media::fingerprint(&path).await?, options);
+    if let Some(path) = pieces::recall(root, &key).filter(|_| whole) {
+        return Ok(Done { path, start: 0.0, count: 0 });
+    }
     let source = Source::open(path).await?;
-    let reader = models::READER.get(root, &stop, |done| progress("Downloading the text reader…", done)).await?;
+    let reader = if options.read { Some(models::READER.get(root, &stop, |done| progress("Downloading the text reader…", done)).await?) } else { None };
     let painter = if options.remove { Some(models::PAINTER.get(root, &stop, |done| progress("Downloading the painter…", done)).await?) } else { None };
     let folder = media::output_folder(media::video_folder(&source.path)?);
     let scratch = media::Scratch::directory(&folder).map_err(|error| error.to_string())?;
     let finished = scratch.path.join("finished.mkv");
     let script = scratch.path.join("subtitles.ass");
-    let whole = options.preview_start.is_none();
+    let work = if whole && options.new_picture() { Some(pieces::Work::open(&folder, &key)?) } else { None };
     // The reading and painting block: they get this task's thread for themselves.
-    let (count, part) = tokio::task::block_in_place(|| {
+    let (count, part, parts) = tokio::task::block_in_place(|| {
         let stopped = || *stop.borrow();
         let share = match options {
+            Options { read: false, .. } => 0.0,
             Options { remove: true, .. } => 0.04,
             Options { clean: true, .. } => 0.4,
             _ => 0.95,
         };
         let look = |part: Part, label: &str| -> Result<_, String> {
-            let read = read_all(&source, part, &reader, &stopped, &|done| progress(label, done * share))?;
+            let Some(reader) = &reader else { return Ok((Vec::new(), Vec::new())) };
+            let read = read_all(&source, part, reader, &stopped, &|done| progress(label, done * share))?;
             let subtitles = script::subtitles(&read);
             Ok((read, subtitles))
         };
         let part = match options.preview_start {
-            Some(start) => place_of_preview(&source, start, |part, label| Ok(look(part, label)?.1.first().map(|subtitle| subtitle.first as usize)))?,
+            Some(start) if options.read => place_of_preview(&source, start, |part, label| Ok(look(part, label)?.1.first().map(|subtitle| subtitle.first as usize)))?,
+            Some(start) => source.part(start, PREVIEW_SECONDS),
             None => source.whole(),
         };
         let (read, subtitles) = look(part, "Reading the subtitles…")?;
-        if subtitles.is_empty() {
+        if options.read && subtitles.is_empty() {
             return Err("No English subtitles were found in the lower part of the picture.".to_string());
         }
         let begins = if whole { 0 } else { source.times[part.from] };
@@ -166,50 +241,62 @@ async fn run(path: PathBuf, options: Options, root: &Path, stop: watch::Receiver
         std::fs::write(&script, script::write(&subtitles, &times, source.size, !options.remove)).map_err(|error| error.to_string())?;
         if options.new_picture() {
             let covers = if options.remove { script::covers(&read, &subtitles) } else { Vec::new() };
-            let label = if options.remove { "Removing them from the picture…" } else { "Cleaning the picture…" };
-            draw(&source, part, whole, options.clean, &covers, painter.as_deref(), (&script, &finished), &stopped, &|done| progress(label, share + (0.99 - share) * done))?;
+            let label = if options.remove { "Taking them out of the picture…" } else { "Cleaning the picture…" };
+            let tell = |done: f64| progress(label, share + (0.99 - share) * done);
+            let mut net = painter.as_deref().map(|model| Net::load(model, true)).transpose()?;
+            let Some(work) = &work else {
+                draw(&source, part, options.clean, &covers, &mut net, (Some(&script), &finished), &stopped, &tell)?;
+                return Ok((subtitles.len(), part, Vec::new()));
+            };
+            let parts = pieces::cuts(&source, &covers, piece_seconds());
+            for (at, &piece) in parts.iter().enumerate() {
+                let (kept, writing) = work.piece(at);
+                let done = |more: f64| tell((piece.from as f64 + piece.count as f64 * more) / part.count as f64);
+                if !kept.is_file() {
+                    let _ = std::fs::remove_file(&writing);
+                    draw(&source, piece, options.clean, &pieces::within(&covers, piece), &mut net, (None, &writing), &stopped, &done)?;
+                    std::fs::rename(&writing, &kept).map_err(|error| error.to_string())?;
+                }
+                done(1.0);
+            }
+            return Ok((subtitles.len(), part, parts));
         }
-        Ok((subtitles.len(), part))
+        Ok((subtitles.len(), part, Vec::new()))
     })?;
-    if !options.new_picture() {
-        if !whole {
-            return Err("There is nothing to preview: the picture stays as it is.".into());
-        }
-        progress("Saving the video…", 0.96);
-        let mut stop = stop.clone();
-        let mut child = worker::spawn_export(source.with_subtitles(&script, &finished)?.stdin(std::process::Stdio::null())).map_err(|error| error.to_string())?;
-        let ended = tokio::select! {
-            biased;
-            _ = stop.wait_for(|stop| *stop) => None,
-            ended = child.wait() => Some(ended),
-        };
-        let Some(ended) = ended else {
-            let _ = child.kill().await;
-            return Err(CANCELLED.into());
-        };
-        let ended = ended.map_err(|error| error.to_string())?;
-        if !ended.success() {
-            return Err("The video could not be saved with its new subtitles.".into());
-        }
+    if let Some(work) = &work {
+        progress("Saving the video…", 0.99);
+        let list = work.list(&source, &parts)?;
+        media::run_told(source.joined(&list, options.read.then_some(&*script), &finished)?, &mut stop.clone(), |_| {}).await?;
     }
     if *stop.borrow() {
         return Err(CANCELLED.into());
     }
+    if !options.new_picture() {
+        if !whole {
+            return Err("There is nothing to preview: the picture stays as it is.".into());
+        }
+        // The video stays the one it is, and what was read goes beside it.
+        let text = std::fs::read_to_string(&script).map_err(|error| error.to_string())?;
+        media::save_read(&source.path, &text)?;
+        return Ok(Done { path: source.path, start: 0.0, count });
+    }
     let written = Source::open(finished.clone()).await?;
-    // An untouched picture keeps what the file said, a new one is steady.
-    let (times, expected) = if options.new_picture() { (&written.stamps, &source.times) } else { (&written.stamps, &source.stamps) };
+    let (times, expected) = (&written.stamps, &source.times);
     let expected = &expected[part.from..part.from + part.count];
     let begins = if whole { 0 } else { expected[0] };
     if times.len() != expected.len() || times.iter().zip(expected).any(|(a, b)| a.abs_diff(b - begins) > 2) {
         return Err(format!("The new video is not complete ({} of {} frames). Nothing was kept.", times.len(), expected.len()));
     }
-    let (destination, suffix) = match (whole, options.new_picture()) {
-        (false, _) => (folder.join("Previews"), ".clean.preview"),
-        (true, true) => (folder, ".clean"),
-        (true, false) => (folder, ".read"),
-    };
+    let (destination, suffix) = if whole { (folder, ".clean") } else { (folder.join("Previews"), ".clean.preview") };
     std::fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
-    Ok(Done { path: media::publish(&finished, &destination, &source.path, suffix, "mkv")?, start: source.seconds(part.from), count })
+    let path = media::publish(&finished, &destination, &source.path, suffix, "mkv")?;
+    if whole {
+        pieces::remember(root, &key, &path);
+    }
+    if let Some(work) = work {
+        work.delete();
+    }
+    Ok(Done { path, start: source.seconds(part.from), count })
 }
 
 /// Where a preview from `start` on is made: there if it shows a subtitle, or
@@ -318,18 +405,16 @@ fn read_piece(source: &Source, piece: Part, offset: u32, size: Size, model: &Pat
 fn draw(
     source: &Source,
     part: Part,
-    whole: bool,
     clean: bool,
     covers: &[(u32, u32, &Cover)],
-    model: Option<&Path>,
-    (script, output): (&Path, &Path),
+    net: &mut Option<Net>,
+    (script, output): (Option<&Path>, &Path),
     stopped: &(impl Fn() -> bool + Sync),
     progress: &impl Fn(f64),
 ) -> Result<(), String> {
-    let mut net = model.map(|model| Net::load(model, true)).transpose()?;
     let mut cleaner = Cleaner::new(source.colours(), source.size);
     let mut frames = source.frames(part, "format=yuv420p", Frame::bytes(source.size))?;
-    let mut sink = source.write(part, whole, clean, script, output)?;
+    let mut sink = source.write(part, clean, script, output)?;
     // Reading, looking ahead and writing go on while a frame is painted. Used frames go back to be filled again.
     let (read, painting) = sync_channel::<Batch>(1);
     let (painted, writing) = sync_channel::<Frame>(6);
@@ -430,18 +515,23 @@ mod tests {
     /// A look at a real video: `MYLE_TEST_VIDEO=<file>`, `MYLE_TEST_MODELS=<folder with models>`,
     /// `MYLE_TEST_START=<second>` for a preview from there or nothing for all of it,
     /// `MYLE_TEST_KEEP=1` to leave them in the picture and `MYLE_TEST_CLEAN=1` to clean it.
+    /// `MYLE_TEST_PIECE=<seconds>` is how long a piece is, and `MYLE_TEST_STOP=<percent>` stops it there.
     /// It writes beside the video, as MYLE does.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "reads a video of your own with the downloaded models"]
     async fn a_real_video_is_read_and_cleaned() {
         let var = |name: &str| std::env::var(name).ok();
-        let options = Options { remove: var("MYLE_TEST_KEEP").is_none(), clean: var("MYLE_TEST_CLEAN").is_some(), preview_start: var("MYLE_TEST_START").and_then(|start| start.parse().ok()) };
-        let (_sender, stop) = watch::channel(false);
+        let options = Options { read: var("MYLE_TEST_ONLY").is_none(), remove: var("MYLE_TEST_KEEP").is_none(), clean: var("MYLE_TEST_CLEAN").is_some(), preview_start: var("MYLE_TEST_START").and_then(|start| start.parse().ok()) };
+        let (sender, stop) = watch::channel(false);
+        let stops = var("MYLE_TEST_STOP").and_then(|at| at.parse().ok()).unwrap_or(f64::MAX);
         let begun = std::time::Instant::now();
         let last = std::sync::Mutex::new(String::new());
         let progress = |label: &str, done: f64| {
             let line = format!("{label} {:.0}%", done * 100.0);
             let mut last = last.lock().unwrap();
+            if done * 100.0 >= stops {
+                let _ = sender.send(true);
+            }
             if *last != line {
                 println!("{:6.1}s {line}", begun.elapsed().as_secs_f64());
                 *last = line;
@@ -449,6 +539,6 @@ mod tests {
         };
         let done = run(var("MYLE_TEST_VIDEO").expect("MYLE_TEST_VIDEO").into(), options, Path::new(&var("MYLE_TEST_MODELS").expect("MYLE_TEST_MODELS")), stop, &progress).await;
         println!("{:6.1}s {done:?}", begun.elapsed().as_secs_f64());
-        done.unwrap();
+        assert_eq!(done.is_err(), stops <= 100.0);
     }
 }

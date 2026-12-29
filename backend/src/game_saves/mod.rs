@@ -11,7 +11,7 @@ mod models;
 pub(crate) mod notice;
 mod parser;
 mod registry_copy;
-mod safety;
+pub(crate) mod safety;
 mod scan_cache;
 mod settings;
 mod state;

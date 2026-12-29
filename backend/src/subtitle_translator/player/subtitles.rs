@@ -71,6 +71,8 @@ fn greek(name: &str) -> Option<(&str, u8, u32)> {
         }
         let (kind, number) = match fields.next() {
             Some("reviewed") => (3, fields.next().map_or(Some(1), |n| n.parse().ok())?),
+            // Made from the newest of the others, with the look that was chosen.
+            Some("styled") => (4, 1),
             Some(number) => (2, number.parse().ok()?),
             None => (2, 1),
         };
@@ -111,6 +113,16 @@ fn names_another_language(name: &str) -> bool {
 /// The best subtitles for `video`: among MYLE's own, beside it, and in `also`,
 /// the folder the user last took some from.
 pub(super) fn find(video: &Path, also: Option<&Path>) -> Option<PathBuf> {
+    best(video, also, |_| true)
+}
+
+/// MYLE's newest translation of `video`, without a look: what the look is given to.
+pub(in super::super) fn plain(video: &Path) -> Option<PathBuf> {
+    let own = |path: &Path| path.parent().and_then(Path::parent).is_some_and(media::is_output_folder);
+    best(video, None, |(kind, ..)| matches!(kind, 2 | 3)).filter(|path| own(path))
+}
+
+fn best(video: &Path, also: Option<&Path>, wanted: impl Fn(&Rank) -> bool) -> Option<PathBuf> {
     let folder = video.parent()?;
     let names = Names::of(video)?;
     let original = folder.parent().filter(|_| media::is_output_folder(folder));
@@ -130,7 +142,7 @@ pub(super) fn find(video: &Path, also: Option<&Path>) -> Option<PathBuf> {
             entries.flatten().map(move |entry| (priority, entry.path()))
         })
         .filter_map(|(priority, path)| {
-            let rank = names.rank(&path)?;
+            let rank = names.rank(&path).filter(&wanted)?;
             path.is_file().then_some(((rank, Reverse(priority)), path))
         })
         .max()
@@ -157,7 +169,9 @@ mod tests {
         write(nested.join("Wangan Midnight - 08.el.reviewed.3.ass"));
         write(root.join("Wangan Midnight - 07 - Highway.srt"));
         let video = root.join("Wangan Midnight - 07 - Highway.mkv");
-        assert_eq!(find(&video, None), Some(reviewed));
+        assert_eq!(find(&video, None), Some(reviewed.clone()));
+        let styled = write(nested.join("Wangan Midnight - 07.el.styled.ass"));
+        assert_eq!((find(&video, None), plain(&video)), (Some(styled), Some(reviewed)));
         assert_eq!(find(&root.join("Wangan Midnight - 09.mkv"), None), None);
     }
 

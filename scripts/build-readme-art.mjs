@@ -42,7 +42,7 @@ const CARDS = [
   ["project-backups", "#6aa8ff", "archive", "Project Backups", ["Zips projects into Google Drive or", "Dropbox, checked twice, with a diff", "between any two backups."]],
   ["github-releases", "#ff7ad9", "rocket", "GitHub Releases", ["Commit, build and release: version", "files, notes, tag and upload, or the", "tag's Actions workflow."]],
   ["steam-automation", "#66e0ff", "bot", "Steam Automation", ["Library, card farming, idling,", "achievements and inventory in one place."]],
-  ["subtitle-translator", "#c6f062", "languages", "Subtitle Translator", ["Turns English MKV subtitles into Greek", "with DeepSeek."]],
+  ["subtitle-translator", "#c6f062", "languages", "Subtitle Translator", ["Greek subtitles for any video,", "with one button."]],
 ];
 
 function card([id, color, symbol, title, lines], index) {

@@ -34,3 +34,10 @@ test("a free game leads with its name and how long it lasts", () => {
   assert.deepEqual([view.title, view.text, view.page], ["PAYDAY 3", "Free weekend · ends in 1d\n2 more games are free", "Steam Game Helper"]);
   assert.equal(noticeView({ ...base, kind: "freeOnSteam", offer: { game: "X", endsAt: null, more: 0 } }, 0).text, "Free on Steam");
 });
+
+test("a finished video is told by its name, and one that stopped by what happened", () => {
+  const done = noticeView({ ...base, kind: "videoReady", title: "Demon Slayer" }, 0);
+  assert.deepEqual([done.page, done.tone, done.title], ["AI Subtitle Translator", "good", "Demon Slayer"]);
+  const stopped = noticeView({ ...base, kind: "videoReady", title: "Demon Slayer", error: "The drive is full." }, 0);
+  assert.deepEqual([stopped.tone, stopped.text], ["bad", "The drive is full."]);
+});

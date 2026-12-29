@@ -12,7 +12,7 @@ export function sample(query: URLSearchParams): NoticeData {
     error: null,
     at: now,
     offer: { game: "Dying Light 2 Stay Human", endsAt: now + 90_000, more: 2, label: "Free weekend", cover: query.get("cover") },
-    title: "Hades II",
+    title: kind === "videoReady" ? "Demon Slayer: The Full Movie" : "Hades II",
     questCount: 1,
     navy: query.has("navy"),
   };

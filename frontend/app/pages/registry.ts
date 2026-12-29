@@ -75,7 +75,7 @@ const defs = [
     description: "Your Steam library, card farming, idling, achievements and inventory, in one place." },
   { id: "subtitle-translator", label: "AI Subtitle Translator", group: "owner", icon: IconSubtitleTranslator, ownerOnly: true, numbered: false,
     outline: "panes", load: () => import("./subtitle-translator/SubtitleTranslator.svelte"),
-    description: "Translate English MKV subtitles to Greek with DeepSeek." },
+    description: "Greek subtitles for any video, with one button." },
   { id: "settings", label: "Settings", group: "bottom", icon: IconSettings,
     outline: "board", load: () => import("./settings/Settings.svelte"),
     description: "Your account, how MYLE looks and starts, and its updates." },

@@ -4,6 +4,7 @@
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import CheckCheck from "@lucide/svelte/icons/check-check";
+  import Captions from "@lucide/svelte/icons/captions";
   import Gift from "@lucide/svelte/icons/gift";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
@@ -13,7 +14,7 @@
   import { sample } from "./samples";
   import { noticeView, type NoticeData } from "./view";
 
-  const ICONS = { backedUp: ArchiveRestore, nothingNew: CheckCheck, failed: TriangleAlert, freeOnSteam: Gift, questDone: Sparkles, questSignedOut: TriangleAlert };
+  const ICONS = { backedUp: ArchiveRestore, nothingNew: CheckCheck, failed: TriangleAlert, freeOnSteam: Gift, questDone: Sparkles, questSignedOut: TriangleAlert, videoReady: Captions };
   const LEAVE_MS = 240;
 
   let notice = $state.raw<NoticeData | null>(null);

@@ -73,6 +73,8 @@ fn page_asked(args: &[String]) -> Option<&'static str> {
         Some("game-saves")
     } else if args.iter().any(|a| a == game_saves::notice::OPEN_STEAM_HELPER_FLAG) {
         Some("steam-helper")
+    } else if args.iter().any(|a| a == game_saves::notice::OPEN_SUBTITLES_FLAG) {
+        Some("subtitle-translator")
     } else if args.iter().any(|a| a == "--open-system-cleaner") {
         Some("system-cleaner")
     } else {
@@ -306,13 +308,21 @@ pub fn run() {
             subtitle_translator::subtitle_translator_import,
             subtitle_translator::queue::subtitle_translator_import_folder,
             subtitle_translator::queue::subtitle_translator_pick_episode,
-            subtitle_translator::queue::subtitle_translator_run_folder,
             subtitle_translator::queue::subtitle_translator_rename_folder,
             subtitle_translator::audio::subtitle_translator_spoken,
-            subtitle_translator::subtitle_translator_translate,
+            subtitle_translator::make::subtitle_translator_make,
+            subtitle_translator::make::subtitle_translator_still,
+            subtitle_translator::make::subtitle_translator_frame,
+            subtitle_translator::make::subtitle_translator_cost,
+            subtitle_translator::subtitle_translator_export,
+            subtitle_translator::subtitle_translator_dress,
+            subtitle_translator::subtitle_translator_edit,
+            subtitle_translator::series::subtitle_translator_names,
+            subtitle_translator::series::subtitle_translator_set_names,
+            subtitle_translator::resume::subtitle_translator_continue,
+            subtitle_translator::resume::subtitle_translator_forget,
             subtitle_translator::subtitle_translator_cues,
             subtitle_translator::subtitle_translator_recheck,
-            subtitle_translator::subtitle_translator_burn,
             subtitle_translator::subtitle_translator_cancel,
             subtitle_translator::subtitle_translator_show_file,
             subtitle_translator::subtitle_translator_open_output,

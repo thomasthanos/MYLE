@@ -68,9 +68,8 @@ pub(super) fn watch_key(path: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    let source = enhanced_source(&stem)
-        .or_else(|| stem.rsplit_once(".el.burned").map(|(source, _)| source))
-        .unwrap_or(&stem);
+    let source = stem.rsplit_once(".el.burned").map_or(stem.as_str(), |(source, _)| source);
+    let source = source_stem(source);
     if let Some(name) = episode_name(Path::new(&format!("{source}.mkv")))
         && !matches!(name.series.as_str(), "episode" | "ep")
     {
@@ -94,9 +93,10 @@ pub(super) fn short_path(path: &Path) -> Option<PathBuf> {
         season,
         number,
     } = episode_name(path)?;
+    let kind = path.extension()?.to_str()?;
     let name = match season {
-        Some(season) => format!("{series} - S{season:02}E{number:02}.mkv"),
-        None => format!("{series} - {number:02}.mkv"),
+        Some(season) => format!("{series} - S{season:02}E{number:02}.{kind}"),
+        None => format!("{series} - {number:02}.{kind}"),
     };
     let output = path.with_file_name(name);
     (!path
@@ -144,16 +144,28 @@ pub(super) fn is_burned(stem: &str) -> bool {
 }
 
 fn generated_video(stem: &str) -> bool {
-    is_burned(stem) || enhanced_source(&stem.to_lowercase()).is_some()
+    let lower = stem.to_lowercase();
+    is_burned(stem) || enhanced_source(&lower).is_some() || made_source(&lower).is_some()
 }
 
-/// The name of the episode `stem` was enhanced from, or `stem` itself.
+/// The name of the episode `stem` was made from, by an enhancement or by a work
+/// on its picture, or `stem` itself.
 pub(super) fn source_stem(stem: &str) -> &str {
     let lower = stem.to_lowercase();
-    // What an enhancement adds is plain ASCII: as long in either case.
-    enhanced_source(&lower)
-        .and_then(|source| stem.get(..stem.len().checked_sub(lower.len() - source.len())?))
-        .unwrap_or(stem)
+    let mut source = lower.as_str();
+    while let Some(shorter) = enhanced_source(source).or_else(|| made_source(source)) {
+        source = shorter;
+    }
+    // What MYLE adds is plain ASCII: as long in either case.
+    stem.len().checked_sub(lower.len() - source.len()).and_then(|length| stem.get(..length)).unwrap_or(stem)
+}
+
+/// What a video was made from whose subtitles were read (`.read`), whose picture
+/// was cleaned (`.clean`), or that was given a Greek track (`.greek`).
+fn made_source(stem: &str) -> Option<&str> {
+    let (rest, last) = stem.rsplit_once('.')?;
+    let (source, kind) = if !last.is_empty() && last.bytes().all(|c| c.is_ascii_digit()) { rest.rsplit_once('.')? } else { (rest, last) };
+    (matches!(kind, "read" | "clean" | "greek") && !source.is_empty()).then_some(source)
 }
 
 /// A series (however its words are separated), a season and a number.
@@ -241,9 +253,7 @@ pub(super) fn scan(folder: &Path) -> Result<Vec<PathBuf>, String> {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
         if entry.file_type().is_ok_and(|kind| kind.is_file())
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
+            && super::known_kind(&path)
             && (include_exports
                 || !path
                     .file_stem()
@@ -310,7 +320,7 @@ pub(super) fn rename_episode(from: &Path, to: &Path) -> Result<Vec<(PathBuf, Pat
             let is_sidecar = if directory == folder {
                 matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt" | "idx" | "sub")
             } else {
-                tail.starts_with(".el.") && matches!(ext.as_str(), "srt" | "ass")
+                (tail.starts_with(".el.") && matches!(ext.as_str(), "srt" | "ass")) || tail == ".heard.srt"
             };
             let is_export = ext == "mkv"
                 && path

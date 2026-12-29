@@ -26,6 +26,8 @@ pub(super) struct Cue {
     start: usize,
     end: usize,
     pub time: String,
+    /// When it comes, and for how long.
+    pub begin: f64,
     pub seconds: f64,
     pub masked: String,
     marks: Vec<String>,
@@ -151,6 +153,11 @@ impl Document {
         Ok(output)
     }
 
+    /// A cue's text with everything its format has in it.
+    pub fn raw(&self, cue: &Cue) -> &str {
+        &self.source[cue.start..cue.end]
+    }
+
     pub fn recover_translations(&self, existing: String) -> Option<Vec<String>> {
         let existing = Self::parse(self.format, existing).ok()?;
         let texts: Vec<_> = existing.cues.into_iter().map(|cue| cue.masked).collect();
@@ -185,6 +192,7 @@ impl Cue {
             start: position,
             end: position + text.len(),
             time: format!("{start} → {end}"),
+            begin,
             seconds: finish - begin,
             masked,
             marks,
@@ -201,6 +209,19 @@ impl Cue {
 
     pub fn restore(&self, format: Format, text: &str) -> Result<String, String> {
         self.replace_marks(format, text, true)
+    }
+
+    /// Its marks are only line breaks, or stand before or after all of the words: they
+    /// find their places in a translation that came back without them.
+    pub fn has_simple_marks(&self) -> bool {
+        let mut rest = self.masked.as_str();
+        let mut before = 0;
+        self.marks.iter().enumerate().all(|(i, mark)| {
+            let Some((words, after)) = rest.split_once(&format!("[[M{i}]]")) else { return false };
+            before += words.trim().len();
+            rest = after;
+            is_spacing_mark(mark) || before == 0 || visible_length(self.marks.iter().enumerate().fold(after.to_owned(), |text, (at, _)| text.replace(&format!("[[M{at}]]"), "")).trim()) == 0
+        })
     }
 
     pub fn format_plain(&self, format: Format, text: &str) -> Option<String> {
@@ -387,6 +408,14 @@ fn mask(format: Format, mut text: &str) -> (String, Vec<String>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_marks_whose_place_is_plain_are_put_back_without_asking() {
+        let text = "1\n00:00:01,000 --> 00:00:02,000\n<i>One line\nand another</i>\n\n2\n00:00:03,000 --> 00:00:04,000\nI <i>really</i> mean it\n\n3\n00:00:05,000 --> 00:00:06,000\nPlain\n\n";
+        let document = Document::parse(Format::Srt, text.into()).unwrap();
+        assert_eq!(document.cues.iter().map(Cue::has_simple_marks).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(document.cues[0].format_plain(Format::Srt, "Μία γραμμή κι άλλη μία").unwrap(), "[[M0]]Μία γραμμή[[M1]]κι άλλη μία[[M2]]");
+    }
 
     #[test]
     fn ass_replaces_only_text_and_preserves_overlapping_cues_and_tags() {

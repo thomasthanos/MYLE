@@ -14,6 +14,8 @@ pub const OPEN_FLAG: &str = "--open-game-saves";
 pub const OPEN_STEAM_HELPER_FLAG: &str = "--open-steam-helper";
 /// The same, for the Discord Quests page.
 pub const OPEN_DISCORD_QUESTS_FLAG: &str = "--open-discord-quests";
+/// The same, for AI Subtitle Translator.
+pub const OPEN_SUBTITLES_FLAG: &str = "--open-subtitle-translator";
 pub const LABEL: &str = "game-saves-notice";
 /// The card (400 × 144) and the room its shadow needs around it, which is also its distance from
 /// the work area's edges (above the taskbar). The same numbers as in `Notice.svelte`.
@@ -32,6 +34,8 @@ pub enum NoticeKind {
     QuestDone,
     /// Discord ended the sign-in Auto-Pilot was using.
     QuestSignedOut,
+    /// AI Subtitle Translator has finished a video, or could not.
+    VideoReady,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +122,11 @@ impl Notice {
     #[allow(dead_code)]
     pub fn quests_signed_out(at: u64) -> Self {
         Self::new(NoticeKind::QuestSignedOut, at)
+    }
+    /// A long work on a video, or on a folder of them, is over.
+    pub fn video(name: &str, result: Result<String, String>, at: u64) -> Self {
+        let name = name.chars().take(80).collect();
+        Self { title: Some(name), error: result.err().map(|error| error.chars().take(200).collect()), ..Self::new(NoticeKind::VideoReady, at) }
     }
     fn encode(&self) -> Option<String> {
         serde_json::to_vec(self).ok().map(|json| URL_SAFE_NO_PAD.encode(json))
@@ -213,6 +222,7 @@ pub fn open_flag_for(kind: NoticeKind) -> &'static str {
     match kind {
         NoticeKind::FreeOnSteam => OPEN_STEAM_HELPER_FLAG,
         NoticeKind::QuestDone | NoticeKind::QuestSignedOut => OPEN_DISCORD_QUESTS_FLAG,
+        NoticeKind::VideoReady => OPEN_SUBTITLES_FLAG,
         NoticeKind::BackedUp | NoticeKind::NothingNew | NoticeKind::Failed => OPEN_FLAG,
     }
 }

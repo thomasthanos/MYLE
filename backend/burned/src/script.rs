@@ -34,7 +34,7 @@ pub struct Subtitle {
     /// It stood after a note: somebody sings.
     pub sung: bool,
     pub area: Area,
-    sure: f32,
+    pub sure: f32,
 }
 
 /// The same subtitle again within so many frames is one that something interrupted.

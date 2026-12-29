@@ -1,6 +1,6 @@
 mod engine;
 mod pointer;
-mod subtitles;
+pub(super) mod subtitles;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -358,12 +358,7 @@ pub(crate) async fn subtitle_translator_player_open(
                     .output
                     .as_ref()
                     .map(|output| {
-                        output
-                            .reviewed
-                            .as_ref()
-                            .unwrap_or(&output.original)
-                            .path
-                            .clone()
+                        output.shown(output.newest()).to_owned()
                     })
                     .filter(|file| file.is_file())
                     .or_else(|| subtitles::find(&session.video.as_ref()?.path, None))
@@ -384,7 +379,7 @@ pub(crate) async fn subtitle_translator_player_open(
                 .transpose()?;
             let selected = selection.as_ref().zip(output);
             if let Some((selection, output)) =
-                selected.filter(|(selection, _)| matches!(selection.version, ResultKind::Burned))
+                selected.filter(|(selection, _)| matches!(selection.version, ResultKind::Burned | ResultKind::Carried))
             {
                 (
                     vec![output.path(selection.version)?.to_owned()],
@@ -394,7 +389,7 @@ pub(crate) async fn subtitle_translator_player_open(
                 )
             } else {
                 let subtitle = selected
-                    .map(|(selection, output)| output.path(selection.version).map(Path::to_owned))
+                    .map(|(selection, output)| output.path(selection.version).map(|_| output.shown(selection.version).to_owned()))
                     .transpose()?;
                 let (paths, index) = if let Some(folder) = &session.folder {
                     folder.playback()

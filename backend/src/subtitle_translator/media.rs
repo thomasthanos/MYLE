@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
 
-use super::{Encoding, audio::Spoken, SourceLanguage, document::Format, worker};
+use super::{Encoding, audio::Spoken, SourceLanguage, document::Format, style::Look, worker};
 use crate::apps::process::hidden;
 
 const PROBE_FIELDS: &str = "format=duration:stream=index,codec_type,codec_name,extradata_size,width,height:stream_tags=language,title:stream_disposition=default,forced,attached_pic";
@@ -27,18 +27,38 @@ pub(super) struct Track {
     pub format: Option<Format>,
     pub forced: bool,
     default: bool,
+    /// A file beside the video, and not a part of it.
+    pub file: Option<PathBuf>,
 }
 
+/// Files beside a video are counted from here on: no video has so many streams.
+const FILES_FROM: u32 = 1000;
+
+/// What a track is called that was read from a picture.
+pub(super) const READ_TITLE: &str = "English, read from the picture";
+
 impl Track {
+    pub fn was_read(&self) -> bool {
+        self.title == READ_TITLE
+    }
+
+    /// Whether it has a look that its makers gave it.
+    pub fn has_own_look(&self) -> bool {
+        self.format == Some(Format::Ass) && !self.was_read()
+    }
+
     pub fn source_language(&self) -> Option<SourceLanguage> {
         let tag = self.language.trim().to_ascii_lowercase();
         match tag.split(['-', '_']).next()? {
             "en" | "eng" => Some(SourceLanguage::English),
             "ru" | "rus" => Some(SourceLanguage::Russian),
+            "ja" | "jpn" | "jp" => Some(SourceLanguage::Japanese),
             "" | "und" => {
                 let title = self.title.to_lowercase();
                 if title.contains("english") {
                     Some(SourceLanguage::English)
+                } else if title.contains("japanese") || title.contains("日本") {
+                    Some(SourceLanguage::Japanese)
                 } else {
                     title
                         .split(|c: char| !c.is_alphabetic())
@@ -87,10 +107,14 @@ pub(super) struct Video {
     pub size: Option<ImageSize>,
     pub tracks: Vec<Track>,
     pub spoken: Spoken,
+    /// The sound to listen to, as its number in the file: Japanese if there is any.
+    pub sound: Option<(u32, Spoken)>,
     fonts: Vec<(u32, &'static str)>,
+    /// Everything that is attached, fonts or not.
+    fonts_count: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct ImageSize {
     pub width: u32,
     pub height: u32,
@@ -186,7 +210,7 @@ pub(super) fn ffmpeg() -> Result<PathBuf, String> {
     })
 }
 
-async fn fingerprint(path: &Path) -> Result<String, String> {
+pub(super) async fn fingerprint(path: &Path) -> Result<String, String> {
     let mut file = tokio::fs::File::open(path).await.map_err(error)?;
     let size = file.metadata().await.map_err(error)?.len();
     let sample = size.min(65536);
@@ -203,6 +227,100 @@ async fn fingerprint(path: &Path) -> Result<String, String> {
     Ok(crate::download::to_hex(&hash.finalize()))
 }
 
+/// The subtitle files that belong to a video: beside it, or among those MYLE made for it.
+pub(super) fn beside(video: &Path) -> Vec<Track> {
+    let Some((folder, stem)) = video.parent().zip(video.file_stem().and_then(|stem| stem.to_str())) else { return Vec::new() };
+    let stem = stem.to_lowercase();
+    let folders = std::iter::once(folder.to_owned()).chain(output_locations(folder).map(|folder| folder.join("Subtitles")));
+    let mut files: Vec<PathBuf> = folders
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
+        .filter(|path| {
+            let name = path.file_stem().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+            path.is_file() && name.strip_prefix(&stem).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    files.into_iter().filter_map(|path| side_file(&stem, path)).enumerate().map(|(at, track)| Track { index: FILES_FROM + at as u32, ..track }).collect()
+}
+
+/// A subtitle file as a track, unless it is Greek already or of no use.
+fn side_file(stem: &str, path: PathBuf) -> Option<Track> {
+    let format = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "srt" => Format::Srt,
+        "ass" | "ssa" => Format::Ass,
+        _ => return None,
+    };
+    let name = path.file_stem()?.to_str()?.to_lowercase();
+    let said: Vec<&str> = name.get(stem.len()..)?.split('.').filter(|part| !part.is_empty()).collect();
+    if said.iter().any(|part| matches!(*part, "el" | "ell" | "gre" | "gr" | "greek")) {
+        return None;
+    }
+    let language = said
+        .iter()
+        .find_map(|part| match *part {
+            "en" | "eng" | "english" => Some("eng"),
+            "ru" | "rus" | "russian" => Some("rus"),
+            "ja" | "jpn" | "jp" | "japanese" => Some("jpn"),
+            _ => None,
+        })
+        .map_or_else(|| language_of(&read_text(&path).ok()?), Some)?;
+    Some(Track {
+        index: FILES_FROM,
+        title: if said == ["read"] { READ_TITLE.into() } else { path.file_name()?.to_string_lossy().into_owned() },
+        language: language.into(),
+        codec: "file".into(),
+        format: Some(format),
+        forced: said.contains(&"forced"),
+        default: false,
+        file: Some(path),
+    })
+}
+
+/// The language a text is written in, by its letters. None for Greek: there is nothing to do.
+fn language_of(text: &str) -> Option<&'static str> {
+    let count = |of: fn(&char) -> bool| text.chars().take(200_000).filter(of).count();
+    let greek = count(|c| matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}'));
+    let kana = count(|c| matches!(c, '\u{3040}'..='\u{30ff}'));
+    let cyrillic = count(|c| matches!(c, '\u{400}'..='\u{4ff}'));
+    let latin = count(char::is_ascii_alphabetic);
+    [("", greek), ("jpn", kana * 3), ("rus", cyrillic), ("eng", latin)].into_iter().max_by_key(|(_, count)| *count).filter(|(language, count)| *count > 20 && !language.is_empty()).map(|(language, _)| language)
+}
+
+/// Reads a text file as whoever wrote it meant it: UTF-8, UTF-16, or the old Western and Cyrillic pages.
+pub(super) fn read_text(path: &Path) -> Result<String, String> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    if std::fs::metadata(path).map_err(error)?.len() > LIMIT {
+        return Err("This subtitle file is too large.".into());
+    }
+    let bytes = std::fs::read(path).map_err(error)?;
+    let wide = |of: fn([u8; 2]) -> u16| String::from_utf16_lossy(&bytes[2..].as_chunks::<2>().0.iter().map(|pair| of(*pair)).collect::<Vec<u16>>());
+    Ok(match bytes.as_slice() {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8(bytes).unwrap_or_else(|wrong| {
+            let bytes = wrong.into_bytes();
+            let letters = bytes.iter().filter(|byte| byte.is_ascii_alphabetic()).count();
+            let cyrillic = bytes.iter().filter(|byte| **byte >= 0xc0).count() > letters;
+            bytes
+                .into_iter()
+                .map(|byte| match byte {
+                    0xc0.. if cyrillic => char::from_u32(0x410 + u32::from(byte) - 0xc0).unwrap_or('?'),
+                    0xa8 if cyrillic => 'Ё',
+                    0xb8 if cyrillic => 'ё',
+                    0x91 | 0x92 => '’',
+                    0x93 | 0x94 => '"',
+                    0x85 => '…',
+                    0x96 | 0x97 => '–',
+                    _ => char::from(byte),
+                })
+                .collect()
+        }),
+    })
+}
+
 /// The language a video is spoken in, without the rest of what `probe` reads.
 pub(super) async fn spoken(path: &Path) -> Result<Spoken, String> {
     Ok(inspect(path).await?.spoken())
@@ -211,21 +329,11 @@ pub(super) async fn spoken(path: &Path) -> Result<Spoken, String> {
 async fn inspect(path: &Path) -> Result<Probe, String> {
     let ffprobe = ffmpeg_tool("ffprobe.exe")
         .ok_or("ffprobe was not found. Install FFmpeg from Install & Update Apps.")?;
-    if !path.is_absolute()
-        || !path.is_file()
-        || !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
-    {
-        return Err("Choose a local MKV video.".into());
-    }
+    let path = super::local_video(path.to_owned())?;
     let mut command = hidden(ffprobe);
+    command.args(["-v", "error"]).args(container(&path));
     command
         .args([
-            "-v",
-            "error",
-            "-f",
-            "matroska",
             "-protocol_whitelist",
             "file",
             "-show_entries",
@@ -235,17 +343,13 @@ async fn inspect(path: &Path) -> Result<Probe, String> {
             "-i",
         ])
         .arg(path);
-    let bytes = capture(command, 1024 * 1024, "Inspecting this MKV").await?;
+    let bytes = capture(command, 1024 * 1024, "Inspecting this video").await?;
     serde_json::from_slice(&bytes).map_err(error)
 }
 
-/// Whether this is a video FFmpeg can read, of any kind.
-pub(super) async fn has_picture(path: &Path) -> Result<(), String> {
-    ffmpeg()?;
-    let mut command = hidden(ffmpeg_tool("ffprobe.exe").ok_or("ffprobe was not found. Install FFmpeg from Install & Update Apps.")?);
-    command.args(["-v", "error", "-protocol_whitelist", "file", "-select_streams", "V:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", "-i"]).arg(path);
-    let bytes = capture(command, 64 * 1024, "Inspecting this video").await?;
-    if bytes.starts_with(b"video") { Ok(()) } else { Err("This file has no video in it.".into()) }
+/// An MKV is only ever read as one; for the other kinds FFmpeg looks what they are.
+fn container(path: &Path) -> &'static [&'static str] {
+    if path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("mkv")) { &["-f", "matroska"] } else { &[] }
 }
 
 pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
@@ -253,11 +357,13 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
     let probe = inspect(&path).await?;
     let fingerprint = fingerprint(&path).await?;
     let spoken = probe.spoken();
+    let sounds = probe.streams.iter().filter(|stream| stream.codec_type == "audio");
+    let sound = sounds.map(|stream| (stream.index, Spoken::of(std::iter::once((stream.tags.language.as_str(), stream.tags.title.as_str()))))).min_by_key(|(index, spoken)| (*spoken != Spoken::Japanese, *index));
     let stream = probe
         .streams
         .iter()
         .find(|stream| stream.codec_type == "video" && stream.disposition.attached_pic == 0)
-        .ok_or("This MKV has no video stream.")?;
+        .ok_or("This file has no video in it.")?;
     let size = stream
         .width
         .zip(stream.height)
@@ -271,11 +377,13 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
         .unwrap_or_default();
     let mut tracks = Vec::new();
     let mut fonts = Vec::new();
+    let fonts_count = probe.streams.iter().filter(|stream| stream.codec_type == "attachment").count();
     for stream in probe.streams {
         if stream.codec_type == "subtitle" {
             let format = match stream.codec_name.as_str() {
                 "ass" | "ssa" => Some(Format::Ass),
-                "subrip" => Some(Format::Srt),
+                // Those of an MP4 and of the web are made into SubRip on the way out.
+                "subrip" | "mov_text" | "webvtt" => Some(Format::Srt),
                 _ => None,
             };
             tracks.push(Track {
@@ -286,6 +394,7 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
                 format,
                 forced: stream.disposition.forced != 0,
                 default: stream.disposition.default != 0,
+                file: None,
             });
         } else if stream.codec_type == "attachment"
             && stream.extradata_size.is_some_and(|n| n <= 8 * 1024 * 1024)
@@ -298,6 +407,7 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
             }
         }
     }
+    tracks.extend(beside(&path));
     Ok(Video {
         path,
         fingerprint,
@@ -305,7 +415,9 @@ pub(super) async fn probe(path: PathBuf) -> Result<Video, String> {
         size,
         tracks,
         spoken,
+        sound,
         fonts,
+        fonts_count,
     })
 }
 
@@ -321,38 +433,36 @@ impl Video {
 
     pub async fn verify(&self) -> Result<(), String> {
         if fingerprint(&self.path).await? != self.fingerprint {
-            return Err("The video has changed since import. Import it again.".into());
+            return Err("This video has changed since it was opened. Choose it again.".into());
         }
         Ok(())
     }
 }
 
-pub(super) async fn extract(video: &Video, track: u32, format: Format) -> Result<String, String> {
+/// The text of a track, as its format has it.
+pub(super) async fn extract(video: &Video, track: &Track, work: &Path) -> Result<String, String> {
+    let format = track.format.ok_or("This track has no text in it.")?;
     video.verify().await?;
     let mut command = hidden(ffmpeg()?);
-    command
-        .args([
-            "-nostdin",
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file,pipe",
-            "-f",
-            "matroska",
-            "-copyts",
-            "-start_at_zero",
-            "-i",
-        ])
-        .arg(&video.path)
-        .args([
-            "-map",
-            &format!("0:{track}"),
-            "-c:s",
-            "copy",
-            "-f",
-            format.extension(),
-            "pipe:1",
-        ]);
+    command.args(["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe"]);
+    let _written;
+    if let Some(file) = &track.file {
+        let text = read_text(file)?;
+        if format == Format::Ass {
+            return Ok(text);
+        }
+        // Files from anywhere are not always as strict as FFmpeg writes them.
+        let scratch = Scratch::directory(work).map_err(error)?;
+        let plain = scratch.path.join("beside.srt");
+        std::fs::write(&plain, text).map_err(error)?;
+        command.args(["-f", "srt", "-i"]).arg(plain);
+        _written = scratch;
+    } else {
+        command.args(container(&video.path)).args(["-copyts", "-start_at_zero", "-i"]).arg(&video.path);
+        command.args(["-map", &format!("0:{}", track.index)]);
+    }
+    let native = track.file.is_none() && !matches!(track.codec.as_str(), "mov_text" | "webvtt");
+    command.args(["-c:s", if native { "copy" } else { "srt" }, "-f", format.extension(), "pipe:1"]);
     let bytes = capture(command, 8 * 1024 * 1024, "Extracting the subtitle track").await?;
     String::from_utf8(bytes).map_err(error)
 }
@@ -590,10 +700,68 @@ pub(super) fn save_subtitles(
     publish(
         &stage.path,
         &folder,
-        video,
+        &source_name(video),
         if reviewed { ".el.reviewed" } else { ".el" },
         format.extension(),
     )
+}
+
+/// A video as it was called before MYLE worked on its picture: subtitles are the same for both.
+fn source_name(video: &Path) -> PathBuf {
+    let stem = video.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    video.with_file_name(format!("{}.mkv", super::episodes::source_stem(&stem)))
+}
+
+/// Saves what was read from a picture, where it is found as a track of the video.
+pub(super) fn save_read(video: &Path, text: &str) -> Result<PathBuf, String> {
+    let folder = subtitles_folder(video_folder(video)?);
+    std::fs::create_dir_all(&folder).map_err(error)?;
+    let path = folder.join(format!("{}.read.ass", video.file_stem().unwrap_or_default().to_string_lossy()));
+    crate::game_saves::atomic::write(&path, text.as_bytes())?;
+    Ok(path)
+}
+
+pub(super) fn styled_path(video: &Path) -> Result<PathBuf, String> {
+    let name = source_name(video);
+    Ok(subtitles_folder(video_folder(video)?).join(format!("{}.el.styled.ass", name.file_stem().unwrap_or_default().to_string_lossy())))
+}
+
+/// Saves the lines with their look, in place of what was there: it can be made again from the plain file.
+pub(super) fn save_styled(video: &Path, text: &str) -> Result<PathBuf, String> {
+    let path = styled_path(video)?;
+    std::fs::create_dir_all(video_folder(&path)?).map_err(error)?;
+    // Its time tells whether a video was made of it as it is.
+    if std::fs::read(&path).map_or(true, |there| there != text.as_bytes()) {
+        crate::game_saves::atomic::write(&path, text.as_bytes())?;
+    }
+    Ok(path)
+}
+
+/// The newest video that was made of `video` with the lines as they are in `styled`.
+pub(super) fn made_with(video: &Path, suffix: &str, styled: &Path) -> Option<PathBuf> {
+    let since = styled.metadata().ok()?.modified().ok()?;
+    let start = format!("{}{suffix}.", video.file_stem()?.to_str()?);
+    let numbered = |name: &str| name.strip_prefix(&start).and_then(|rest| rest.strip_suffix("mkv")).is_some_and(|number| number.is_empty() || number.strip_suffix('.').is_some_and(|number| number.bytes().all(|c| c.is_ascii_digit())));
+    std::fs::read_dir(output_folder(video.parent()?))
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(numbered))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .filter(|(made, _)| *made >= since)
+        .max()
+        .map(|(_, path)| path)
+}
+
+/// How well a burned video is kept.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Quality {
+    /// Smaller files.
+    Small,
+    #[default]
+    Good,
+    /// As good as cannot be told from the original, and large.
+    Best,
 }
 
 pub(super) fn published_subtitle_paths(
@@ -640,42 +808,25 @@ pub(super) fn is_translated(video: &Path) -> bool {
 #[derive(Clone, Copy)]
 struct Encoder {
     name: &'static str,
+    /// What does not depend on the quality.
     args: &'static [&'static str],
-    label: &'static str,
+    /// Whose value says how much may be lost, for each quality: small, good, best.
+    loss: &'static [(&'static str, [&'static str; 3])],
 }
 
-const CPU: Encoder = Encoder {
-    name: "libx264",
-    args: &["-preset", "medium", "-crf", "18"],
-    label: "CPU · x264",
-};
+impl Encoder {
+    fn arguments(&self, quality: Quality) -> impl Iterator<Item = &'static str> {
+        let loss = self.loss.iter().flat_map(move |(name, values)| [*name, values[quality as usize]]);
+        self.args.iter().copied().chain(loss)
+    }
+}
+
+const CPU: Encoder = Encoder { name: "libx264", args: &["-preset", "medium"], loss: &[("-crf", ["23", "18", "14"])] };
 const GPU: [Encoder; 3] = [
-    Encoder {
-        name: "h264_nvenc",
-        args: &[
-            "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0",
-        ],
-        label: "NVIDIA NVENC",
-    },
-    Encoder {
-        name: "h264_qsv",
-        args: &[
-            "-preset",
-            "medium",
-            "-global_quality",
-            "23",
-            "-pix_fmt",
-            "nv12",
-        ],
-        label: "Intel Quick Sync",
-    },
-    Encoder {
-        name: "h264_amf",
-        args: &[
-            "-quality", "balanced", "-rc", "cqp", "-qp_i", "21", "-qp_p", "23", "-qp_b", "25",
-        ],
-        label: "AMD AMF",
-    },
+    // Flat colours of drawings show steps first, so they get more of the bits.
+    Encoder { name: "h264_nvenc", args: &["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-b:v", "0", "-spatial-aq", "1", "-aq-strength", "8"], loss: &[("-cq", ["27", "21", "16"])] },
+    Encoder { name: "h264_qsv", args: &["-preset", "medium", "-pix_fmt", "nv12"], loss: &[("-global_quality", ["28", "23", "18"])] },
+    Encoder { name: "h264_amf", args: &["-quality", "balanced", "-rc", "cqp"], loss: &[("-qp_i", ["26", "21", "16"]), ("-qp_p", ["28", "23", "18"]), ("-qp_b", ["30", "25", "20"])] },
 ];
 
 async fn encoder(exe: &Path, mode: Encoding) -> Encoder {
@@ -698,7 +849,7 @@ async fn encoder(exe: &Path, mode: Encoding) -> Encoder {
                 "-c:v",
                 candidate.name,
             ])
-            .args(candidate.args)
+            .args(candidate.arguments(Quality::Good))
             .args(["-f", "null", "NUL"]);
         if capture(command, 1024, "Checking the GPU encoder")
             .await
@@ -749,6 +900,7 @@ struct BurnInput<'a> {
 async fn encode(
     input: &BurnInput<'_>,
     encoder: Encoder,
+    quality: Quality,
     progress: &impl Fn(&str, f64),
     stop: &mut watch::Receiver<bool>,
 ) -> Result<(), (String, bool)> {
@@ -767,12 +919,9 @@ async fn encode(
             "pipe:1",
             "-protocol_whitelist",
             "file,pipe",
-            "-f",
-            "matroska",
-            "-copyts",
-            "-start_at_zero",
-            "-i",
         ])
+        .args(container(&input.video.path))
+        .args(["-copyts", "-start_at_zero", "-i"])
         .arg(&input.video.path)
         .args([
             "-vf",
@@ -792,7 +941,7 @@ async fn encode(
             "-c:v",
             encoder.name,
         ])
-        .args(encoder.args)
+        .args(encoder.arguments(quality))
         .args(["-c:a", "copy", "-f", "matroska"])
         .arg(input.output);
     command
@@ -808,7 +957,7 @@ async fn encode(
                 .strip_prefix("out_time_us=")
                 .and_then(|value| value.parse::<i64>().ok())
             {
-                progress(encoder.label, (us.max(0) as f64) / 1_000_000.0);
+                progress(encoder.name, (us.max(0) as f64) / 1_000_000.0);
             }
         }
         Ok(())
@@ -826,7 +975,7 @@ async fn encode(
         }
         None => {
             let _ = child.kill().await;
-            return Err(("Burn-in cancelled.".into(), false));
+            return Err(("Stopped. The video was not made.".into(), false));
         }
     };
     if status.success() {
@@ -838,43 +987,28 @@ async fn encode(
         .iter()
         .any(|text| lower.contains(text));
     Err((
-        format!("Burn-in failed. {}", reason.trim()),
+        format!("The video could not be made. {}", reason.trim().chars().take(300).collect::<String>()),
         encoder_failure,
     ))
 }
 
 pub(super) async fn burn(
     video: &Video,
-    subtitle: &Path,
-    format: Format,
+    styled: &Path,
     mode: Encoding,
+    quality: Quality,
     work: &Path,
     stop: &mut watch::Receiver<bool>,
     progress: impl Fn(&str, f64),
 ) -> Result<PathBuf, String> {
     video.verify().await?;
     let exe = ffmpeg()?;
-    let mut filters = hidden(&exe);
-    filters.args(["-hide_banner", "-filters"]);
-    let filters = capture(filters, 128 * 1024, "Checking FFmpeg subtitle support").await?;
-    if !String::from_utf8_lossy(&filters)
-        .lines()
-        .any(|line| line.split_whitespace().nth(1) == Some("subtitles"))
-    {
-        return Err(
-            "This FFmpeg build needs the libass subtitle filter to burn in subtitles.".into(),
-        );
-    }
+    can_draw(&exe).await?;
     let scratch = Scratch::directory(work).map_err(error)?;
-    let name = format!("subtitle.{}", format.extension());
-    std::fs::copy(subtitle, scratch.path.join(&name)).map_err(error)?;
+    std::fs::copy(styled, scratch.path.join("subtitle.ass")).map_err(error)?;
     stage_fonts(&exe, video, &scratch.path).await?;
-    let fonts = if video.fonts.is_empty() {
-        ""
-    } else {
-        ":fontsdir=fonts"
-    };
-    let filter = format!("subtitles=filename={name}{fonts}:charenc=UTF-8");
+    let fonts = if video.fonts.is_empty() { "" } else { ":fontsdir=fonts" };
+    let filter = format!("subtitles=filename=subtitle.ass{fonts}:charenc=UTF-8");
     let folder = output_folder(video_folder(&video.path)?);
     std::fs::create_dir_all(&folder).map_err(error)?;
     let (stage, file) = Scratch::file(&folder).map_err(error)?;
@@ -888,23 +1022,131 @@ pub(super) async fn burn(
     };
     let choice = tokio::select! {
         biased;
-        _ = stop.wait_for(|cancel| *cancel) => return Err("Burn-in cancelled.".into()),
+        _ = stop.wait_for(|cancel| *cancel) => return Err("Stopped. The video was not made.".into()),
         choice = encoder(&exe, mode) => choice,
     };
-    progress(choice.label, 0.0);
-    match encode(&input, choice, &progress, stop).await {
+    progress(choice.name, 0.0);
+    match encode(&input, choice, quality, &progress, stop).await {
         Err((_, true)) if choice.name != CPU.name => {
-            progress(CPU.label, 0.0);
-            encode(&input, CPU, &progress, stop)
+            progress(CPU.name, 0.0);
+            encode(&input, CPU, quality, &progress, stop)
                 .await
                 .map_err(|(message, _)| message)?;
         }
         result => result.map_err(|(message, _)| message)?,
     }
     if *stop.borrow() {
-        return Err("Burn-in cancelled.".into());
+        return Err("Stopped. The video was not made.".into());
     }
     publish(&stage.path, &folder, &video.path, ".el.burned", "mkv")
+}
+
+/// Whether this FFmpeg can draw subtitles into a picture.
+async fn can_draw(exe: &Path) -> Result<(), String> {
+    let mut filters = hidden(exe);
+    filters.args(["-hide_banner", "-filters"]);
+    let filters = capture(filters, 128 * 1024, "Checking FFmpeg subtitle support").await?;
+    let draws = String::from_utf8_lossy(&filters).lines().any(|line| line.split_whitespace().nth(1) == Some("subtitles"));
+    if draws { Ok(()) } else { Err("This FFmpeg cannot draw subtitles. Install the full build from Install & Update Apps.".into()) }
+}
+
+/// The same video with the Greek subtitles as a track of its own, which players
+/// show at once and can turn off. Nothing is encoded anew.
+pub(super) async fn carry(video: &Video, styled: &Path, look: &Look, stop: &mut watch::Receiver<bool>, progress: impl Fn(f64)) -> Result<PathBuf, String> {
+    video.verify().await?;
+    let folder = output_folder(video_folder(&video.path)?);
+    std::fs::create_dir_all(&folder).map_err(error)?;
+    let scratch = Scratch::directory(&folder).map_err(error)?;
+    let made = scratch.path.join("made.mkv");
+    let mkv = !container(&video.path).is_empty();
+    let mut command = hidden(ffmpeg()?);
+    command.current_dir(&scratch.path).args(["-y", "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1", "-protocol_whitelist", "file,pipe"]);
+    command.args(container(&video.path)).args(["-copyts", "-i"]).arg(&video.path).args(["-f", "ass", "-i"]).arg(styled);
+    command.args(["-map", "0:V:0", "-map", "0:a?", "-map", "1:s:0"]);
+    let old: Vec<&Track> = video.tracks.iter().filter(|track| track.file.is_none()).collect();
+    if mkv {
+        command.args(["-map", "0:s?", "-map", "0:t?"]);
+    } else {
+        // An MKV has no place for the subtitles of an MP4 as they are.
+        for track in old.iter().filter(|track| track.format.is_some()) {
+            command.args(["-map", &format!("0:{}", track.index)]);
+        }
+    }
+    command.args(["-map_metadata", "0", "-map_chapters", "0", "-c", "copy", "-c:s:0", "ass"]);
+    if !mkv {
+        for at in 1..=old.iter().filter(|track| track.format.is_some()).count() {
+            command.args([format!("-c:s:{at}"), "srt".into()]);
+        }
+    }
+    command.args(["-metadata:s:s:0", "language=ell", "-metadata:s:s:0", "title=Ελληνικά", "-disposition:s", "0", "-disposition:s:0", "default"]);
+    let written = std::fs::read_to_string(styled).map_err(error)?;
+    if written.contains("[Fonts]") {
+        // Players look for fonts in the container before they look in a track.
+        let (name, data) = look.font();
+        std::fs::write(scratch.path.join(name), data).map_err(error)?;
+        let kept = if mkv { video.fonts_count } else { 0 };
+        command.args(["-attach", name, &format!("-metadata:s:t:{kept}"), "mimetype=application/x-truetype-font", &format!("-metadata:s:t:{kept}"), &format!("filename={name}")]);
+    }
+    // An MP4 can begin before 0 with frames that are not to be shown. An MKV cannot: all of it moves together.
+    command.args(["-avoid_negative_ts", "make_non_negative", "-f", "matroska"]).arg(&made);
+    run_told(command, stop, progress).await?;
+    publish(&made, &folder, &video.path, ".greek", "mkv")
+}
+
+/// Runs FFmpeg to its end, and tells how far in the video it is.
+pub(super) async fn run_told(mut command: Command, stop: &mut watch::Receiver<bool>, progress: impl Fn(f64)) -> Result<(), String> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = worker::spawn_export(&mut command).map_err(error)?;
+    let mut lines = BufReader::new(child.stdout.take().expect("piped progress")).lines();
+    let stderr = child.stderr.take().expect("piped diagnostics");
+    let watch = async {
+        while let Some(line) = lines.next_line().await? {
+            if let Some(us) = line.strip_prefix("out_time_us=").and_then(|value| value.parse::<i64>().ok()) {
+                progress(us.max(0) as f64 / 1_000_000.0);
+            }
+        }
+        Ok(())
+    };
+    let result = tokio::select! {
+        biased;
+        _ = stop.wait_for(|cancel| *cancel) => None,
+        result = async { tokio::try_join!(watch, limited(stderr, 64 * 1024), child.wait()) } => Some(result),
+    };
+    match result {
+        Some(Ok(((), _, status))) if status.success() => Ok(()),
+        Some(Ok(((), said, _))) => Err(format!("FFmpeg could not finish. {}", String::from_utf8_lossy(&said).trim().chars().take(300).collect::<String>())),
+        Some(Err(failure)) => {
+            let _ = child.kill().await;
+            Err(error(failure))
+        }
+        None => {
+            let _ = child.kill().await;
+            Err("Stopped. Nothing was changed.".into())
+        }
+    }
+}
+
+/// A picture of a video, so many pixels wide, for the page: as a data address, and with a line on it if one is given.
+pub(super) async fn still(path: &Path, duration: f64, size: Option<ImageSize>, line: Option<(&Look, &str)>, wide: u32, work: &Path) -> Result<String, String> {
+    use base64::Engine as _;
+    let size = size.unwrap_or(ImageSize { width: 1920, height: 1080 });
+    let scratch = Scratch::directory(work).map_err(error)?;
+    let mut filter = String::new();
+    if let Some((look, line)) = line {
+        std::fs::write(scratch.path.join("line.ass"), super::style::sample(look, line, size)).map_err(error)?;
+        filter.push_str("setpts=0,subtitles=filename=line.ass,");
+    }
+    filter.push_str(&format!("scale={wide}:-2:flags=lanczos"));
+    let mut command = hidden(ffmpeg()?);
+    // A third into it something is to be seen. The line stands from 0 on, where the picture is moved to.
+    command.current_dir(&scratch.path).args(["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss", &format!("{:.2}", (duration * 0.34).max(0.0))]);
+    command.args(container(path)).arg("-i").arg(path);
+    command.args(["-map", "0:V:0", "-frames:v", "1", "-vf", &filter, "-c:v", "mjpeg", "-q:v", "3", "-pix_fmt", "yuvj420p", "-f", "image2pipe", "pipe:1"]);
+    let bytes = capture(command, 4 * 1024 * 1024, "Taking a picture of the video").await?;
+    if bytes.is_empty() {
+        return Err("No picture could be taken of this video.".into());
+    }
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 #[cfg(test)]
@@ -918,6 +1160,7 @@ mod tests {
             language: "eng".into(),
             codec: "ass".into(),
             format: Some(Format::Ass),
+            file: None,
             forced,
             default,
         }
@@ -1035,8 +1278,8 @@ mod tests {
         let burned = burn(
             &video,
             &subtitle,
-            Format::Ass,
             Encoding::Auto,
+            Quality::Good,
             &work,
             &mut stop,
             |label, _| {
