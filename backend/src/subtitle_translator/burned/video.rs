@@ -108,6 +108,18 @@ impl Source {
         Part { from: 0, count: self.times.len() }
     }
 
+    /// How far into the video a frame is.
+    pub fn seconds(&self, frame: usize) -> f64 {
+        (self.times[frame.min(self.times.len() - 1)] - self.times[0]) as f64 / 1000.0
+    }
+
+    /// A made-up video with a steady rate.
+    #[cfg(test)]
+    pub fn steady(rate: i64, seconds: i64) -> Self {
+        let times: Vec<i64> = (0..rate * seconds).map(|frame| frame * 1000 / rate).collect();
+        Self { path: "steady.mp4".into(), size: Size { width: 1920, height: 1080 }, stamps: times.clone(), times, start: 0.0, matrix: "bt709".into(), full_range: false, primaries: None, transfer: None }
+    }
+
     pub fn colours(&self) -> Colours {
         Colours::new(&self.matrix, self.full_range)
     }

@@ -50,15 +50,29 @@
   /** What is left at the pace so far, once there is a pace. */
   const left = $derived(fraction !== null && fraction > 0.06 && fraction < 0.99 && begun && now - begun > 30_000 ? ((now - begun) / fraction) * (1 - fraction) / 1000 : null);
 
+  let live = true;
+  async function look(first: boolean) {
+    try {
+      const next = await invoke<Plan>("subtitle_translator_burned_plan");
+      if (!live) return;
+      plan = next;
+      if (first) start = Math.min(60, Math.floor(Math.max(0, next.duration - LENGTH)));
+    } catch (failure) {
+      if (live && first) failed = errorMessage(failure);
+    }
+  }
+  /** After a run there may be nothing left to download. */
+  let ran = false;
+  $effect(() => {
+    if (progress) ran = true;
+    else if (ran) {
+      ran = false;
+      void look(false);
+    }
+  });
+
   onMount(() => {
-    let live = true;
-    void invoke<Plan>("subtitle_translator_burned_plan")
-      .then((next) => {
-        if (!live) return;
-        plan = next;
-        start = Math.min(60, Math.floor(Math.max(0, next.duration - LENGTH)));
-      })
-      .catch((failure) => { if (live) failed = errorMessage(failure); });
+    void look(true);
     const clock = setInterval(() => (now = Date.now()), 1000);
     return () => {
       live = false;
@@ -87,7 +101,7 @@
       <input type="checkbox" class="switch" bind:checked={clean} disabled={locked} />
     </label>
     <div class="option">
-      <label for="burned-start"><strong>Preview from</strong><small>{startFits ? `At ${formatClock(start)}, for ${LENGTH} seconds.` : `From 0 to ${maxStart} seconds.`}</small></label>
+      <label for="burned-start"><strong>Preview from</strong><small>{startFits ? `${LENGTH} seconds from ${formatClock(start)} on, or from the next subtitle if there is none.` : `From 0 to ${maxStart} seconds.`}</small></label>
       <span class="start"><NumberField id="burned-start" label="Preview from, in seconds" bind:value={start} min={0} max={maxStart} step={5} unit="s" disabled={locked || maxStart === 0} /></span>
     </div>
     {#if download}<p>The first time, it downloads {formatBytes(download)}.</p>{/if}

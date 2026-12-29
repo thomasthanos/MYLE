@@ -24,6 +24,10 @@ use read::Reader;
 use video::{Part, Source};
 
 const PREVIEW_SECONDS: f64 = 15.0;
+/// A preview of a place without subtitles goes on to the next one, this far at most, and begins a little before it.
+const SEARCH_SECONDS: f64 = 600.0;
+const SEARCH_AT_ONCE: f64 = 60.0;
+const LEAD_SECONDS: f64 = 2.0;
 /// How long parts that are read at the same time overlap: longer than most subtitles stay.
 const OVERLAP_SECONDS: f64 = 12.0;
 /// Frames before and after a subtitle in which it may still be fading.
@@ -93,7 +97,7 @@ pub(crate) fn subtitle_translator_burned(state: State<'_, SubtitleTranslator>, o
                 match opened {
                     None => {
                         session.enhancements.set_preview(done.path);
-                        session.notice = Some(format!("Preview ready, with {}.", counted(done.count)));
+                        session.notice = Some(format!("Preview ready, from {} on, with {}.", clock(done.start), counted(done.count)));
                         None
                     }
                     Some(Ok(video)) => {
@@ -122,6 +126,8 @@ fn counted(count: usize) -> String {
 #[derive(Debug)]
 struct Done {
     path: PathBuf,
+    /// Where it begins in the video, in seconds.
+    start: f64,
     count: usize,
 }
 
@@ -129,22 +135,29 @@ async fn run(path: PathBuf, options: Options, root: &Path, stop: watch::Receiver
     let source = Source::open(path).await?;
     let reader = models::READER.get(root, &stop, |done| progress("Downloading the text reader…", done)).await?;
     let painter = if options.remove { Some(models::PAINTER.get(root, &stop, |done| progress("Downloading the painter…", done)).await?) } else { None };
-    let part = options.preview_start.map_or(source.whole(), |start| source.part(start, PREVIEW_SECONDS));
     let folder = media::output_folder(media::video_folder(&source.path)?);
     let scratch = media::Scratch::directory(&folder).map_err(|error| error.to_string())?;
     let finished = scratch.path.join("finished.mkv");
     let script = scratch.path.join("subtitles.ass");
     let whole = options.preview_start.is_none();
     // The reading and painting block: they get this task's thread for themselves.
-    let count = tokio::task::block_in_place(|| {
+    let (count, part) = tokio::task::block_in_place(|| {
         let stopped = || *stop.borrow();
         let share = match options {
             Options { remove: true, .. } => 0.04,
             Options { clean: true, .. } => 0.4,
             _ => 0.95,
         };
-        let read = read_all(&source, part, &reader, &stopped, &|done| progress("Reading the subtitles…", done * share))?;
-        let subtitles = script::subtitles(&read);
+        let look = |part: Part, label: &str| -> Result<_, String> {
+            let read = read_all(&source, part, &reader, &stopped, &|done| progress(label, done * share))?;
+            let subtitles = script::subtitles(&read);
+            Ok((read, subtitles))
+        };
+        let part = match options.preview_start {
+            Some(start) => place_of_preview(&source, start, |part, label| Ok(look(part, label)?.1.first().map(|subtitle| subtitle.first as usize)))?,
+            None => source.whole(),
+        };
+        let (read, subtitles) = look(part, "Reading the subtitles…")?;
         if subtitles.is_empty() {
             return Err("No English subtitles were found in the lower part of the picture.".to_string());
         }
@@ -156,7 +169,7 @@ async fn run(path: PathBuf, options: Options, root: &Path, stop: watch::Receiver
             let label = if options.remove { "Removing them from the picture…" } else { "Cleaning the picture…" };
             draw(&source, part, whole, options.clean, &covers, painter.as_deref(), (&script, &finished), &stopped, &|done| progress(label, share + (0.99 - share) * done))?;
         }
-        Ok(subtitles.len())
+        Ok((subtitles.len(), part))
     })?;
     if !options.new_picture() {
         if !whole {
@@ -196,7 +209,35 @@ async fn run(path: PathBuf, options: Options, root: &Path, stop: watch::Receiver
         (true, false) => (folder, ".read"),
     };
     std::fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
-    Ok(Done { path: media::publish(&finished, &destination, &source.path, suffix, "mkv")?, count })
+    Ok(Done { path: media::publish(&finished, &destination, &source.path, suffix, "mkv")?, start: source.seconds(part.from), count })
+}
+
+/// Where a preview from `start` on is made: there if it shows a subtitle, or
+/// from the next one on. `first` tells the first frame of a part that has one.
+fn place_of_preview(source: &Source, start: f64, first: impl Fn(Part, &str) -> Result<Option<usize>, String>) -> Result<Part, String> {
+    let wanted = source.part(start, PREVIEW_SECONDS);
+    if first(wanted, "Reading the subtitles…")?.is_some() {
+        return Ok(wanted);
+    }
+    let begun = source.seconds(wanted.from);
+    let mut from = wanted.from + wanted.count;
+    while from < source.times.len() && source.seconds(from) < begun + SEARCH_SECONDS {
+        let part = source.part(source.seconds(from), SEARCH_AT_ONCE);
+        if let Some(frame) = first(part, "Looking for the next subtitle…")? {
+            let at = source.seconds(part.from + frame) - LEAD_SECONDS;
+            return Ok(source.part(at.min(source.seconds(source.times.len() - 1) - PREVIEW_SECONDS).max(0.0), PREVIEW_SECONDS));
+        }
+        from = part.from + part.count.max(1);
+    }
+    let until = source.seconds(from.min(source.times.len()) - 1);
+    Err(format!("No English subtitles were found from {} to {}. Choose another place.", clock(begun), clock(until)))
+}
+
+/// Minutes and seconds, with the hours if there are any.
+fn clock(seconds: f64) -> String {
+    let seconds = seconds.max(0.0) as u64;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
 
 /// Reads a part of a video, in a few pieces at the same time.
@@ -354,6 +395,23 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_goes_on_to_the_next_subtitle() {
+        // 20 minutes; subtitles at 0:52, 1:17 and none after 1:40 before 15:00.
+        let source = Source::steady(24, 20 * 60);
+        let shown = [(52.0, 57.0), (77.5, 83.0), (90.0, 100.0), (900.0, 905.0)];
+        let first = |part: Part, _: &str| {
+            let (from, to) = (source.seconds(part.from), source.seconds(part.from + part.count - 1));
+            let next = shown.iter().find(|(start, end)| *end > from && *start < to);
+            Ok(next.map(|(start, _)| ((start - from).max(0.0) * 24.0).round() as usize))
+        };
+        let begins = |start: f64| place_of_preview(&source, start, first).map(|part| (source.seconds(part.from).round(), part.count));
+        assert_eq!(begins(50.0), Ok((50.0, 360)), "there is one there");
+        assert_eq!(begins(60.0), Ok((76.0, 360)), "a little before the next");
+        assert_eq!(begins(110.0), Err("No English subtitles were found from 1:50 to 12:04. Choose another place.".into()));
+        assert_eq!(begins(1100.0), Err("No English subtitles were found from 18:20 to 19:59. Choose another place.".into()));
+    }
 
     /// A look at a real video: `MYLE_TEST_VIDEO=<file>`, `MYLE_TEST_MODELS=<folder with models>`,
     /// `MYLE_TEST_START=<second>` for a preview from there or nothing for all of it,

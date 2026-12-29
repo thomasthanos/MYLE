@@ -137,7 +137,7 @@
     if (importing) return importing === "folder" ? "Choosing a folder…" : "Choosing a video…";
     if (problem) return "It needs you";
     if (!view) return "Loading translator…";
-    if (view.notice?.startsWith("Preview ready, with ")) return "Preview ready";
+    if (view.notice?.startsWith("Preview ready, ")) return "Preview ready";
     if (view.notice === "Enhanced video ready." || view.notice === "Enhancement preview ready.") return view.notice.replace(/\.$/, "");
     if (folder && doneCount === folder.episodes.length) return "All episodes translated";
     if (folder) return canRetry ? "Ready to try again" : "Ready to translate";

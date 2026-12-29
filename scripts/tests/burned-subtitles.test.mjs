@@ -16,6 +16,11 @@ test("the page and the app speak of the same options and plan", () => {
   assert.deepEqual([...dialog.match(/type Plan = \{ ([^}]*) \}/)[1].matchAll(/(\w+): /g)].map(([, name]) => name), plan);
   assert.ok(page.includes('command("burned", { options })'));
 });
+test("the page knows a finished preview by its words", () => {
+  const said = job.match(/format!\("(Preview ready[^"]*)"/)[1];
+  assert.equal(said, "Preview ready, from {} on, with {}.");
+  assert.ok(said.startsWith(page.match(/notice\?\.startsWith\("(Preview ready[^"]*)"\)/)[1]));
+});
 test("both commands are there, under the name that only the owner may use", () => {
   const registered = read("../../backend/src/lib.rs");
   for (const name of ["subtitle_translator_burned_plan", "subtitle_translator_burned"]) assert.ok(registered.includes(`subtitle_translator::burned::${name},`), name);
