@@ -16,9 +16,9 @@ use tokio::sync::watch;
 
 use super::{Progress, SubtitleTranslator, View, enhance, media, root, worker};
 use myle_burned::lines::cover;
-use myle_burned::picture::{Cleaner, Frame};
+use myle_burned::picture::{Frame, Request};
 use myle_burned::script::{self, Read};
-use myle_burned::{Cover, Finder, Found, LOOKED_HIGH, LOOKED_PART, Size, looked};
+use myle_burned::{Batch, Cleaner, Cover, Finder, Found, Gatherer, LOOKED_HIGH, LOOKED_PART, Size, looked};
 use net::Net;
 use read::Reader;
 use video::{Part, Source};
@@ -330,17 +330,32 @@ fn draw(
     let mut cleaner = Cleaner::new(source.colours(), source.size);
     let mut frames = source.frames(part, "format=yuv420p", Frame::bytes(source.size))?;
     let mut sink = source.write(part, whole, clean, script, output)?;
-    // Reading and writing go on while a frame is painted. Used frames go back to be filled again.
-    let (read, painting) = sync_channel::<Frame>(6);
+    // Reading, looking ahead and writing go on while a frame is painted. Used frames go back to be filled again.
+    let (read, painting) = sync_channel::<Batch>(1);
     let (painted, writing) = sync_channel::<Frame>(6);
     let (used, empty) = sync_channel::<Frame>(16);
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            for _ in 0..part.count {
+            let mut gatherer = Gatherer::new(source.size);
+            let mut covers = covers.iter().peekable();
+            let mut now: Vec<&(u32, u32, &Cover)> = Vec::new();
+            for at in 0..part.count {
                 let mut frame = empty.try_recv().unwrap_or_else(|_| Frame::new(source.size));
-                if !frames.next(&mut frame.data) || read.send(frame).is_err() {
+                if !frames.next(&mut frame.data) {
                     break;
                 }
+                while let Some(next) = covers.next_if(|(first, ..)| first.saturating_sub(FADE) as usize <= at) {
+                    now.push(next);
+                }
+                now.retain(|(_, last, _)| (last + FADE) as usize >= at);
+                if let Some(batch) = gatherer.push(frame, &now.iter().map(|(.., cover)| *cover).collect::<Vec<_>>())
+                    && read.send(batch).is_err()
+                {
+                    return;
+                }
+            }
+            if let Some(batch) = gatherer.finish() {
+                let _ = read.send(batch);
             }
         });
         let saved = scope.spawn(move || {
@@ -353,30 +368,29 @@ fn draw(
             Ok::<_, String>((sink, count))
         });
         let paint = || -> Result<(), String> {
-            let mut covers = covers.iter().peekable();
-            let mut now: Vec<&(u32, u32, &Cover)> = Vec::new();
-            for (at, mut frame) in painting.into_iter().enumerate() {
+            let mut ask = |request: Request| {
+                if stopped() {
+                    return Err(CANCELLED.to_string());
+                }
+                let (width, height) = (request.width, request.height);
+                let sizes = vec![("batch", 1), ("h", height as u32), ("w", width as u32)];
+                let shape = |planes: i64| [1, planes, height as i64, width as i64];
+                let net = net.as_mut().ok_or("The painter is missing.")?;
+                let painted = net.run(sizes, &[("image", &shape(3), &request.values), ("mask", &shape(1), &request.mask)])?;
+                if painted.values.len() == request.values.len() { Ok(painted.values) } else { Err("The model gave a picture of another size.".to_string()) }
+            };
+            let mut count = 0;
+            for batch in painting {
                 if stopped() {
                     return Err(CANCELLED.into());
                 }
-                while let Some(next) = covers.next_if(|(first, ..)| first.saturating_sub(FADE) as usize <= at) {
-                    now.push(next);
+                for frame in cleaner.clean(batch, &mut ask)? {
+                    if painted.send(frame).is_err() {
+                        return Ok(());
+                    }
+                    count += 1;
                 }
-                now.retain(|(_, last, _)| (last + FADE) as usize >= at);
-                cleaner.clean(&mut frame, &now.iter().map(|(.., cover)| *cover).collect::<Vec<_>>(), |request| {
-                    let (width, height) = (request.width, request.height);
-                    let sizes = vec![("batch", 1), ("h", height as u32), ("w", width as u32)];
-                    let shape = |planes: i64| [1, planes, height as i64, width as i64];
-                    let net = net.as_mut().ok_or("The painter is missing.")?;
-                    let painted = net.run(sizes, &[("image", &shape(3), &request.values), ("mask", &shape(1), &request.mask)])?;
-                    if painted.values.len() == request.values.len() { Ok(painted.values) } else { Err("The model gave a picture of another size.".to_string()) }
-                })?;
-                if painted.send(frame).is_err() {
-                    break;
-                }
-                if at.is_multiple_of(12) {
-                    progress(at as f64 / part.count as f64);
-                }
+                progress(count as f64 / part.count as f64);
             }
             Ok(())
         };

@@ -85,6 +85,7 @@
   let playerSelection = $state<PlayerSelection | null>(null);
   let playerEnhancement = $state<EnhancementKind | null>(null);
   let playerStart = $state<PlayerStart>(null);
+  let playerFile = $state<string | null>(null);
   let enhancementSelection = $state<number[] | null>(null);
   let included = $state(new Set<number>());
   let watches = $state<Watch[]>([]);
@@ -105,14 +106,14 @@
   const remainingIncluded = $derived(folder?.episodes.filter((episode, index) => included.has(index) && episode.stage !== "done").length ?? 0);
   const renameCount = $derived(folder?.episodes.filter((episode) => episode.shortName).length ?? 0);
   const runningEpisode = $derived(folder?.episodes.findIndex((episode) => episode.stage === "running") ?? -1);
+  const sourcePath = $derived(folder?.path ?? source?.path ?? view?.picture);
   const supported = $derived(source?.tracks.some((item) => item.format) ?? false);
   const result = $derived(view?.output && view.output.track === track ? view.output : null);
   const path = $derived(version === "reviewed" ? result?.reviewed : result?.original);
   /** One text, so that looking again at the same episodes does not read their progress again. */
-  const watchPaths = $derived((folder ? folder.episodes.map((episode) => folder.path.replace(/[\\/]+$/, "") + "\\" + episode.name) : source ? [source.path] : []).join("\n"));
+  const watchPaths = $derived((folder ? folder.episodes.map((episode) => folder.path.replace(/[\\/]+$/, "") + "\\" + episode.name) : sourcePath ? [sourcePath] : []).join("\n"));
   const watchedCount = $derived(watches.filter((watch) => watch.watched).length);
   const next = $derived(nextEpisode(watches));
-  const sourcePath = $derived(folder?.path ?? source?.path ?? view?.picture);
   /** Subtitles can only be in its picture: one video, without a track to translate. */
   const onlyPicture = $derived(!!view && !folder && (!!view.picture || (!!source && !supported)));
   const selectedEpisode = $derived(folder?.selected == null ? null : folder.episodes[folder.selected]);
@@ -253,7 +254,7 @@
 
   function command(name: string, args?: Record<string, unknown>) {
     return action(async () => {
-      if (name === "import" || name === "import_folder") importing = name === "import" ? "file" : "folder";
+      if (name === "import_folder") importing = "folder";
       try {
         const next = await invoke<View>(`subtitle_translator_${name}`, args);
         apply(next);
@@ -393,8 +394,29 @@
     }));
   }
 
-  function showPlayer(kind?: Version, start: PlayerStart = null) {
+  /** Asks for a video, and opens it for the translator. */
+  function chooseVideo() {
+    return action(async () => {
+      importing = "file";
+      try {
+        const path = await invoke<string | null>("subtitle_translator_choose_video");
+        if (path) apply(await invoke<View>("subtitle_translator_import", { path }));
+      } finally { importing = null; }
+    });
+  }
+
+  /** Asks for a video and plays it at once. The page opens it as well when nothing runs, without being waited for. */
+  async function watchVideo() {
+    let path: string | null = null;
+    await action(async () => { path = await invoke<string | null>("subtitle_translator_choose_video"); });
+    if (!path) return;
+    showPlayer(undefined, null, path);
+    if (!view?.progress) void command("import", { path });
+  }
+
+  function showPlayer(kind?: Version, start: PlayerStart = null, file: string | null = null) {
     enhanceOpen = false;
+    playerFile = file;
     playerSelection = kind && track !== null ? { track, version: kind } : null;
     playerEnhancement = null;
     playerStart = start;
@@ -406,6 +428,7 @@
     if (kind === "video" && folder?.selected != null) return showPlayer(undefined, folder.selected);
     playerStart = null;
     playerSelection = null;
+    playerFile = null;
     playerEnhancement = kind;
     playerOpen = true;
   }
@@ -454,14 +477,15 @@
           <strong title={sourcePath}>{filename(sourcePath) || sourcePath}</strong>
           <span title={sourcePath}>{folder ? `${plural(folder.episodes.length, "episode")}, one after the other` : sourcePath}</span>
         </div>
-        <button type="button" class="btn small" disabled={locked} onclick={() => command("import")}>Another video</button>
+        <button type="button" class="btn small" disabled={locked} onclick={chooseVideo}>Another video</button>
         <button type="button" class="btn small" disabled={locked} onclick={() => command("import_folder")}>Another folder</button>
       </div>
     {:else}
       <EmptyState icon={Film} title="Choose what to translate">
         A video with English or Russian subtitles, in the file (MKV) or in the picture, or a folder with episodes.
         {#snippet actions()}
-          <button type="button" class="btn primary" disabled={locked} onclick={() => command("import")}><Film size={15} /> Choose a video</button>
+          <button type="button" class="btn primary" disabled={locked} onclick={chooseVideo}><Film size={15} /> Choose a video</button>
+          <button type="button" class="btn" disabled={pending} aria-haspopup="dialog" onclick={watchVideo}><Play size={15} /> Just watch a video</button>
           <button type="button" class="btn" disabled={locked} onclick={() => command("import_folder")}><Folder size={15} /> Choose a folder</button>
         {/snippet}
       </EmptyState>
@@ -530,6 +554,7 @@
           {/if}
           {#if onlyPicture}
             <button type="button" class="btn primary" disabled={locked} aria-haspopup="dialog" onclick={() => burnedOpen = true}><ScanText size={15} /> Read them from the picture</button>
+            {#if next === null}<button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer()}><Play size={15} /> Just watch</button>{/if}
           {:else if !folder || doneCount < folder.episodes.length}
             <button type="button" class="btn" class:primary={!!folder || !result} disabled={locked || !validBudget || (folder ? remainingIncluded === 0 : track === null)} onclick={() => folder ? runFolder() : translate()}>
               <Languages size={15} /> {folder ? included.size < folder.episodes.length ? "Translate checked" : canRetry ? "Translate the rest" : "Translate the folder" : result ? "Translate again" : problem ? "Try again" : "Translate"}
@@ -544,7 +569,7 @@
           {#if source}
             <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={() => openEnhance(null)}><Sparkles size={15} /> {folder ? "Enhance only this episode" : "Enhance the video"}</button>
           {/if}
-          {#if (folder || source) && next === null}
+          {#if (folder || source) && !onlyPicture && next === null}
             <button type="button" class="btn" disabled={locked} aria-haspopup="dialog" onclick={() => showPlayer()}><Play size={15} /> Open player</button>
           {/if}
         {/if}
@@ -713,7 +738,7 @@
 {/if}
 
 {#if playerOpen}
-  <PlayerDialog selection={playerSelection} enhancement={playerEnhancement} start={playerStart} onclose={() => playerOpen = false} />
+  <PlayerDialog selection={playerSelection} enhancement={playerEnhancement} start={playerStart} file={playerFile} onclose={() => playerOpen = false} />
 {/if}
 
 <style>

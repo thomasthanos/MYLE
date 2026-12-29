@@ -3,12 +3,15 @@
 //! that reads a line and one that paints what was behind it
 //! (`subtitle_translator/burned`).
 
+mod cleaner;
 pub mod find;
 pub mod lines;
+mod motion;
 pub mod picture;
 mod resize;
 pub mod script;
 
+pub use cleaner::{Batch, Cleaner, Gatherer};
 pub use find::{Finder, Found, Size};
 pub use lines::{Area, Cover};
 

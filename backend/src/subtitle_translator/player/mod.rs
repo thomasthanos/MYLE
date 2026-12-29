@@ -5,7 +5,7 @@ mod subtitles;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE,
 };
 
-use super::{ResultKind, SubtitleTranslator, enhance::ExportKind, episodes};
+use super::{ResultKind, SubtitleTranslator, enhance::ExportKind, episodes, local_video};
 use engine::{Engine, Track};
 
 #[derive(Default)]
@@ -75,7 +75,7 @@ struct Surface {
     parent: usize,
     window: WebviewWindow,
     previous_fullscreen: Option<bool>,
-    hide_cursor: Arc<AtomicBool>,
+    wishes: Arc<pointer::Wishes>,
 }
 
 impl Surface {
@@ -108,18 +108,18 @@ impl Surface {
                     if handle.is_null() {
                         return Err("Couldn't create the video surface.".into());
                     }
-                    let hide_cursor = Arc::new(AtomicBool::new(false));
+                    let wishes = Arc::<pointer::Wishes>::default();
                     let page = owner.clone();
                     let tell = move |what| {
                         let _ = page.emit_to(page.label(), pointer::EVENT, what);
                     };
-                    pointer::follow(handle, tell, hide_cursor.clone());
+                    pointer::follow(handle, tell, wishes.clone());
                     Ok(Self {
                         handle: handle as usize,
                         parent: parent as usize,
                         window: owner,
                         previous_fullscreen: None,
-                        hide_cursor,
+                        wishes,
                     })
                 })();
                 let _ = send.send(result);
@@ -132,7 +132,8 @@ impl Surface {
         let handle = self.handle;
         let parent = self.parent;
         let cursor_changed =
-            self.hide_cursor.swap(rect.hide_cursor, Ordering::Relaxed) != rect.hide_cursor;
+            self.wishes.hide_cursor.swap(rect.hide_cursor, Ordering::Relaxed) != rect.hide_cursor;
+        self.wishes.bar_from.store(rect.bar_from.unwrap_or(i32::MAX), Ordering::Relaxed);
         self.window
             .run_on_main_thread(move || unsafe {
                 let handle = handle as HWND;
@@ -247,6 +248,9 @@ pub(crate) struct Bounds {
     /// Over the video, while it plays and nothing else is on it.
     #[serde(default)]
     hide_cursor: bool,
+    /// In fullscreen: from this height on, moves of the pointer are for the bar.
+    #[serde(default)]
+    bar_from: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -336,8 +340,12 @@ pub(crate) async fn subtitle_translator_player_open(
     translator: State<'_, SubtitleTranslator>,
     selection: Option<Selection>,
     enhancement: Option<ExportKind>,
+    file: Option<PathBuf>,
 ) -> Result<Playlist, String> {
-    let (paths, index, subtitle, auto_subtitles) = {
+    let (paths, index, subtitle, auto_subtitles) = if let Some(file) = file {
+        // Only to watch it: nothing is looked up, read or changed.
+        (vec![local_video(file)?], 0, None, true)
+    } else {
         let session = translator.lock();
         if let Some(kind) = enhancement {
             let path = session
@@ -391,17 +399,7 @@ pub(crate) async fn subtitle_translator_player_open(
                 let (paths, index) = if let Some(folder) = &session.folder {
                     folder.playback()
                 } else {
-                    (
-                        vec![
-                            session
-                                .video
-                                .as_ref()
-                                .ok_or("Choose a video or folder first.")?
-                                .path
-                                .clone(),
-                        ],
-                        0,
-                    )
+                    (vec![session.path().ok_or("Choose a video or folder first.")?.to_owned()], 0)
                 };
                 (paths, index, subtitle, true)
             }
@@ -789,18 +787,25 @@ mod tests {
         let (window, surface) = surface_in_a_window(false);
         let heard = Rc::new(RefCell::new(Vec::new()));
         let hear = heard.clone();
+        let wishes = Arc::<pointer::Wishes>::default();
         pointer::follow(
             surface,
             move |what| hear.borrow_mut().push(what),
-            Arc::default(),
+            wishes.clone(),
         );
         let send = |message, at| unsafe { SendMessageW(surface, message, 0, at) };
         assert_eq!(send(WM_NCHITTEST, 0), HTCLIENT as isize);
-        // A move that goes nowhere comes when only the picture changed.
+        // A move that goes nowhere comes when only the picture changed, and many at once are one.
         for at in [5, 5, 6] {
             send(WM_MOUSEMOVE, at);
         }
-        assert_eq!(heard.take(), ["move", "move"]);
+        assert_eq!(heard.take(), ["move"]);
+        // Low in the picture is where the bar is, in fullscreen.
+        wishes.bar_from.store(100, Ordering::Relaxed);
+        for y in [99, 100, 140, 99] {
+            send(WM_MOUSEMOVE, y << 16);
+        }
+        assert_eq!(heard.take(), ["low", "move"]);
         // Windows sends a double click as press, release, double, release.
         for message in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP] {
             send(message, 6);

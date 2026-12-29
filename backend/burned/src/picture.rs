@@ -1,5 +1,5 @@
-//! Cuts what a painting network needs out of a frame, and puts what it painted
-//! back. Only covered pixels change.
+//! Cuts what a painting network needs out of a picture, and puts what stands
+//! behind letters back into a frame. Only covered pixels change.
 
 use crate::find::Size;
 use crate::lines::{Area, Cover};
@@ -21,7 +21,7 @@ impl Frame {
         size.pixels() + 2 * Self::colour(size).pixels()
     }
 
-    fn colour(size: Size) -> Size {
+    pub(crate) fn colour(size: Size) -> Size {
         Size { width: size.width.div_ceil(2), height: size.height.div_ceil(2) }
     }
 }
@@ -46,10 +46,10 @@ impl Colours {
         Self { red, blue, range: if full { (0.0, 255.0, 255.0) } else { (16.0, 219.0, 224.0) } }
     }
 
-    fn rgb(self, y: u8, u: u8, v: u8) -> [f32; 3] {
-        let light = (f32::from(y) - self.range.0) / self.range.1;
-        let red = light + 2.0 * (1.0 - self.red) * (f32::from(v) - 128.0) / self.range.2;
-        let blue = light + 2.0 * (1.0 - self.blue) * (f32::from(u) - 128.0) / self.range.2;
+    pub(crate) fn rgb(self, [y, u, v]: [f32; 3]) -> [f32; 3] {
+        let light = (y - self.range.0) / self.range.1;
+        let red = light + 2.0 * (1.0 - self.red) * (v - 128.0) / self.range.2;
+        let blue = light + 2.0 * (1.0 - self.blue) * (u - 128.0) / self.range.2;
         let green = (light - self.red * red - self.blue * blue) / (1.0 - self.red - self.blue);
         [red.clamp(0.0, 1.0), green.clamp(0.0, 1.0), blue.clamp(0.0, 1.0)]
     }
@@ -58,7 +58,7 @@ impl Colours {
         self.red * red + (1.0 - self.red - self.blue) * green + self.blue * blue
     }
 
-    fn yuv(self, rgb: [f32; 3]) -> [f32; 3] {
+    pub(crate) fn yuv(self, rgb: [f32; 3]) -> [f32; 3] {
         let light = self.light(rgb);
         [
             self.range.0 + light * self.range.1,
@@ -66,24 +66,6 @@ impl Colours {
             128.0 + (rgb[0] - light) / (2.0 * (1.0 - self.red)) * self.range.2,
         ]
     }
-}
-
-/// Takes covered parts out of frames, one after the other.
-pub struct Cleaner {
-    colours: Colours,
-    /// The part of the picture that was looked at when the covers were made.
-    looked: Size,
-    last: Option<Painted>,
-}
-
-/// What was painted last, for the frames that show the same drawing.
-struct Painted {
-    window: Area,
-    /// Which covers the hole is of, by where they are.
-    covers: Vec<*const Cover>,
-    hole: Vec<f32>,
-    light: Vec<u8>,
-    picture: Vec<f32>,
 }
 
 /// A part of a frame for the network: red, green and blue after each other from
@@ -105,68 +87,52 @@ const PAINTED_HIGH: usize = 810;
 const STEP: Size = Size { width: 384, height: 96 };
 const LEAST_HIGH: usize = 192;
 
-impl Cleaner {
-    pub fn new(colours: Colours, video: Size) -> Self {
-        Self { colours, looked: crate::looked(video), last: None }
-    }
-
-    /// Takes what the `covers` cover out of a frame. `paint` answers a request
-    /// with a picture of the same size.
-    pub fn clean<E>(&mut self, frame: &mut Frame, covers: &[&Cover], paint: impl FnOnce(Request) -> Result<Vec<f32>, E>) -> Result<(), E> {
-        let Some(area) = covers.iter().map(|cover| place(cover.area, self.looked, frame.size)).reduce(Area::with) else { return Ok(()) };
-        let (window, painted) = window(area, frame.size);
-        let of: Vec<*const Cover> = covers.iter().map(|&cover| std::ptr::from_ref(cover)).collect();
-        let light = cut(&frame.data, frame.size.width, window);
-        let last = self.last.take().filter(|last| last.window == window && last.covers == of);
-        let now = match last {
-            Some(last) if unchanged(&last.light, &light, &last.hole) => last,
-            last => {
-                let hole = last.map_or_else(|| hole(covers, window, self.looked, frame.size), |last| last.hole);
-                let request = request(frame, window, &hole, self.colours, painted);
-                let picture = paint(request)?;
-                let whole = Size { width: window.width(), height: window.height() };
-                let picture = picture.chunks_exact(painted.pixels()).flat_map(|plane| resized(plane, painted, whole)).collect();
-                Painted { window, covers: of, hole, light, picture }
-            }
-        };
-        blend(frame, &now, self.colours);
-        self.last = Some(now);
-        Ok(())
-    }
-}
-
-fn request(frame: &Frame, window: Area, hole: &[f32], colours: Colours, painted: Size) -> Request {
+/// What the network needs to paint what is not known around `area`, and where
+/// that is in the picture. `known` gives a pixel's colour, if it has one.
+/// `whole` is the frame that the picture is the lower part of.
+pub(crate) fn request(area: Area, picture: Size, whole: Size, known: impl Fn(usize) -> Option<[f32; 3]> + Sync) -> (Area, Request) {
+    let (window, painted) = window(area, picture, whole);
     let size = Size { width: window.width(), height: window.height() };
-    let colour = Frame::colour(frame.size);
-    let (us, vs) = frame.data[frame.size.pixels()..].split_at(colour.pixels());
-    let mut planes = [(); 3].map(|()| vec![0.0; size.pixels()]);
-    let known: Vec<f32> = hole.iter().map(|&hole| if hole >= 1.0 { 0.0 } else { 1.0 }).collect();
-    for y in 0..size.height {
-        for x in 0..size.width {
-            let at = y * size.width + x;
-            if known[at] == 0.0 {
-                continue;
-            }
-            let (fx, fy) = (window.left + x, window.top + y);
-            let near = fy / 2 * colour.width + fx / 2;
-            let rgb = colours.rgb(frame.data[fy * frame.size.width + fx], us[near], vs[near]);
-            for (plane, value) in planes.iter_mut().zip(rgb) {
-                plane[at] = value;
-            }
-        }
-    }
+    let found = shared(size.pixels(), |at| known((window.top + at / size.width) * picture.width + window.left + at % size.width));
+    let found = &found;
     // Made smaller, a pixel is the average of what is known of it: letters do not bleed into what is around them.
-    let share = resized(&known, size, painted);
+    let smaller = move |of: &(dyn Fn([f32; 3]) -> f32 + Sync)| resized(&found.iter().map(|rgb| rgb.map_or(0.0, of)).collect::<Vec<f32>>(), size, painted);
+    let [share, red, green, blue] = std::thread::scope(|scope| {
+        let parts = [scope.spawn(move || smaller(&|_| 1.0)), scope.spawn(move || smaller(&|rgb| rgb[0])), scope.spawn(move || smaller(&|rgb| rgb[1])), scope.spawn(move || smaller(&|rgb| rgb[2]))];
+        parts.map(|part| part.join().expect("a plane is made smaller"))
+    });
     let mask: Vec<f32> = share.iter().map(|&share| if share < 0.5 { 1.0 } else { 0.0 }).collect();
     let mut values = Vec::with_capacity(3 * painted.pixels());
-    for plane in &planes {
-        values.extend(resized(plane, size, painted).iter().zip(&share).map(|(&value, &share)| if share < 0.5 { 0.0 } else { value / share }));
+    for plane in [red, green, blue] {
+        values.extend(plane.iter().zip(&share).map(|(&value, &share)| if share < 0.5 { 0.0 } else { value / share }));
     }
-    Request { width: painted.width, height: painted.height, values, mask }
+    (window, Request { width: painted.width, height: painted.height, values, mask })
+}
+
+/// The three planes that a network painted, as large as what they are for.
+pub(crate) fn enlarged(planes: &[f32], from: Size, to: Size) -> Vec<Vec<f32>> {
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = planes.chunks_exact(from.pixels()).map(|plane| scope.spawn(move || resized(plane, from, to))).collect();
+        parts.into_iter().map(|part| part.join().expect("a plane is made larger")).collect()
+    })
+}
+
+/// What `work` gives for each number up to `count`, worked out by a few threads.
+pub(crate) fn shared<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 4).clamp(1, 4));
+    let (each, work) = (count.div_ceil(threads).max(1), &work);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = (0..count).step_by(each).map(|from| scope.spawn(move || (from..(from + each).min(count)).map(work).collect::<Vec<T>>())).collect();
+        let mut all = Vec::with_capacity(count);
+        for part in parts {
+            all.append(&mut part.join().expect("a part of the work ended early"));
+        }
+        all
+    })
 }
 
 /// Where an area of the looked-at part is in the whole picture.
-fn place(area: Area, looked: Size, frame: Size) -> Area {
+pub(crate) fn place(area: Area, looked: Size, frame: Size) -> Area {
     let scale = frame.height as f64 / crate::LOOKED_HIGH as f64;
     let above = crate::LOOKED_HIGH - looked.height;
     let across = frame.width as f64 / looked.width as f64;
@@ -179,9 +145,9 @@ fn place(area: Area, looked: Size, frame: Size) -> Area {
 }
 
 /// What the network sees: the area with enough around it to go by. And how large it is painted.
-fn window(area: Area, frame: Size) -> (Area, Size) {
-    let scale = (frame.height as f64 / PAINTED_HIGH as f64).max(1.0);
-    let around = (frame.height / 32).max(16);
+fn window(area: Area, picture: Size, whole: Size) -> (Area, Size) {
+    let scale = (whole.height as f64 / PAINTED_HIGH as f64).max(1.0);
+    let around = (whole.height / 32).max(16);
     let fit = |from: usize, to: usize, step: usize, least: usize, whole: usize| {
         let most = (whole as f64 / scale) as usize / 8 * 8;
         let painted = (((to - from + 2 * around) as f64 / scale) as usize).max(least).next_multiple_of(step).min(most);
@@ -189,13 +155,13 @@ fn window(area: Area, frame: Size) -> (Area, Size) {
         let start = ((from + to) / 2).saturating_sub(length / 2).min(whole - length) & !1;
         (start, start + length, painted)
     };
-    let (left, right, width) = fit(area.left, area.right, STEP.width, STEP.width, frame.width);
-    let (top, bottom, height) = fit(area.top, area.bottom, STEP.height, LEAST_HIGH, frame.height);
+    let (left, right, width) = fit(area.left, area.right, STEP.width, STEP.width, picture.width);
+    let (top, bottom, height) = fit(area.top, area.bottom, STEP.height, LEAST_HIGH, picture.height);
     (Area { left, top, right, bottom }, Size { width, height })
 }
 
 /// How much of each pixel in the window is painted: all of a covered one, and less and less of those around.
-fn hole(covers: &[&Cover], window: Area, looked: Size, frame: Size) -> Vec<f32> {
+pub(crate) fn hole(covers: &[&Cover], window: Area, looked: Size, frame: Size) -> Vec<f32> {
     let above = crate::LOOKED_HIGH - looked.height;
     let size = Size { width: window.width(), height: window.height() };
     let mut covered = vec![0u8; size.pixels()];
@@ -224,54 +190,29 @@ fn hole(covers: &[&Cover], window: Area, looked: Size, frame: Size) -> Vec<f32> 
     hole
 }
 
-fn cut(plane: &[u8], width: usize, window: Area) -> Vec<u8> {
-    (window.top..window.bottom).flat_map(|y| plane[y * width + window.left..y * width + window.right].iter().copied()).collect()
-}
-
-/// Whether both show the same drawing, apart from compression noise.
-fn unchanged(before: &[u8], now: &[u8], hole: &[f32]) -> bool {
-    let (mut all, mut sum, mut far) = (0usize, 0usize, 0usize);
-    for ((&before, &now), &hole) in before.iter().zip(now).zip(hole).step_by(3) {
-        if hole == 0.0 {
-            let apart = usize::from(before.abs_diff(now));
-            all += 1;
-            sum += apart;
-            far += usize::from(apart > 10);
-        }
-    }
-    all > 0 && sum * 10 <= all * 9 && far * 400 <= all
-}
-
-fn blend(frame: &mut Frame, painted: &Painted, colours: Colours) {
-    let Painted { window, hole, picture, .. } = painted;
-    let (width, height) = (window.width(), window.height());
+/// Puts `values` into a frame: brightness and the two colours for each pixel of
+/// `at`, which counts from the line `top` on, as much as `much` says.
+pub(crate) fn blend(frame: &mut Frame, top: usize, at: &[u32], much: &[f32], values: &[[f32; 3]]) {
+    let width = frame.size.width;
     let colour = Frame::colour(frame.size);
     let (ys, rest) = frame.data.split_at_mut(frame.size.pixels());
     let (us, vs) = rest.split_at_mut(colour.pixels());
     let mix = |old: &mut u8, new: f32, much: f32| *old = (f32::from(*old) * (1.0 - much) + new * much).round().clamp(0.0, 255.0) as u8;
-    // The window begins at an even place, so every four pixels here share one colour.
-    for y in (0..height).step_by(2) {
-        for x in (0..width).step_by(2) {
-            let (mut u, mut v, mut much, mut count) = (0.0, 0.0, 0.0f32, 0.0);
-            for (x, y) in [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)] {
-                let at = y * width + x;
-                if x >= width || y >= height || hole[at] == 0.0 {
-                    continue;
-                }
-                let rgb = [0, 1, 2].map(|plane| picture[plane * width * height + at].clamp(0.0, 1.0));
-                let [light, blue, red] = colours.yuv(rgb);
-                mix(&mut ys[(window.top + y) * frame.size.width + window.left + x], light, hole[at]);
-                u += blue;
-                v += red;
-                much = much.max(hole[at]);
-                count += 1.0;
-            }
-            if count > 0.0 {
-                let at = (window.top + y) / 2 * colour.width + (window.left + x) / 2;
-                mix(&mut us[at], u / count, much);
-                mix(&mut vs[at], v / count, much);
-            }
-        }
+    // Every four pixels share one colour: the mean of what the covered ones have.
+    let mut shared: Vec<[f32; 4]> = Vec::new();
+    let line = |y: usize| (y / 2) * colour.width;
+    let (first, last) = (at.first().map_or(0, |&at| at as usize / width), at.last().map_or(0, |&at| at as usize / width));
+    shared.resize(line(last) + colour.width - line(first), [0.0; 4]);
+    for (&at, &[light, blue, red]) in at.iter().zip(values) {
+        let (x, y, much) = (at as usize % width, at as usize / width, much[at as usize]);
+        mix(&mut ys[(top + y) * width + x], light, much);
+        let shared = &mut shared[line(y) - line(first) + x / 2];
+        *shared = [shared[0] + blue, shared[1] + red, shared[2].max(much), shared[3] + 1.0];
+    }
+    let from = line(top) + line(first);
+    for (at, [blue, red, much, count]) in shared.into_iter().enumerate().filter(|(_, shared)| shared[3] > 0.0) {
+        mix(&mut us[from + at], blue / count, much);
+        mix(&mut vs[from + at], red / count, much);
     }
 }
 
@@ -283,9 +224,9 @@ mod tests {
     fn colours_come_back_as_they_were() {
         for (matrix, full) in [("bt709", false), ("smpte170m", false), ("bt709", true)] {
             let colours = Colours::new(matrix, full);
-            for (y, u, v) in [(16, 128, 128), (180, 120, 140), (90, 150, 110), (235, 128, 128)] {
-                let [ny, nu, nv] = colours.yuv(colours.rgb(y, u, v));
-                assert!((ny - f32::from(y)).abs() < 1.0 && (nu - f32::from(u)).abs() < 1.0 && (nv - f32::from(v)).abs() < 1.0, "{matrix} {y} {u} {v}: {ny} {nu} {nv}");
+            for (y, u, v) in [(16.0, 128.0, 128.0), (180.0, 120.0, 140.0), (90.0, 150.0, 110.0), (235.0, 128.0, 128.0)] {
+                let [ny, nu, nv] = colours.yuv(colours.rgb([y, u, v]));
+                assert!((ny - y).abs() < 1.0 && (nu - u).abs() < 1.0 && (nv - v).abs() < 1.0, "{matrix} {y} {u} {v}: {ny} {nu} {nv}");
             }
         }
     }
@@ -297,7 +238,7 @@ mod tests {
             for (left, right, high) in [(0, 40, 60), (260, 740, 60), (300, 700, 150), (0, 1000, 60), (970, 1000, 60)] {
                 let of = |part: usize| part * frame.width / 1000;
                 let area = Area { left: of(left), right: of(right), top: frame.height - high * frame.height / 1080, bottom: frame.height };
-                let (window, painted) = window(area, frame);
+                let (window, painted) = window(area, frame, frame);
                 assert!(window.left <= area.left + 10 && window.right + 10 >= area.right && window.top <= area.top && window.bottom <= frame.height, "{window:?}");
                 assert!(window.left % 2 == 0 && window.top % 2 == 0 && painted.width % 8 == 0 && painted.height % 8 == 0 && painted.width <= window.width(), "{painted:?}");
                 sizes.insert((painted.width, painted.height));
@@ -313,47 +254,16 @@ mod tests {
         let cover = Cover { area, pixels: vec![1; area.width() * area.height()] };
         let place = place(area, looked, frame);
         assert_eq!((place.left, place.right, place.top, place.bottom), (300, 340, 319, 339));
-        let (window, _) = window(place, frame);
-        let hole = hole(&[&cover], window, looked, frame);
-        let at = |x: usize, y: usize| hole[(y - window.top) * window.width() + x - window.left];
-        assert_eq!((at(320, 330), at(299, 330), at(298, 330), at(296, 330)), (1.0, 0.75, 0.5, 0.0));
+        let band = Area { left: 0, right: 640, top: 200, bottom: 360 };
+        let hole = hole(&[&cover], band, looked, frame);
+        let of = |x: usize, y: usize| hole[(y - 200) * 640 + x];
+        assert_eq!((of(320, 330), of(299, 330), of(298, 330), of(296, 330)), (1.0, 0.75, 0.5, 0.0));
         let mut picture = Frame::new(frame);
         picture.data.fill(100);
-        let painted = Painted { window, covers: Vec::new(), light: Vec::new(), picture: vec![1.0; 3 * hole.len()], hole };
-        blend(&mut picture, &painted, Colours::new("bt709", false));
+        let at: Vec<u32> = (0..hole.len() as u32).filter(|&at| hole[at as usize] > 0.0).collect();
+        blend(&mut picture, 200, &at, &hole, &vec![[235.0, 90.0, 140.0]; at.len()]);
         assert_eq!((picture.data[330 * 640 + 320], picture.data[330 * 640 + 290], picture.data[300 * 640 + 320]), (235, 100, 100));
-    }
-
-    #[test]
-    fn a_drawing_that_stays_is_painted_once() {
-        let size = Size { width: 640, height: 360 };
-        let area = Area { left: 600, right: 680, top: 220, bottom: 260 };
-        let cover = Cover { area, pixels: vec![1; area.width() * area.height()] };
-        let mut cleaner = Cleaner::new(Colours::new("bt709", false), size);
-        let mut asked = 0;
-        for light in [100, 100, 100, 160] {
-            let mut frame = Frame::new(size);
-            frame.data.fill(light);
-            cleaner
-                .clean(&mut frame, &[&cover], |request| {
-                    asked += 1;
-                    assert_eq!((request.values.len(), request.mask.len()), (3 * request.width * request.height, request.width * request.height));
-                    Ok::<_, ()>(vec![1.0; request.values.len()])
-                })
-                .unwrap();
-            assert_eq!((frame.data[330 * 640 + 320], frame.data[0]), (235, light));
-        }
-        assert_eq!(asked, 2);
-    }
-
-    #[test]
-    fn the_same_drawing_is_known_through_noise() {
-        let before = vec![100; 30_000];
-        let hole = vec![0.0; 30_000];
-        let noisy: Vec<u8> = (0..30_000).map(|i| 100 + (i % 2) as u8).collect();
-        assert!(unchanged(&before, &noisy, &hole));
-        let mut moved = before.clone();
-        moved[..600].fill(160);
-        assert!(!unchanged(&before, &moved, &hole));
+        let colour = |plane: usize, x: usize, y: usize| picture.data[640 * 360 + plane * 320 * 180 + y / 2 * 320 + x / 2];
+        assert_eq!((colour(0, 320, 330), colour(1, 320, 330), colour(0, 280, 330)), (90, 140, 100));
     }
 }

@@ -1,11 +1,13 @@
 //! The mouse over the video. The video is a window of its own in front of the
 //! page, so the page never sees the pointer there. This tells it: a click
-//! pauses, a double click changes fullscreen, and a move brings the controls.
+//! pauses, a double click changes fullscreen, and a move shows the cursor or,
+//! low in the picture, the bar with the controls.
 //! VLC's own window is disabled, so everything arrives at the surface under it.
 
 use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -18,26 +20,58 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 pub(super) const EVENT: &str = "subtitle-player-pointer";
 const ID: usize = 1;
+/// A mouse can move a thousand times a second; the page is told this often.
+const MOVES_EVERY: Duration = Duration::from_millis(100);
+
+/// What the page wants of the pointer now.
+pub(super) struct Wishes {
+    pub hide_cursor: AtomicBool,
+    /// From this height on, in the surface's pixels, a move is for the bar.
+    pub bar_from: AtomicI32,
+}
+
+impl Default for Wishes {
+    fn default() -> Self {
+        Self { hide_cursor: AtomicBool::new(false), bar_from: AtomicI32::new(i32::MAX) }
+    }
+}
+
+/// The move that was told last: when, and whether it was low.
+#[derive(Default)]
+struct Moves(Cell<Option<(Instant, bool)>>);
+
+impl Moves {
+    /// What to tell of a move, if anything: into or out of the bar's part at once, others now and then.
+    fn next(&self, now: Instant, low: bool) -> Option<&'static str> {
+        if self.0.get().is_some_and(|(at, before)| before == low && now.duration_since(at) < MOVES_EVERY) {
+            return None;
+        }
+        self.0.set(Some((now, low)));
+        Some(if low { "low" } else { "move" })
+    }
+}
 
 struct Pointer {
     tell: Box<dyn Fn(&'static str)>,
     at: Cell<Option<LPARAM>>,
+    moves: Moves,
     /// The button went down here: its release is a click.
     pressed: Cell<bool>,
-    hide_cursor: Arc<AtomicBool>,
+    wishes: Arc<Wishes>,
 }
 
-/// Call on the thread that made `surface`. `tell` gets "move", "click" and "double".
+/// Call on the thread that made `surface`. `tell` gets "move", "low", "click" and "double".
 pub(super) fn follow(
     surface: HWND,
     tell: impl Fn(&'static str) + 'static,
-    hide_cursor: Arc<AtomicBool>,
+    wishes: Arc<Wishes>,
 ) {
     let pointer = Box::into_raw(Box::new(Pointer {
         tell: Box::new(tell),
         at: Cell::new(None),
+        moves: Moves::default(),
         pressed: Cell::new(false),
-        hide_cursor,
+        wishes,
     }));
     // SAFETY: the surface belongs to this thread. It gives the box back when it
     // is destroyed; without the subclass it is freed here.
@@ -98,12 +132,15 @@ unsafe extern "system" fn messages(
         WM_NCHITTEST => return HTCLIENT as LRESULT,
         WM_SETCURSOR => {
             // SAFETY: a system cursor, or none.
-            unsafe { SetCursor(cursor(!pointer.hide_cursor.load(Ordering::Relaxed))) };
+            unsafe { SetCursor(cursor(!pointer.wishes.hide_cursor.load(Ordering::Relaxed))) };
             return 1;
         }
         // Windows also sends a move when something changes under a still pointer.
         WM_MOUSEMOVE if pointer.at.replace(Some(lparam)) != Some(lparam) => {
-            (pointer.tell)("move");
+            let y = i32::from((lparam >> 16) as i16);
+            if let Some(what) = pointer.moves.next(Instant::now(), y >= pointer.wishes.bar_from.load(Ordering::Relaxed)) {
+                (pointer.tell)(what);
+            }
         }
         WM_LBUTTONDOWN => {
             pointer.pressed.set(true);
@@ -124,4 +161,23 @@ unsafe extern "system" fn messages(
     }
     // SAFETY: the arguments Windows gave.
     unsafe { DefSubclassProc(surface, message, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_hears_at_once_of_the_bars_part_and_seldom_of_the_rest() {
+        let moves = Moves::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(moves.next(at(0), false), Some("move"));
+        assert_eq!((1..100).filter_map(|ms| moves.next(at(ms), false)).count(), 0);
+        assert_eq!(moves.next(at(100), false), Some("move"));
+        assert_eq!(moves.next(at(101), true), Some("low"), "into the bar's part");
+        assert_eq!(moves.next(at(102), true), None);
+        assert_eq!(moves.next(at(103), false), Some("move"), "and out of it");
+        assert_eq!(Wishes::default().bar_from.into_inner(), i32::MAX, "nothing is low before the page says so");
+    }
 }

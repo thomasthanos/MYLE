@@ -302,6 +302,7 @@ pub fn run() {
             boot::bootstrap_app,
             boot::feature_readiness,
             subtitle_translator::subtitle_translator_status,
+            subtitle_translator::subtitle_translator_choose_video,
             subtitle_translator::subtitle_translator_import,
             subtitle_translator::queue::subtitle_translator_import_folder,
             subtitle_translator::queue::subtitle_translator_pick_episode,

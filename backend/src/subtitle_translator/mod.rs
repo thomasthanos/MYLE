@@ -413,8 +413,13 @@ impl Session {
         self.folder
             .as_ref()
             .map(queue::Folder::path)
-            .or_else(|| self.video.as_ref().map(|video| &*video.path).or(self.picture.as_deref()).and_then(Path::parent))
+            .or_else(|| self.path().and_then(Path::parent))
             .map(media::output_folder)
+    }
+
+    /// The one video that is open.
+    fn path(&self) -> Option<&Path> {
+        self.video.as_ref().map(|video| &*video.path).or(self.picture.as_deref())
     }
 }
 
@@ -454,11 +459,17 @@ pub(crate) async fn subtitle_translator_status(
     Ok(state.view())
 }
 
+/// A path that is a video on this PC, of a kind that can be opened.
+fn local_video(path: PathBuf) -> Result<PathBuf, String> {
+    let known = path.extension().and_then(|kind| kind.to_str()).is_some_and(|kind| {
+        std::iter::once("mkv").chain(burned::video::OTHER_KINDS).any(|known| kind.eq_ignore_ascii_case(known))
+    });
+    if known && path.is_absolute() && path.is_file() { Ok(path) } else { Err("Choose a video on this PC.".into()) }
+}
+
+/// Asks for a video and only says which: the page opens it in the player, in the translator or in both.
 #[tauri::command]
-pub(crate) async fn subtitle_translator_import(
-    app: AppHandle,
-    state: State<'_, SubtitleTranslator>,
-) -> Result<View, String> {
+pub(crate) async fn subtitle_translator_choose_video(app: AppHandle) -> Result<Option<PathBuf>, String> {
     let path = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
@@ -468,10 +479,15 @@ pub(crate) async fn subtitle_translator_import(
     })
     .await
     .map_err(|error| error.to_string())?;
-    let Some(path) = path else {
-        return Ok(state.view());
-    };
-    let path = path.into_path().map_err(|error| error.to_string())?;
+    path.map(|path| path.into_path().map_err(|error| error.to_string())).transpose()
+}
+
+#[tauri::command]
+pub(crate) async fn subtitle_translator_import(
+    state: State<'_, SubtitleTranslator>,
+    path: PathBuf,
+) -> Result<View, String> {
+    let path = local_video(path)?;
     let root = root()?;
     let (mut stop, budget) = {
         let mut session = state.lock();
