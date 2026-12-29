@@ -953,7 +953,7 @@ fn interpret_reply(
         if let Some(text) = text.filter(|text| valid_text(document, id, text)) {
             let source = item["source"]
                 .as_str()
-                .map(&unmarked)
+                .map(unmarked)
                 // Only the part that was wrong is no whole line.
                 .filter(|source| *source != unmarked(&cue.masked) && source.len() * 5 >= cue.original(document.format).len() * 4 && source.len() <= cue.masked.len() * 2 + 20 && !source.chars().any(char::is_control));
             cues[index] = CueReply::Translated(text, source);
