@@ -31,13 +31,25 @@ export function tellTouchFromMouse(root: HTMLElement): () => void {
   };
 }
 
-/** For what is dragged. A finger that leaves while it moves would set the page gliding, for all the browser knows, and the next tap, within two seconds and anywhere, would only stop that. */
-export function noGliding(element: HTMLElement): () => void {
+/** A finger that moved less than this, in pixels, was a tap. */
+export const TAP = 10;
+
+/** For what is dragged. A finger that leaves while it moves would set the page gliding, for all the browser knows, and the next tap, within two seconds and anywhere, would only stop that. `dragging`: where a finger may also move the list. */
+export function noGliding(element: HTMLElement, dragging: () => boolean = () => true): () => void {
   const stay = (event: Event) => {
-    if (event.cancelable) event.preventDefault();
+    if (event.cancelable && dragging()) event.preventDefault();
   };
   element.addEventListener("touchmove", stay, { passive: false });
   return () => element.removeEventListener("touchmove", stay);
+}
+
+/** For what answers as the finger leaves it. The click comes only after that, and would go to whatever has just opened under the finger. */
+export function noClick(element: HTMLElement): () => void {
+  const swallow = (event: Event) => {
+    if (event.cancelable) event.preventDefault();
+  };
+  element.addEventListener("touchend", swallow, { passive: false });
+  return () => element.removeEventListener("touchend", swallow);
 }
 
 export interface Range {

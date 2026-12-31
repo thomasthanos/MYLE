@@ -1,6 +1,7 @@
 // Pictures of the Touch Dashboard at every size it is made for, with made-up readings, and a check of each: nothing scrolls,
 // nothing to touch is smaller than 56 px, no letters are smaller than 16, and no words are cut off, on top of others, or
-// hard to tell from what is behind them. What has to be pressed for a picture is touched, as on the real screen.
+// hard to tell from what is behind them. What has to be pressed for a picture is touched, as on the real screen. Only a
+// name that somebody gave themselves may be cut off.
 //
 //   node scripts/picture-dashboard.mjs [folder] [part of a name]
 //
@@ -18,7 +19,7 @@ const PATIENCE = 20_000;
 const SIZES = { "1024x600": [1024, 600], "800x480": [800, 480], "1280x800": [1280, 800], "1920x1080": [1920, 1080], "600x1024": [600, 1024], "1366x768": [1366, 768] };
 
 /** Runs in the page before its own code: MYLE, as far as the page asks it. */
-function pretend({ options = {}, trial = true, missing = false }) {
+function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {} }) {
   const GB = 1024 ** 3, callbacks = new Map();
   let last = 0;
   const wave = (seconds, middle, swing, pace) => middle + swing * Math.sin(seconds / pace) * Math.cos(seconds / (pace * 2.7) + middle);
@@ -44,14 +45,38 @@ function pretend({ options = {}, trial = true, missing = false }) {
     ...[["C", "", 606, 931], ["A", "Projects", 370, 391], ["D", "games", 224, 477], ["E", "SSD", 437, 541]].map(([letter, detail, used, total], index) => device("volume", `volume:${letter}`, `${letter}:`, { used: known(used * GB), total: known(total * GB) }, { detail, main: !index })),
     device("network", "net:a", "Ethernet", { down: known(3.66e7), up: known(1.02e6) }, { detail: "Ethernet Controller I225-V" }),
   ];
+  const face = (hue) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="hsl(${hue} 60% 45%)"/><circle cx="4" cy="3" r="1.6" fill="#fff"/><path d="M1 8a3 3 0 0 1 6 0" fill="#fff"/></svg>`)}`;
+  const everybody = names ?? ["Alex", "Anna", "Christos", "Dimitris", "Eleni", "George", "Ioanna", "Katerina", "Maria", "Nikos", "Petros", "Sofia"].slice(0, friends);
+  window.names = [...(names ?? []), "Konstantinos and the others", "A server with a long name"];
+  const voice = {
+    channel: "General", server: "My server", ping: 24, refused: false,
+    me: { name: "Θωμάς", picture: face(210), speaking: true, muted: false, deafened: false, byServer: false, ...me },
+    people: everybody.map((name, index) => ({
+      id: name, name, picture: index % 3 === 1 ? null : face(index * 47), speaking: index === 0 || index === 10, muted: index === 3, deafened: false,
+      silenced: index === 2 && everybody.length > 4, volume: [100, 70, 130, 200][index % 4], favourite: index === 0, failed: false,
+    })),
+  };
+  const shown = { standing: "on", old: false, faded: false, talking: false, rival: false, ...discord };
+  shown.voice = "voice" in discord ? discord.voice && { ...voice, ...discord.voice } : voice;
+  if (me.muted || me.deafened) voice.me.speaking = false;
+  let messages = 0, tellVoice;
+  /** Discord takes it, and says so. */
+  const change = (what) => () => { what(); tellVoice(); };
   const answers = {
+    touch_dashboard_voice: ({ voice: { id } }) => {
+      tellVoice = () => callbacks.get(id)?.({ index: messages++, message: structuredClone(shown) });
+      setTimeout(tellVoice);
+    },
+    touch_dashboard_mute: ({ on }) => change(() => Object.assign(shown.voice.me, { muted: on, speaking: false }))(),
+    touch_dashboard_deafen: ({ on }) => change(() => Object.assign(shown.voice.me, { deafened: on, speaking: false }))(),
+    touch_dashboard_volume: ({ person, percent }) => change(() => { shown.voice.people.find(({ id }) => id === person).volume = percent; })(),
     touch_dashboard_feed: ({ kinds, feed }) => {
       let index = 0;
       const send = () => callbacks.get(feed.id)?.({ index: index++, message: { devices: devices().filter(({ kind }) => window.shown.includes(kind)), editing: false, tookFocus: false, called: 0, trial: trial ? { touches: 12, focusChanged: 0, tookFocus: 0, refused: 0, cursorWrong: 3, answered: 21 } : null } });
       window.shown = kinds;
       window.tell = send;
       setTimeout(send);
-      return { onPanel: true, trial, options: { layout: "", text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, ...options } };
+      return { onPanel: true, trial, options: { layout: "", text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, ...options } };
     },
     touch_dashboard_show: ({ kinds }) => { window.shown = kinds; setTimeout(window.tell); },
     touch_dashboard_history: ({ metric }) => {
@@ -99,7 +124,7 @@ async function look(picture) {
       if (style.overflowX !== "hidden") continue;
       // Letters stand higher and lower than the line they are on.
       if (box.right > frame.right + 1 || box.left < frame.left - 1 || box.bottom > frame.bottom + 6 || box.top < frame.top - 6) {
-        problems.push(`cut off: "${text}"`);
+        if (!window.names.some((name) => text.includes(name))) problems.push(`cut off: "${text}"`);
         hidden = true;
         break;
       }
@@ -138,17 +163,40 @@ async function look(picture) {
   return [...new Set(problems)];
 }
 
-/** Where the button with this name is. */
-const find = (text) => `(() => {
-  const { x, y, width, height } = [...document.querySelectorAll("button")].find((button) => (button.ariaLabel ?? "").startsWith(${JSON.stringify(text)}) || button.textContent.trim() === ${JSON.stringify(text)}).getBoundingClientRect();
+/** Where the button with this name is, or a friend's card, as soon as it is there. */
+const find = (text) => `(async () => {
+  let found;
+  const wanted = (button) => (button.ariaLabel ?? "").startsWith(${JSON.stringify(text)}) || button.textContent.trim() === ${JSON.stringify(text)};
+  while (!(found = [...document.querySelectorAll("button, [role=slider]")].find(wanted))) await new Promise((next) => setTimeout(next, 20));
+  const { x, y, width, height } = found.getBoundingClientRect();
   return [x + width / 2, y + height / 2];
 })()`;
+const without = (standing, more = {}) => ({ discord: { standing, voice: null, ...more } });
 const STATES = {
   normal: {},
   muted: { then: ["Mute"] },
   deafened: { then: ["Deafen"] },
-  "no-discord": { given: { trial: false } },
+  "discord-off": { given: without("off", { old: true }) },
   missing: { given: { missing: true } },
+};
+/** The longest words there are, and everything that can be the matter. */
+const DISCORD = {
+  "talking-muted": { me: { muted: true }, discord: { talking: true } },
+  "talking-deafened": { me: { muted: true, deafened: true }, discord: { talking: true } },
+  "muted-by-server": { me: { muted: true, byServer: true } },
+  faded: { discord: { standing: "closed", faded: true } },
+  refused: { discord: { voice: { refused: true } } },
+  rival: { me: { muted: true }, discord: { rival: true, voice: { refused: true } } },
+  "in-no-channel": { friends: 0, me: { speaking: false }, discord: { voice: { channel: null, server: null, ping: null } } },
+  "alone-in-the-channel": { friends: 0 },
+  "one-friend": { friends: 1 },
+  "eight-friends": { friends: 8 },
+  "twelve-friends": { friends: 12 },
+  "twelve-friends-deafened": { friends: 12, me: { deafened: true, speaking: false } },
+  "long-names": { names: ["Konstantinos-Alexandros Papadopoulos", "xXx_TheDestroyerOfWorlds_xXx", "Αικατερίνη Παπαδοπούλου", "W".repeat(32)], discord: { voice: { channel: "Konstantinos and the others", server: "A server with a long name" } } },
+  "another-account": without("another"),
+  "application-gone": without("wrongApplication"),
+  closed: without("closed"),
 };
 const shots = [];
 for (const size of Object.keys(SIZES)) {
@@ -157,12 +205,16 @@ for (const size of Object.keys(SIZES)) {
   for (const text of ["small", "large"]) for (const layout of ["discord", "big", "readings"]) shots.push({ name: `${size}-text-${text}-${layout}`, size, given: { options: { text, layout } } });
   for (const layout of ["big", "readings"]) {
     shots.push({ name: `${size}-layout-${layout}`, size, given: { options: { layout } } });
-    shots.push({ name: `${size}-layout-${layout}-no-discord`, size, given: { trial: false, options: { layout } } });
+    shots.push({ name: `${size}-layout-${layout}-no-discord`, size, given: { ...without("wrongApplication"), trial: false, options: { layout } } });
+    shots.push({ name: `${size}-layout-${layout}-muted`, size, given: { friends: 8, me: { muted: true, speaking: false }, options: { layout } } });
   }
-  shots.push({ name: `${size}-eight-friends`, size, then: ["Trial", "8 friends", "Home"] });
+  for (const [name, given] of Object.entries(DISCORD)) shots.push({ name: `${size}-discord-${name}`, size, given });
+  shots.push({ name: `${size}-discord-large-letters`, size, given: { friends: 8, me: { muted: true }, discord: { talking: true }, options: { text: "large" } } });
+  shots.push({ name: `${size}-settings-discord`, size, given: without("wrongApplication"), then: ["Settings"] });
   for (const text of ["medium", "large"]) {
     const given = { options: { text } };
     shots.push({ name: `${size}-${text}-opened-cpu`, size, given, then: ["CPU"] }, { name: `${size}-${text}-opened-gpu`, size, given, then: ["GPU"] });
+    shots.push({ name: `${size}-${text}-opened-friend`, size, given, then: ["How loud Anna is", "−10", "+10", "+10", "Mute"].slice(0, 4) });
     shots.push({ name: `${size}-${text}-sensors`, size, given, then: ["Mute", "Sensors"] }, { name: `${size}-${text}-settings`, size, given, then: ["Settings", "Big CPU and GPU"] }, { name: `${size}-${text}-trial`, size, given, then: ["Trial"] });
   }
 }
@@ -171,84 +223,125 @@ const wanted = shots.filter(({ name }) => name.includes(only));
 const edge = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].map((root) => root && join(root, "Microsoft/Edge/Application/msedge.exe")).find((path) => path && existsSync(path));
 if (!edge) throw new Error("Edge is not installed.");
 if (folder) mkdirSync(folder, { recursive: true });
-const profile = mkdtempSync(join(tmpdir(), "myle-pictures-"));
 const vite = await createServer({ configFile: resolve(import.meta.dirname, "../vite.config.ts"), logLevel: "error", server: { port: 0, strictPort: false, hmr: false, watch: null } });
-let browser, bad = 0;
-try {
-  await vite.listen();
-  const address = `${vite.resolvedUrls.local[0]}touch-dashboard.html`;
-  browser = spawn(edge, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--force-device-scale-factor=1",
+await vite.listen();
+const address = `${vite.resolvedUrls.local[0]}touch-dashboard.html`;
+const queue = [...wanted];
+let bad = 0, taken = 0;
+
+/** Takes pictures with one Edge until there are none left, or until that Edge ends by itself, as some versions do after a few dozen. */
+async function withEdge() {
+  const profile = mkdtempSync(join(tmpdir(), "myle-pictures-"));
+  const browser = spawn(edge, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--force-device-scale-factor=1",
     // Several pages at once, and each of them draws.
     "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const debug = await new Promise((found, failed) => {
-    let said = "";
-    browser.stderr.on("data", (text) => { said += text; const at = /ws:\/\/[^\s]+/.exec(said); if (at) found(at[0]); });
-    browser.on("exit", () => failed(new Error("Edge ended.")));
-  });
-  const socket = new WebSocket(debug);
-  await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
-  let last = 0;
-  const waiting = new Map(), loaded = new Map();
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data);
-    if (message.method === "Page.loadEventFired") loaded.get(message.sessionId)?.();
-    waiting.get(message.id)?.(message);
-    waiting.delete(message.id);
-  };
-  const send = (method, params = {}, sessionId) => new Promise((done, failed) => {
-    waiting.set(++last, ({ result, error }) => (error ? failed(new Error(`${method}: ${error.message}`)) : done(result)));
-    socket.send(JSON.stringify({ id: last, method, params, sessionId }));
-  });
-  const take = async ({ name, size, theme = "dark", given = {}, then = [] }) => {
-    const { browserContextId } = await send("Target.createBrowserContext");
-    const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
-    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-    const page = (method, params) => send(method, params, sessionId);
-    const evaluate = async (expression) => {
-      const { result, exceptionDetails } = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-      if (exceptionDetails) throw new Error(`${name}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
-      return result.value;
+  try {
+    const debug = await new Promise((found, failed) => {
+      let said = "";
+      browser.stderr.on("data", (text) => { said += text; const at = /ws:\/\/[^\s]+/.exec(said); if (at) found(at[0]); });
+      browser.on("exit", () => failed(new Error("Edge ended before it was ready.")));
+    });
+    const socket = new WebSocket(debug);
+    await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
+    let last = 0, ended = false;
+    const waiting = new Map(), loaded = new Map();
+    /** What each page complained of. */
+    const said = new Map(), complaints = {};
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.method === "Page.loadEventFired") loaded.get(message.sessionId)?.();
+      const { exceptionDetails, entry } = message.params ?? {};
+      if (exceptionDetails || entry?.level === "error") said.get(message.sessionId)?.push(entry ? `${entry.text} ${entry.url ?? ""}` : exceptionDetails.exception?.description ?? exceptionDetails.text);
+      waiting.get(message.id)?.(message);
+      waiting.delete(message.id);
     };
-    const [width, height] = SIZES[size];
-    await page("Page.enable");
-    await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-    await page("Page.addScriptToEvaluateOnNewDocument", { source: `if (${theme === "navy"}) localStorage.setItem("myle.dark", "1"); (${pretend})(${JSON.stringify(given)});` });
-    const ready = new Promise((done) => loaded.set(sessionId, done));
-    await page("Page.navigate", { url: address });
-    await ready;
-    const settle = `new Promise((done) => setTimeout(() => document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(done))), 120))`;
-    await evaluate(`(async () => { while (!document.querySelector("footer") || !window.tell || !document.querySelector(".view > *")) await new Promise((next) => setTimeout(next, 20)); await ${settle}; })()`);
-    if (given.trial !== false) await evaluate(`(async () => { while (!${"[...document.querySelectorAll(\"footer button\")].some((button) => button.textContent.trim() === \"Trial\")"}) await new Promise((next) => setTimeout(next, 20)); })()`);
-    for (const button of then) {
-      const [x, y] = await evaluate(find(button));
-      await page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-      await page("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      await evaluate(settle);
+    socket.onerror = null;
+    socket.onclose = () => {
+      ended = true;
+      for (const done of loaded.values()) done();
+      for (const answer of waiting.values()) answer({ error: { message: "Edge ended." } });
+    };
+    const send = (method, params = {}, sessionId) => new Promise((done, failed) => {
+      if (ended) return failed(new Error("Edge ended."));
+      waiting.set(++last, ({ result, error }) => (error ? failed(new Error(`${method}: ${error.message}`)) : done(result)));
+      socket.send(JSON.stringify({ id: last, method, params, sessionId }));
+    });
+    const take = async ({ name, size, theme = "dark", given = {}, then = [] }) => {
+      const { browserContextId } = await send("Target.createBrowserContext");
+      const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+      const page = (method, params) => send(method, params, sessionId);
+      const evaluate = async (expression) => {
+        const { result, exceptionDetails } = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+        if (exceptionDetails) throw new Error(`${name}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+        return result.value;
+      };
+      const [width, height] = SIZES[size];
+      said.set(sessionId, (complaints[name] = []));
+      await page("Page.enable");
+      await page("Runtime.enable");
+      await page("Log.enable");
+      await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await page("Page.addScriptToEvaluateOnNewDocument", { source: `if (${theme === "navy"}) localStorage.setItem("myle.dark", "1"); (${pretend})(${JSON.stringify(given)});` });
+      const ready = new Promise((done) => loaded.set(sessionId, done));
+      await page("Page.navigate", { url: address });
+      await ready;
+      const settle = `new Promise((done) => setTimeout(() => document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(done))), 120))`;
+      await evaluate(`(async () => { while (!document.querySelector("footer") || !window.tell || !document.querySelector(".view > *")) await new Promise((next) => setTimeout(next, 20)); await ${settle}; })()`);
+      if (given.trial !== false) await evaluate(`(async () => { while (!${"[...document.querySelectorAll(\"footer button\")].some((button) => button.textContent.trim() === \"Trial\")"}) await new Promise((next) => setTimeout(next, 20)); })()`);
+      for (const button of then) {
+        const [x, y] = await evaluate(find(button));
+        await page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await page("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await evaluate(settle);
+      }
+      // The pulse of a change is over.
+      await evaluate(`Promise.all(document.getAnimations().map((animation) => animation.finished)).then(() => ${settle})`);
+      const { data: picture } = await page("Page.captureScreenshot", { format: "png" });
+      if (folder) writeFileSync(join(folder, `${name}.png`), Buffer.from(picture, "base64"));
+      const problems = await evaluate(`(${look})("${picture}")`);
+      await send("Target.disposeBrowserContext", { browserContextId });
+      if (problems.length) {
+        bad++;
+        console.log(`${name}\n${problems.map((problem) => `    ${problem}`).join("\n")}`);
+      }
+    };
+    const inTime = (shot) => {
+      let timer;
+      const late = new Promise((_, failed) => { timer = setTimeout(() => failed(new Error([`${shot.name}: the page did not get ready.`, ...(complaints[shot.name] ?? [])].join("\n    "))), PATIENCE); });
+      return Promise.race([take(shot), late]).finally(() => clearTimeout(timer));
+    };
+    const before = taken;
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      while (queue.length && !ended) {
+        const shot = queue.shift();
+        try {
+          await inTime(shot);
+          taken++;
+        } catch (error) {
+          if (!ended) throw error;
+          queue.push(shot);
+        }
+      }
+    }));
+    if (ended && taken === before) throw new Error("Edge ended before it took a picture.");
+    await send("Browser.close").catch(() => {});
+  } finally {
+    browser.kill();
+    // Edge lets go of its files a while after it has ended. What came out of the pictures does not depend on it.
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
+    } catch {
+      console.log(`Left behind, because Edge still held it: ${profile}`);
     }
-    // The pulse of a change is over.
-    await evaluate(`Promise.all(document.getAnimations().map((animation) => animation.finished)).then(() => ${settle})`);
-    const { data: picture } = await page("Page.captureScreenshot", { format: "png" });
-    if (folder) writeFileSync(join(folder, `${name}.png`), Buffer.from(picture, "base64"));
-    const problems = await evaluate(`(${look})("${picture}")`);
-    await send("Target.disposeBrowserContext", { browserContextId });
-    if (problems.length) {
-      bad++;
-      console.log(`${name}\n${problems.map((problem) => `    ${problem}`).join("\n")}`);
-    }
-  };
-  const queue = [...wanted];
-  const inTime = (shot) => {
-    let timer;
-    const late = new Promise((_, failed) => { timer = setTimeout(() => failed(new Error(`${shot.name}: the page did not get ready.`)), PATIENCE); });
-    return Promise.race([take(shot), late]).finally(() => clearTimeout(timer));
-  };
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (queue.length) await inTime(queue.shift()); }));
-  await send("Browser.close").catch(() => {});
-} finally {
-  browser?.kill();
-  await vite.close();
-  // Edge lets go of its files a moment after it has ended.
-  rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 }
+try {
+  while (queue.length) await withEdge();
+} catch (error) {
+  console.log(error.message);
+  bad++;
+}
+await vite.close();
 console.log(bad ? `${bad} of ${wanted.length} are not right.` : `All ${wanted.length} are right.`);
-process.exitCode = bad ? 1 : 0;
+process.exit(bad ? 1 : 0);

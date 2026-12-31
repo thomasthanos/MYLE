@@ -5,12 +5,16 @@
   import { LAYOUT_NAMES, places, size, type Grid } from "./grid";
   import { DARKEST, DEFAULTS, LAYOUT_LABELS, PACES, TEXT_SIZES, layoutOf, textOf } from "./options";
   import Slide from "./Slide.svelte";
+  import { IN_SHORT, missing, type Shown } from "./voice/model";
 
-  let { options, cards, grid, onchange }: {
+  let { options, cards, grid, discord, onconnect, onchange }: {
     options: Options;
     /** The graphics cards of this PC, the one with the most memory first. */
     cards: Device[];
     grid: Grid;
+    discord: Shown;
+    /** Whatever Discord is missing. */
+    onconnect: () => void;
     onchange: (change: Partial<Options>) => void;
   } = $props();
 
@@ -18,7 +22,8 @@
   const { columns, rows } = $derived(size(grid));
 </script>
 
-<section aria-label="Settings">
+<!-- On a screen that is not high enough for all of it, it moves up and down. -->
+<section aria-label="Settings" data-scrolls>
   <div class="layouts" role="radiogroup" aria-label="Layout">
     {#each LAYOUT_NAMES as name (name)}
       <button class="btn" class:primary={name === layout} role="radio" aria-checked={name === layout} onclick={() => onchange({ layout: name })}>
@@ -37,13 +42,15 @@
     {#if cards.length > 1}
       <div class="wide"><span>Graphics card</span><Choice label="Graphics card" value={cards.find(({ id }) => id === options.card)?.id ?? cards[0]!.id} options={cards.map(({ id, name }) => ({ value: id, label: name }))} onchoose={(card) => onchange({ card: card === cards[0]!.id ? null : card })} /></div>
     {/if}
+    <div><span>Discord</span><b>{IN_SHORT[discord.standing]}</b>{#if missing(discord).button}<button class="btn" onclick={onconnect}>{missing(discord).button}</button>{/if}</div>
+    <div><span>Keep volumes when closed</span><Choice label="Keep volumes when the dashboard is closed" value={options.keep} options={[{ value: true, label: "On" }, { value: false, label: "Off" }]} onchoose={(keep) => onchange({ keep })} /></div>
     <div class="wide"><span>Darker screen</span><Slide label="Darker screen" min={0} max={DARKEST} bind:value={() => options.dim, (dim) => onchange({ dim })}><strong>{options.dim ? `${options.dim}%` : "Off"}</strong></Slide>
       <button class="btn" onclick={() => onchange(DEFAULTS)}>Reset all</button></div>
   </div>
 </section>
 
 <style>
-  section { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--gap); height: 100%; min-height: 0; }
+  section { display: grid; grid-template-rows: minmax(116px, 1fr) auto; gap: var(--gap); height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
   .layouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); min-height: 0; }
 
@@ -62,6 +69,10 @@
   .rows > div > span { flex: 0 0 7.2em; font-size: var(--fs-md); }
 
   .rows > div > :global(:is(.choice, .slide)) { flex: 1; min-width: 0; }
+
+  .rows b { flex: 1; min-width: 0; font-size: var(--fs-md); line-height: 1.2; }
+
+  .rows .btn { flex: none; font-size: var(--fs-md); }
 
   .wide { grid-column: 1 / -1; }
 

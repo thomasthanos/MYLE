@@ -2,18 +2,22 @@
 //! be used while a game has the focus. Owner-only. The plan is in
 //! `docs/plans/touch-dashboard.md`.
 mod cursor;
+mod discord;
 mod environment;
 mod feed;
 mod fingers;
 mod guard;
 mod haste;
+mod import;
 mod life;
+mod microphone;
 mod screens;
 mod stay;
 mod store;
 mod trace;
 mod window;
 
+pub(crate) use discord::*;
 pub(crate) use feed::*;
 pub(crate) use life::{begin, reopen_argument};
 
@@ -37,12 +41,25 @@ const FROM_MAIN: &[&str] = &[
     "touch_dashboard_set_startup",
     "touch_dashboard_set_screen",
     "touch_dashboard_touch_settings",
+    "touch_dashboard_discord",
+    "touch_dashboard_discord_connect",
+    "touch_dashboard_discord_use_old",
+    "touch_dashboard_discord_ask",
+    "touch_dashboard_discord_forget",
+    "touch_dashboard_old_off",
 ];
 const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_feed",
     "touch_dashboard_show",
     "touch_dashboard_history",
     "touch_dashboard_set_options",
+    "touch_dashboard_voice",
+    "touch_dashboard_mute",
+    "touch_dashboard_deafen",
+    "touch_dashboard_volume",
+    "touch_dashboard_silence",
+    "touch_dashboard_favourite",
+    "touch_dashboard_connect",
     "touch_dashboard_set_mode",
     "touch_dashboard_drawn",
     "touch_dashboard_put_away",
@@ -71,6 +88,7 @@ pub(crate) struct Dashboard {
     /// How often it was called while it was open: the page answers with a blink.
     called: AtomicU32,
     feed: feed::Feed,
+    discord: discord::Discord,
     /// The main window was closed, and MYLE stays for the dashboard alone.
     alone: AtomicBool,
 }
@@ -94,6 +112,10 @@ pub(crate) fn close(app: &AppHandle) {
         let _ = window.destroy();
     }
 }
+/// The owner has signed out, or MYLE ends: Discord is let go of, and who is how loud is written down.
+pub(crate) fn leave_discord(app: &AppHandle) {
+    app.state::<Dashboard>().discord.stop();
+}
 /// The main window is put away instead of closed, while the dashboard is open.
 pub(crate) fn stays_alone(app: &AppHandle) {
     app.state::<Dashboard>().alone.store(true, Ordering::SeqCst);
@@ -114,6 +136,7 @@ pub(crate) fn window_event(window: &tauri::Window, event: &WindowEvent) {
 fn closed(app: &AppHandle) {
     let state = app.state::<Dashboard>();
     state.feed.end();
+    state.discord.window_closed();
     let _ = app.emit_to("main", CHANGED, ());
     let main_shows = app.get_webview_window("main").is_some_and(|main| main.is_visible().unwrap_or(false));
     match next(state.alone.swap(false, Ordering::SeqCst), crate::tray::keep_running(), main_shows) {

@@ -9,6 +9,6 @@ export const PACES = [{ value: 500, label: "0.5 s" }, { value: 1000, label: "1 s
 /** In percent. Darker, nobody would find the way back to it. */
 export const DARKEST = 80;
 
-export const DEFAULTS: Options = { layout: "discord", text: "medium", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null };
+export const DEFAULTS: Options = { layout: "discord", text: "medium", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true };
 export const layoutOf = ({ layout }: Options): Layout => LAYOUT_NAMES.find((name) => name === layout) ?? "discord";
 export const textOf = ({ text }: Options): TextSize => TEXT_SIZES.find(({ value }) => value === text)?.value ?? "medium";

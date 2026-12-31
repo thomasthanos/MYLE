@@ -11,7 +11,19 @@ const frontend = new URL("../../frontend/", import.meta.url), page = new URL("to
 const asked = [];
 /** What MYLE answers when it is asked for the five minutes before. */
 let before = [];
-globalThis.window = { __TAURI_INTERNALS__: { invoke: async (command, given) => { asked.push([command, given]); return before; } } };
+/** What MYLE says no with. */
+let refuse = "";
+const callbacks = [];
+globalThis.window = {
+  __TAURI_INTERNALS__: {
+    transformCallback: (callback) => callbacks.push(callback),
+    invoke: async (command, given) => {
+      asked.push([command, given]);
+      if (refuse) throw refuse;
+      return before;
+    },
+  },
+};
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     const ours = context.parentURL?.startsWith(frontend.href) && specifier.startsWith(".") && !specifier.endsWith(".ts");
@@ -29,7 +41,8 @@ const { card, instead, readBy } = await import(new URL("cards.ts", page));
 const { say, scale: endOf } = await import(new URL("readings.ts", page));
 const { DEFAULTS, layoutOf, textOf } = await import(new URL("options.ts", page));
 const { History } = await import(new URL("history.svelte.ts", page));
-const { initial, standing } = await import(new URL("voice/model.ts", page));
+const { IN_SHORT, initial, louder, missing, standing } = await import(new URL("voice/model.ts", page));
+const { LiveVoice } = await import(new URL("voice/live.svelte.ts", page));
 hooks.deregister();
 
 test("every screen of the plan gets its grid, with cells that can be read", () => {
@@ -170,12 +183,63 @@ test("without Discord its place has graphs that no card beside it has", () => {
   assert.deepEqual(instead("big", [cpu], plain), []);
 });
 test("muted and deafened are said in words, and deafened first", () => {
-  const me = { name: "Θωμάς", speaking: false, muted: false, deafened: false, byServer: false };
-  assert.equal(standing(me).words, "");
-  assert.deepEqual([standing({ ...me, muted: true }).colour, standing({ ...me, muted: true }).words], ["muted", "YOU ARE MUTED"]);
-  assert.equal(standing({ ...me, muted: true, deafened: true }).colour, "deafened");
-  assert.equal(standing({ ...me, muted: true, byServer: true }).words, "Muted by the server");
-  assert.deepEqual([initial(me.name), initial("  "), initial("🐸 frog")], ["Θ", "?", "🐸"]);
+  const say = (me, talking = false) => standing({ voice: { me: { muted: false, deafened: false, byServer: false, ...me } }, talking });
+  assert.equal(say({}).words, "");
+  assert.equal(standing({ voice: null, talking: false }).words, "", "without Discord nothing is claimed");
+  assert.deepEqual([say({ muted: true }).colour, say({ muted: true }).words], ["muted", "YOU ARE MUTED"]);
+  assert.equal(say({ muted: true, deafened: true }).colour, "deafened");
+  assert.equal(say({ muted: true, byServer: true }).words, "Muted by the server");
+  assert.equal(say({ muted: true }, true).words, "You're talking, but muted");
+  assert.deepEqual([initial("Θωμάς"), initial("  "), initial("🐸 frog")], ["Θ", "?", "🐸"]);
+});
+test("what Discord is missing is said in words, with a button for whatever the user can do", () => {
+  for (const standing of Object.keys(IN_SHORT)) {
+    const { words, button } = missing({ standing, old: false });
+    assert.equal(!words, standing === "on", standing);
+    assert.equal(!button, ["on", "connecting", "asking"].includes(standing), standing);
+    assert.ok(IN_SHORT[standing].length <= 20, "it has to fit beside a button");
+  }
+  assert.match(missing({ standing: "off", old: true }).note, /old Touch/);
+  assert.deepEqual([louder(100, 10), louder(97, -10), louder(4, -10), louder(196, 10)], [110, 90, 0, 200]);
+});
+test("a volume shows under the finger at once, and Discord gets the first and the last of many", async () => {
+  const friend = (volume, more = {}) => ({ id: "2", name: "Alex", volume, failed: false, ...more });
+  const shows = (...people) => ({ standing: "on", voice: { me: {}, people } });
+  const problems = [], voice = new LiveVoice((text) => problems.push(text));
+  const volume = () => voice.shown.voice.people[0].volume;
+  const sent = () => asked.filter(([command]) => command === "touch_dashboard_volume").map(([, { percent }]) => percent);
+  let index = 0;
+  voice.start();
+  const tell = (shown) => callbacks.at(-1)({ index: index++, message: shown });
+  tell(shows(friend(70)));
+  voice.volume("2", 70);
+  assert.deepEqual(sent(), [], "a finger that only rests");
+  for (let percent = 71; percent <= 90; percent++) voice.volume("2", percent);
+  assert.deepEqual([volume(), sent()], [90, [71]]);
+  tell(shows(friend(71)));
+  assert.equal(volume(), 90, "what Discord says about the first one does not pull it back");
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual(sent(), [71, 90]);
+  tell(shows(friend(90)));
+  tell(shows(friend(40)));
+  assert.equal(volume(), 40, "and then a change in Discord counts again");
+  voice.volume("2", 50);
+  tell(shows(friend(40, { failed: true })));
+  assert.equal(volume(), 40, "Discord did not take it");
+  await new Promise((done) => setTimeout(done, 60));
+  voice.volume("2", 41);
+  voice.volume("2", 40);
+  tell(shows(friend(40)));
+  await new Promise((done) => setTimeout(done, 110));
+  assert.deepEqual(sent().slice(-2), [41, 40], "back where it was, before MYLE had heard of any change");
+  refuse = "Discord is not connected right now.";
+  voice.volume("2", 60);
+  await new Promise((done) => setTimeout(done, 5));
+  refuse = "";
+  assert.deepEqual([volume(), problems], [40, ["Discord is not connected right now."]]);
+  tell(shows(friend(40)));
+  assert.equal(problems.at(-1), "", "and that is over, too");
+  asked.length = 0;
 });
 
 test("the page keeps five minutes, and asks once for what was before it", async () => {

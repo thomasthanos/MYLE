@@ -39,7 +39,9 @@ pub(crate) fn in_sight(window: &WebviewWindow, seen: bool) {
     if seen {
         if RESTING.swap(false, Ordering::SeqCst) {
             crate::webview_memory::rest(window, false);
-            window.state::<Dashboard>().feed.say_now();
+            let state = window.state::<Dashboard>();
+            state.feed.say_now();
+            state.discord.tell(window.app_handle());
         }
         return;
     }
@@ -76,6 +78,7 @@ fn reopen(mut arguments: impl Iterator<Item = String>) -> Option<Reopen> {
 /// MYLE has started: the dashboard opens too, if it was open before an update
 /// or is to open with Windows.
 pub(crate) fn begin(app: &AppHandle) {
+    super::discord::begin(app);
     let reopen = reopen(crate::arguments());
     if reopen.is_none() && !(crate::startup::launched_at_sign_in() && store::load().open_with_windows) {
         return;

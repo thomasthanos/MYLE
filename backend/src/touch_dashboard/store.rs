@@ -45,10 +45,12 @@ pub(crate) struct Options {
     dim: u8,
     /// The graphics card that counts. Without one it is the one with the most memory.
     card: Option<String>,
+    /// MYLE stays connected to Discord while the dashboard is closed: Discord forgets the volumes otherwise.
+    keep: bool,
 }
 impl Default for Options {
     fn default() -> Self {
-        Self { layout: String::new(), text: String::new(), fahrenheit: false, bits: false, pace: 1000, dim: 0, card: None }
+        Self { layout: String::new(), text: String::new(), fahrenheit: false, bits: false, pace: 1000, dim: 0, card: None, keep: true }
     }
 }
 impl Options {
@@ -60,6 +62,9 @@ impl Options {
         self.pace = self.pace.clamp(500, 5000);
         self.dim = self.dim.min(DARKEST);
         self
+    }
+    pub(super) fn keeps_volumes(&self) -> bool {
+        self.keep
     }
     pub(super) fn pace(&self) -> Duration {
         Duration::from_millis(self.pace.into())

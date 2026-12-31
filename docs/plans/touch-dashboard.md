@@ -522,7 +522,10 @@ backend/src/touch_dashboard/
   feed.rs                         ροή προς τη σελίδα, ιστορικό 5 λεπτών
   haste.rs                        κανονική προτεραιότητα στη σελίδα όσο ανοίγει
   sensors.rs                      εγκατάσταση, εκκίνηση και αφαίρεση του MYLE Sensors
-  discord/{mod,rpc,voice,channels,messages,volumes,secrets}.rs
+  discord/mod.rs                  ποιο Discord μετράει, πώς στέκει η σύνδεση, commands
+  discord/rpc.rs, link.rs         το pipe, και ένα Discord πάνω σε αυτό
+  discord/{voice,volumes,keys}.rs το κανάλι, οι εντάσεις, η σφραγισμένη έγκριση
+  discord/{channels,messages}.rs  στάδιο 7
   microphone.rs                   στάθμη μικροφώνου
   actions.rs, import.rs
 backend/capabilities/touch-dashboard.json
@@ -663,7 +666,7 @@ struct Me        { name, picture, speaking, muted, deafened, by_server, talking_
 ### Στάδιο 6: Discord, εσύ και οι φίλοι σου
 
 - **Φτιάχνουμε:** σύνδεση με μεταφορά της παλιάς, εικόνα σου με «Speaking», Mute και Deafen, πορτοκαλί και κόκκινο panel, κάρτες με σύρσιμο, μνήμη εντάσεων, «You're talking, but muted».
-- **Αρχεία:** `discord/{mod,rpc,voice,volumes,secrets}.rs`, `microphone.rs`, `import.rs`, `frontend/touch-dashboard/voice/*`.
+- **Αρχεία:** `discord/{mod,rpc,link,voice,volumes,keys}.rs`, `microphone.rs`, `import.rs`, `frontend/touch-dashboard/voice/*`, `scripts/pretend-discord.mjs`.
 - **Εξαρτήσεις:** στάδιο 5.
 - **Αποδοχή:** πραγματική κλήση μέσα σε παιχνίδι. Mute και deafen φαίνονται αμέσως, και όταν τα πατήσεις από το Discord ή από πλήκτρο. Οι εντάσεις επιστρέφουν μετά από κλείσιμο του Discord, του MYLE και του PC. Μία αλλαγή που αποτυγχάνει δεν ρίχνει τη σύνδεση.
 - **Δοκιμές:** ψεύτικο Discord όπως στα υπάρχοντα tests, με αργές και αποτυχημένες απαντήσεις, επανεκκίνηση, δύο Discord μαζί.

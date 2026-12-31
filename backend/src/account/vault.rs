@@ -46,7 +46,7 @@ fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     }
     Ok(take(output))
 }
-fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
     let input = blob(sealed);
     let mut output = CRYPT_INTEGER_BLOB {
         cbData: 0,

@@ -1,17 +1,14 @@
 <script lang="ts">
-  /* Debug builds only, a view of its own for the trials on the real screen: something to tap and to drag, what the touches did, typing and opening a file, and who is in the made-up channel. */
+  /* Debug builds only, a view of its own for the trials on the real screen: something to tap and to drag, what the touches did, and typing and opening a file. */
   import { tick } from "svelte";
   import { errorMessage } from "../lib/errors";
   import { dashboard, type Trial } from "./api";
-  import Choice from "./Choice.svelte";
   import Slide from "./Slide.svelte";
-  import type { SampleVoice } from "./voice/sample.svelte";
 
-  let { trial, editing, onPanel, sample, onproblem }: {
+  let { trial, editing, onPanel, onproblem }: {
     trial: Trial;
     editing: boolean;
     onPanel: boolean;
-    sample: SampleVoice;
     onproblem: (text: string) => void;
   } = $props();
 
@@ -54,10 +51,6 @@
     {/each}
   </dl>
   <div class="glass row">
-    <span>Made-up channel</span>
-    <Choice label="Made-up channel" value={sample.voice?.people.length ?? 0} options={[{ value: 4, label: "4 friends" }, { value: 8, label: "8 friends" }, { value: 0, label: "No Discord" }]} onchoose={(people) => sample.fill(people)} />
-  </div>
-  <div class="glass row">
     <input bind:this={field} bind:value={text} type="text" aria-label="A field to type in" placeholder="Tap to type. The game waits." readonly={onPanel && !editing} onclick={type} />
     {#if editing}
       <label class="btn">
@@ -70,7 +63,7 @@
 </section>
 
 <style>
-  section { display: grid; grid-template-rows: minmax(0, 1fr) auto auto auto; gap: var(--gap); height: 100%; }
+  section { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--gap); height: 100%; }
 
   .controls { display: grid; grid-template-columns: 1fr 2fr; gap: var(--gap); min-height: 0; }
 
@@ -89,8 +82,6 @@
   .bad dd { color: var(--danger); }
 
   .row { display: flex; align-items: center; gap: var(--gap); min-width: 0; padding: 12px 16px; font-size: var(--fs-md); }
-
-  .row > :global(.choice) { flex: 1; }
 
   .btn { flex: none; font-size: var(--fs-md); }
 

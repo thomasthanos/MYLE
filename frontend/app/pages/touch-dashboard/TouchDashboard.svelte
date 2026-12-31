@@ -9,6 +9,7 @@
   import Select from "../../../lib/components/Select.svelte";
   import { dashboardState as dashboard } from "../../shell/dashboard.svelte";
   import SettingRow from "../settings/SettingRow.svelte";
+  import Discord from "./Discord.svelte";
   import { AUTOMATIC, choices, standing } from "./model";
 
   const status = $derived(dashboard.status);
@@ -47,6 +48,7 @@
       <button class="btn small" disabled={!!dashboard.busy} onclick={() => dashboard.openTouchSettings()}>Open the Windows setting</button>
     </SettingRow>
   </section>
+  <Discord />
 {/if}
 
 <style>

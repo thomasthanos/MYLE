@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { AUTOMATIC, choices, standing } from "../../frontend/app/pages/touch-dashboard/model.ts";
-import { dragged, leaveFocus, noGliding, tellTouchFromMouse } from "../../frontend/touch-dashboard/touch.ts";
+import { AUTOMATIC, choices, discord, standing } from "../../frontend/app/pages/touch-dashboard/model.ts";
+import { dragged, leaveFocus, noClick, noGliding, tellTouchFromMouse } from "../../frontend/touch-dashboard/touch.ts";
 
 const frontend = new URL("../../frontend/", import.meta.url);
 const hooks = registerHooks({
@@ -53,17 +53,24 @@ test("a press leaves the focus alone, except while something is typed", () => {
   assert.equal(listeners.size, 0);
   delete globalThis.document;
 });
-test("what is dragged does not set the page gliding", () => {
+test("what is dragged does not set the page gliding, and a tap on it counts once", () => {
   const listeners = new Map();
-  const stop = noGliding({ addEventListener: (type, listener, how) => listeners.set(type, [listener, how]), removeEventListener: (type) => listeners.delete(type) });
-  const [move, how] = listeners.get("touchmove");
-  assert.equal(how.passive, false, "otherwise the browser does not listen");
-  const prevented = (cancelable) => {
+  const element = { addEventListener: (type, listener, how) => listeners.set(type, [listener, how]), removeEventListener: (type) => listeners.delete(type) };
+  const prevented = (type, cancelable) => {
+    const [listener, how] = listeners.get(type);
+    assert.equal(how.passive, false, "otherwise the browser does not listen");
     let called = false;
-    move({ cancelable, preventDefault: () => { called = true; } });
+    listener({ cancelable, preventDefault: () => { called = true; } });
     return called;
   };
-  assert.deepEqual([prevented(true), prevented(false)], [true, false]);
+  let dragging = true;
+  for (const [type, stop] of [["touchmove", noGliding(element, () => dragging)], ["touchend", noClick(element)]]) {
+    assert.deepEqual([prevented(type, true), prevented(type, false)], [true, false]);
+    stop();
+  }
+  const stop = noGliding(element, () => dragging);
+  dragging = false;
+  assert.equal(prevented("touchmove", true), false, "the finger moves the list instead");
   stop();
   assert.equal(listeners.size, 0);
 });
@@ -99,6 +106,20 @@ test("the page says how the dashboard stands, and what comes next", () => {
     { value: "game", label: "Screen 2 from the left, 3840 × 2160" },
   ]);
   assert.deepEqual(choices({ screens: [game], chosen: "panel" }).at(-1), { value: "panel", label: "The one you chose, not connected" });
+});
+test("MYLE's page says how it stands with Discord, and offers what helps", () => {
+  const old = { connection: true, starts: true, runs: false };
+  const say = (given) => discord({ known: true, standing: "on", name: null, old: null, ...given });
+  assert.deepEqual(say({ known: false, standing: "off" }).remedies, ["set"]);
+  const first = say({ known: false, standing: "off", old });
+  assert.deepEqual(first.remedies, ["old", "set"]);
+  assert.match(first.detail, /may lose/, "it is said before, not after");
+  assert.equal(say({ name: "Θωμάς" }).title, "Connected to Discord as Θωμάς");
+  assert.match(say({ standing: "off" }).title, /with the dashboard/, "known, and waiting for the dashboard");
+  for (const standing of ["on", "off", "connecting", "closed", "asking", "needsOk", "denied", "another", "wrongApplication", "noInternet"]) {
+    const { title, remedies } = say({ standing });
+    assert.ok(title && remedies.includes("forget"), `${standing}: it can always be forgotten`);
+  }
 });
 const GB = 1024 ** 3, units = { fahrenheit: false, bits: false };
 const card = {

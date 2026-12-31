@@ -55,6 +55,8 @@ export interface Options {
   dim: number;
   /** The graphics card that counts; without one, the one with the most memory. */
   card: string | null;
+  /** MYLE stays connected to Discord while the dashboard is closed: Discord forgets the volumes otherwise. */
+  keep: boolean;
 }
 export interface Begin { onPanel: boolean; trial: boolean; options: Options }
 /** Seconds ago, the mean of that moment, and the highest in it. */

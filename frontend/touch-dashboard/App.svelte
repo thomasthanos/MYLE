@@ -19,8 +19,9 @@
   import Settings from "./Settings.svelte";
   import { leaveFocus } from "./touch";
   import type TrialView from "./Trial.svelte";
+  import Close from "./voice/Close.svelte";
+  import { LiveVoice } from "./voice/live.svelte";
   import { standing } from "./voice/model";
-  import type { SampleVoice } from "./voice/sample.svelte";
   import Voice from "./voice/Voice.svelte";
 
   type View = "Home" | "Sensors" | "Trial" | "Settings";
@@ -29,6 +30,7 @@
   const UNDO_FOR = 10_000, KEEP_AFTER = 300;
 
   const history = new History();
+  const discord = new LiveVoice((text) => { problem = text; });
   let begin = $state.raw<Begin>();
   let now = $state.raw<Now>();
   let options = $state.raw<Options>(DEFAULTS);
@@ -36,9 +38,11 @@
   let before = $state.raw<{ options: Options; what: string }>();
   let view = $state<View>("Home");
   let open = $state<Exclude<Part, "voice"> | null>(null);
+  /** Whose large buttons are open. */
+  let friend = $state<string | null>(null);
   let problem = $state("");
-  /** In debug builds: a view for the trials, and a made-up channel. */
-  let trial = $state.raw<{ View: typeof TrialView; sample: SampleVoice }>();
+  /** In debug builds: a view for the trials. */
+  let Trial = $state.raw<typeof TrialView>();
 
   const devices = $derived(now?.devices ?? []);
   /** An ordinary window always has the keyboard. */
@@ -54,11 +58,13 @@
   const cells = $derived(size(grid));
   const cards = $derived(places(layout, grid));
   const kinds = $derived(view === "Sensors" ? EVERYTHING : readBy(cards.map(({ part }) => part)));
-  const voice = $derived(trial?.sample.voice ?? null);
+  const person = $derived(discord.shown.voice?.people.find(({ id }) => id === friend));
+  /** Yours on Discord, where nothing else on the view says it. */
+  const mine = $derived(view === "Home" && cards.some(({ part }) => part === "voice") ? undefined : standing(discord.shown));
   const views = $derived<{ name: View; icon: Component<{ size?: number }> }[]>([
     { name: "Home", icon: House },
     { name: "Sensors", icon: Gauge },
-    ...(trial ? [{ name: "Trial" as const, icon: FlaskConical }] : []),
+    ...(Trial ? [{ name: "Trial" as const, icon: FlaskConical }] : []),
   ]);
   const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
   const time = $derived.by(() => {
@@ -78,10 +84,8 @@
       options = { ...DEFAULTS, ...first.options };
       history.pace = options.pace;
       begin = first;
-      if (first.trial) {
-        const [{ default: View }, { SampleVoice }] = await Promise.all([import("./Trial.svelte"), import("./voice/sample.svelte")]);
-        trial = { View, sample: new SampleVoice() };
-      }
+      discord.start();
+      if (first.trial) Trial = (await import("./Trial.svelte")).default;
     } catch (error) {
       problem = errorMessage(error);
     }
@@ -123,7 +127,7 @@
   }
   function turnTo(next: View) {
     view = next;
-    open = null;
+    open = friend = null;
   }
   /** How soon a touch shows: told once the picture after it is there. */
   function touched() {
@@ -136,6 +140,10 @@
     if (!begin || kinds.join() === asked) return;
     asked = kinds.join();
     void attempt(() => dashboard.show(kinds));
+  });
+  // Whoever leaves and comes back later does not bring their buttons along.
+  $effect(() => {
+    if (friend && !person) friend = null;
   });
   $effect(() => {
     const root = document.documentElement;
@@ -158,29 +166,30 @@
     {:else if view === "Sensors"}
       <Sensors {devices} units={options} />
     {:else if view === "Settings"}
-      <Settings {options} {grid} cards={devices.filter(({ kind }) => kind === "gpu")} onchange={choose} />
-    {:else if view === "Trial" && trial && now?.trial}
-      <trial.View trial={now.trial} {editing} onPanel={begin.onPanel} sample={trial.sample} onproblem={(text) => { problem = text; }} />
+      <Settings {options} {grid} cards={devices.filter(({ kind }) => kind === "gpu")} discord={discord.shown} onconnect={discord.connect} onchange={choose} />
+    {:else if view === "Trial" && Trial && now?.trial}
+      <Trial trial={now.trial} {editing} onPanel={begin.onPanel} onproblem={(text) => { problem = text; }} />
     {:else}
       <div class="grid" style:grid-template={`repeat(${cells.rows}, minmax(0, 1fr)) / repeat(${cells.columns}, minmax(0, 1fr))`}>
         {#each cards as { part, x, y, w, h } (part)}
           <div class="place" style:grid-area={`${y + 1} / ${x + 1} / span ${h} / span ${w}`}>
             {#if part !== "voice"}
               <Card card={card(part, devices, options)} {history} units={options} onopen={() => { open = part; }} />
-            {:else if voice && trial}
-              <Voice {voice} actions={trial.sample} />
             {:else}
-              {@const series = instead(layout, devices, options).slice(0, h > 1 ? 2 : 1)}
-              <section class="glass" aria-label="Graphs" style:--count={series.length}><Plots {series} {history} units={options} /></section>
+              {@const series = instead(layout, devices, options).slice(0, h > 2 ? 2 : 1)}
+              <Voice shown={discord.shown} actions={discord} onopen={(id) => { friend = id; }}>
+                <div class="graphs" style:--count={series.length}><Plots {series} {history} units={options} /></div>
+              </Voice>
             {/if}
           </div>
         {/each}
-        {#if open}<Detail card={card(open, devices, options)} {history} units={options} onclose={() => { open = null; }} />{/if}
+        {#if open}<Detail card={card(open, devices, options)} {history} units={options} onclose={() => { open = null; }} />
+        {:else if person}<Close {person} actions={discord} onclose={() => { friend = null; }} />{/if}
       </div>
     {/if}
   </div>
   <Bar {views} {view} onturn={turnTo} settings={view === "Settings"} onsettings={() => turnTo(view === "Settings" ? "Home" : "Settings")} {problem} onretry={begin ? undefined : start} note={now?.tookFocus ? "A touch took the keyboard from your game." : begin?.onPanel && editing ? "Typing. The game waits." : ""}
-    onundo={before && undo} standing={voice && view !== "Home" ? standing(voice.me) : undefined} {time} onputaway={() => attempt(dashboard.putAway)} onclose={() => attempt(() => save().then(dashboard.close))} />
+    onundo={before && undo} standing={mine} {time} onputaway={() => attempt(dashboard.putAway)} onclose={() => attempt(() => save().then(dashboard.close))} />
 </main>
 {#if options.dim}<div class="dim" aria-hidden="true" style:opacity={options.dim / 100}></div>{/if}
 {#key calls}
@@ -196,7 +205,7 @@
 
   .place { min-width: 0; min-height: 0; container-type: size; }
 
-  .place section { height: 100%; padding: 14px 18px; }
+  .graphs { height: 100%; }
 
   /* For the night: the panel's own light cannot be changed from here. */
   .dim { position: fixed; inset: 0; background: #000; pointer-events: none; }

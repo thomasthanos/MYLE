@@ -4,12 +4,10 @@
   import type { History } from "./history.svelte";
   import Plots from "./Plots.svelte";
   import type { Units } from "./readings";
-  import { noGliding } from "./touch";
+  import { TAP, noGliding } from "./touch";
 
   let { card, history, units, onclose }: { card: Card; history: History; units: Units; onclose: () => void } = $props();
 
-  /** A finger that moved less than this was a tap. */
-  const TAP = 10;
   let box: HTMLButtonElement;
   let down: { pointer: number; x: number } | undefined;
   let at = $state<number | null>(null);

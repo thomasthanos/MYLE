@@ -5,8 +5,8 @@ import { errorMessage } from "../../lib/errors";
 import { readFlag, writeFlag } from "../../lib/storage";
 /** It was opened here once: the button stays, also while the touch screen is unplugged. */
 const USED_KEY = "myle.touch-dashboard.used";
-/** Sent by the backend when it opens, closes or goes out of sight. */
-const CHANGED = "touch-dashboard-changed";
+/** Sent by the backend when it opens, closes or goes out of sight, and when Discord comes or goes. */
+export const CHANGED = "touch-dashboard-changed";
 export interface Screen { id: string; touch: boolean; x: number; y: number; width: number; height: number }
 export interface Status {
   open: boolean;

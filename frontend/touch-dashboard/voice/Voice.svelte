@@ -1,48 +1,111 @@
 <script lang="ts">
   /* Discord's place: who is there and how loud, and you. Muted or deafened, all of it says so. How much of it shows depends on the room it has. */
+  import type { Snippet } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import HeadphoneOff from "@lucide/svelte/icons/headphone-off";
   import Headphones from "@lucide/svelte/icons/headphones";
   import Mic from "@lucide/svelte/icons/mic";
   import MicOff from "@lucide/svelte/icons/mic-off";
+  import Face from "./Face.svelte";
   import Person from "./Person.svelte";
-  import { initial, standing, type Voice, type VoiceActions } from "./model";
+  import { missing, standing, type Shown, type VoiceActions } from "./model";
 
-  let { voice, actions }: { voice: Voice; actions: VoiceActions } = $props();
+  let { shown, actions, onopen, children }: {
+    shown: Shown;
+    actions: VoiceActions;
+    /** The larger buttons for one friend. */
+    onopen: (person: string) => void;
+    /** What stands in the place of the friends while there are none. */
+    children: Snippet;
+  } = $props();
 
-  const me = $derived(voice.me);
-  const now = $derived(standing(me));
+  /** More than this, and the list moves up and down. */
+  const IN_SIGHT = 8;
+  const voice = $derived(shown.voice);
+  const now = $derived(standing(shown));
+  const lacks = $derived(missing(shown));
+  const scrolls = $derived((voice?.people.length ?? 0) > IN_SIGHT);
+
+  /** Who is on the list and not to be seen. */
+  const away = new SvelteMap<string, boolean>();
+  const elsewhere = $derived(scrolls ? voice!.people.filter((person) => person.speaking && away.get(person.id)).map((person) => person.name) : []);
+  function watch(element: HTMLElement) {
+    const id = element.dataset.person!;
+    const seen = new IntersectionObserver(([entry]) => away.set(id, !entry!.isIntersecting), { root: element.parentElement, threshold: 0.4 });
+    seen.observe(element);
+    return () => {
+      seen.disconnect();
+      away.delete(id);
+    };
+  }
 </script>
 
-<section class={`glass ${now.colour}`} aria-label="Voice">
-  <header>
-    <h2>{voice.channel}</h2>
-    <span>{voice.server}</span>
-    {#if voice.sample}<span class="sample">Example</span>{/if}
-    {#if now.words}<strong role="status">{#if me.deafened}<HeadphoneOff size={26} />{:else}<MicOff size={26} />{/if} {now.words}</strong>{/if}
-    {#if voice.ping !== null}<span class="ping">{voice.ping} ms</span>{/if}
-  </header>
-  <div class="people">
-    {#each voice.people as person (person.id)}<Person {person} {actions} />{/each}
-  </div>
-  <div class="you" class:speaking={me.speaking}>
-    <span class="face" aria-hidden="true">{initial(me.name)}</span>
-    <div class="who">
-      <b class="name">{me.name}</b>
-      <b class="channel">{voice.channel}</b>
-      <span class="state">{me.speaking ? "Speaking" : "Quiet"}</span>
-      <span class="standing">{now.words}</span>
+{#if !voice}
+  <section class="glass without" aria-label="Discord">
+    <div class="lacks">
+      <p>{lacks.words} <small>{lacks.note}</small></p>
+      {#if lacks.button}<button class="btn primary" onclick={actions.connect}>{lacks.button}</button>{/if}
     </div>
-    <button class="btn" class:primary={me.muted} aria-pressed={me.muted} disabled={me.muted && me.byServer} onclick={() => actions.mute(!me.muted)}>
-      {#if me.muted}<MicOff size={32} />{:else}<Mic size={32} />{/if}<span>{me.muted ? "Unmute" : "Mute"}</span>
-    </button>
-    <button class="btn" class:primary={me.deafened} aria-pressed={me.deafened} disabled={me.deafened && me.byServer} onclick={() => actions.deafen(!me.deafened)}>
-      {#if me.deafened}<HeadphoneOff size={32} />{:else}<Headphones size={32} />{/if}<span>{me.deafened ? "Undeafen" : "Deafen"}</span>
-    </button>
-  </div>
-</section>
+    <div class="instead">{@render children()}</div>
+  </section>
+{:else}
+  <section class={`glass ${now.colour}`} class:faded={shown.faded} class:talking={shown.talking} aria-label="Voice">
+    <header>
+      {#if shown.rival}<strong class="rival" role="alert">The old Touch controls Discord. Close it first.</strong>{:else}
+      <h2>{voice.channel ?? "No voice channel"}</h2>
+      {#if voice.server}<span class="server">{voice.server}</span>{/if}
+      {#if now.words}<strong role="status">{#if voice.me.deafened}<HeadphoneOff size={26} />{:else}<MicOff size={26} />{/if} {now.words}</strong>{/if}
+      <span class="end">{voice.refused ? "Discord did not take that" : elsewhere.length ? `Speaking: ${elsewhere.join(", ")}` : voice.ping !== null ? `${voice.ping} ms` : ""}</span>
+      {/if}
+    </header>
+    {#if voice.people.length}
+      <div class="people" class:many={scrolls} data-scrolls={scrolls || undefined}>
+        {#each voice.people as person (person.id)}
+          {#if scrolls}<div class="one" data-person={person.id} {@attach watch}><Person {person} {actions} {scrolls} onopen={() => onopen(person.id)} /></div>
+          {:else}<Person {person} {actions} onopen={() => onopen(person.id)} />{/if}
+        {/each}
+      </div>
+    {:else}
+      <div class="instead">{#if voice.channel}<p>Nobody else is here.</p>{:else}{@render children()}{/if}</div>
+    {/if}
+    <div class="you" class:speaking={voice.me.speaking && !voice.refused}>
+      <Face name={voice.me.name} picture={voice.me.picture} speaking={voice.me.speaking} />
+      <div class="who">
+        <b class="name">{voice.me.name}</b>
+        <b class="channel">{voice.channel ?? "No channel"}</b>
+        <span class="state">{voice.refused ? "Not changed" : voice.me.speaking ? "Speaking" : "Quiet"}</span>
+        <span class="standing">{shown.talking ? "TALKING" : now.word}</span>
+      </div>
+      <button class="btn" class:primary={voice.me.muted} aria-pressed={voice.me.muted} disabled={voice.me.muted && voice.me.byServer} onclick={() => actions.mute(!voice.me.muted)}>
+        {#if voice.me.muted}<MicOff size={32} />{:else}<Mic size={32} />{/if}<span>{!voice.me.muted ? "Mute" : voice.me.byServer ? "Muted" : "Unmute"}</span>
+      </button>
+      <button class="btn" class:primary={voice.me.deafened} aria-pressed={voice.me.deafened} disabled={voice.me.deafened && voice.me.byServer} onclick={() => actions.deafen(!voice.me.deafened)}>
+        {#if voice.me.deafened}<HeadphoneOff size={32} />{:else}<Headphones size={32} />{/if}<span>{!voice.me.deafened ? "Deafen" : voice.me.byServer ? "Deafened" : "Undeafen"}</span>
+      </button>
+    </div>
+  </section>
+{/if}
 
 <style>
   section { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; height: 100%; padding: 14px; overflow: hidden; }
+
+  /* Something is missing: what it is, a button that does it, and the graphs below. */
+  .without { grid-template-rows: auto minmax(0, 1fr); padding: 14px 18px; }
+
+  .lacks { display: flex; align-items: center; gap: 14px; min-height: var(--touch); }
+
+  .lacks p { flex: 1; min-width: 0; font-size: var(--fs-lg); font-weight: 700; line-height: 1.25; }
+
+  .lacks small { display: block; color: var(--text-2); font-size: var(--fs-sm); font-weight: 400; }
+
+  .lacks .btn { flex: none; height: 64px; padding: 0 24px; font-size: var(--fs-lg); }
+
+  .instead { min-height: 0; container-type: size; }
+
+  .instead p { display: grid; place-items: center; height: 100%; color: var(--text-2); font-size: var(--fs-lg); }
+
+  /* Discord starts again: as it was, and not to be used. */
+  .faded { opacity: 0.55; pointer-events: none; }
 
   header { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 0 6px; color: var(--text-2); font-size: var(--fs-md); white-space: nowrap; }
 
@@ -50,19 +113,21 @@
 
   header strong { display: flex; align-items: center; gap: 10px; margin-inline: auto; font-size: var(--fs-xl); letter-spacing: 0.02em; }
 
-  .sample { padding: 0 10px; border: 1px solid currentColor; border-radius: 999px; font-size: var(--fs-xs); }
+  header .rival { font-size: var(--fs-lg); letter-spacing: 0; }
 
-  .ping { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .server { overflow: hidden; text-overflow: ellipsis; }
 
-  strong + .ping { margin-left: 0; }
+  .end { flex: none; overflow: hidden; max-width: 50%; margin-left: auto; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
+
+  strong + .end { margin-left: 0; }
 
   .people { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(var(--touch), 220px); gap: 10px; min-height: 0; }
 
-  .you { display: flex; align-items: center; gap: 14px; min-height: 0; height: 104px; }
+  .many { overflow-y: auto; overscroll-behavior: contain; }
 
-  .face { display: grid; flex: none; place-items: center; height: 100%; aspect-ratio: 1; margin: 4px; border-radius: 50%; background: var(--btn-fill); box-shadow: var(--btn-sheen); font-size: var(--fs-3xl); font-weight: 700; max-height: 96px; }
+  .one { display: grid; }
 
-  .speaking .face { box-shadow: 0 0 0 5px var(--ok); }
+  .you { --face: min(96px, 100cqh - 8px); --ring: 5px; display: flex; align-items: center; gap: 14px; min-height: 0; height: 104px; padding-left: 4px; font-size: var(--fs-3xl); }
 
   .who { display: grid; flex: 0 0 auto; max-width: 45%; margin-right: auto; }
 
@@ -74,7 +139,7 @@
 
   .speaking .state { color: var(--ok); font-weight: 700; }
 
-  .btn { flex: 0 1 158px; flex-direction: column; gap: 4px; min-width: 84px; height: 100%; padding: 0; border-radius: var(--radius-md); font-size: var(--fs-lg); }
+  .you .btn { flex: 0 1 158px; flex-direction: column; gap: 4px; min-width: 84px; height: 100%; padding: 0; border-radius: var(--radius-md); font-size: var(--fs-lg); }
 
   /* You are not heard, or hear nothing: the whole panel says so. One pulse as it changes, and then it stands still. */
   .muted { --paint: var(--voice-muted); --ink: var(--voice-muted-ink); }
@@ -84,14 +149,22 @@
   .muted,
   .deafened { border-color: transparent; background: var(--paint); color: var(--ink); animation: changed 400ms var(--ease-out); }
 
-  :is(.muted, .deafened) :is(header, h2, .who, .state) { color: var(--ink); }
+  :is(.muted, .deafened) :is(header, h2, .who, .state, .instead p) { color: var(--ink); }
 
   :is(.muted, .deafened) :global(.surface) { background: rgb(18 18 20 / 0.82); color: var(--text-1); }
 
-  /* The buttons on it in black and white, in every state they have, whatever the theme. */
-  :is(.muted, .deafened) .you { --btn-fill: rgb(18 18 20 / 0.82); --btn-fill-hover: rgb(18 18 20 / 0.72); --btn-fill-press: rgb(18 18 20 / 0.9); --btn-primary: #f6f6f7; --btn-primary-hover: #ffffff; --btn-primary-press: #d8d8dc; --btn-primary-text: #18181a; }
+  :is(.muted, .deafened) .instead:not(:has(p)) { padding: 10px 14px; border-radius: var(--radius-md); background: rgb(18 18 20 / 0.82); color: var(--text-1); }
 
-  :is(.muted, .deafened) :is(.face, .btn:not(.primary)) { color: #f3f3f4; }
+  /* The buttons on it in black and white, in every state they have, whatever the theme. */
+  :is(.muted, .deafened) .you { --btn-fill: rgb(18 18 20 / 0.82); --btn-fill-hover: rgb(18 18 20 / 0.72); --btn-fill-press: rgb(18 18 20 / 0.9); --btn-primary: #f6f6f7; --btn-primary-hover: #ffffff; --btn-primary-press: #d8d8dc; --btn-primary-text: #18181a; --text-1: #f3f3f4; }
+
+  /* The server's doing, so there is nothing to press. */
+  :is(.muted, .deafened) .you .btn:disabled { opacity: 1; border: 2px solid var(--ink); background: none; box-shadow: none; color: var(--ink); }
+
+  /* And it matters: somebody waits for an answer. */
+  .talking header strong { padding: 4px 18px; border-radius: 999px; background: var(--ink); color: #f6f6f7; animation: changed 400ms var(--ease-out); }
+
+  .deafened.talking header strong { color: #b72b25; }
 
   @keyframes changed { 0% { filter: brightness(1.5); } }
 
@@ -101,12 +174,12 @@
   }
 
   @container (width < 640px) {
-    :is(.muted, .deafened) header > span { display: none; }
+    :is(.muted, .deafened) header > span, .talking h2 { display: none; }
   }
 
   /* Half as high: what the first line says goes beside your picture, and the friends have two lines. */
   @container (height < 340px) {
-    section { grid-template-rows: minmax(0, 1fr) auto; gap: 10px; padding: 12px; }
+    section:not(.without) { grid-template-rows: minmax(0, 1fr) auto; gap: 10px; padding: 12px; }
 
     header { display: none; }
 
@@ -123,9 +196,9 @@
 
   /* One cell high: only you. */
   @container (height < 180px) {
-    section { grid-template-rows: minmax(0, 1fr); padding: 10px 12px; }
+    section, section:not(.without) { grid-template-rows: minmax(0, 1fr); padding: 10px 12px; }
 
-    .people { display: none; }
+    .people, .instead { display: none; }
 
     .you { height: 100%; }
   }

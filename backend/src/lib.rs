@@ -331,6 +331,19 @@ pub fn run() {
             touch_dashboard::touch_dashboard_show,
             touch_dashboard::touch_dashboard_history,
             touch_dashboard::touch_dashboard_set_options,
+            touch_dashboard::touch_dashboard_voice,
+            touch_dashboard::touch_dashboard_mute,
+            touch_dashboard::touch_dashboard_deafen,
+            touch_dashboard::touch_dashboard_volume,
+            touch_dashboard::touch_dashboard_silence,
+            touch_dashboard::touch_dashboard_favourite,
+            touch_dashboard::touch_dashboard_connect,
+            touch_dashboard::touch_dashboard_discord,
+            touch_dashboard::touch_dashboard_discord_connect,
+            touch_dashboard::touch_dashboard_discord_use_old,
+            touch_dashboard::touch_dashboard_discord_ask,
+            touch_dashboard::touch_dashboard_discord_forget,
+            touch_dashboard::touch_dashboard_old_off,
             touch_dashboard::touch_dashboard_set_mode,
             touch_dashboard::touch_dashboard_drawn,
             touch_dashboard::touch_dashboard_put_away,
@@ -750,6 +763,7 @@ pub fn run() {
             jobs.cancel_all();
             app.state::<subtitle_translator::SubtitleTranslator>().shutdown(!in_a_hurry);
             app.state::<apps::creative::GithubTools>().shutdown();
+            touch_dashboard::leave_discord(app);
             if !in_a_hurry {
                 cleanup.run_once();
             }

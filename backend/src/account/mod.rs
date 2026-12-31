@@ -139,6 +139,7 @@ impl AccountState {
 /// Stops the owner-only pages' builds, releases, backups and comparisons, and closes the Touch Dashboard.
 fn stop_owner_only_work(app: &AppHandle) {
     crate::touch_dashboard::close(app);
+    crate::touch_dashboard::leave_discord(app);
     if let Some(state) = app.try_state::<crate::github_releases::GithubReleasesState>() {
         state.cancel_all();
     }
