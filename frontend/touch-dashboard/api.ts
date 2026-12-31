@@ -57,6 +57,8 @@ export interface Options {
   card: string | null;
   /** MYLE stays connected to Discord while the dashboard is closed: Discord forgets the volumes otherwise. */
   keep: boolean;
+  /** How much shows of who writes to you. */
+  messages: string;
 }
 export interface Begin { onPanel: boolean; trial: boolean; options: Options }
 /** Seconds ago, the mean of that moment, and the highest in it. */

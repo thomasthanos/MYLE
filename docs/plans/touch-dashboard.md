@@ -525,7 +525,7 @@ backend/src/touch_dashboard/
   discord/mod.rs                  ποιο Discord μετράει, πώς στέκει η σύνδεση, commands
   discord/rpc.rs, link.rs         το pipe, και ένα Discord πάνω σε αυτό
   discord/{voice,volumes,keys}.rs το κανάλι, οι εντάσεις, η σφραγισμένη έγκριση
-  discord/{channels,messages}.rs  στάδιο 7
+  discord/{channels,messages}.rs  τα κανάλια των servers, ποιος σου γράφει
   microphone.rs                   στάθμη μικροφώνου
   actions.rs, import.rs
 backend/capabilities/touch-dashboard.json

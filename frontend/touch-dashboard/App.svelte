@@ -1,7 +1,8 @@
 <script lang="ts">
   /* The dashboard: a grid of cards, the bar below it, and the views the bar turns to. MYLE tells it once a second what the PC does (docs/plans/touch-dashboard.md). */
-  import { onMount, type Component } from "svelte";
+  import { onMount, untrack, type Component } from "svelte";
   import { innerHeight, innerWidth } from "svelte/reactivity/window";
+  import AudioLines from "@lucide/svelte/icons/audio-lines";
   import FlaskConical from "@lucide/svelte/icons/flask-conical";
   import Gauge from "@lucide/svelte/icons/gauge";
   import House from "@lucide/svelte/icons/house";
@@ -13,24 +14,29 @@
   import Detail from "./Detail.svelte";
   import { enlarged, gridFor, places, size, type Part } from "./grid";
   import { History } from "./history.svelte";
-  import { DEFAULTS, layoutOf, textOf } from "./options";
+  import { DEFAULTS, layoutOf, showsOf, textOf } from "./options";
   import Plots from "./Plots.svelte";
   import Sensors from "./Sensors.svelte";
   import Settings from "./Settings.svelte";
   import { leaveFocus } from "./touch";
   import type TrialView from "./Trial.svelte";
+  import { Channels } from "./voice/channels.svelte";
   import Close from "./voice/Close.svelte";
   import { LiveVoice } from "./voice/live.svelte";
+  import { Messages } from "./voice/messages.svelte";
   import { standing } from "./voice/model";
+  import Place from "./voice/Place.svelte";
   import Voice from "./voice/Voice.svelte";
+  import VoiceView from "./voice/VoiceView.svelte";
 
-  type View = "Home" | "Sensors" | "Trial" | "Settings";
+  type View = "Home" | "Voice" | "Sensors" | "Trial" | "Settings";
   const EVERYTHING: Kind[] = ["cpu", "memory", "gpu", "disk", "volume", "network"];
   /** So long a choice can be taken back, and so long after the last move of a slider it is kept. */
   const UNDO_FOR = 10_000, KEEP_AFTER = 300;
 
   const history = new History();
-  const discord = new LiveVoice((text) => { problem = text; });
+  const say = (text: string) => { problem = text; };
+  const discord = new LiveVoice(say), channels = new Channels(say), messages = new Messages(say);
   let begin = $state.raw<Begin>();
   let now = $state.raw<Now>();
   let options = $state.raw<Options>(DEFAULTS);
@@ -60,9 +66,14 @@
   const kinds = $derived(view === "Sensors" ? EVERYTHING : readBy(cards.map(({ part }) => part)));
   const person = $derived(discord.shown.voice?.people.find(({ id }) => id === friend));
   /** Yours on Discord, where nothing else on the view says it. */
-  const mine = $derived(view === "Home" && cards.some(({ part }) => part === "voice") ? undefined : standing(discord.shown));
+  const mine = $derived(view === "Voice" || (view === "Home" && cards.some(({ part }) => part === "voice")) ? undefined : standing(discord.shown));
+  const voice = $derived(discord.shown.faded ? null : discord.shown.voice);
+  const where = $derived(voice?.channelId);
+  /** The channels are in sight: always in their own view, and at home while you are in none. */
+  const looks = $derived(!!voice && (view === "Voice" || (view === "Home" && !voice.channel)));
   const views = $derived<{ name: View; icon: Component<{ size?: number }> }[]>([
     { name: "Home", icon: House },
+    { name: "Voice", icon: AudioLines },
     { name: "Sensors", icon: Gauge },
     ...(Trial ? [{ name: "Trial" as const, icon: FlaskConical }] : []),
   ]);
@@ -85,6 +96,7 @@
       history.pace = options.pace;
       begin = first;
       discord.start();
+      messages.start();
       if (first.trial) Trial = (await import("./Trial.svelte")).default;
     } catch (error) {
       problem = errorMessage(error);
@@ -141,6 +153,11 @@
     asked = kinds.join();
     void attempt(() => dashboard.show(kinds));
   });
+  $effect(() => {
+    // After every step into a channel or out of one, they are looked at anew. Not whenever somebody speaks.
+    void where;
+    if (looks) return untrack(() => channels.watch());
+  });
   // Whoever leaves and comes back later does not bring their buttons along.
   $effect(() => {
     if (friend && !person) friend = null;
@@ -165,6 +182,11 @@
       <!-- Not for long enough to say anything. -->
     {:else if view === "Sensors"}
       <Sensors {devices} units={options} />
+    {:else if view === "Voice"}
+      <div class="whole">
+        <VoiceView shown={discord.shown} actions={discord} {channels} {messages} shows={showsOf(options)} onshow={(shows) => choose({ messages: shows })} onopen={(id) => { friend = id; }} />
+        {#if person}<Close {person} actions={discord} onclose={() => { friend = null; }} />{/if}
+      </div>
     {:else if view === "Settings"}
       <Settings {options} {grid} cards={devices.filter(({ kind }) => kind === "gpu")} discord={discord.shown} onconnect={discord.connect} onchange={choose} />
     {:else if view === "Trial" && Trial && now?.trial}
@@ -178,7 +200,11 @@
             {:else}
               {@const series = instead(layout, devices, options).slice(0, h > 2 ? 2 : 1)}
               <Voice shown={discord.shown} actions={discord} onopen={(id) => { friend = id; }}>
-                <div class="graphs" style:--count={series.length}><Plots {series} {history} units={options} /></div>
+                {#if voice && channels.favourites.length}
+                  <div class="favourites" data-scrolls>{#each channels.favourites as place (place.id)}<Place {place} {voice} onjoin={(moves) => channels.join(place, moves)} />{/each}</div>
+                {:else}
+                  <div class="graphs" style:--count={series.length}><Plots {series} {history} units={options} /></div>
+                {/if}
               </Voice>
             {/if}
           </div>
@@ -189,7 +215,7 @@
     {/if}
   </div>
   <Bar {views} {view} onturn={turnTo} settings={view === "Settings"} onsettings={() => turnTo(view === "Settings" ? "Home" : "Settings")} {problem} onretry={begin ? undefined : start} note={now?.tookFocus ? "A touch took the keyboard from your game." : begin?.onPanel && editing ? "Typing. The game waits." : ""}
-    onundo={before && undo} standing={mine} {time} onputaway={() => attempt(dashboard.putAway)} onclose={() => attempt(() => save().then(dashboard.close))} />
+    onundo={before && undo} standing={mine} message={view === "Voice" ? null : messages.fresh} onmessage={() => turnTo("Voice")} {time} onputaway={() => attempt(dashboard.putAway)} onclose={() => attempt(() => save().then(dashboard.close))} />
 </main>
 {#if options.dim}<div class="dim" aria-hidden="true" style:opacity={options.dim / 100}></div>{/if}
 {#key calls}
@@ -206,6 +232,11 @@
   .place { min-width: 0; min-height: 0; container-type: size; }
 
   .graphs { height: 100%; }
+
+  .whole { position: relative; height: 100%; }
+
+  /* In no channel: the favourites stand where the friends will. */
+  .favourites { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(64px, 140px); gap: 10px; height: 100%; overflow-y: auto; }
 
   /* For the night: the panel's own light cannot be changed from here. */
   .dim { position: fixed; inset: 0; background: #000; pointer-events: none; }

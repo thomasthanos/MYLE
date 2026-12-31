@@ -2,13 +2,17 @@
 //! talks to the Discord app on this PC, as the user's own application there,
 //! and to Discord's website only for the key to that. It is the one place
 //! that knows whether that works; the pages ask here and are told of changes.
+mod channels;
 mod keys;
 mod link;
+mod messages;
 mod rpc;
 mod voice;
 mod volumes;
 
+pub(super) use channels::{Favourite, MOST_FAVOURITES};
 pub(super) use keys::Session;
+pub(super) use messages::Shows;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -25,9 +29,11 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 use super::microphone::Ear;
 use super::{CHANGED, Dashboard, import, life, owner, store};
+use channels::{Place, Server};
 use keys::{Keys, Website};
-use link::{End, News, Order};
-use rpc::Pipe;
+use link::{End, News, Order, Reads, Start};
+use messages::{Message, Messages};
+use rpc::{Failure, Pipe, Rpc};
 use voice::Voice;
 use volumes::Volumes;
 
@@ -91,12 +97,36 @@ pub(crate) struct Shown {
     voice: Option<Voice>,
 }
 
+/// How it stands with who writes to you.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Reading {
+    /// You do not want to see them.
+    Off,
+    /// Discord is not there to tell.
+    Waiting,
+    /// It takes an OK of its own.
+    NeedsOk,
+    Asking,
+    Denied,
+    On,
+}
+/// The last of them, the newest first.
+#[derive(Clone, Serialize)]
+pub(crate) struct Inbox {
+    standing: Reading,
+    list: Vec<Message>,
+}
+
 struct Link {
     number: u64,
     task: AbortHandle,
     orders: mpsc::UnboundedSender<Order>,
+    /// To ask it something else, once somebody is signed in.
+    rpc: Option<Rpc>,
     voice: Option<Voice>,
     microphone: Option<String>,
+    reads: Reads,
     asks: bool,
     /// In the channel since then.
     since: Instant,
@@ -117,6 +147,8 @@ struct Now {
     trouble: Option<Standing>,
     /// How often each of them ended before it had said anything.
     failed: BTreeMap<u8, u32>,
+    /// Muted and deafened, for the link that takes the place of one with an older key.
+    own: BTreeMap<u8, (bool, bool)>,
     last: Option<(Instant, Voice)>,
     /// The user has just asked for it: the next Discord may ask them for their yes, and nothing waits any longer.
     asked: bool,
@@ -133,6 +165,7 @@ impl Now {
 struct Center {
     keys: Arc<Keys>,
     volumes: Arc<Volumes>,
+    messages: Mutex<Messages>,
     now: Mutex<Now>,
     wake: Notify,
     next: AtomicU64,
@@ -140,8 +173,10 @@ struct Center {
     changed: Box<dyn Fn() + Send + Sync>,
 }
 impl Center {
-    fn new(keys: Arc<Keys>, volumes: Arc<Volumes>, open: impl Fn(u8) -> Option<Box<dyn Pipe>> + Send + Sync + 'static, changed: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { keys, volumes, now: Mutex::default(), wake: Notify::new(), next: AtomicU64::new(0), open: Box::new(open), changed: Box::new(changed) })
+    fn new(keys: Arc<Keys>, volumes: Arc<Volumes>, shows: Shows, open: impl Fn(u8) -> Option<Box<dyn Pipe>> + Send + Sync + 'static, changed: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        let mut messages = Messages::default();
+        messages.show(shows);
+        Arc::new(Self { keys, volumes, messages: Mutex::new(messages), now: Mutex::default(), wake: Notify::new(), next: AtomicU64::new(0), open: Box::new(open), changed: Box::new(changed) })
     }
     fn lock(&self) -> MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(|p| p.into_inner())
@@ -196,22 +231,30 @@ impl Center {
     fn begin(self: Arc<Self>, index: u8, pipe: Box<dyn Pipe>, links: &mut JoinSet<(u8, u64, End)>) {
         let (orders, ordered) = mpsc::unbounded_channel();
         let number = self.next.fetch_add(1, Ordering::Relaxed);
+        let messages = lock(&self.messages).wanted();
         // What it has to say waits until it is on the list.
         let mut now = self.lock();
         // Only one of them asks the user.
-        let approve = std::mem::take(&mut now.asked);
+        let start = Start { approve: std::mem::take(&mut now.asked), messages, own: now.own.remove(&index) };
         let center = self.clone();
         let task = links.spawn(async move {
             let (keys, volumes) = (center.keys.clone(), center.volumes.clone());
-            (index, number, link::run(pipe, keys, approve, ordered, volumes, |news| center.news(index, number, news)).await)
+            (index, number, link::run(pipe, keys, start, ordered, volumes, |news| center.news(index, number, news)).await)
         });
-        now.links.insert(index, Link { number, task, orders, voice: None, microphone: None, asks: false, since: Instant::now() });
+        now.links.insert(index, Link { number, task, orders, rpc: None, voice: None, microphone: None, reads: Reads::NeedsOk, asks: false, since: Instant::now() });
     }
     fn news(&self, index: u8, number: u64, news: News) {
         let mut now = self.lock();
         let Some(link) = now.links.get_mut(&index).filter(|link| link.number == number) else { return };
         match news {
             News::Asking => link.asks = true,
+            News::Ready(rpc) => link.rpc = Some(rpc),
+            News::Reads(reads) => link.reads = reads,
+            News::Message(message) => {
+                drop(now);
+                lock(&self.messages).arrived(message);
+                return (self.changed)();
+            }
             News::Voice(voice, microphone) => {
                 if link.voice.as_ref().is_none_or(|before| before.channel.is_none() && voice.channel.is_some()) {
                     link.since = Instant::now();
@@ -237,6 +280,9 @@ impl Center {
         *failed = if voice.is_some() { 0 } else { *failed + 1 };
         // Discord shuts out whoever knocks too often.
         let gone = (LOOK_EVERY * 2u32.pow(failed.saturating_sub(1).min(4))).min(WHILE_ANOTHER);
+        if let (End::Again, Some(me)) = (end, voice.as_ref().map(|voice| &voice.me).filter(|me| !me.by_server)) {
+            now.own.insert(index, (me.muted, me.deafened));
+        }
         if let Some(voice) = voice
             && now.active().is_none()
         {
@@ -244,6 +290,7 @@ impl Center {
         }
         let (trouble, wait) = match end {
             End::Gone => (None, gone),
+            End::Again => (None, Duration::ZERO),
             End::NeedsOk => (Some(Standing::NeedsOk), LOOK_EVERY),
             End::Denied => (Some(Standing::Denied), LOOK_EVERY),
             End::WrongApplication => (Some(Standing::WrongApplication), WHILE_ANOTHER),
@@ -272,6 +319,34 @@ impl Center {
     }
     fn order(&self, order: Order) -> Result<(), String> {
         self.lock().active().and_then(|link| link.orders.send(order).ok()).ok_or_else(|| NOT_NOW.into())
+    }
+    /// The Discord that counts, to be asked something.
+    fn rpc(&self) -> Result<Rpc, String> {
+        self.lock().active().and_then(|link| link.rpc.clone()).ok_or_else(|| NOT_NOW.into())
+    }
+    /// How much of the messages is to be seen from now on.
+    fn show_messages(&self, shows: Shows) {
+        let mut messages = lock(&self.messages);
+        messages.show(shows);
+        let wanted = messages.wanted();
+        drop(messages);
+        for link in self.lock().links.values() {
+            let _ = link.orders.send(Order::Messages(wanted));
+        }
+        (self.changed)();
+    }
+    fn inbox(&self) -> (Reading, u64) {
+        let reads = self.lock().active().map(|link| link.reads);
+        let messages = lock(&self.messages);
+        let standing = match reads {
+            _ if !messages.wanted() => Reading::Off,
+            None => Reading::Waiting,
+            Some(Reads::NeedsOk) => Reading::NeedsOk,
+            Some(Reads::Asking) => Reading::Asking,
+            Some(Reads::Denied) => Reading::Denied,
+            Some(Reads::Yes) => Reading::On,
+        };
+        (standing, messages.version)
     }
     fn shown(&self) -> (Shown, Option<String>) {
         let now = self.lock();
@@ -312,6 +387,8 @@ struct Page {
     rival: Option<bool>,
     /// As MYLE's own page knows it.
     standing: Standing,
+    messages: Option<Channel<Inbox>>,
+    told_messages: Option<(Reading, u64)>,
 }
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|p| p.into_inner())
@@ -328,7 +405,7 @@ impl Discord {
         }
         let keys = Keys::at(file(KEYS), Box::new(Website::default()));
         let own = app.clone();
-        let center = Center::new(keys, Volumes::at(file("volumes.json")), open_pipe, move || own.state::<Dashboard>().discord.tell(&own));
+        let center = Center::new(keys, Volumes::at(file("volumes.json")), store::load().options.messages(), open_pipe, move || own.state::<Dashboard>().discord.tell(&own));
         let task = tauri::async_runtime::spawn(center.clone().run());
         *running = Some((center.clone(), task.inner().abort_handle()));
         center
@@ -348,6 +425,7 @@ impl Discord {
     pub(super) fn window_closed(&self) {
         let mut page = lock(&self.page);
         (page.voice, page.told, page.ear, page.talking) = (None, None, None, false);
+        (page.messages, page.told_messages) = (None, None);
         drop(page);
         if !store::load().options.keeps_volumes() {
             self.stop();
@@ -388,6 +466,17 @@ impl Discord {
             }
             page.told = Some(shown);
         }
+        if let Some(center) = self.center()
+            && !life::resting()
+        {
+            let now = center.inbox();
+            if page.told_messages != Some(now) {
+                if let Some(messages) = &page.messages {
+                    let _ = messages.send(Inbox { standing: now.0, list: lock(&center.messages).all() });
+                }
+                page.told_messages = Some(now);
+            }
+        }
         let changed = std::mem::replace(&mut page.standing, standing) != standing;
         drop(page);
         if changed {
@@ -401,6 +490,15 @@ impl Discord {
     fn order(&self, order: Order) -> Result<(), String> {
         self.center().ok_or(NOT_NOW)?.order(order)
     }
+    fn rpc(&self) -> Result<Rpc, String> {
+        self.center().ok_or(NOT_NOW)?.rpc()
+    }
+    /// Something was chosen on the dashboard.
+    pub(super) fn chosen(&self, options: &store::Options) {
+        if let Some(center) = self.center() {
+            center.show_messages(options.messages());
+        }
+    }
     /// The old Touch's connection becomes MYLE's.
     async fn take_over(&self, app: &AppHandle) -> Result<(), String> {
         let old = blocking(|| import::find().and_then(|old| old.connection())).await?;
@@ -410,6 +508,7 @@ impl Discord {
     async fn connect_as(&self, app: &AppHandle, session: Session) -> Result<(), String> {
         let center = self.start(app);
         center.keys.set(Some(session)).await?;
+        lock(&center.messages).forget();
         center.let_go(true);
         let has_ok = center.keys.has_ok().await;
         center.again(!has_ok);
@@ -469,6 +568,75 @@ pub(crate) fn touch_dashboard_silence(state: State<'_, Dashboard>, person: Strin
 pub(crate) fn touch_dashboard_favourite(state: State<'_, Dashboard>, person: String, on: bool) -> Result<(), String> {
     state.discord.center().ok_or(NOT_NOW)?.volumes.set_favourite(&person, on);
     state.discord.order(Order::Show)
+}
+fn number(id: &str) -> Result<(), String> {
+    if voice::is_number(id) { Ok(()) } else { Err("That is no channel of Discord's.".into()) }
+}
+fn said(failure: Failure) -> String {
+    match failure {
+        Failure::Refused(4005) => "That channel is not there any more.".into(),
+        Failure::Slow => "Discord does not answer.".into(),
+        Failure::Refused(_) => "Discord does not tell.".into(),
+        Failure::Gone | Failure::Closed(_) => NOT_NOW.into(),
+    }
+}
+/// The channels that are one tap away, and the servers with all the others.
+#[derive(Serialize)]
+pub(crate) struct Places {
+    favourites: Vec<Place>,
+    servers: Vec<Server>,
+}
+#[tauri::command]
+pub(crate) async fn touch_dashboard_channels(state: State<'_, Dashboard>) -> Result<Places, String> {
+    let (rpc, chosen) = (state.discord.rpc()?, store::load().channels);
+    let (favourites, servers) = tokio::join!(channels::favourites(&rpc, &chosen), channels::servers(&rpc));
+    if let Some(now) = channels::renamed(&chosen, &favourites) {
+        // Chosen anew in the meantime, it stays as it was chosen.
+        store::change(|settings| if settings.channels == chosen { settings.channels = now })?;
+    }
+    // The favourites are of use without the rest.
+    let servers = servers.or_else(|failure| if favourites.is_empty() { Err(said(failure)) } else { Ok(Vec::new()) })?;
+    Ok(Places { favourites, servers })
+}
+#[tauri::command]
+pub(crate) async fn touch_dashboard_server(state: State<'_, Dashboard>, server: String) -> Result<Vec<Place>, String> {
+    number(&server)?;
+    channels::of_server(&state.discord.rpc()?, &server, &store::load().channels).await.map_err(said)
+}
+#[tauri::command]
+pub(crate) async fn touch_dashboard_star(state: State<'_, Dashboard>, channel: String, on: bool) -> Result<(), String> {
+    number(&channel)?;
+    if !on {
+        return store::change(|settings| settings.channels.retain(|one| one.id != channel));
+    }
+    let one = channels::favourite(&state.discord.rpc()?, &channel).await.map_err(said)?;
+    if store::load().channels.len() >= MOST_FAVOURITES {
+        return Err(format!("There is room for {MOST_FAVOURITES} favourites. Take one away first."));
+    }
+    store::change(|settings| if settings.channels.iter().all(|known| known.id != one.id) { settings.channels.push(one) })
+}
+/// `moves`: you are in another channel, and the button said that this one takes you out of it.
+#[tauri::command]
+pub(crate) fn touch_dashboard_join(state: State<'_, Dashboard>, channel: String, moves: bool) -> Result<(), String> {
+    number(&channel)?;
+    state.discord.order(Order::Go { channel: Some(channel), moves })
+}
+#[tauri::command]
+pub(crate) fn touch_dashboard_leave(state: State<'_, Dashboard>) -> Result<(), String> {
+    state.discord.order(Order::Go { channel: None, moves: false })
+}
+/// The page wants to know who writes to you: now, and whenever somebody does.
+#[tauri::command]
+pub(crate) fn touch_dashboard_messages(app: AppHandle, state: State<'_, Dashboard>, messages: Channel<Inbox>) {
+    let mut page = lock(&state.discord.page);
+    (page.messages, page.told_messages) = (Some(messages), None);
+    drop(page);
+    state.discord.tell(&app);
+}
+/// Discord asks the user whether MYLE may be told.
+#[tauri::command]
+pub(crate) fn touch_dashboard_read_messages(state: State<'_, Dashboard>) -> Result<(), String> {
+    state.discord.order(Order::AskForMessages)
 }
 /// The one button in the place of Discord: it does whatever is missing.
 #[tauri::command]
@@ -550,6 +718,7 @@ pub(crate) fn touch_dashboard_discord_ask(app: AppHandle, state: State<'_, Dashb
 pub(crate) async fn touch_dashboard_discord_forget(app: AppHandle, state: State<'_, Dashboard>) -> Result<(), String> {
     let center = state.discord.start(&app);
     center.keys.set(None).await?;
+    lock(&center.messages).forget();
     center.let_go(false);
     center.again(false);
     Ok(())
@@ -562,7 +731,7 @@ pub(crate) fn touch_dashboard_old_off() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
-    use super::keys::made_up::{MadeUp, session, tokens};
+    use super::keys::made_up::{MadeUp, session, tokens, tokens_for_messages};
     use super::link::fake::{Answers, general, serve};
     use super::rpc::peer::Peer;
     use super::voice::made_up;
@@ -579,7 +748,7 @@ mod tests {
         fn with(keys: Option<Session>, web: &MadeUp) -> (Arc<Self>, Arc<Center>) {
             let pc = Arc::new(Self::default());
             let (here, web, volumes) = (pc.clone(), web.clone(), Volumes::at(None));
-            let center = Center::new(Keys::at(None, Box::new(web)), volumes, move |index| here.pipe(index), || {});
+            let center = Center::new(Keys::at(None, Box::new(web)), volumes, Shows::Names, move |index| here.pipe(index), || {});
             let runs = center.clone();
             tokio::spawn(async move {
                 runs.keys.set(keys).await.unwrap();
@@ -604,11 +773,12 @@ mod tests {
         fn closes(&self, index: u8) {
             lock(&self.discords).remove(&index);
         }
+        fn says(&self, index: u8, event: &'static str, data: Value) {
+            lock(&self.discords)[&index].1.as_ref().unwrap().send((event, data)).unwrap();
+        }
         fn goes_to(&self, index: u8, channel: Value) {
-            let discords = lock(&self.discords);
-            let (answers, tell) = &discords[&index];
-            lock(answers).channel = channel.clone();
-            tell.as_ref().unwrap().send(("VOICE_CHANNEL_SELECT", json!({ "channel_id": channel["id"] }))).unwrap();
+            lock(&lock(&self.discords)[&index].0).channel = channel.clone();
+            self.says(index, "VOICE_CHANNEL_SELECT", json!({ "channel_id": channel["id"] }));
         }
     }
     fn gaming() -> Value {
@@ -720,6 +890,48 @@ mod tests {
         is(&center, Standing::Off).await;
         tokio::time::sleep(Duration::from_secs(10)).await;
         assert_eq!(center.shown().0, Shown::default());
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_message_is_told_once_and_only_as_much_of_it_as_you_chose() {
+        let (pc, center) = Pc::with(Some(session(Some("one"), 90_000)), &MadeUp::default());
+        let both = [0, 1].map(|index| pc.opens(index, general()));
+        both.iter().for_each(|discord| lock(discord).scopes = json!(keys::FOR_MESSAGES));
+        is(&center, Standing::On).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(center.inbox().0, Reading::On);
+        [0, 1].iter().for_each(|index| pc.says(*index, "NOTIFICATION_CREATE", messages::made_up("1", "Maria", "a secret")));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let told = serde_json::to_value(lock(&center.messages).all()).unwrap();
+        assert_eq!((told.as_array().unwrap().len(), &told[0]["title"], &told[0]["words"]), (1, &json!("Maria (#general)"), &Value::Null));
+
+        center.show_messages(Shows::Nothing);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(center.inbox().0 == Reading::Off && lock(&center.messages).all().is_empty());
+        for discord in &both {
+            assert!(lock(discord).asked.iter().any(|asked| asked["cmd"] == "UNSUBSCRIBE" && asked["evt"] == "NOTIFICATION_CREATE"), "Discord does not even tell MYLE");
+        }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn after_the_ok_for_the_messages_it_goes_on_by_itself() {
+        let web = MadeUp::default();
+        let (pc, center) = Pc::with(Some(session(Some("one"), 90_000)), &web);
+        let discord = pc.opens(0, general());
+        is(&center, Standing::On).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(center.inbox().0, Reading::NeedsOk);
+        *web.answers.lock().unwrap() = vec![tokens_for_messages("more")];
+        center.order(Order::Mute(true)).unwrap();
+        until(&center, "muted", |shown| shown.voice.as_ref().is_some_and(|voice| voice.me.muted)).await;
+        center.order(Order::AskForMessages).unwrap();
+        let before = Instant::now();
+        while center.inbox().0 != Reading::On {
+            assert!(before.elapsed() < Duration::from_secs(1), "{:?}", center.inbox().0);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let shown = is(&center, Standing::On).await;
+        assert_eq!((place(&shown), times(&discord, "AUTHORIZE"), center.keys.token().await.as_deref()), (Some("General"), 1, Ok("access-more")));
+        // This Discord has forgotten the mute together with the link.
+        assert!(shown.voice.unwrap().me.muted && times(&discord, "SET_VOICE_SETTINGS") == 2);
     }
     #[tokio::test(start_paused = true)]
     async fn a_discord_that_shuts_the_door_is_knocked_at_less_and_less() {

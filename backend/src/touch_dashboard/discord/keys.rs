@@ -13,6 +13,9 @@ use crate::account::vault;
 
 /// What the OK is for: the voice of the Discord on this PC, and who you are.
 pub(super) const FOR: [&str; 2] = ["rpc", "identify"];
+/// The other OK, for who writes to you. It is asked for by itself: without it everything else works.
+pub(super) const FOR_MESSAGES: [&str; 3] = ["rpc", "identify", READS_MESSAGES];
+pub(super) const READS_MESSAGES: &str = "rpc.notifications.read";
 /// Got anew this long before it ends, in seconds.
 const EARLY: i64 = 10 * 60;
 const TOKENS: &str = "https://discord.com/api/oauth2/token";
@@ -158,16 +161,16 @@ impl Keys {
     }
     async fn renew(&self, session: &mut Session) -> Result<(), Trouble> {
         let refresh = session.refresh_token.clone();
-        self.exchange(session, "refresh_token", "refresh_token", refresh).await
+        self.exchange(session, "refresh_token", "refresh_token", refresh, &FOR).await
     }
-    /// The user said yes in Discord, which gave this for it.
-    pub(super) async fn approved(&self, code: &str) -> Result<String, Trouble> {
+    /// The user said yes in Discord to `what`, and Discord gave this for it. If it comes to nothing, the OK from before stays.
+    pub(super) async fn approved(&self, code: &str, what: &[&str]) -> Result<String, Trouble> {
         let mut session = self.session.lock().await;
         let one = session.as_mut().ok_or(Trouble::NeedsOk)?;
-        self.exchange(one, "authorization_code", "code", code.to_owned()).await?;
+        self.exchange(one, "authorization_code", "code", code.to_owned(), what).await?;
         Ok(one.access_token.clone())
     }
-    async fn exchange(&self, session: &mut Session, grant: &str, name: &'static str, value: String) -> Result<(), Trouble> {
+    async fn exchange(&self, session: &mut Session, grant: &str, name: &'static str, value: String, what: &[&str]) -> Result<(), Trouble> {
         if value.is_empty() {
             return Err(Trouble::NeedsOk);
         }
@@ -181,7 +184,7 @@ impl Keys {
         }
         let text = |name: &str| answer[name].as_str().filter(|text| !text.is_empty() && text.len() <= 4096).map(str::to_owned);
         let given = answer["scope"].as_str().unwrap_or_default();
-        if !FOR.iter().all(|one| given.split_whitespace().any(|part| part == *one)) {
+        if !what.iter().all(|one| given.split_whitespace().any(|part| part == *one)) {
             return Err(Trouble::NeedsOk);
         }
         session.access_token = text("access_token").ok_or(Trouble::NoInternet)?;
@@ -233,6 +236,12 @@ pub(super) mod made_up {
     }
     pub(in super::super) fn tokens(name: &str) -> Option<(u16, Value)> {
         Some((200, json!({ "access_token": format!("access-{name}"), "refresh_token": format!("refresh-{name}"), "expires_in": 604_800, "scope": "rpc identify", "token_type": "Bearer" })))
+    }
+    pub(in super::super) fn tokens_for_messages(name: &str) -> Option<(u16, Value)> {
+        tokens(name).map(|(status, mut answer)| {
+            answer["scope"] = json!("rpc identify rpc.notifications.read");
+            (status, answer)
+        })
     }
     pub(in super::super) fn session(ok: Option<&str>, expires_in: i64) -> Session {
         let mut session = Session::new("123456789012345678", "a-secret-of-an-application").unwrap();
@@ -290,7 +299,11 @@ mod tests {
     async fn an_ok_without_all_that_is_needed_is_none() {
         let web = MadeUp::default();
         let less = Some((200, json!({ "access_token": "a", "refresh_token": "r", "expires_in": 60, "scope": "identify" })));
-        assert_eq!(keys(&web, vec![less], session(None, 0)).approved("code").await, Err(Trouble::NeedsOk));
+        assert_eq!(keys(&web, vec![less], session(None, 0)).approved("code", &FOR).await, Err(Trouble::NeedsOk));
+        // Without the OK for the messages the one from before is as good as it was.
+        let keys = keys(&web, vec![tokens("new")], session(Some("old"), 90_000));
+        assert_eq!(keys.approved("code", &FOR_MESSAGES).await, Err(Trouble::NeedsOk));
+        assert_eq!(keys.token().await.as_deref(), Ok("access-old"));
     }
     #[tokio::test]
     async fn it_is_kept_sealed_and_a_lost_ok_leaves_the_application() {
@@ -300,7 +313,7 @@ mod tests {
         let keys = Keys::at(Some(path.clone()), Box::new(web.clone()));
         assert_eq!(keys.application().await, None);
         keys.set(Some(session(None, 0))).await.unwrap();
-        keys.approved("code").await.unwrap();
+        keys.approved("code", &FOR).await.unwrap();
         keys.belongs_to("1").await;
         assert_eq!(*web.asked.lock().unwrap(), ["authorization_code code"]);
         let sealed = std::fs::read(&path).unwrap();

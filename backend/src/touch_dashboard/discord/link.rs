@@ -10,8 +10,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use super::keys::{self, Keys, Trouble};
+use super::messages::Message;
 use super::rpc::{Event, Failure, Pipe, Rpc};
-use super::voice::{LOUDEST, Room, Sound, Voice, loudness};
+use super::voice::{LOUDEST, Room, Sound, Stuck, Voice, Why, loudness};
 use super::volumes::Volumes;
 
 const ALWAYS: [&str; 4] = ["VOICE_CHANNEL_SELECT", "VOICE_SETTINGS_UPDATE", "VOICE_CONNECTION_STATUS", "CURRENT_USER_UPDATE"];
@@ -25,6 +26,10 @@ const ONCE_MORE_AFTER: Duration = Duration::from_millis(300);
 /// So long the page says that a change was not taken.
 const SAID_FOR: Duration = Duration::from_secs(4);
 const LOOK_AT_THE_KEYS: Duration = Duration::from_secs(5 * 60);
+const MESSAGES: &str = "NOTIFICATION_CREATE";
+/// So many seconds Discord itself has to get into a channel, and so long after its yes you have to be there.
+const GET_IN: u64 = 5;
+const BE_THERE: Duration = Duration::from_millis(1200);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Order {
@@ -34,12 +39,32 @@ pub(super) enum Order {
     Silence(String, bool),
     /// Something else that the page shows has changed: who is a favourite.
     Show,
+    /// Into this channel, or out of the one you are in. `moves`: you are in another one, and want to leave it for this.
+    Go { channel: Option<String>, moves: bool },
+    /// Whether to be told who writes to you.
+    Messages(bool),
+    /// Discord may ask the user whether MYLE may be told.
+    AskForMessages,
 }
-#[derive(Clone, Debug, PartialEq)]
+/// Whether Discord tells MYLE who writes to you.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Reads {
+    /// That needs an OK of its own.
+    #[default]
+    NeedsOk,
+    Asking,
+    Denied,
+    Yes,
+}
+#[derive(Clone)]
 pub(super) enum News {
     /// Discord asks the user whether MYLE may.
     Asking,
+    /// Signed in: other questions may be asked now, too.
+    Ready(Rpc),
     Voice(Voice, Option<String>),
+    Reads(Reads),
+    Message(Message),
 }
 /// Why there is no link any more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +78,8 @@ pub(super) enum End {
     Another,
     WrongApplication,
     NoInternet,
+    /// There is a better key: it begins anew with that, at once.
+    Again,
 }
 impl From<Trouble> for End {
     fn from(trouble: Trouble) -> Self {
@@ -64,8 +91,18 @@ impl From<Trouble> for End {
     }
 }
 
-/// Until the pipe ends, or `orders` does. `approve`: the user is there and has just asked for it, so Discord may ask them.
-pub(super) async fn run(pipe: impl Pipe, keys: Arc<Keys>, approve: bool, mut orders: mpsc::UnboundedReceiver<Order>, volumes: Arc<Volumes>, tell: impl Fn(News) + Send) -> End {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Start {
+    /// The user is there and has just asked for it, so Discord may ask them.
+    pub(super) approve: bool,
+    /// The user wants to see who writes to them.
+    pub(super) messages: bool,
+    /// Muted and deafened, as they were with the link a moment ago. Discord may forget with a link what that one has
+    /// changed, and nobody should be heard again without knowing it.
+    pub(super) own: Option<(bool, bool)>,
+}
+/// Until the pipe ends, or `orders` does.
+pub(super) async fn run(pipe: impl Pipe, keys: Arc<Keys>, start: Start, mut orders: mpsc::UnboundedReceiver<Order>, volumes: Arc<Volumes>, tell: impl Fn(News) + Send) -> End {
     let Some(application) = keys.application().await else { return End::NeedsOk };
     let (rpc, mut events, ready) = match Rpc::open(pipe, &application).await {
         Ok(open) => open,
@@ -73,20 +110,29 @@ pub(super) async fn run(pipe: impl Pipe, keys: Arc<Keys>, approve: bool, mut ord
         Err(Failure::Closed(4000) | Failure::Refused(4007)) => return End::WrongApplication,
         Err(_) => return End::Gone,
     };
-    let (token, user) = match sign_in(&rpc, &keys, &application, &ready, approve, &tell).await {
+    let (token, signed_in) = match sign_in(&rpc, &keys, &application, &ready, start.approve, &tell).await {
         Ok(signed_in) => signed_in,
         Err(end) => return end,
     };
-    let mut link = Link::new(rpc, volumes, token);
-    if !link.room.signed_in(&user) {
+    let mut link = Link::new(rpc.clone(), volumes, token);
+    if !link.room.signed_in(&signed_in["user"]) {
         return End::Gone;
     }
-    keys.belongs_to(user["id"].as_str().unwrap_or_default()).await;
-    link.begin();
+    keys.belongs_to(signed_in["user"]["id"].as_str().unwrap_or_default()).await;
+    if signed_in["scopes"].as_array().is_some_and(|all| all.iter().any(|one| one == keys::READS_MESSAGES)) {
+        link.reads = Reads::Yes;
+    }
+    tell(News::Ready(rpc));
+    link.as_before = start.own;
+    link.begin(start.messages);
     let mut look = tokio::time::interval_at(Instant::now() + LOOK_AT_THE_KEYS, LOOK_AT_THE_KEYS);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut told = None;
+    let (mut told, mut told_reads) = (None, None);
     loop {
+        if told_reads != Some(link.reads) {
+            told_reads = Some(link.reads);
+            tell(News::Reads(link.reads));
+        }
         let due = link.due();
         let end = tokio::select! {
             event = events.recv() => match event {
@@ -95,6 +141,7 @@ pub(super) async fn run(pipe: impl Pipe, keys: Arc<Keys>, approve: bool, mut ord
             },
             Some(Ok((job, answer))) = link.jobs.join_next() => link.done(job, answer),
             order = orders.recv() => match order {
+                Some(Order::AskForMessages) => link.ask_for_messages(&keys, &application),
                 Some(order) => link.order(order),
                 None => Some(End::Gone),
             },
@@ -105,6 +152,7 @@ pub(super) async fn run(pipe: impl Pipe, keys: Arc<Keys>, approve: bool, mut ord
             return end;
         }
         link.send_what_waits();
+        link.messages.drain(..).for_each(|message| tell(News::Message(message)));
         let now = link.shows();
         if now.is_some() && now != told {
             tell(News::Voice(now.clone().unwrap_or_default(), link.room.microphone.clone()));
@@ -113,7 +161,7 @@ pub(super) async fn run(pipe: impl Pipe, keys: Arc<Keys>, approve: bool, mut ord
     }
 }
 
-/// Gives the token that Discord took, and whose it is.
+/// Gives the token that Discord took, and what it says of it: whose it is, and what it is good for.
 async fn sign_in(rpc: &Rpc, keys: &Keys, application: &str, ready: &Value, approve: bool, tell: &impl Fn(News)) -> Result<(String, Value), End> {
     if keys.is_for_another(ready["user"]["id"].as_str().unwrap_or_default()).await && ready["user"]["id"].is_string() {
         if !approve {
@@ -131,13 +179,13 @@ async fn sign_in(rpc: &Rpc, keys: &Keys, application: &str, ready: &Value, appro
                 Err(Failure::Refused(_) | Failure::Slow) => return Err(End::Denied),
                 Err(_) => return Err(End::Gone),
             };
-            keys.approved(&code).await?
+            keys.approved(&code, &keys::FOR).await?
         }
         token => token?,
     };
     for first in [true, false] {
         match authenticate(rpc, &token).await {
-            Ok(data) => return Ok((token, data["user"].clone())),
+            Ok(data) => return Ok((token, data)),
             // It can have been taken back, or used up by another program.
             Err(Failure::Refused(_)) if first => {
                 token = match keys.instead_of(&token).await {
@@ -167,6 +215,16 @@ enum Job {
     Own(u64, Value),
     Person(String),
     Key(String),
+    /// The how manieth way into another channel, or out: Discord's answer, and where the user is a moment later.
+    Go(u64),
+    There(u64),
+    /// The OK for the messages, and the key that came of it.
+    Messages,
+}
+/// On the way into a channel, or out of one.
+struct Way {
+    number: u64,
+    to: Option<String>,
 }
 /// What somebody is to sound like, until Discord says that they do.
 struct Wanted {
@@ -197,8 +255,16 @@ struct Link {
     failed: HashMap<String, Instant>,
     mute: Option<bool>,
     deafen: Option<bool>,
+    as_before: Option<(bool, bool)>,
     own: u64,
     refused: Option<Instant>,
+    ways: u64,
+    way: Option<Way>,
+    stuck: Option<(Stuck, Instant)>,
+    reads: Reads,
+    /// Asked for, and Discord tells.
+    told_of_messages: bool,
+    messages: Vec<Message>,
 }
 impl Link {
     fn new(rpc: Rpc, volumes: Arc<Volumes>, token: String) -> Self {
@@ -215,19 +281,75 @@ impl Link {
             failed: HashMap::new(),
             mute: None,
             deafen: None,
+            as_before: None,
             own: 0,
             refused: None,
+            ways: 0,
+            way: None,
+            stuck: None,
+            reads: Reads::NeedsOk,
+            told_of_messages: false,
+            messages: Vec::new(),
         }
     }
     fn job(&mut self, job: Job, answer: impl Future<Output = Result<Value, Failure>> + Send + 'static) {
         self.jobs.spawn(async move { (job, answer.await) });
     }
-    fn begin(&mut self) {
+    fn begin(&mut self, messages: bool) {
+        self.read(messages);
         for event in ALWAYS {
             self.job(Job::Nothing, self.rpc.subscribe(event, json!({})));
         }
         self.job(Job::Settings, self.rpc.ask("GET_VOICE_SETTINGS", json!({})));
         self.job(Job::Channel(0), self.rpc.ask("GET_SELECTED_VOICE_CHANNEL", json!({})));
+    }
+
+    /// To be told of messages, or not any more.
+    fn read(&mut self, wanted: bool) {
+        if wanted == self.told_of_messages || self.reads != Reads::Yes {
+            return;
+        }
+        self.told_of_messages = wanted;
+        if wanted {
+            self.job(Job::Nothing, self.rpc.subscribe(MESSAGES, json!({})));
+        } else {
+            self.job(Job::Nothing, self.rpc.unsubscribe(MESSAGES, json!({})));
+        }
+    }
+    fn ask_for_messages(&mut self, keys: &Arc<Keys>, application: &str) -> Option<End> {
+        if matches!(self.reads, Reads::Yes | Reads::Asking) {
+            return None;
+        }
+        self.reads = Reads::Asking;
+        let question = json!({ "client_id": application, "scopes": keys::FOR_MESSAGES });
+        let (keys, answer) = (keys.clone(), self.rpc.ask_user("AUTHORIZE", question, FOR_THE_OK));
+        self.job(Job::Messages, async move {
+            let code = answer.await?["code"].as_str().unwrap_or_default().to_owned();
+            // Whatever is wrong with it, the OK from before is as good as ever.
+            keys.approved(&code, &keys::FOR_MESSAGES).await.map(|_| Value::Null).map_err(|_| Failure::Refused(0))
+        });
+        None
+    }
+    fn go(&mut self, channel: Option<String>, moves: bool) {
+        let same = channel == self.follows;
+        // Already there, or on the way.
+        if same || self.way.as_ref().is_some_and(|way| way.to == channel) {
+            return;
+        }
+        self.ways += 1;
+        self.stuck = None;
+        let mut what = json!({ "channel_id": channel, "timeout": GET_IN });
+        // Only with the user's word: Discord says no otherwise, and that is right.
+        if moves && channel.is_some() {
+            what["force"] = json!(true);
+        }
+        self.way = Some(Way { number: self.ways, to: channel });
+        self.job(Job::Go(self.ways), self.rpc.ask("SELECT_VOICE_CHANNEL", what));
+    }
+    fn led_nowhere(&mut self, why: Why) {
+        if let Some(way) = self.way.take() {
+            self.stuck = Some((Stuck { channel: way.to, why }, Instant::now() + SAID_FOR));
+        }
     }
 
     /// The user is in this channel now, or in none.
@@ -252,6 +374,9 @@ impl Link {
         match name.as_str() {
             "VOICE_CHANNEL_SELECT" => {
                 let channel = data["channel_id"].as_str();
+                if self.way.as_ref().is_some_and(|way| way.to.as_deref() == channel) {
+                    self.way = None;
+                }
                 if channel != self.follows.as_deref() {
                     self.go_to(channel);
                     // Nowhere is a place, too.
@@ -279,6 +404,7 @@ impl Link {
             }
             "SPEAKING_START" => self.room.speaks(&data, true),
             "SPEAKING_STOP" => self.room.speaks(&data, false),
+            MESSAGES if self.told_of_messages => self.messages.extend(Message::from(&data)),
             _ => {}
         }
         None
@@ -289,6 +415,10 @@ impl Link {
             (Job::Settings, answer) => {
                 self.knows_settings = true;
                 self.room.settings(&answer.unwrap_or_default());
+                let me = self.room.show(None, None).me;
+                if let Some((mute, deafen)) = self.as_before.take().filter(|before| *before != (me.muted, me.deafened)) {
+                    self.change_own(Some(mute), Some(deafen));
+                }
             }
             (Job::Channel(round), answer) if round == self.round => {
                 let channel = answer.unwrap_or_default();
@@ -318,7 +448,35 @@ impl Link {
             (Job::Person(id), answer) => self.person(&id, answer),
             (Job::Key(token), Ok(_)) => self.token = token,
             // With the new key it begins anew.
-            (Job::Key(_), Err(_)) => return Some(End::Gone),
+            (Job::Key(_), Err(_)) => return Some(End::Again),
+            (Job::Messages, Ok(_)) => return Some(End::Again),
+            (Job::Messages, Err(_)) => self.reads = Reads::Denied,
+            (Job::Go(number), answer) if self.way.as_ref().is_some_and(|way| way.number == number) => match answer {
+                // Its yes is not yet being there: into a full channel it says yes as well.
+                Ok(_) => {
+                    let where_to = self.rpc.clone();
+                    self.job(Job::There(number), async move {
+                        tokio::time::sleep(BE_THERE).await;
+                        where_to.ask("GET_SELECTED_VOICE_CHANNEL", json!({})).await
+                    });
+                }
+                Err(Failure::Refused(4005)) => self.led_nowhere(Why::Gone),
+                Err(Failure::Refused(4006)) => self.led_nowhere(Why::Forbidden),
+                Err(Failure::Refused(5003)) => self.led_nowhere(Why::Elsewhere),
+                Err(Failure::Refused(5001) | Failure::Slow) => self.led_nowhere(Why::NotIn),
+                Err(_) => self.led_nowhere(Why::Refused),
+            },
+            (Job::There(number), answer) if self.way.as_ref().is_some_and(|way| way.number == number) => {
+                let is = answer.unwrap_or_default()["id"].as_str().map(str::to_owned);
+                if self.way.as_ref().is_some_and(|way| way.to == is) {
+                    self.way = None;
+                    if is != self.follows {
+                        self.go_to(is.as_deref());
+                    }
+                } else {
+                    self.led_nowhere(Why::NotIn);
+                }
+            }
             _ => {}
         }
         None
@@ -352,7 +510,9 @@ impl Link {
             Order::Deafen(on) => self.change_own(None, Some(on)),
             Order::Volume(id, volume) => self.want(&id, true, |sound| sound.volume = volume.min(LOUDEST)),
             Order::Silence(id, on) => self.want(&id, true, |sound| sound.silenced = on),
-            Order::Show => {}
+            Order::Go { channel, moves } => self.go(channel, moves),
+            Order::Messages(wanted) => self.read(wanted),
+            Order::Show | Order::AskForMessages => {}
         }
         None
     }
@@ -382,6 +542,7 @@ impl Link {
         let now = Instant::now();
         self.failed.retain(|_, until| *until > now);
         self.refused = self.refused.filter(|until| *until > now);
+        self.stuck.take_if(|(_, until)| *until <= now);
         for (id, wanted) in self.wanted.iter_mut().filter(|(_, wanted)| wanted.sent.is_none() && wanted.after <= now) {
             let Sound { volume, silenced } = wanted.sound;
             wanted.sent = Some(wanted.sound);
@@ -423,7 +584,7 @@ impl Link {
     /// When something has to be done without anybody saying so.
     fn due(&self) -> Option<Instant> {
         let waits = self.wanted.values().filter(|wanted| wanted.sent.is_none()).map(|wanted| wanted.after);
-        waits.chain(self.failed.values().copied()).chain(self.refused).min()
+        waits.chain(self.failed.values().copied()).chain(self.refused).chain(self.stuck.as_ref().map(|(_, until)| *until)).min()
     }
     fn look_at(&mut self, keys: &Arc<Keys>) -> Option<End> {
         let (keys, rpc, before) = (keys.clone(), self.rpc.clone(), self.token.clone());
@@ -446,6 +607,9 @@ impl Link {
         }
         let mut voice = self.room.show(self.mute, self.deafen);
         voice.refused = self.refused.is_some();
+        voice.going = self.way.as_ref().and_then(|way| way.to.clone());
+        voice.leaving = self.way.as_ref().is_some_and(|way| way.to.is_none());
+        voice.stuck = self.stuck.as_ref().map(|(stuck, _)| stuck.clone());
         for person in &mut voice.people {
             if let Some(wanted) = self.wanted.get(&person.id) {
                 (person.volume, person.silenced) = (wanted.sound.volume, wanted.sound.silenced);
@@ -479,9 +643,54 @@ pub(super) mod fake {
         pub(in super::super) refuses: HashMap<&'static str, u32>,
         pub(in super::super) ignores: HashMap<&'static str, u32>,
         pub(in super::super) asked: Vec<Value>,
+        /// The channels there are, as `GET_CHANNEL` tells of them. One with `"secret": true` is not for the user.
+        pub(in super::super) channels: Vec<Value>,
+        /// What the last OK was for.
+        pub(in super::super) scopes: Value,
+    }
+    impl Answers {
+        fn channel(&self, id: &Value) -> Result<Value, i64> {
+            self.channels.iter().find(|channel| channel["id"] == *id).cloned().ok_or(4005)
+        }
+        /// Gives what Discord tells by itself afterwards, too.
+        fn go_to(&mut self, asked: &Value) -> (Result<Value, i64>, Option<Value>) {
+            let to = &asked["channel_id"];
+            let selected = json!({ "channel_id": to, "guild_id": null });
+            if to.is_null() {
+                self.channel = Value::Null;
+                return (Ok(Value::Null), Some(selected));
+            }
+            if !self.channel.is_null() && self.channel["id"] != *to && asked["force"] != true {
+                return (Err(5003), None);
+            }
+            match self.channel(to) {
+                Ok(channel) if channel["secret"] == true => (Err(4006), None),
+                // The user gets a word about it in Discord's own window, and MYLE none.
+                Ok(channel) if channel["user_limit"] != 0 && channel["user_limit"].as_u64() == channel["voice_states"].as_array().map(|all| all.len() as u64) => (Ok(channel), None),
+                Ok(channel) => {
+                    self.channel = channel.clone();
+                    (Ok(channel), Some(selected))
+                }
+                no => (no, None),
+            }
+        }
     }
     pub(in super::super) fn general() -> Value {
-        json!({ "id": "10", "name": "General", "guild_id": "7", "voice_states": [made_up("1", "me", 100), made_up("2", "Alex", 100), made_up("3", "Maria", 70)] })
+        json!({ "id": "10", "name": "General", "type": 2, "guild_id": "7", "position": 1, "user_limit": 0, "voice_states": [made_up("1", "me", 100), made_up("2", "Alex", 100), made_up("3", "Maria", 70)] })
+    }
+    /// The channels of two servers.
+    pub(in super::super) fn channels() -> Vec<Value> {
+        let voice = |id: &str, name: &str, position: u32, limit: u32, who: &[Value]| json!({ "id": id, "name": name, "type": 2, "guild_id": "7", "position": position, "user_limit": limit, "voice_states": who });
+        let mut secret = voice("13", "Secret", 4, 0, &[]);
+        secret["secret"] = json!(true);
+        vec![
+            voice("11", "Gaming", 0, 5, &[made_up("5", "Sofia", 100)]),
+            general(),
+            voice("12", "Full", 3, 1, &[made_up("6", "Petros", 100)]),
+            secret,
+            json!({ "id": "14", "name": "a-text-channel", "type": 0, "guild_id": "7" }),
+            json!({ "id": "20", "name": "Elsewhere", "type": 2, "guild_id": "8" }),
+        ]
     }
     /// Until `tell` ends, or MYLE lets go of the pipe.
     pub(in super::super) async fn serve(mut peer: Peer, answers: Arc<Mutex<Answers>>, mut tell: UnboundedReceiver<(&'static str, Value)>) {
@@ -495,6 +704,7 @@ pub(super) mod fake {
                 },
             };
             let command = question["cmd"].as_str().unwrap().to_owned();
+            let mut then = None;
             let answer = {
                 let mut answers = answers.lock().unwrap();
                 answers.asked.push(question.clone());
@@ -507,25 +717,43 @@ pub(super) mod fake {
                 }
                 let refused = takes_one("refuses");
                 let user = json!({ "id": answers.user, "username": "me", "global_name": "Θωμάς", "avatar": null });
+                let asked = &question["args"];
                 match command.as_str() {
-                    _ if refused => None,
-                    "HANDSHAKE" => Some(json!({ "user": user })),
-                    "AUTHORIZE" => Some(json!({ "code": "yes" })),
-                    "AUTHENTICATE" => {
-                        let token = question["args"]["access_token"].as_str().unwrap();
-                        (answers.takes.is_empty() || answers.takes.contains(&token)).then(|| json!({ "user": user }))
+                    _ if refused => Err(4009),
+                    "HANDSHAKE" => Ok(json!({ "user": user })),
+                    "AUTHORIZE" => {
+                        answers.scopes = asked["scopes"].clone();
+                        Ok(json!({ "code": "yes" }))
                     }
-                    "GET_SELECTED_VOICE_CHANNEL" => Some(answers.channel.clone()),
-                    "GET_VOICE_SETTINGS" => Some(json!({ "mute": false, "deaf": false, "input": { "device_id": "mic" } })),
-                    "GET_GUILD" => Some(json!({ "id": "7", "name": "My server" })),
-                    "SET_USER_VOICE_SETTINGS" | "SET_VOICE_SETTINGS" => Some(question["args"].clone()),
-                    _ => Some(json!({ "evt": question["evt"] })),
+                    "AUTHENTICATE" => {
+                        let token = asked["access_token"].as_str().unwrap();
+                        if answers.takes.is_empty() || answers.takes.contains(&token) { Ok(json!({ "user": user, "scopes": answers.scopes })) } else { Err(4009) }
+                    }
+                    "GET_SELECTED_VOICE_CHANNEL" => Ok(answers.channel.clone()),
+                    "GET_VOICE_SETTINGS" => Ok(json!({ "mute": false, "deaf": false, "input": { "device_id": "mic" } })),
+                    "GET_GUILDS" => Ok(json!({ "guilds": [{ "id": "8", "name": "the other one" }, { "id": "7", "name": "My server" }, { "name": "without a number" }] })),
+                    "GET_GUILD" => Ok(json!({ "id": "7", "name": "My server" })),
+                    "GET_CHANNELS" => {
+                        let of_it = answers.channels.iter().filter(|channel| channel["guild_id"] == asked["guild_id"]);
+                        Ok(json!({ "channels": of_it.map(|channel| json!({ "id": channel["id"], "name": channel["name"], "type": channel["type"] })).collect::<Vec<_>>() }))
+                    }
+                    "GET_CHANNEL" => answers.channel(&asked["channel_id"]),
+                    "SELECT_VOICE_CHANNEL" => {
+                        let (answer, told) = answers.go_to(asked);
+                        then = told;
+                        answer
+                    }
+                    "SET_USER_VOICE_SETTINGS" | "SET_VOICE_SETTINGS" => Ok(asked.clone()),
+                    _ => Ok(json!({ "evt": question["evt"] })),
                 }
             };
             match answer {
-                Some(data) if command == "HANDSHAKE" => peer.tell("READY", data).await,
-                Some(data) => peer.answer(&question, data).await,
-                None => peer.refuse(&question, 4009).await,
+                Ok(data) if command == "HANDSHAKE" => peer.tell("READY", data).await,
+                Ok(data) => peer.answer(&question, data).await,
+                Err(code) => peer.refuse(&question, code).await,
+            }
+            if let Some(selected) = then {
+                peer.tell("VOICE_CHANNEL_SELECT", selected).await;
             }
         }
     }
@@ -535,10 +763,11 @@ pub(super) mod fake {
 mod tests {
     use std::sync::Mutex;
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
-    use super::super::keys::made_up::{MadeUp, session, tokens};
+    use super::super::keys::made_up::{MadeUp, session, tokens, tokens_for_messages};
+    use super::super::messages;
     use super::super::rpc::peer::Peer;
     use super::super::voice::made_up;
-    use super::fake::{Answers, general, serve};
+    use super::fake::{Answers, channels, general, serve};
     use super::*;
 
     struct Fake {
@@ -552,6 +781,9 @@ mod tests {
     }
     impl Fake {
         fn with(answers: Answers, ok: Option<&str>, approve: bool, volumes: Arc<Volumes>) -> Self {
+            Self::after(None, answers, ok, approve, volumes)
+        }
+        fn after(own: Option<(bool, bool)>, answers: Answers, ok: Option<&str>, approve: bool, volumes: Arc<Volumes>) -> Self {
             let (ours, peer) = Peer::pair();
             let answers = Arc::new(Mutex::new(Answers { user: if answers.user.is_empty() { "1" } else { answers.user }, ..answers }));
             let (tell, told) = mpsc::unbounded_channel();
@@ -564,7 +796,7 @@ mod tests {
                 tokio::spawn(async move {
                     let keys = Keys::at(None, Box::new(web));
                     keys.set(Some(one)).await.unwrap();
-                    run(ours, keys, approve, ordered, volumes, move |news| drop(news_out.send(news))).await
+                    run(ours, keys, Start { approve, messages: true, own }, ordered, volumes, move |news| drop(news_out.send(news))).await
                 })
             };
             Self { answers, tell, orders, news, link, volumes, web }
@@ -585,6 +817,14 @@ mod tests {
                 }
             };
             tokio::time::timeout(Duration::from_secs(20), found).await.unwrap_or_else(|_| panic!("never: {what}"))
+        }
+        async fn until_reads(&mut self, reads: Reads) {
+            let news = &mut self.news;
+            let found = async { while !matches!(news.recv().await.expect("the link goes on"), News::Reads(now) if now == reads) {} };
+            tokio::time::timeout(Duration::from_secs(20), found).await.unwrap_or_else(|_| panic!("never {reads:?}"));
+        }
+        fn go(&self, channel: Option<&str>, moves: bool) {
+            self.orders.send(Order::Go { channel: channel.map(str::to_owned), moves }).unwrap();
         }
         async fn ready(&mut self) -> Voice {
             self.until("the server's name", |voice| voice.server.is_some()).await
@@ -710,6 +950,101 @@ mod tests {
         assert!(!voice.me.muted, "never shown as muted when you are not");
     }
     #[tokio::test]
+    async fn who_was_muted_a_moment_ago_still_is() {
+        let muted = Some((true, false));
+        let mut discord = Fake::after(muted, Answers { channel: general(), ..Default::default() }, Some("one"), false, Volumes::at(None));
+        let voice = discord.until("the first that is said", |_| true).await;
+        assert!(voice.me.muted && !voice.me.deafened, "not for a moment anything else");
+        discord.ready().await;
+        assert_eq!(discord.asked("SET_VOICE_SETTINGS"), [json!({ "mute": true, "deaf": false })]);
+        let mut discord = Fake::after(Some((false, false)), Answers { channel: general(), ..Default::default() }, Some("one"), false, Volumes::at(None));
+        discord.ready().await;
+        assert!(discord.asked("SET_VOICE_SETTINGS").is_empty(), "Discord has it right by itself");
+    }
+    #[tokio::test(start_paused = true)]
+    async fn one_word_takes_you_into_a_channel_and_another_one_out() {
+        let mut discord = Fake::with(Answers { channels: channels(), ..Default::default() }, Some("one"), false, Volumes::at(None));
+        discord.until("in none", |voice| voice.channel.is_none()).await;
+        discord.go(Some("10"), false);
+        discord.until("on the way", |voice| voice.going.as_deref() == Some("10")).await;
+        let voice = discord.until("in it", |voice| voice.server.is_some()).await;
+        assert_eq!((voice.channel_id.as_deref(), voice.channel.as_deref(), voice.going, voice.people.len()), (Some("10"), Some("General"), None, 2));
+
+        // Out of a channel into another one: only with the user's word.
+        discord.go(Some("11"), false);
+        let voice = discord.until("no", |voice| voice.stuck.is_some()).await;
+        assert_eq!((voice.stuck, voice.channel.as_deref()), (Some(Stuck { channel: Some("11".into()), why: Why::Elsewhere }), Some("General")));
+        discord.go(Some("11"), true);
+        let voice = discord.until("moved", |voice| voice.channel.as_deref() == Some("Gaming")).await;
+        assert_eq!((voice.stuck, voice.going), (None, None));
+        assert_eq!(discord.asked("SELECT_VOICE_CHANNEL").iter().map(|asked| asked["force"] == true).collect::<Vec<_>>(), [false, false, true]);
+        // Where you are already, nothing is asked for.
+        discord.go(Some("11"), true);
+        discord.go(None, false);
+        discord.until("on the way out", |voice| voice.leaving).await;
+        let voice = discord.until("out", |voice| voice.channel.is_none()).await;
+        assert!(!voice.leaving && voice.people.is_empty() && voice.channel_id.is_none());
+        assert_eq!(discord.asked("SELECT_VOICE_CHANNEL").len(), 4);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_way_that_leads_nowhere_is_said_why_and_you_stay_where_you_were() {
+        let mut discord = Fake::with(Answers { channels: channels(), channel: general(), ..Default::default() }, Some("one"), false, Volumes::at(None));
+        discord.ready().await;
+        for (channel, why) in [("99", Why::Gone), ("13", Why::Forbidden), ("12", Why::NotIn)] {
+            discord.go(Some(channel), true);
+            let voice = discord.until("it says so", |voice| voice.stuck.is_some()).await;
+            assert_eq!((voice.stuck.as_ref().unwrap(), voice.channel.as_deref()), (&Stuck { channel: Some(channel.into()), why }, Some("General")));
+            assert!(voice.going.is_none() && voice.people.len() == 2);
+            discord.until("and then it is over", |voice| voice.stuck.is_none()).await;
+        }
+        discord.answers.lock().unwrap().ignores.insert("SELECT_VOICE_CHANNEL", 1);
+        discord.go(Some("11"), true);
+        discord.until("on the way", |voice| voice.going.is_some()).await;
+        // Another tap, on another one: what comes of the first is of no interest.
+        discord.go(None, false);
+        discord.until("out", |voice| voice.channel.is_none()).await;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        discord.orders.send(Order::Deafen(true)).unwrap();
+        let voice = discord.until("deafened", |voice| voice.me.deafened).await;
+        assert_eq!((voice.stuck, voice.going), (None, None));
+    }
+    #[tokio::test(start_paused = true)]
+    async fn who_writes_to_you_takes_an_ok_of_its_own_and_nothing_else_waits_for_it() {
+        let mut discord = Fake::with(Answers { channel: general(), scopes: json!(["rpc", "identify"]), ..Default::default() }, Some("one"), false, Volumes::at(None));
+        discord.until_reads(Reads::NeedsOk).await;
+        discord.ready().await;
+        discord.say("NOTIFICATION_CREATE", messages::made_up("1", "Maria", "hello"));
+        assert!(discord.asked("AUTHORIZE").is_empty(), "never by itself");
+        // The user says no, and then Discord gives less than was asked for.
+        discord.refuse("AUTHORIZE", 1);
+        *discord.web.answers.lock().unwrap() = vec![tokens("less"), tokens_for_messages("more")];
+        for _ in 0..2 {
+            discord.orders.send(Order::AskForMessages).unwrap();
+            discord.until_reads(Reads::Asking).await;
+            discord.until_reads(Reads::Denied).await;
+        }
+        discord.orders.send(Order::Mute(true)).unwrap();
+        discord.until("everything else works", |voice| voice.me.muted).await;
+        discord.orders.send(Order::AskForMessages).unwrap();
+        assert_eq!(discord.link.await.unwrap(), End::Again, "with the better key it begins anew");
+
+        let answers = Answers { channel: general(), scopes: json!(keys::FOR_MESSAGES), ..Default::default() };
+        let mut discord = Fake::with(answers, Some("more"), false, Volumes::at(None));
+        discord.until_reads(Reads::Yes).await;
+        discord.ready().await;
+        discord.say("NOTIFICATION_CREATE", messages::made_up("2", "Maria", "hello"));
+        let news = tokio::time::timeout(Duration::from_secs(5), async { loop { if let News::Message(message) = discord.news.recv().await.unwrap() { return message; } } }).await.unwrap();
+        assert_eq!(serde_json::to_value(&news).unwrap()["title"], "Maria (#general)");
+        discord.orders.send(Order::Messages(false)).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(discord.answers.lock().unwrap().asked.iter().any(|asked| asked["cmd"] == "UNSUBSCRIBE" && asked["evt"] == "NOTIFICATION_CREATE"));
+        discord.say("NOTIFICATION_CREATE", messages::made_up("3", "Maria", "still on its way"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        while let Ok(news) = discord.news.try_recv() {
+            assert!(!matches!(news, News::Message(_)));
+        }
+    }
+    #[tokio::test]
     async fn everybody_is_as_loud_as_they_were_chosen_to_be() {
         let volumes = Volumes::at(None);
         volumes.choose("2", Sound { volume: 30, silenced: false });
@@ -733,7 +1068,7 @@ mod tests {
     async fn the_first_time_discord_asks_the_user_and_never_by_itself() {
         let mut discord = Fake::with(Answers { channel: general(), ..Default::default() }, None, true, Volumes::at(None));
         *discord.web.answers.lock().unwrap() = vec![tokens("new")];
-        assert_eq!(discord.news.recv().await, Some(News::Asking));
+        assert!(matches!(discord.news.recv().await, Some(News::Asking)));
         discord.ready().await;
         assert_eq!(discord.asked("AUTHORIZE"), [json!({ "client_id": "123456789012345678", "scopes": ["rpc", "identify"] })]);
         assert_eq!(discord.asked("AUTHENTICATE"), [json!({ "access_token": "access-new" })]);
@@ -765,7 +1100,7 @@ mod tests {
         assert!(discord.answers.lock().unwrap().asked.iter().all(|asked| asked["cmd"] != "AUTHENTICATE"), "the token of one is not shown to another");
         let mut discord = Fake::with(Answers { user: "8", channel: general(), ..Default::default() }, Some("one"), true, Volumes::at(None));
         *discord.web.answers.lock().unwrap() = vec![tokens("theirs")];
-        assert_eq!(discord.news.recv().await, Some(News::Asking));
+        assert!(matches!(discord.news.recv().await, Some(News::Asking)));
         discord.until("it works for them", |voice| voice.channel.is_some()).await;
         discord.say("CURRENT_USER_UPDATE", json!({ "id": "1", "username": "another" }));
         assert_eq!(discord.link.await.unwrap(), End::Another);

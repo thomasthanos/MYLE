@@ -1,13 +1,14 @@
 <script lang="ts" generics="View extends string">
   /* The bar below every view: where to go, what is worth knowing, the time, and the way out. */
   import type { Component } from "svelte";
+  import Mail from "@lucide/svelte/icons/mail";
   import Minus from "@lucide/svelte/icons/minus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import Undo from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
-  import type { Standing } from "./voice/model";
+  import type { Message, Standing } from "./voice/model";
 
-  let { views, view, onturn, settings, onsettings, problem, onretry, note, onundo, standing, time, onputaway, onclose }: {
+  let { views, view, onturn, settings, onsettings, problem, onretry, note, onundo, standing, message, onmessage, time, onputaway, onclose }: {
     views: { name: View; icon: Component<{ size?: number }> }[];
     view: View;
     onturn: (view: View) => void;
@@ -22,6 +23,9 @@
     onundo?: () => void;
     /** Yours on Discord, on the views that do not show it themselves. */
     standing?: Standing;
+    /** It has just come. */
+    message?: Message | null;
+    onmessage: () => void;
     time: string;
     onputaway: () => void;
     onclose: () => void;
@@ -31,12 +35,15 @@
 <footer class={standing?.colour}>
   <nav>
     {#each views as { name, icon: Icon } (name)}
-      <button class="btn" class:primary={view === name} aria-pressed={view === name} onclick={() => onturn(name)}><Icon size={22} /> {name}</button>
+      <button class="btn" class:primary={view === name} aria-pressed={view === name} aria-label={name} onclick={() => onturn(name)}><Icon size={22} /> <span>{name}</span></button>
     {/each}
   </nav>
   {#if problem}
     <p class="problem" role="alert">{problem}</p>
     {#if onretry}<button class="btn" onclick={onretry}>Try again</button>{/if}
+  {:else if message}
+    {#if standing?.colour}<p class="beside">{standing.word}</p>{/if}
+    <button class="btn message" onclick={onmessage}><Mail size={22} /> <span><b>{message.title}</b>{message.words ? `: ${message.words}` : ""}</span></button>
   {:else}
     <p>{#if standing?.colour}<span class="wide">{standing.words}</span><span class="narrow">{standing.word}</span>{:else}{note}{/if}</p>
   {/if}
@@ -60,6 +67,14 @@
 
   .problem { color: var(--danger); font-weight: 700; }
 
+  .message { flex: 1; justify-content: flex-start; min-width: 0; font-weight: 400; animation: comes 300ms var(--ease-out); }
+
+  .message span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .beside { flex: none; }
+
+  @keyframes comes { 0% { opacity: 0; transform: translateY(12px); } }
+
   time { flex: none; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; font-weight: 700; }
 
   /* Muted or deafened, on any view: the words stand in the colour that the whole panel has at home. */
@@ -72,13 +87,17 @@
   .narrow { display: none; }
 
   @media (width < 900px) {
-    .btn:not(.square) :global(svg) { display: none; }
+    .btn:not(.square, .message) :global(svg), .wide { display: none; }
+
+    .narrow { display: inline; }
   }
 
   @media (width < 700px) {
-    time, .wide { display: none; }
+    time, nav span, .beside { display: none; }
 
-    .narrow { display: inline; }
+    nav .btn { width: var(--touch); padding: 0; }
+
+    nav .btn:not(.square) :global(svg) { display: inline; }
 
     :is(.muted, .deafened) p { padding: 0 8px; text-align: center; }
 

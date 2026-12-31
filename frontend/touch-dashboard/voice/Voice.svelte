@@ -4,17 +4,21 @@
   import { SvelteMap } from "svelte/reactivity";
   import HeadphoneOff from "@lucide/svelte/icons/headphone-off";
   import Headphones from "@lucide/svelte/icons/headphones";
+  import LogOut from "@lucide/svelte/icons/log-out";
   import Mic from "@lucide/svelte/icons/mic";
   import MicOff from "@lucide/svelte/icons/mic-off";
   import Face from "./Face.svelte";
+  import Hold from "./Hold.svelte";
   import Person from "./Person.svelte";
   import { missing, standing, type Shown, type VoiceActions } from "./model";
 
-  let { shown, actions, onopen, children }: {
+  let { shown, actions, onopen, onleave, children }: {
     shown: Shown;
     actions: VoiceActions;
     /** The larger buttons for one friend. */
     onopen: (person: string) => void;
+    /** With it, there is a button that takes you out of the channel. */
+    onleave?: () => void;
     /** What stands in the place of the friends while there are none. */
     children: Snippet;
   } = $props();
@@ -49,7 +53,7 @@
     <div class="instead">{@render children()}</div>
   </section>
 {:else}
-  <section class={`glass ${now.colour}`} class:faded={shown.faded} class:talking={shown.talking} aria-label="Voice">
+  <section class={`glass ${now.colour}`} class:faded={shown.faded} class:talking={shown.talking} class:leaves={onleave} aria-label="Voice">
     <header>
       {#if shown.rival}<strong class="rival" role="alert">The old Touch controls Discord. Close it first.</strong>{:else}
       <h2>{voice.channel ?? "No voice channel"}</h2>
@@ -57,6 +61,7 @@
       {#if now.words}<strong role="status">{#if voice.me.deafened}<HeadphoneOff size={26} />{:else}<MicOff size={26} />{/if} {now.words}</strong>{/if}
       <span class="end">{voice.refused ? "Discord did not take that" : elsewhere.length ? `Speaking: ${elsewhere.join(", ")}` : voice.ping !== null ? `${voice.ping} ms` : ""}</span>
       {/if}
+      {#if onleave && voice.channel}<Hold icon={LogOut} label={voice.leaving ? "Leaving…" : "Hold to leave"} onhold={onleave} />{/if}
     </header>
     {#if voice.people.length}
       <div class="people" class:many={scrolls} data-scrolls={scrolls || undefined}>
@@ -175,6 +180,19 @@
 
   @container (width < 640px) {
     :is(.muted, .deafened) header > span, .talking h2 { display: none; }
+  }
+
+  /* With the button that takes you out, there is less room beside the name. */
+  @container (width < 1000px) {
+    .leaves header > span { display: none; }
+
+    .leaves header > :global(.btn) { margin-left: auto; padding: 0 14px; }
+
+    .leaves:is(.muted, .deafened) h2, .leaves:is(.muted, .deafened) header :global(svg) { display: none; }
+
+    .leaves header strong { margin-inline: 0; font-size: var(--fs-lg); }
+
+    .leaves.talking header strong { padding: 4px 14px; }
   }
 
   /* Half as high: what the first line says goes beside your picture, and the friends have two lines. */

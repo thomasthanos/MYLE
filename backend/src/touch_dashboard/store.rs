@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
+use super::discord::{Favourite, MOST_FAVOURITES, Shows};
 
 const FILE: &str = "touch-dashboard.json";
 const SCHEMA: u32 = 1;
@@ -22,10 +23,12 @@ pub(super) struct Settings {
     /// MYLE starts with Windows only since the switch above was turned on, so it stops with it.
     pub(super) made_startup: bool,
     pub(super) options: Options,
+    /// Discord's channels that are one tap away.
+    pub(super) channels: Vec<Favourite>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false, options: Options::default() }
+        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false, options: Options::default(), channels: Vec::new() }
     }
 }
 
@@ -47,16 +50,18 @@ pub(crate) struct Options {
     card: Option<String>,
     /// MYLE stays connected to Discord while the dashboard is closed: Discord forgets the volumes otherwise.
     keep: bool,
+    /// How much is shown of who writes to you.
+    messages: String,
 }
 impl Default for Options {
     fn default() -> Self {
-        Self { layout: String::new(), text: String::new(), fahrenheit: false, bits: false, pace: 1000, dim: 0, card: None, keep: true }
+        Self { layout: String::new(), text: String::new(), fahrenheit: false, bits: false, pace: 1000, dim: 0, card: None, keep: true, messages: String::new() }
     }
 }
 impl Options {
     /// A dashboard that is black, or does nothing but read, could not be set right again on it.
     pub(super) fn within_bounds(mut self) -> Self {
-        for word in [&mut self.layout, &mut self.text].into_iter().chain(&mut self.card) {
+        for word in [&mut self.layout, &mut self.text, &mut self.messages].into_iter().chain(&mut self.card) {
             word.truncate(word.floor_char_boundary(WORD));
         }
         self.pace = self.pace.clamp(500, 5000);
@@ -65,6 +70,14 @@ impl Options {
     }
     pub(super) fn keeps_volumes(&self) -> bool {
         self.keep
+    }
+    /// The one choice that is not the page's alone: what is not to be seen is not kept either.
+    pub(super) fn messages(&self) -> Shows {
+        match self.messages.as_str() {
+            "full" => Shows::Everything,
+            "off" => Shows::Nothing,
+            _ => Shows::Names,
+        }
     }
     pub(super) fn pace(&self) -> Duration {
         Duration::from_millis(self.pace.into())
@@ -79,7 +92,9 @@ fn path() -> Result<PathBuf, String> {
 }
 /// The defaults where nothing can be read.
 pub(super) fn load() -> Settings {
-    path().and_then(|path| read(&path)).unwrap_or_default()
+    let mut settings = path().and_then(|path| read(&path)).unwrap_or_default();
+    settings.channels.truncate(MOST_FAVOURITES);
+    settings
 }
 pub(super) fn change(work: impl FnOnce(&mut Settings)) -> Result<(), String> {
     let _one = CHANGING.lock().unwrap_or_else(|p| p.into_inner());
@@ -133,6 +148,8 @@ mod tests {
         let long = Options { layout: "λ".repeat(50), ..Default::default() }.within_bounds();
         assert_eq!(long.layout, "λ".repeat(WORD / 2));
         assert_eq!(Options::default().within_bounds(), Options::default());
+        let shows = |word: &str| Options { messages: word.into(), ..Default::default() }.messages();
+        assert_eq!([shows("full"), shows("off"), shows("names"), shows(""), shows("tomorrow")], [Shows::Everything, Shows::Nothing, Shows::Names, Shows::Names, Shows::Names]);
     }
     #[test]
     fn a_damaged_file_is_kept_and_a_newer_one_is_left_alone() {

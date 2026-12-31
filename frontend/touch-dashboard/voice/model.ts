@@ -32,6 +32,7 @@ export interface Me {
 export interface Voice {
   /** Without one you are in no voice channel. */
   channel: string | null;
+  channelId: string | null;
   server: string | null;
   /** In milliseconds. */
   ping: number | null;
@@ -39,7 +40,43 @@ export interface Voice {
   people: Person[];
   /** Discord did not take the last mute or deafen. */
   refused: boolean;
+  /** The channel you are on the way to. */
+  going: string | null;
+  /** You are on the way out. */
+  leaving: boolean;
+  /** The way that led nowhere; without a channel it was the one out. */
+  stuck: { channel: string | null; why: Why } | null;
 }
+export type Why = "gone" | "forbidden" | "elsewhere" | "notIn" | "refused";
+/** A voice channel: one of a server, or a favourite. */
+export interface Place {
+  id: string;
+  name: string;
+  server: string;
+  favourite: boolean;
+  /** The first of those who are in it. */
+  who: string[];
+  /** How many there are, as far as Discord says. */
+  count: number;
+  /** So many may be in it; 0 is any number. */
+  limit: number;
+  /** Discord does not know it any more. */
+  gone: boolean;
+}
+export interface Server { id: string; name: string }
+/** How it stands with who writes to you. */
+export type Reading = "off" | "waiting" | "needsOk" | "asking" | "denied" | "on";
+export interface Message {
+  id: string;
+  /** Who, and where: "Maria (#general)". */
+  title: string;
+  /** Only if you want to see them. */
+  words: string | null;
+  picture: string | null;
+  /** Unix milliseconds. */
+  at: number;
+}
+export interface Inbox { standing: Reading; list: Message[] }
 export interface Shown {
   standing: Link;
   /** The connection of the old Touch can be taken over. */
@@ -86,6 +123,21 @@ export function missing({ standing, old }: Shown): { words: string; button: stri
     case "noInternet": return say("Discord's website cannot be reached.", "Try again");
     case "on": return say("");
   }
+}
+
+const WHY: Record<Why, string> = {
+  gone: "Not there", forbidden: "Not for you", elsewhere: "Tap again to move", notIn: "No way in. Is it full?", refused: "Discord says no",
+};
+/** What there is to know of a channel before a tap on it. */
+export function hint(place: Place, voice: Voice | null): string {
+  if (voice?.going === place.id) return "Joining…";
+  if (voice?.stuck?.channel === place.id) return WHY[voice.stuck.why];
+  if (place.gone) return WHY.gone;
+  if (voice?.channelId === place.id) return "You are here";
+  const more = place.count - place.who.length;
+  const who = place.who.join(", ") + (more > 0 ? ` +${more}` : "");
+  // One tap takes you out of the channel you are in, so that comes first.
+  return [voice?.channel ? "Move here" : "", who || (voice?.channel ? "" : place.server)].filter(Boolean).join(" · ");
 }
 
 export interface Standing { colour: "" | "muted" | "deafened"; words: string; /** Where there is little room. */ word: string }

@@ -58,13 +58,22 @@
     button { width: calc(var(--face) + 22px); }
 
     strong { font-size: var(--fs-lg); }
+
+    .silenced strong { display: none; }
+  }
+
+  /* A name is worth more than its size. */
+  @container (width < 250px) {
+    button, .person :global(.slide) { --face: min(64px, 100cqh - 16px, 19cqw); }
+
+    .person :global(.slide) { font-size: var(--fs-md); }
   }
 
   /* Four beside each other in half a view: the picture says who it is. */
   @container (width < 180px) {
     button, .person :global(.slide) { --face: min(40px, 100cqh - 16px, 34cqw); }
 
-    .name, .silenced strong { display: none; }
+    .name { display: none; }
 
     button { width: calc(var(--face) + 16px); }
 

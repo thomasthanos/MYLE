@@ -19,7 +19,7 @@ const PATIENCE = 20_000;
 const SIZES = { "1024x600": [1024, 600], "800x480": [800, 480], "1280x800": [1280, 800], "1920x1080": [1920, 1080], "600x1024": [600, 1024], "1366x768": [1366, 768] };
 
 /** Runs in the page before its own code: MYLE, as far as the page asks it. */
-function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {} }) {
+function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false }) {
   const GB = 1024 ** 3, callbacks = new Map();
   let last = 0;
   const wave = (seconds, middle, swing, pace) => middle + swing * Math.sin(seconds / pace) * Math.cos(seconds / (pace * 2.7) + middle);
@@ -47,9 +47,19 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
   ];
   const face = (hue) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="hsl(${hue} 60% 45%)"/><circle cx="4" cy="3" r="1.6" fill="#fff"/><path d="M1 8a3 3 0 0 1 6 0" fill="#fff"/></svg>`)}`;
   const everybody = names ?? ["Alex", "Anna", "Christos", "Dimitris", "Eleni", "George", "Ioanna", "Katerina", "Maria", "Nikos", "Petros", "Sofia"].slice(0, friends);
-  window.names = [...(names ?? []), "Konstantinos and the others", "A server with a long name"];
+  const place = (id, name, more = {}) => ({ id, name, server: "My server", favourite: true, who: [], count: 0, limit: 0, gone: false, ...more });
+  const places = [
+    place("10", "General", { who: ["Alex", "Anna", "Christos"], count: 5 }), place("11", "Gaming", { who: ["Sofia", "Petros"], count: 2, limit: 5 }), place("12", "Αίθουσα αναμονής"), place("13", "The old channel", { gone: true }),
+    place("14", "Konstantinos and the others", { who: ["Sofia", "Petros", "Nikos", "Maria"], count: 12, server: "A server with a long name" }), place("15", "AFK"),
+  ];
+  const now = Date.now(), full = (options.messages ?? "names") === "full";
+  const written = [
+    ["Maria (#general)", "έρχεσαι;", 1], ["Nikos", "gg", 4], ["Konstantinos-Alexandros (#a-channel-with-a-long-name)", "I will be there in ten minutes, start without me and keep a place free, if there is one left by then", 9], ["Alex", "https://example.com/a/very/long/address/that/does/not/end", 31], ["Sofia (#general)", "καλησπέρα", 55], ["Petros", "👍", 80],
+  ].map(([title, words, ago], index) => ({ id: String(9 - index), title, words: full ? words : null, picture: index % 2 ? face(index * 60) : null, at: now - (index || !news ? ago * 60_000 : 1000) }));
+  // Names, and what has them in it.
+  window.names = [...(names ?? []), "Konstantinos", "A server with a long name", "Sofia", "Αίθουσα", "The old channel", ...written.flatMap(({ title, words }) => [title, words]).filter(Boolean)];
   const voice = {
-    channel: "General", server: "My server", ping: 24, refused: false,
+    channel: "General", channelId: "10", server: "My server", ping: 24, refused: false, going: null, leaving: false, stuck: null,
     me: { name: "Θωμάς", picture: face(210), speaking: true, muted: false, deafened: false, byServer: false, ...me },
     people: everybody.map((name, index) => ({
       id: name, name, picture: index % 3 === 1 ? null : face(index * 47), speaking: index === 0 || index === 10, muted: index === 3, deafened: false,
@@ -69,6 +79,9 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
     },
     touch_dashboard_mute: ({ on }) => change(() => Object.assign(shown.voice.me, { muted: on, speaking: false }))(),
     touch_dashboard_deafen: ({ on }) => change(() => Object.assign(shown.voice.me, { deafened: on, speaking: false }))(),
+    touch_dashboard_channels: () => ({ favourites: places.slice(0, favourites), servers: ["A server with a long name and more", "Friends", "Games", "My server", "Study", "Work", "Zoo"].map((name, index) => ({ id: String(index + 1), name })) }),
+    touch_dashboard_server: () => [...places.filter(({ gone }) => !gone).map((one, index) => ({ ...one, favourite: index < 3 })), place("16", "Music", { favourite: false }), place("17", "Full house", { favourite: false, who: ["Sofia"], count: 2, limit: 2 })],
+    touch_dashboard_messages: ({ messages: { id } }) => { setTimeout(() => callbacks.get(id)?.({ index: 0, message: { standing: inbox, list: inbox === "on" ? written : [] } })); },
     touch_dashboard_volume: ({ person, percent }) => change(() => { shown.voice.people.find(({ id }) => id === person).volume = percent; })(),
     touch_dashboard_feed: ({ kinds, feed }) => {
       let index = 0;
@@ -76,7 +89,7 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
       window.shown = kinds;
       window.tell = send;
       setTimeout(send);
-      return { onPanel: true, trial, options: { layout: "", text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, ...options } };
+      return { onPanel: true, trial, options: { layout: "", text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, messages: "names", ...options } };
     },
     touch_dashboard_show: ({ kinds }) => { window.shown = kinds; setTimeout(window.tell); },
     touch_dashboard_history: ({ metric }) => {
@@ -168,6 +181,7 @@ const find = (text) => `(async () => {
   let found;
   const wanted = (button) => (button.ariaLabel ?? "").startsWith(${JSON.stringify(text)}) || button.textContent.trim() === ${JSON.stringify(text)};
   while (!(found = [...document.querySelectorAll("button, [role=slider]")].find(wanted))) await new Promise((next) => setTimeout(next, 20));
+  found.scrollIntoView({ block: "nearest" });
   const { x, y, width, height } = found.getBoundingClientRect();
   return [x + width / 2, y + height / 2];
 })()`;
@@ -179,6 +193,7 @@ const STATES = {
   "discord-off": { given: without("off", { old: true }) },
   missing: { given: { missing: true } },
 };
+const NOWHERE = { friends: 0, me: { speaking: false }, discord: { voice: { channel: null, channelId: null, server: null, ping: null } } };
 /** The longest words there are, and everything that can be the matter. */
 const DISCORD = {
   "talking-muted": { me: { muted: true }, discord: { talking: true } },
@@ -187,7 +202,8 @@ const DISCORD = {
   faded: { discord: { standing: "closed", faded: true } },
   refused: { discord: { voice: { refused: true } } },
   rival: { me: { muted: true }, discord: { rival: true, voice: { refused: true } } },
-  "in-no-channel": { friends: 0, me: { speaking: false }, discord: { voice: { channel: null, server: null, ping: null } } },
+  "in-no-channel": { ...NOWHERE, favourites: 0 },
+  "in-no-channel-with-favourites": { ...NOWHERE, favourites: 6 },
   "alone-in-the-channel": { friends: 0 },
   "one-friend": { friends: 1 },
   "eight-friends": { friends: 8 },
@@ -197,6 +213,21 @@ const DISCORD = {
   "another-account": without("another"),
   "application-gone": without("wrongApplication"),
   closed: without("closed"),
+};
+/** The view with the channels and the messages. */
+const VOICE = {
+  names: {},
+  full: { options: { messages: "full" }, friends: 8, favourites: 6 },
+  muted: { me: { muted: true }, friends: 12 },
+  "talking-muted": { me: { muted: true }, discord: { talking: true } },
+  "on-the-way": { favourites: 6, discord: { voice: { going: "11", stuck: { channel: "14", why: "notIn" } } } },
+  leaving: { discord: { voice: { leaving: true } } },
+  nowhere: { ...NOWHERE, favourites: 0 },
+  "messages-off": { inbox: "off", options: { messages: "off" } },
+  "messages-need-an-ok": { inbox: "needsOk" },
+  "messages-denied": { inbox: "denied" },
+  "no-discord": without("wrongApplication"),
+  "large-letters": { friends: 8, favourites: 6, options: { text: "large", messages: "full" }, me: { deafened: true } },
 };
 const shots = [];
 for (const size of Object.keys(SIZES)) {
@@ -209,6 +240,10 @@ for (const size of Object.keys(SIZES)) {
     shots.push({ name: `${size}-layout-${layout}-muted`, size, given: { friends: 8, me: { muted: true, speaking: false }, options: { layout } } });
   }
   for (const [name, given] of Object.entries(DISCORD)) shots.push({ name: `${size}-discord-${name}`, size, given });
+  for (const [name, given] of Object.entries(VOICE)) shots.push({ name: `${size}-voice-${name}`, size, given, then: ["Voice"] });
+  shots.push({ name: `${size}-voice-of-a-server`, size, given: { favourites: 6 }, then: ["Voice", ...(SIZES[size][0] < 960 && size !== "600x1024" ? ["Channels"] : []), "My server"] });
+  shots.push({ name: `${size}-voice-the-messages`, size, given: { options: { messages: "full" } }, then: ["Voice", ...(SIZES[size][0] < 960 && size !== "600x1024" ? ["Messages"] : [])] });
+  shots.push({ name: `${size}-news`, size, given: { news: true, trial: false, options: { messages: "full" } } }, { name: `${size}-news-while-muted`, size, given: { news: true, trial: false, me: { muted: true } }, then: ["Sensors"] });
   shots.push({ name: `${size}-discord-large-letters`, size, given: { friends: 8, me: { muted: true }, discord: { talking: true }, options: { text: "large" } } });
   shots.push({ name: `${size}-settings-discord`, size, given: without("wrongApplication"), then: ["Settings"] });
   for (const text of ["medium", "large"]) {

@@ -151,7 +151,9 @@ pub(crate) fn touch_dashboard_set_options(state: State<'_, Dashboard>, options: 
     if let Some(open) = state.feed.open().as_ref() {
         open.sensors.set_pace(options.pace());
     }
-    store::change(|settings| settings.options = options)
+    store::change(|settings| settings.options = options.clone())?;
+    state.discord.chosen(&options);
+    Ok(())
 }
 
 #[cfg(test)]

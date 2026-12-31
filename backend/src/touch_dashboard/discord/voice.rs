@@ -42,6 +42,7 @@ pub(crate) struct Me {
 pub(crate) struct Voice {
     /// `None`: you are in no voice channel.
     pub(super) channel: Option<String>,
+    pub(super) channel_id: Option<String>,
     pub(super) server: Option<String>,
     /// In milliseconds.
     pub(super) ping: Option<u32>,
@@ -49,24 +50,64 @@ pub(crate) struct Voice {
     pub(super) people: Vec<Person>,
     /// Discord did not take the last mute or deafen.
     pub(super) refused: bool,
+    /// The channel you are on the way to.
+    pub(super) going: Option<String>,
+    /// You are on the way out.
+    pub(super) leaving: bool,
+    /// The way that led nowhere.
+    pub(super) stuck: Option<Stuck>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Stuck {
+    /// `None`: out of the one you are in.
+    pub(super) channel: Option<String>,
+    pub(super) why: Why,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Why {
+    /// The channel is not there any more.
+    Gone,
+    /// It is not for you.
+    Forbidden,
+    /// You are in another one, and nobody said that you may be moved.
+    Elsewhere,
+    /// Discord said yes, and you are not in it: it may be full.
+    NotIn,
+    Refused,
 }
 
 /// An account, as every message has it.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Account {
+pub(super) struct Account {
     id: String,
-    name: String,
-    picture: Option<String>,
+    pub(super) name: String,
+    pub(super) picture: Option<String>,
+}
+/// What an account, a server or a channel is called by Discord: digits, and not many.
+pub(super) fn is_number(id: &str) -> bool {
+    (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
 }
 impl Account {
-    fn from(user: &Value) -> Option<Self> {
-        let id = user["id"].as_str().filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))?.to_owned();
+    pub(super) fn from(user: &Value) -> Option<Self> {
+        let id = user["id"].as_str().filter(|id| is_number(id))?.to_owned();
         let name = [&user["global_name"], &user["username"]].into_iter().filter_map(Value::as_str).find(|name| !name.trim().is_empty()).unwrap_or("Somebody").to_owned();
         // Only what a hash looks like goes into an address. Asked for as a PNG, a picture that moves stands still.
         let hash = user["avatar"].as_str().filter(|hash| !hash.is_empty() && hash.len() <= 128 && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
         let picture = hash.map(|hash| format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=128"));
         Some(Self { id, name, picture })
     }
+}
+/// Somebody in a channel, by the name they have on that server.
+fn there(state: &Value) -> Option<Account> {
+    let mut account = Account::from(&state["user"])?;
+    if let Some(nick) = state["nick"].as_str().filter(|nick| !nick.trim().is_empty()) {
+        account.name = nick.to_owned();
+    }
+    Some(account)
+}
+pub(super) fn called(state: &Value) -> Option<String> {
+    there(state).map(|account| account.name)
 }
 /// The two kinds of silence: by themselves, and by the server.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -157,14 +198,11 @@ impl Room {
     /// Somebody is there, or there in another way. Gives who, and how they sounded before, unless it is you.
     pub(super) fn arrived(&mut self, state: &Value) -> Option<(String, Option<Sound>)> {
         self.channel.as_ref()?;
-        let mut account = Account::from(&state["user"])?;
+        let account = there(state)?;
         let flags = Flags::from(&state["voice_state"]);
         if account.id == self.me.id {
             self.mine = flags;
             return None;
-        }
-        if let Some(nick) = state["nick"].as_str().filter(|nick| !nick.trim().is_empty()) {
-            account.name = nick.to_owned();
         }
         let id = account.id.clone();
         let before = self.members.get(&id).map(|member| Sound { volume: member.volume, silenced: member.silenced });
@@ -207,6 +245,7 @@ impl Room {
         let (muted, deafened) = (own.mute || own.server_mute, own.deaf || own.server_deaf);
         Voice {
             channel: self.channel.as_ref().map(|(_, name)| name.clone()),
+            channel_id: self.channel.as_ref().map(|(id, _)| id.clone()),
             server: self.server.clone(),
             ping: self.ping,
             me: Me {
@@ -232,7 +271,7 @@ impl Room {
                     ..Default::default()
                 })
                 .collect(),
-            refused: false,
+            ..Default::default()
         }
     }
 }

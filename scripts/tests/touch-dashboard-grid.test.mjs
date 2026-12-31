@@ -11,6 +11,8 @@ const frontend = new URL("../../frontend/", import.meta.url), page = new URL("to
 const asked = [];
 /** What MYLE answers when it is asked for the five minutes before. */
 let before = [];
+/** What it answers to something else. */
+const answers = {};
 /** What MYLE says no with. */
 let refuse = "";
 const callbacks = [];
@@ -20,7 +22,7 @@ globalThis.window = {
     invoke: async (command, given) => {
       asked.push([command, given]);
       if (refuse) throw refuse;
-      return before;
+      return answers[command]?.(given) ?? before;
     },
   },
 };
@@ -41,7 +43,9 @@ const { card, instead, readBy } = await import(new URL("cards.ts", page));
 const { say, scale: endOf } = await import(new URL("readings.ts", page));
 const { DEFAULTS, layoutOf, textOf } = await import(new URL("options.ts", page));
 const { History } = await import(new URL("history.svelte.ts", page));
-const { IN_SHORT, initial, louder, missing, standing } = await import(new URL("voice/model.ts", page));
+const { IN_SHORT, hint, initial, louder, missing, standing } = await import(new URL("voice/model.ts", page));
+const { Channels } = await import(new URL("voice/channels.svelte.ts", page));
+const { Messages } = await import(new URL("voice/messages.svelte.ts", page));
 const { LiveVoice } = await import(new URL("voice/live.svelte.ts", page));
 hooks.deregister();
 
@@ -201,6 +205,73 @@ test("what Discord is missing is said in words, with a button for whatever the u
   }
   assert.match(missing({ standing: "off", old: true }).note, /old Touch/);
   assert.deepEqual([louder(100, 10), louder(97, -10), louder(4, -10), louder(196, 10)], [110, 90, 0, 200]);
+});
+const place = (id, more = {}) => ({ id, name: `channel ${id}`, server: "My server", favourite: false, who: [], count: 0, limit: 0, gone: false, ...more });
+test("a channel says what a tap on it does, and who is there", () => {
+  const free = { channel: null, channelId: null, going: null, stuck: null }, there = { ...free, channel: "General", channelId: "10" };
+  const busy = { who: ["Alex", "Maria"], count: 5 };
+  assert.equal(hint(place("11"), free), "My server");
+  assert.equal(hint(place("11", busy), free), "Alex, Maria +3");
+  assert.equal(hint(place("11", busy), there), "Move here · Alex, Maria +3", "it takes you out of another one, so that is said");
+  assert.equal(hint(place("11"), there), "Move here");
+  assert.equal(hint(place("10", busy), there), "You are here");
+  assert.equal(hint(place("11"), { ...there, going: "11" }), "Joining…");
+  assert.equal(hint(place("11"), { ...there, stuck: { channel: "11", why: "notIn" } }), "No way in. Is it full?");
+  assert.equal(hint(place("12"), { ...there, stuck: { channel: "11", why: "notIn" } }), "Move here", "only the one that was tapped says so");
+  assert.equal(hint(place("11", { gone: true }), free), "Not there");
+  assert.equal(hint(place("11"), null), "My server");
+});
+test("the channels are looked at while they are in sight, and a star shows at once", async () => {
+  const problems = [], channels = new Channels((text) => problems.push(text));
+  globalThis.document = { visibilityState: "visible" };
+  answers.touch_dashboard_channels = () => ({ favourites: [place("10", { favourite: true })], servers: [{ id: "7", name: "My server" }] });
+  answers.touch_dashboard_server = ({ server }) => [place("10", { favourite: true }), place(`${server}1`)];
+  const settled = () => new Promise((done) => setTimeout(done, 5));
+  const stop = channels.watch();
+  await settled();
+  assert.deepEqual([channels.favourites.map(({ id }) => id), channels.servers.length, channels.places], [["10"], 1, null]);
+  await channels.open(channels.servers[0]);
+  assert.deepEqual(channels.places.map(({ id }) => id), ["10", "71"]);
+  // One that was left again before its answer came.
+  const late = channels.open({ id: "8", name: "Another" });
+  void channels.open(null);
+  await late;
+  assert.equal(channels.places, null);
+  await channels.open(channels.servers[0]);
+  void channels.star(channels.places[0], false);
+  assert.deepEqual([channels.places[0].favourite, channels.favourites.length], [false, 0], "before MYLE has answered");
+  await settled();
+  refuse = "Discord does not answer.";
+  await channels.look();
+  assert.deepEqual([channels.servers.length, problems.at(-1)], [1, ""], "a look that comes to nothing changes nothing");
+  await channels.join(channels.places[1], true);
+  assert.equal(problems.at(-1), "Discord does not answer.");
+  refuse = "";
+  assert.deepEqual(asked.at(-1), ["touch_dashboard_join", { channel: "71", moves: true }]);
+  stop();
+  delete globalThis.document;
+  asked.length = 0;
+});
+test("a new message is news for eight seconds, and one from before is not", async () => {
+  const messages = new Messages(() => {}), at = Date.now();
+  const message = (id, more = {}) => ({ id, title: "Maria (#general)", words: null, picture: null, at, ...more });
+  let index = 0;
+  messages.start();
+  const tell = (list, standing = "on") => callbacks.at(-1)({ index: index++, message: { standing, list } });
+  tell([message("1", { at: at - 60_000 })]);
+  assert.equal(messages.fresh, null, "it came while nobody looked");
+  tell([message("2"), message("1", { at: at - 60_000 })]);
+  assert.equal(messages.fresh.id, "2");
+  tell([message("2", { words: "hello" }), message("1", { at: at - 60_000 })]);
+  assert.equal(messages.fresh.words, "hello", "the same one, with more of it to be seen");
+  tell([message("3", { at: Date.now() - 7_980 }), message("2")]);
+  assert.equal(messages.fresh.id, "3");
+  await new Promise((done) => setTimeout(done, 60));
+  assert.deepEqual([messages.fresh, messages.inbox.list.length], [null, 2]);
+  tell([message("4"), message("3")]);
+  tell([], "off");
+  assert.equal(messages.fresh, null, "nothing of it stays when it is turned off");
+  asked.length = 0;
 });
 test("a volume shows under the finger at once, and Discord gets the first and the last of many", async () => {
   const friend = (volume, more = {}) => ({ id: "2", name: "Alex", volume, failed: false, ...more });
