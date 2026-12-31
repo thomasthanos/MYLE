@@ -32,7 +32,15 @@ if (-not $Id) {
   $Id = $found[0].Id
 }
 
-Add-Type -Namespace Myle -Name Threads -MemberDefinition @'
+Add-Type -Namespace Myle -Name Native -MemberDefinition @'
+[DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
+[DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+public static ulong CyclesOf(int id) {
+  IntPtr process = OpenProcess(0x1000, false, (uint)id);
+  ulong cycles = 0;
+  if (process != IntPtr.Zero) { QueryProcessCycleTime(process, out cycles); CloseHandle(process); }
+  return cycles;
+}
 [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint id);
 [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
 [DllImport("kernel32.dll")] static extern int GetThreadDescription(IntPtr thread, out IntPtr name);
@@ -56,13 +64,16 @@ function Get-Family([int]$Parent) {
   } while ($ids.Count -gt $before)
   $ids
 }
+# Counted in the processor's own cycles. Windows' processor time is taken 64 times a second, too seldom for something that
+# works for a millisecond at a time.
+$hertz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed * 1e6
 function Measure-Myle {
   $ids = Get-Family $Id
-  $time = { (Get-Process -Id $ids -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum }
+  $used = { ($ids | ForEach-Object { [Myle.Native]::CyclesOf($_) } | Measure-Object -Sum).Sum }
   $rounds = foreach ($round in 1..3) {
-    $clock = [Diagnostics.Stopwatch]::StartNew(); $before = & $time
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $before = & $used
     Start-Sleep $Seconds
-    100 * ((& $time) - $before) / $clock.Elapsed.TotalSeconds
+    100 * ((& $used) - $before) / $hertz / $clock.Elapsed.TotalSeconds
   }
   $processes = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
   [pscustomobject]@{
@@ -71,7 +82,7 @@ function Measure-Myle {
     # The middle one of three: something else may happen in one of them.
     Processor = @($rounds | Sort-Object)[1]
     Rounds    = ($rounds | ForEach-Object { $_.ToString("n2") }) -join ", "
-    Readers   = @((Get-Process -Id $Id).Threads | ForEach-Object { [Myle.Threads]::NameOf($_.Id) } | Where-Object { $_ -match "^(sensor-|touch-readings)" }).Count
+    Readers   = @((Get-Process -Id $Id).Threads | ForEach-Object { [Myle.Native]::NameOf($_.Id) } | Where-Object { $_ -match "^(sensor-|touch-readings)" }).Count
   }
 }
 if ($Once) { return Measure-Myle }

@@ -2,10 +2,13 @@
 //! other settings.
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "touch-dashboard.json";
 const SCHEMA: u32 = 1;
+const WORD: usize = 64;
+const DARKEST: u8 = 80;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -18,10 +21,48 @@ pub(super) struct Settings {
     pub(super) open_with_windows: bool,
     /// MYLE starts with Windows only since the switch above was turned on, so it stops with it.
     pub(super) made_startup: bool,
+    pub(super) options: Options,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false }
+        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false, options: Options::default() }
+    }
+}
+
+/// What is chosen on the dashboard itself. The page knows what the words mean
+/// (`frontend/touch-dashboard/options.ts`), and takes its own first one for one it does not know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Options {
+    layout: String,
+    text: String,
+    fahrenheit: bool,
+    /// Network speeds in bits.
+    bits: bool,
+    /// Milliseconds from one reading to the next.
+    pace: u32,
+    /// How much darker the screen is, in percent.
+    dim: u8,
+    /// The graphics card that counts. Without one it is the one with the most memory.
+    card: Option<String>,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self { layout: String::new(), text: String::new(), fahrenheit: false, bits: false, pace: 1000, dim: 0, card: None }
+    }
+}
+impl Options {
+    /// A dashboard that is black, or does nothing but read, could not be set right again on it.
+    pub(super) fn within_bounds(mut self) -> Self {
+        for word in [&mut self.layout, &mut self.text].into_iter().chain(&mut self.card) {
+            word.truncate(word.floor_char_boundary(WORD));
+        }
+        self.pace = self.pace.clamp(500, 5000);
+        self.dim = self.dim.min(DARKEST);
+        self
+    }
+    pub(super) fn pace(&self) -> Duration {
+        Duration::from_millis(self.pace.into())
     }
 }
 
@@ -77,6 +118,16 @@ mod tests {
         change_at(&path, |settings| settings.open_with_windows = true).unwrap();
         let now = read(&path).unwrap();
         assert_eq!((now.screen.as_deref(), now.open_with_windows), (Some("panel"), true));
+    }
+    #[test]
+    fn nothing_that_is_chosen_makes_it_useless() {
+        let given = r#"{"layout":"big","dim":100,"pace":1,"card":"gpu:1.0","fahrenheit":true,"tomorrow":1}"#;
+        let options = serde_json::from_str::<Options>(given).unwrap().within_bounds();
+        assert_eq!((options.dim, options.pace(), options.layout.as_str(), options.card.as_deref()), (80, Duration::from_millis(500), "big", Some("gpu:1.0")));
+        assert!(options.fahrenheit && !options.bits, "what is not said stays as it is made");
+        let long = Options { layout: "λ".repeat(50), ..Default::default() }.within_bounds();
+        assert_eq!(long.layout, "λ".repeat(WORD / 2));
+        assert_eq!(Options::default().within_bounds(), Options::default());
     }
     #[test]
     fn a_damaged_file_is_kept_and_a_newer_one_is_left_alone() {

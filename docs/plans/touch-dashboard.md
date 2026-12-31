@@ -527,7 +527,8 @@ backend/src/touch_dashboard/
   actions.rs, import.rs
 backend/capabilities/touch-dashboard.json
 frontend/touch-dashboard.html, touch-dashboard.ts
-frontend/touch-dashboard/         App, Bar, Grid, Editor, voice/, widgets/, grid.ts, touch.ts, scale.css
+frontend/touch-dashboard/         App, Bar, Card, Detail, Plots, Settings, Sensors, voice/, scale.css
+  grid.ts, cards.ts, graph.ts     πλέγματα και έτοιμα layouts, τι λέει κάθε κάρτα, γραφήματα
 frontend/app/pages/touch-dashboard/   η σελίδα στο MYLE
 frontend/app/shell/DashboardButton.svelte
 ```

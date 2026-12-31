@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { AUTOMATIC, choices, standing } from "../../frontend/app/pages/touch-dashboard/model.ts";
-import { dragged, leaveFocus, tellTouchFromMouse } from "../../frontend/touch-dashboard/touch.ts";
+import { dragged, leaveFocus, noGliding, tellTouchFromMouse } from "../../frontend/touch-dashboard/touch.ts";
 
 const frontend = new URL("../../frontend/", import.meta.url);
 const hooks = registerHooks({
@@ -11,7 +11,7 @@ const hooks = registerHooks({
     return next(context.parentURL?.startsWith(frontend.href) && specifier.startsWith(".") && !specifier.endsWith(".ts") ? `${specifier}.ts` : specifier, context);
   },
 });
-const { level, line, panels, text, warmth } = await import(new URL("touch-dashboard/readings.ts", frontend));
+const { fact, known, panels, say, warmth } = await import(new URL("touch-dashboard/readings.ts", frontend));
 hooks.deregister();
 
 const volume = { min: 0, max: 200, rest: 100 };
@@ -53,6 +53,20 @@ test("a press leaves the focus alone, except while something is typed", () => {
   assert.equal(listeners.size, 0);
   delete globalThis.document;
 });
+test("what is dragged does not set the page gliding", () => {
+  const listeners = new Map();
+  const stop = noGliding({ addEventListener: (type, listener, how) => listeners.set(type, [listener, how]), removeEventListener: (type) => listeners.delete(type) });
+  const [move, how] = listeners.get("touchmove");
+  assert.equal(how.passive, false, "otherwise the browser does not listen");
+  const prevented = (cancelable) => {
+    let called = false;
+    move({ cancelable, preventDefault: () => { called = true; } });
+    return called;
+  };
+  assert.deepEqual([prevented(true), prevented(false)], [true, false]);
+  stop();
+  assert.equal(listeners.size, 0);
+});
 test("a button that was touched does not stay lit, and a mouse still lights it", () => {
   const listeners = {};
   globalThis.document = { addEventListener: (type, listener) => { listeners[type] = listener; }, removeEventListener: (type) => { delete listeners[type]; } };
@@ -86,7 +100,7 @@ test("the page says how the dashboard stands, and what comes next", () => {
   ]);
   assert.deepEqual(choices({ screens: [game], chosen: "panel" }).at(-1), { value: "panel", label: "The one you chose, not connected" });
 });
-const GB = 1024 ** 3;
+const GB = 1024 ** 3, units = { fahrenheit: false, bits: false };
 const card = {
   id: "gpu:1.0", kind: "gpu", name: "RTX 5060 Ti", limit: 89, main: true,
   readings: {
@@ -94,32 +108,34 @@ const card = {
     fan: { value: 1002 }, "fan.1": { value: 1000 }, used: { value: 4.75 * GB }, total: { value: 15.93 * GB },
   },
 };
+const line = ({ label, text, word }) => `${label} ${text} ${word}`.trim();
 test("a reading that is not known is never a number", () => {
   const without = { ...card, readings: { load: { state: "waiting" }, temperature: { state: "notSupported" }, used: { state: "failed" } } };
   for (const device of [undefined, without]) {
-    assert.deepEqual([text(device, "load"), text(device, "temperature"), line(device, ["temperature", "power", "used"]), level(device)], ["–", "–", "", undefined]);
+    assert.deepEqual([fact(device, "load", units).text, fact(device, "temperature", units).text, fact(device, "load", units).level, known(device, "used")], ["–", "–", undefined, false]);
   }
-  assert.deepEqual(panels([without])[0].rows.map(({ label, text, word }) => [label, text, word]), [["Load", "–", ""], ["Temperature", "–", "Not supported"], ["Memory", "–", "Not working"]]);
+  assert.deepEqual(panels([without], units)[0].rows.map(line), ["Load –", "Temperature – Not supported", "Memory – Not working"]);
 });
 test("a number has its unit, and a word that says whether it is much", () => {
-  assert.equal(text(card, "load"), "22%");
-  assert.equal(line(card, ["temperature", "power", "fan"]), "38° Cool · 53 W · 1002 rpm");
-  assert.equal(line(card, ["used"]), "4.8 GB of 15.9 GB");
+  assert.equal(line(fact(card, "load", units)), "Load 22%");
+  assert.equal(line(fact(card, "temperature", units)), "Temperature 38° Cool");
+  assert.equal(line(fact(card, "used", units)), "Memory 4.8 / 15.9 GB");
+  assert.equal(Math.round(fact(card, "used", units).level), 30);
+  assert.equal(line(fact({ ...card, readings: { temperature: { value: 82, state: "stale" } } }, "temperature", { ...units, fahrenheit: true })), "Temperature 180° Hot", "the word goes by the card, not by the unit");
   assert.deepEqual([60, 68.9, 69, 79, 95].map((degrees) => warmth(degrees, 89)), ["Cool", "Cool", "Warm", "Hot", "Hot"]);
   assert.equal(warmth(95, undefined), "", "this device does not say what is hot for it");
-  assert.equal(Math.round(level({ ...card, readings: { used: { value: 8 }, total: { value: 32 } } })), 25);
+  assert.deepEqual([say("down", 3.66e7, units), say("down", 3.66e7, { ...units, bits: true }), say("up", 90, { ...units, bits: true })], ["34.9 MB/s", "293 Mbps", "720 bps"]);
 });
 test("the view of all sensors names each reading once, and what is wrong with it", () => {
   const cpu = { id: "cpu", kind: "cpu", name: "Core i5-13600K", main: true, readings: { load: { value: 11 }, "load.1": { value: 30 }, "load.2": { value: 0 }, clock: { value: 4200 }, "clock.1": { value: 5190 }, power: { value: 55.4, state: "stale" }, temperature: { state: "needsApproval" } } };
   const drive = (letter, name) => ({ id: `volume:${letter}`, kind: "volume", name: `${letter}:`, detail: name, main: letter === "C", readings: { used: { value: 600 * GB }, total: { value: 931 * GB } } });
-  const [processor, graphics, space, ...more] = panels([cpu, card, drive("C"), drive("D", "games")]);
+  const [processor, graphics, space, ...more] = panels([cpu, card, drive("C"), drive("D", "games")], units);
   assert.equal(more.length, 0);
-  assert.deepEqual(processor.rows.map(({ label, text }) => `${label} ${text}`), ["Load 11%", "Temperature –", "Speed 4.2 GHz", "Fastest core 5.2 GHz", "Power 55 W"]);
+  assert.deepEqual(processor.rows.map(line), ["Load 11%", "Temperature – Needs approval", "Speed 4.2 GHz", "Fastest core 5.2 GHz", "Power 55 W"]);
   assert.deepEqual(processor.rows.filter(({ old }) => old).map(({ label }) => label), ["Power"]);
-  assert.equal(processor.rows[1].word, "Needs approval");
   assert.deepEqual(processor.cores, [30, 0]);
   assert.deepEqual(graphics.rows.map(({ label }) => label), ["Load", "Temperature", "Speed", "Power", "Fan 1", "Fan 2", "Memory"]);
-  assert.deepEqual(space.rows.map(({ label, text }) => `${label}: ${text}`), ["C:: 600 GB of 931 GB", "D: games: 600 GB of 931 GB"]);
+  assert.deepEqual(space.rows.map(line), ["C: 600 / 931 GB", "D: games 600 / 931 GB"]);
   for (const panel of [processor, graphics, space]) assert.equal(new Set(panel.rows.map(({ label }) => label)).size, panel.rows.length, panel.title);
 });
 test("the dashboard's window may ask nothing of Tauri itself", () => {
@@ -130,9 +146,11 @@ test("the dashboard's window may ask nothing of Tauri itself", () => {
 });
 test("nothing on the dashboard is smaller than a finger or too small to read", () => {
   const css = readFileSync(new URL("../../frontend/touch-dashboard/scale.css", import.meta.url), "utf8");
-  const sizes = Object.fromEntries([...css.matchAll(/--([a-z0-9-]+): (\d+)px/g)].map(([, name, size]) => [name, Number(size)]));
-  assert.ok(sizes.touch >= 56);
-  const letters = Object.entries(sizes).filter(([name]) => name.startsWith("fs-"));
-  assert.equal(letters.length, 7, "every size of letters is set anew");
-  for (const [name, size] of letters) assert.ok(size >= 16, name);
+  assert.ok(Number(/--touch: (\d+)px/.exec(css)[1]) >= 56);
+  const names = ["xs", "sm", "md", "lg", "xl", "2xl", "3xl"];
+  const sizes = [...css.matchAll(/:root(?:\[data-text="(\w+)"\])? \{([^}]*--xs:[^}]*)\}/g)].map(([, text = "medium", rules]) => [text, names.map((name) => Number(new RegExp(`--${name}: (\\d+)px`).exec(rules)?.[1]))]);
+  assert.deepEqual(sizes.map(([text]) => text), ["medium", "small", "large"]);
+  for (const [text, letters] of sizes) assert.ok(letters.every((size, index) => size >= Math.max(16, letters[index - 1] ?? 0)), `${text}: ${letters}`);
+  // Every size of letters that MYLE has is set anew, and only ever made larger.
+  for (const name of names) assert.ok(css.includes(`--fs-${name}: calc(var(--${name}) * var(--larger, 1));`), name);
 });

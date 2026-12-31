@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use myle_sensors::{Kind, Metric, Moment, Sensors, Shown};
+use super::store::{self, Options};
 use super::{Dashboard, close, guard, life, owner, trace};
 
 /// The first look at a counter has nothing to measure from, so the first
@@ -38,10 +39,11 @@ impl Feed {
         *self.open() = None;
     }
     /// A page that was loaded anew takes the place of the one before, and goes on with its five minutes.
-    fn begin(&self, kinds: Vec<Kind>) -> (Arc<Sensors>, mpsc::Receiver<()>) {
+    fn begin(&self, kinds: Vec<Kind>, pace: Duration) -> (Arc<Sensors>, mpsc::Receiver<()>) {
         let (tell, told) = mpsc::channel();
         let mut open = self.open();
-        let sensors = open.take().map_or_else(Default::default, |open| open.sensors);
+        let sensors: Arc<Sensors> = open.take().map_or_else(Default::default, |open| open.sensors);
+        sensors.set_pace(pace);
         sensors.want(&kinds);
         *open = Some(Open { sensors: sensors.clone(), kinds, tell });
         (sensors, told)
@@ -80,17 +82,19 @@ pub(crate) struct Begin {
     on_panel: bool,
     /// A debug build: the page shows what the trials need.
     trial: bool,
+    options: Options,
 }
 /// The page is there, or there again, and says what it shows.
 #[tauri::command]
 pub(crate) fn touch_dashboard_feed(app: AppHandle, state: State<'_, Dashboard>, kinds: Vec<Kind>, feed: Channel<Now>) -> Result<Begin, String> {
-    let (sensors, told) = state.feed.begin(kinds);
+    let options = store::load().options.within_bounds();
+    let (sensors, told) = state.feed.begin(kinds, options.pace());
     std::thread::Builder::new()
         .name("touch-readings".into())
         .spawn(move || send(&app, &sensors, &feed, &told))
         .map_err(|error| error.to_string())?;
     trace::begin();
-    Ok(Begin { on_panel: guard::installed(), trial: cfg!(debug_assertions) })
+    Ok(Begin { on_panel: guard::installed(), trial: cfg!(debug_assertions), options })
 }
 fn send(app: &AppHandle, sensors: &Sensors, feed: &Channel<Now>, told: &mpsc::Receiver<()>) {
     let state = app.state::<Dashboard>();
@@ -140,6 +144,15 @@ pub(crate) fn touch_dashboard_history(state: State<'_, Dashboard>, kind: Kind, d
 pub(crate) fn touch_dashboard_show(state: State<'_, Dashboard>, kinds: Vec<Kind>) {
     state.feed.show(kinds);
 }
+/// Something was chosen on the dashboard. It counts at once, and the next time.
+#[tauri::command(async)]
+pub(crate) fn touch_dashboard_set_options(state: State<'_, Dashboard>, options: Options) -> Result<(), String> {
+    let options = options.within_bounds();
+    if let Some(open) = state.feed.open().as_ref() {
+        open.sensors.set_pace(options.pace());
+    }
+    store::change(|settings| settings.options = options)
+}
 
 #[cfg(test)]
 mod tests {
@@ -149,10 +162,10 @@ mod tests {
     fn a_page_that_is_loaded_anew_goes_on_with_what_was_read() {
         let feed = Feed::default();
         feed.say_now();
-        let (first, told) = feed.begin(vec![Kind::Memory]);
+        let (first, told) = feed.begin(vec![Kind::Memory], Duration::from_secs(1));
         feed.say_now();
         assert_eq!(told.recv(), Ok(()));
-        let (again, told_again) = feed.begin(vec![Kind::Memory, Kind::Volume]);
+        let (again, told_again) = feed.begin(vec![Kind::Memory, Kind::Volume], Duration::from_secs(1));
         assert!(Arc::ptr_eq(&first, &again), "the same readings");
         assert!(told.recv().is_err(), "the page before is told nothing more");
         drop(first);

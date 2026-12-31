@@ -31,6 +31,15 @@ export function tellTouchFromMouse(root: HTMLElement): () => void {
   };
 }
 
+/** For what is dragged. A finger that leaves while it moves would set the page gliding, for all the browser knows, and the next tap, within two seconds and anywhere, would only stop that. */
+export function noGliding(element: HTMLElement): () => void {
+  const stay = (event: Event) => {
+    if (event.cancelable) event.preventDefault();
+  };
+  element.addEventListener("touchmove", stay, { passive: false });
+  return () => element.removeEventListener("touchmove", stay);
+}
+
 export interface Range {
   min: number;
   max: number;

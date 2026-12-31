@@ -1,7 +1,9 @@
 // The readings in words: what they are called, their units, and why one is missing.
 import { formatBytes } from "../lib/format";
-import type { Device, Reading, Reason } from "./api";
+import type { Device, Kind, Options, Reading, Reason } from "./api";
+import { ceiling, type Extremes, type Scale } from "./graph";
 
+export type Units = Pick<Options, "fahrenheit" | "bits">;
 const NONE = "–";
 const MISSING: Record<Reason, string> = {
   waiting: "",
@@ -12,86 +14,105 @@ const MISSING: Record<Reason, string> = {
   driverMissing: "Driver missing",
   failed: "Not working",
 };
+interface Metric {
+  label: string;
+  text: (value: number, units: Units) => string;
+  /** Where a graph of it begins and ends. */
+  scale: (seen: Extremes, units: Units) => Scale;
+}
 const percent = (value: number) => `${Math.round(value)}%`;
-const speed = (value: number) => `${formatBytes(value)}/s`;
+const upTo = (top: number) => () => ({ low: 0, top });
+/** What moves only a little, or not at all, is to look like it: its scale ends at `least` or higher. */
+const above = (least: number) => ({ highest }: Extremes) => ({ low: 0, top: Math.max(least, ceiling(highest)) });
+/** Bits by thousands, as an internet provider counts, and bytes by 1024, as Windows does. */
+const speed = (bytes: number, { bits }: Units) => (bits ? `${formatBytes(bytes * 8, 1000).replace("B", "b")}ps` : `${formatBytes(bytes)}/s`);
+const flow = { text: speed, scale: ({ highest }: Extremes, { bits }: Units) => ({ low: 0, top: bits ? ceiling(Math.max(highest * 8, 9e6), 1000) / 8 : ceiling(Math.max(highest, 1e6), 1024) }) };
+const degrees = (value: number, { fahrenheit }: Units) => `${Math.round(fahrenheit ? value * 1.8 + 32 : value)}°`;
 /** In the order they are shown. */
-const METRICS: Record<string, { label: string; text: (value: number) => string }> = {
-  load: { label: "Load", text: percent },
-  temperature: { label: "Temperature", text: (value) => `${Math.round(value)}°` },
-  clock: { label: "Speed", text: (value) => `${(value / 1000).toFixed(1)} GHz` },
-  power: { label: "Power", text: (value) => `${Math.round(value)} W` },
-  fan: { label: "Fan", text: (value) => `${Math.round(value)} rpm` },
-  used: { label: "Memory", text: formatBytes },
-  read: { label: "Reads", text: speed },
-  write: { label: "Writes", text: speed },
-  down: { label: "Download", text: speed },
-  up: { label: "Upload", text: speed },
-  wear: { label: "Life used", text: percent },
+const METRICS: Record<string, Metric> = {
+  load: { label: "Load", text: percent, scale: upTo(100) },
+  temperature: { label: "Temperature", text: degrees, scale: () => ({ low: 20, top: 100 }) },
+  clock: { label: "Speed", text: (value) => `${(value / 1000).toFixed(value ? 1 : 0)} GHz`, scale: above(1000) },
+  power: { label: "Power", text: (value) => `${Math.round(value)} W`, scale: above(50) },
+  // Many cards stop theirs while they are cool. A number would look like a mistake.
+  fan: { label: "Fan", text: (value) => (value < 1 ? "Off" : `${Math.round(value)} rpm`), scale: above(1000) },
+  used: { label: "Memory", text: (value) => formatBytes(value), scale: above(1024 ** 3) },
+  read: { label: "Reads", ...flow },
+  write: { label: "Writes", ...flow },
+  down: { label: "Download", ...flow },
+  up: { label: "Upload", ...flow },
+  wear: { label: "Life used", text: percent, scale: upTo(100) },
 };
+/** "fan.1" is a fan. */
+const metric = (name: string): Metric | undefined => METRICS[name.split(".")[0]!];
 
 /** Nobody has to know whether 80° is much: a word says it, by the temperature at which this device slows down or warns. */
-export function warmth(degrees: number | undefined, limit: number | undefined): "" | "Cool" | "Warm" | "Hot" {
-  if (degrees === undefined || limit === undefined) return "";
-  return degrees >= limit - 10 ? "Hot" : degrees >= limit - 20 ? "Warm" : "Cool";
+export function warmth(value: number | undefined, limit: number | undefined): "" | "Cool" | "Warm" | "Hot" {
+  if (value === undefined || limit === undefined) return "";
+  return value >= limit - 10 ? "Hot" : value >= limit - 20 ? "Warm" : "Cool";
 }
-/** One number with its unit; a dash for one that is not known. */
-export function text(device: Device | undefined, name: string): string {
-  const value = device?.readings[name]?.value;
-  if (value === undefined) return NONE;
-  const [metric = ""] = name.split(".");
+/** Any value of it with its unit, whether it is from now or from a graph. */
+export const say = (name: string, value: number, units: Units): string => metric(name)?.text(value, units) ?? NONE;
+export function scale(device: Device | undefined, name: string, seen: Extremes, units: Units): Scale {
   const total = device?.readings.total?.value;
-  const said = METRICS[metric]?.text(value) ?? NONE;
-  return metric === "used" && total ? `${said} of ${formatBytes(total)}` : said;
-}
-/** The ones that are known, in one line. */
-export function line(device: Device | undefined, names: string[]): string {
-  return names.filter((name) => device?.readings[name]?.value !== undefined).map((name) => {
-    const word = name === "temperature" ? warmth(device?.readings[name]?.value, device?.limit) : "";
-    return `${text(device, name)} ${word}`.trim();
-  }).join(" · ");
-}
-/** How full, in %: of what it can do, or of the room it has. */
-export function level(device: Device | undefined): number | undefined {
-  const { load, used, total } = device?.readings ?? {};
-  if (load) return load.value;
-  return used?.value !== undefined && total?.value ? (used.value / total.value) * 100 : undefined;
+  return name === "used" && total ? { low: 0, top: total } : metric(name)?.scale(seen, units) ?? { low: 0, top: 1 };
 }
 
-export interface Row {
+/** One reading as it is shown. */
+export interface Fact {
   label: string;
+  /** A dash for one that is not known. */
   text: string;
   /** Beside the number, or in the place of it. */
   word: string;
   /** Not from just now. */
   old: boolean;
+  /** How full it is, in percent, where that says something. */
+  level?: number;
 }
-export interface Panel { id: string; title: string; detail: string; rows: Row[]; cores: number[] }
+export function fact(device: Device | undefined, name: string, units: Units, label = metric(name)?.label ?? name): Fact {
+  const { value, state }: Reading = device?.readings[name] ?? { state: "waiting" };
+  const total = device?.readings.total?.value;
+  const missing = state && state !== "stale";
+  const word = missing ? MISSING[state] : name === "temperature" ? warmth(value, device?.limit) : "";
+  const one: Fact = { label, text: value === undefined ? NONE : say(name, value, units), word, old: state === "stale" };
+  if (value !== undefined && name === "used" && total) return { ...one, text: share(value, total), level: (value / total) * 100 };
+  return value !== undefined && name === "load" ? { ...one, level: value } : one;
+}
+/** "18.6 / 31.8 GB": one unit is enough where both have it. */
+function share(used: number, total: number): string {
+  const [amount, unit] = formatBytes(used).split(" "), whole = formatBytes(total);
+  return whole.endsWith(` ${unit}`) ? `${amount} / ${whole}` : `${amount} ${unit} / ${whole}`;
+}
+export const known = (device: Device | undefined, name: string): boolean => device?.readings[name]?.value !== undefined;
 
-const row = (label: string, device: Device, name: string): Row => {
-  const { value, state } = device.readings[name] as Reading;
-  const word = state && state !== "stale" ? MISSING[state] : name === "temperature" ? warmth(value, device.limit) : "";
-  return { label, text: text(device, name), word, old: state === "stale" };
-};
+/** The one that stands for its kind; the graphics card can be chosen. */
+export function main(devices: Device[], kind: Kind, chosen: string | null = null): Device | undefined {
+  const own = devices.filter((device) => device.kind === kind);
+  return own.find((device) => kind === "gpu" && device.id === chosen) ?? own.find((device) => device.main);
+}
+
+export interface Panel { id: string; title: string; detail: string; rows: Fact[]; cores: number[] }
 /** The load of one core: they have a picture of their own. */
 const isCore = (name: string) => name.startsWith("load.");
-function rows(device: Device): Row[] {
+function rows(device: Device, units: Units): Fact[] {
   const names = Object.keys(device.readings).filter((name) => !isCore(name));
-  const label = (metric: string, name: string) => {
+  const label = (key: string, name: string) => {
     if (name === "clock.1") return "Fastest core";
     if (name === "used" && device.kind === "memory") return "In use";
-    const fans = metric === "fan" && names.includes("fan.1");
-    return `${METRICS[metric]?.label}${fans ? ` ${Number(name.split(".")[1] ?? 0) + 1}` : ""}`;
+    const fans = key === "fan" && names.includes("fan.1");
+    return `${METRICS[key]?.label}${fans ? ` ${Number(name.split(".")[1] ?? 0) + 1}` : ""}`;
   };
-  return Object.keys(METRICS).flatMap((metric) => names.filter((name) => name.split(".")[0] === metric).map((name) => row(label(metric, name), device, name)));
+  return Object.keys(METRICS).flatMap((key) => names.filter((name) => name.split(".")[0] === key).map((name) => fact(device, name, units, label(key, name))));
 }
 /** Everything there is, device by device. The volumes share one panel. */
-export function panels(devices: Device[]): Panel[] {
+export function panels(devices: Device[], units: Units): Panel[] {
   const volumes = devices.filter((device) => device.kind === "volume");
   const cores = (device: Device) => Object.entries(device.readings).filter(([name]) => isCore(name)).map(([, { value }]) => value ?? 0);
   const all = devices.filter((device) => device.kind !== "volume")
-    .map((device): Panel => ({ id: device.id, title: device.name, detail: device.detail ?? "", rows: rows(device), cores: cores(device) }));
+    .map((device): Panel => ({ id: device.id, title: device.name, detail: device.detail ?? "", rows: rows(device, units), cores: cores(device) }));
   if (volumes.length) {
-    all.push({ id: "volumes", title: "Space", detail: "", cores: [], rows: volumes.map((volume) => row([volume.name, volume.detail].filter(Boolean).join(" "), volume, "used")) });
+    all.push({ id: "volumes", title: "Space", detail: "", cores: [], rows: volumes.map((volume) => fact(volume, "used", units, [volume.name, volume.detail].filter(Boolean).join(" "))) });
   }
   return all;
 }

@@ -17,12 +17,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 use tauri::{Manager, WebviewWindow};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::Controls::{
     FEEDBACK_TOUCH_CONTACTVISUALIZATION, FEEDBACK_TOUCH_PRESSANDHOLD, FEEDBACK_TOUCH_RIGHTTAP, FEEDBACK_TOUCH_TAP, SetWindowFeedbackSetting,
 };
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::Pointer::GetPointerType;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -81,6 +82,8 @@ struct Guard {
     /// Who had the focus before edit.
     before: Cell<Option<Foreground>>,
     page: Rc<Fingers>,
+    /// The size and the DPI the page was made to fit.
+    fits: Cell<(i32, i32, u32)>,
     cursor: Keeper,
     /// Who had the focus as the touch began that is going on.
     touched: Cell<Option<HWND>>,
@@ -121,6 +124,7 @@ pub(super) fn install(window: &WebviewWindow, screen: Screen) -> Result<(), Stri
             events,
             before: Cell::new(None),
             page,
+            fits: Cell::default(),
             cursor: Keeper::new(panel),
             touched: Cell::new(None),
             stay: Stay::new(panel, screen),
@@ -157,9 +161,10 @@ fn browser_process(window: &WebviewWindow) -> Result<u32, String> {
             let mut process = 0;
             // SAFETY: Tauri runs this on the web view's UI thread, and the number is a local.
             let asked = unsafe {
-                webview.controller().CoreWebView2().and_then(|view| {
+                let controller = webview.controller();
+                controller.CoreWebView2().and_then(|view| {
                     view.BrowserProcessId(&mut process)?;
-                    PAGE.set(Some(Fingers::new(view)));
+                    PAGE.set(Some(Fingers::new(controller)?));
                     Ok(())
                 })
             };
@@ -253,6 +258,20 @@ impl Guard {
     fn has_focus(&self) -> bool {
         // SAFETY: a plain query.
         unsafe { GetForegroundWindow() == self.panel }
+    }
+
+    /// The page fills the panel, whatever scale its screen has.
+    fn fit(&self) {
+        let mut area = RECT::default();
+        // SAFETY: the panel is a window of this thread, and the result is a local.
+        let dpi = unsafe {
+            GetClientRect(self.panel, &mut area);
+            GetDpiForWindow(self.panel)
+        };
+        let now = (area.right, area.bottom, dpi.max(96));
+        if area.right > 0 && self.fits.replace(now) != now {
+            self.page.fit(now.0, now.1, f64::from(now.2) / 96.0);
+        }
     }
 
     fn refresh(&self) {
@@ -403,6 +422,7 @@ unsafe extern "system" fn messages(window: HWND, message: u32, wparam: WPARAM, l
         }
         WM_WINDOWPOSCHANGED if is_panel => {
             let result = pass_on();
+            guard.fit();
             let seen = on_screen(guard.panel);
             if !seen {
                 guard.leave_edit();

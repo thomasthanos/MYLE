@@ -106,6 +106,7 @@ scripts/
   verify-install.ps1          checks one install, or with -Removed an uninstall
   compare-readings.ps1        the Touch Dashboard's readings against nvidia-smi and Windows' counters
   measure-dashboard.ps1       what the Touch Dashboard costs while it is open
+  picture-dashboard.mjs       pictures of it at every size, and a check that all of it can be read and touched
   check-site.mjs              checks site/ (files, links, headers, stale references)
   android-sdk.mjs             one compileSdk for every Android plugin (mobile.yml)
   mobile-feeds.mjs            sidestore.json and mobile-latest.json for R2

@@ -1,0 +1,254 @@
+// Pictures of the Touch Dashboard at every size it is made for, with made-up readings, and a check of each: nothing scrolls,
+// nothing to touch is smaller than 56 px, no letters are smaller than 16, and no words are cut off, on top of others, or
+// hard to tell from what is behind them. What has to be pressed for a picture is touched, as on the real screen.
+//
+//   node scripts/picture-dashboard.mjs [folder] [part of a name]
+//
+// With a folder the pictures are kept there. Needs Edge, which every Windows has.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createServer } from "vite";
+
+const [folder, only = ""] = process.argv.slice(2);
+const AT_ONCE = 6;
+/** For one picture, in milliseconds. */
+const PATIENCE = 20_000;
+const SIZES = { "1024x600": [1024, 600], "800x480": [800, 480], "1280x800": [1280, 800], "1920x1080": [1920, 1080], "600x1024": [600, 1024], "1366x768": [1366, 768] };
+
+/** Runs in the page before its own code: MYLE, as far as the page asks it. */
+function pretend({ options = {}, trial = true, missing = false }) {
+  const GB = 1024 ** 3, callbacks = new Map();
+  let last = 0;
+  const wave = (seconds, middle, swing, pace) => middle + swing * Math.sin(seconds / pace) * Math.cos(seconds / (pace * 2.7) + middle);
+  const shapes = { load: [38, 30, 17], temperature: [44, 5, 60], power: [70, 25, 23], clock: [4200, 800, 31], fan: [1000, 60, 90], used: [18 * GB, GB, 80], down: [2e7, 2e7, 25], up: [1e6, 8e5, 14] };
+  const known = (value) => ({ value });
+  const device = (kind, id, name, readings, more = {}) => ({ id, kind, name, main: true, readings, ...more });
+  const not = (state) => ({ state });
+  const devices = () => missing ? [
+    device("cpu", "cpu", "Core i5-13600K", { load: known(41), clock: not("waiting"), power: not("notSupported"), temperature: not("needsApproval") }),
+    device("memory", "memory", "Memory", { used: { value: 18.4 * GB, state: "stale" }, total: known(31.8 * GB) }),
+    device("gpu", "gpu:1.0", "RTX 5060 Ti", { load: not("driverMissing"), temperature: not("driverMissing"), used: not("driverMissing") }, { limit: 89 }),
+    device("disk", "disk:a", "Samsung SSD 990 EVO Plus 1TB", { load: known(3), temperature: not("disconnected") }, { detail: "C:" }),
+    device("network", "net:a", "Ethernet", { down: not("disconnected"), up: not("disconnected") }),
+  ] : [
+    device("cpu", "cpu", "Core i5-13600K", { load: { value: 53, peak: 71 }, ...Object.fromEntries(Array.from({ length: 20 }, (_, core) => [`load.${core + 1}`, known((core * 37) % 101)])), clock: known(4210), "clock.1": known(5190), power: known(87), temperature: not("needsApproval") }),
+    device("memory", "memory", "Memory", { used: known(18.6 * GB), total: known(31.8 * GB) }),
+    device("gpu", "gpu:1.0", "RTX 5060 Ti", { load: { value: 100, peak: 100 }, temperature: known(71), power: known(178), clock: known(2850), fan: known(1002), "fan.1": known(1000), used: known(11.2 * GB), total: known(15.9 * GB) }, { limit: 89 }),
+    device("gpu", "gpu:0.2", "UHD Graphics 770", { load: known(2), temperature: not("notSupported"), used: known(0.5 * GB), total: known(15.9 * GB) }, { main: false }),
+    device("disk", "disk:a", "Samsung SSD 990 EVO Plus 1TB", { load: known(12), temperature: known(48), read: known(2.2e6), write: known(4.7e7), wear: known(8) }, { detail: "C:", limit: 81 }),
+    device("disk", "disk:b", "Samsung SSD 970 EVO Plus 250GB", { load: known(0), temperature: known(40), read: known(0), write: known(0), wear: known(33) }, { limit: 85, main: false }),
+    device("disk", "disk:c", "ADATA SX8200PNP", { load: known(64), temperature: known(67), read: known(1.9e8), write: known(3e5), wear: known(50) }, { detail: "D:", limit: 75, main: false }),
+    device("disk", "disk:d", "Samsung SSD 860 EVO 1TB", { load: known(31), temperature: not("needsApproval"), read: known(0), write: known(9.7e7) }, { detail: "A: E:", main: false }),
+    ...[["C", "", 606, 931], ["A", "Projects", 370, 391], ["D", "games", 224, 477], ["E", "SSD", 437, 541]].map(([letter, detail, used, total], index) => device("volume", `volume:${letter}`, `${letter}:`, { used: known(used * GB), total: known(total * GB) }, { detail, main: !index })),
+    device("network", "net:a", "Ethernet", { down: known(3.66e7), up: known(1.02e6) }, { detail: "Ethernet Controller I225-V" }),
+  ];
+  const answers = {
+    touch_dashboard_feed: ({ kinds, feed }) => {
+      let index = 0;
+      const send = () => callbacks.get(feed.id)?.({ index: index++, message: { devices: devices().filter(({ kind }) => window.shown.includes(kind)), editing: false, tookFocus: false, called: 0, trial: trial ? { touches: 12, focusChanged: 0, tookFocus: 0, refused: 0, cursorWrong: 3, answered: 21 } : null } });
+      window.shown = kinds;
+      window.tell = send;
+      setTimeout(send);
+      return { onPanel: true, trial, options: { layout: "", text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, ...options } };
+    },
+    touch_dashboard_show: ({ kinds }) => { window.shown = kinds; setTimeout(window.tell); },
+    touch_dashboard_history: ({ metric }) => {
+      const shape = shapes[metric.split(".")[0]];
+      if (!shape || missing) return [];
+      // A minute in which nothing was read.
+      return Array.from({ length: 300 }, (_, index) => 300 - index).filter((ago) => ago < 150 || ago > 175).map((ago) => {
+        const mean = Math.max(0, wave(300 - ago, ...shape));
+        return [ago, mean, metric === "load" ? Math.min(100, mean + 6 + 9 * Math.abs(Math.sin(ago))) : mean];
+      });
+    },
+  };
+  window.__TAURI_INTERNALS__ = {
+    transformCallback: (callback) => (callbacks.set(++last, callback), last),
+    unregisterCallback: (id) => callbacks.delete(id),
+    invoke: async (command, given) => answers[command]?.(given) ?? null,
+  };
+}
+
+/** Runs in the page: what is wrong with what it shows. */
+async function look(picture) {
+  const problems = [], texts = [];
+  const page = document.scrollingElement;
+  if (page.scrollWidth > innerWidth || page.scrollHeight > innerHeight) problems.push("the page scrolls");
+  const name = (element) => (element.ariaLabel || element.textContent.trim() || element.className).slice(0, 40);
+  const shows = (element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getClientRects().length > 0;
+  for (const element of document.querySelectorAll("button, a, input:not([type=file]), select, [role=slider], label.btn")) {
+    if (!shows(element)) continue;
+    const { width, height, left, right, top, bottom } = element.getBoundingClientRect();
+    if (Math.min(width, height) < 55.5) problems.push(`too small to touch: "${name(element)}" ${Math.round(width)} x ${Math.round(height)}`);
+    if (left < 0 || right > innerWidth + 1 || top < 0 || (bottom > innerHeight + 1 && !element.closest("[data-scrolls]"))) problems.push(`off the screen: "${name(element)}"`);
+  }
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const text = walker.currentNode.textContent.trim(), element = walker.currentNode.parentElement;
+    if (!text || !shows(element) || element.closest("script, style, option")) continue;
+    if (parseFloat(getComputedStyle(element).fontSize) < 16) problems.push(`too small to read: "${text}"`);
+    const range = document.createRange();
+    range.selectNodeContents(walker.currentNode);
+    const box = range.getBoundingClientRect();
+    let hidden = false;
+    for (let around = element; around && around !== document.body; around = around.parentElement) {
+      const style = getComputedStyle(around), frame = around.getBoundingClientRect();
+      if (style.overflowY === "auto") { hidden = box.bottom > frame.bottom || box.top < frame.top; break; }
+      if (style.overflowX !== "hidden") continue;
+      // Letters stand higher and lower than the line they are on.
+      if (box.right > frame.right + 1 || box.left < frame.left - 1 || box.bottom > frame.bottom + 6 || box.top < frame.top - 6) {
+        problems.push(`cut off: "${text}"`);
+        hidden = true;
+        break;
+      }
+    }
+    if (!hidden) texts.push({ text, box, element });
+  }
+  // Under an opened card there is a whole view that is not to be seen.
+  const above = document.querySelector("[data-over]");
+  const seen = texts.filter(({ element }) => !above || above.contains(element) || element.closest("footer"));
+  seen.forEach((one, index) => {
+    for (const other of seen.slice(index + 1)) {
+      const wide = Math.min(one.box.right, other.box.right) - Math.max(one.box.left, other.box.left);
+      const high = Math.min(one.box.bottom, other.box.bottom) - Math.max(one.box.top, other.box.top);
+      if (wide > 2 && high > Math.min(one.box.height, other.box.height) * 0.4) problems.push(`on top of each other: "${one.text}" and "${other.text}"`);
+    }
+  });
+  // The lightest and the darkest point where a word is: its letters, and what is behind them.
+  const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${picture}`)).blob());
+  const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true });
+  canvas.drawImage(image, 0, 0);
+  const light = (red, green, blue) => [red, green, blue].map((part) => part / 255).map((part) => (part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4)).reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index], 0);
+  for (const { text, box } of seen) {
+    const width = Math.min(Math.floor(box.width), innerWidth - Math.ceil(box.left)), height = Math.min(Math.floor(box.height), innerHeight - Math.ceil(box.top));
+    // A dash is hardly there, and that is right.
+    if (width < 4 || height < 4 || text === "–") continue;
+    const { data } = canvas.getImageData(Math.ceil(box.left), Math.ceil(box.top), width, height);
+    let least = 1, most = 0;
+    for (let at = 0; at < data.length; at += 4) {
+      const here = light(data[at], data[at + 1], data[at + 2]);
+      least = Math.min(least, here);
+      most = Math.max(most, here);
+    }
+    const contrast = (most + 0.05) / (least + 0.05);
+    if (contrast < 3) problems.push(`hard to read: "${text}" ${contrast.toFixed(1)}`);
+  }
+  return [...new Set(problems)];
+}
+
+/** Where the button with this name is. */
+const find = (text) => `(() => {
+  const { x, y, width, height } = [...document.querySelectorAll("button")].find((button) => (button.ariaLabel ?? "").startsWith(${JSON.stringify(text)}) || button.textContent.trim() === ${JSON.stringify(text)}).getBoundingClientRect();
+  return [x + width / 2, y + height / 2];
+})()`;
+const STATES = {
+  normal: {},
+  muted: { then: ["Mute"] },
+  deafened: { then: ["Deafen"] },
+  "no-discord": { given: { trial: false } },
+  missing: { given: { missing: true } },
+};
+const shots = [];
+for (const size of Object.keys(SIZES)) {
+  for (const theme of ["dark", "navy"]) for (const [state, what] of Object.entries(STATES)) shots.push({ name: `${size}-${theme}-${state}`, size, theme, ...what });
+  // The rest looks the same in both themes, as far as sizes go.
+  for (const text of ["small", "large"]) for (const layout of ["discord", "big", "readings"]) shots.push({ name: `${size}-text-${text}-${layout}`, size, given: { options: { text, layout } } });
+  for (const layout of ["big", "readings"]) {
+    shots.push({ name: `${size}-layout-${layout}`, size, given: { options: { layout } } });
+    shots.push({ name: `${size}-layout-${layout}-no-discord`, size, given: { trial: false, options: { layout } } });
+  }
+  shots.push({ name: `${size}-eight-friends`, size, then: ["Trial", "8 friends", "Home"] });
+  for (const text of ["medium", "large"]) {
+    const given = { options: { text } };
+    shots.push({ name: `${size}-${text}-opened-cpu`, size, given, then: ["CPU"] }, { name: `${size}-${text}-opened-gpu`, size, given, then: ["GPU"] });
+    shots.push({ name: `${size}-${text}-sensors`, size, given, then: ["Mute", "Sensors"] }, { name: `${size}-${text}-settings`, size, given, then: ["Settings", "Big CPU and GPU"] }, { name: `${size}-${text}-trial`, size, given, then: ["Trial"] });
+  }
+}
+const wanted = shots.filter(({ name }) => name.includes(only));
+
+const edge = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].map((root) => root && join(root, "Microsoft/Edge/Application/msedge.exe")).find((path) => path && existsSync(path));
+if (!edge) throw new Error("Edge is not installed.");
+if (folder) mkdirSync(folder, { recursive: true });
+const profile = mkdtempSync(join(tmpdir(), "myle-pictures-"));
+const vite = await createServer({ configFile: resolve(import.meta.dirname, "../vite.config.ts"), logLevel: "error", server: { port: 0, strictPort: false, hmr: false, watch: null } });
+let browser, bad = 0;
+try {
+  await vite.listen();
+  const address = `${vite.resolvedUrls.local[0]}touch-dashboard.html`;
+  browser = spawn(edge, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--force-device-scale-factor=1",
+    // Several pages at once, and each of them draws.
+    "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const debug = await new Promise((found, failed) => {
+    let said = "";
+    browser.stderr.on("data", (text) => { said += text; const at = /ws:\/\/[^\s]+/.exec(said); if (at) found(at[0]); });
+    browser.on("exit", () => failed(new Error("Edge ended.")));
+  });
+  const socket = new WebSocket(debug);
+  await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
+  let last = 0;
+  const waiting = new Map(), loaded = new Map();
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.method === "Page.loadEventFired") loaded.get(message.sessionId)?.();
+    waiting.get(message.id)?.(message);
+    waiting.delete(message.id);
+  };
+  const send = (method, params = {}, sessionId) => new Promise((done, failed) => {
+    waiting.set(++last, ({ result, error }) => (error ? failed(new Error(`${method}: ${error.message}`)) : done(result)));
+    socket.send(JSON.stringify({ id: last, method, params, sessionId }));
+  });
+  const take = async ({ name, size, theme = "dark", given = {}, then = [] }) => {
+    const { browserContextId } = await send("Target.createBrowserContext");
+    const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+    const page = (method, params) => send(method, params, sessionId);
+    const evaluate = async (expression) => {
+      const { result, exceptionDetails } = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (exceptionDetails) throw new Error(`${name}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+      return result.value;
+    };
+    const [width, height] = SIZES[size];
+    await page("Page.enable");
+    await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await page("Page.addScriptToEvaluateOnNewDocument", { source: `if (${theme === "navy"}) localStorage.setItem("myle.dark", "1"); (${pretend})(${JSON.stringify(given)});` });
+    const ready = new Promise((done) => loaded.set(sessionId, done));
+    await page("Page.navigate", { url: address });
+    await ready;
+    const settle = `new Promise((done) => setTimeout(() => document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(done))), 120))`;
+    await evaluate(`(async () => { while (!document.querySelector("footer") || !window.tell || !document.querySelector(".view > *")) await new Promise((next) => setTimeout(next, 20)); await ${settle}; })()`);
+    if (given.trial !== false) await evaluate(`(async () => { while (!${"[...document.querySelectorAll(\"footer button\")].some((button) => button.textContent.trim() === \"Trial\")"}) await new Promise((next) => setTimeout(next, 20)); })()`);
+    for (const button of then) {
+      const [x, y] = await evaluate(find(button));
+      await page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await page("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await evaluate(settle);
+    }
+    // The pulse of a change is over.
+    await evaluate(`Promise.all(document.getAnimations().map((animation) => animation.finished)).then(() => ${settle})`);
+    const { data: picture } = await page("Page.captureScreenshot", { format: "png" });
+    if (folder) writeFileSync(join(folder, `${name}.png`), Buffer.from(picture, "base64"));
+    const problems = await evaluate(`(${look})("${picture}")`);
+    await send("Target.disposeBrowserContext", { browserContextId });
+    if (problems.length) {
+      bad++;
+      console.log(`${name}\n${problems.map((problem) => `    ${problem}`).join("\n")}`);
+    }
+  };
+  const queue = [...wanted];
+  const inTime = (shot) => {
+    let timer;
+    const late = new Promise((_, failed) => { timer = setTimeout(() => failed(new Error(`${shot.name}: the page did not get ready.`)), PATIENCE); });
+    return Promise.race([take(shot), late]).finally(() => clearTimeout(timer));
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (queue.length) await inTime(queue.shift()); }));
+  await send("Browser.close").catch(() => {});
+} finally {
+  browser?.kill();
+  await vite.close();
+  // Edge lets go of its files a moment after it has ended.
+  rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+}
+console.log(bad ? `${bad} of ${wanted.length} are not right.` : `All ${wanted.length} are right.`);
+process.exitCode = bad ? 1 : 0;

@@ -1,0 +1,201 @@
+// The Touch Dashboard's screen, without a browser: the grids, the ready layouts, what each card says, and the graphs. How it looks is for scripts/picture-dashboard.mjs.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { compileModule } from "svelte/compiler";
+import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
+
+const frontend = new URL("../../frontend/", import.meta.url), page = new URL("touch-dashboard/", frontend);
+const asked = [];
+/** What MYLE answers when it is asked for the five minutes before. */
+let before = [];
+globalThis.window = { __TAURI_INTERNALS__: { invoke: async (command, given) => { asked.push([command, given]); return before; } } };
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const ours = context.parentURL?.startsWith(frontend.href) && specifier.startsWith(".") && !specifier.endsWith(".ts");
+    return next(ours ? `${specifier}.ts` : specifier, context);
+  },
+  load(url, context, next) {
+    if (!url.endsWith(".svelte.ts")) return next(url, context);
+    const source = transpileModule(readFileSync(fileURLToPath(url), "utf8"), { compilerOptions: { target: ScriptTarget.ESNext, module: ModuleKind.ESNext } }).outputText;
+    return { format: "module", source: compileModule(source, { filename: fileURLToPath(url), generate: "client" }).js.code, shortCircuit: true };
+  },
+});
+const { BAR, GAP, GRIDS, LAYOUT_NAMES, LEAST_CELL, cell, enlarged, gridFor, places, size } = await import(new URL("grid.ts", page));
+const { BOX, SPAN, ago, ceiling, draw, extremes, nearest, stretches } = await import(new URL("graph.ts", page));
+const { card, instead, readBy } = await import(new URL("cards.ts", page));
+const { say, scale: endOf } = await import(new URL("readings.ts", page));
+const { DEFAULTS, layoutOf, textOf } = await import(new URL("options.ts", page));
+const { History } = await import(new URL("history.svelte.ts", page));
+const { initial, standing } = await import(new URL("voice/model.ts", page));
+hooks.deregister();
+
+test("every screen of the plan gets its grid, with cells that can be read", () => {
+  const screens = { "1024x600": "8x4", "800x480": "6x3", "1280x800": "10x6", "1920x1080": "12x6", "600x1024": "4x8", "1366x768": "8x4", "3840x2160": "12x6" };
+  for (const [screen, grid] of Object.entries(screens)) {
+    const [width, height] = screen.split("x").map(Number);
+    assert.equal(gridFor(width, height), grid, screen);
+    const one = cell(grid, width, height);
+    assert.ok(Math.min(one.width, one.height) >= LEAST_CELL, `${screen}: ${JSON.stringify(one)}`);
+  }
+  assert.deepEqual([gridFor(500, 300), gridFor(300, 700)], ["6x3", "4x8"], "the one with the fewest cells, where none fits");
+  assert.equal(enlarged("8x4", 1024, 600), 1);
+  assert.ok(enlarged("12x6", 1920, 1080) > 1.2, "on a large screen the letters grow with the cells");
+  assert.equal(enlarged("6x3", 500, 300), 1, "and are never made smaller");
+});
+test("each ready layout fills each grid with whole cards", () => {
+  for (const layout of LAYOUT_NAMES) for (const grid of GRIDS) {
+    const { columns, rows } = size(grid), cards = places(layout, grid), name = `${layout} on ${grid}`;
+    const taken = new Set(cards.flatMap(({ x, y, w, h }) => Array.from({ length: w * h }, (_, index) => `${x + (index % w)},${y + Math.floor(index / w)}`)));
+    // As many cells as there are, and none of them twice: so every card is a whole rectangle, and there is no hole.
+    assert.equal(cards.reduce((sum, { w, h }) => sum + w * h, 0), columns * rows, name);
+    assert.equal(taken.size, columns * rows, name);
+    assert.ok(cards.every(({ x, y, w, h }) => x + w <= columns && y + h <= rows), name);
+    assert.ok(cards.every(({ part, w }) => w >= (part === "voice" ? 4 : 2)), `${name}: a card that is too narrow`);
+    assert.equal(cards.some(({ part }) => part === "voice"), layout !== "readings", name);
+    for (const part of ["cpu", "gpu", "memory"]) assert.ok(cards.some((one) => one.part === part), `${name} without ${part}`);
+  }
+  assert.deepEqual(places("discord", "4x8").find(({ part }) => part === "voice"), { part: "voice", x: 0, y: 0, w: 4, h: 5 }, "upright, Discord is above");
+});
+test("the grid counts with the sizes that the page has", () => {
+  const css = readFileSync(new URL("scale.css", page), "utf8");
+  assert.match(css, new RegExp(`--gap: ${GAP}px;`));
+  assert.match(css, new RegExp(`--touch: ${BAR}px;`));
+});
+test("a choice that this version does not know is the first one", () => {
+  assert.deepEqual([layoutOf(DEFAULTS), textOf(DEFAULTS)], ["discord", "medium"]);
+  assert.deepEqual([layoutOf({ layout: "big" }), textOf({ text: "large" })], ["big", "large"]);
+  assert.deepEqual([layoutOf({ layout: "of tomorrow" }), textOf({ text: "" })], ["discord", "medium"]);
+});
+
+const scale = { low: 0, top: 100 };
+test("where nothing was read, a graph has a gap", () => {
+  const points = [[0, 10, 10], [1000, 20, 20], [9000, 30, 30]];
+  assert.deepEqual(stretches(points, 3000).map((stretch) => stretch.length), [2, 1]);
+  const { line, area, peaks } = draw(points, 9000, scale, 3000);
+  assert.equal(line.match(/M/g).length, 2);
+  assert.equal(area.match(/M/g).length, 2);
+  assert.match(line, new RegExp(`M${BOX.width}\\.0 70\\.0h0$`), "one moment alone is a dot, the newest at the right edge");
+  assert.equal(peaks, "", "nothing was higher than the mean");
+  assert.deepEqual(draw([], 0, scale, 3000), { line: "", area: "", peaks: "" });
+});
+test("a graph keeps the highest moments, five minutes, and its box", () => {
+  const now = SPAN + 5000;
+  const { line, peaks } = draw([[0, 50, 50], [now - 1000, 40, 90], [now, 500, 500]], now, scale, 3000);
+  assert.ok(!line.includes("50.0"), "what is older than five minutes");
+  assert.match(peaks, /10\.0/, "the peak, at 90 of 100");
+  assert.match(line, / 0\.0$/, "and not above the box");
+  assert.deepEqual(extremes([[0, 5, 9], [1, 3, 4]]), { lowest: 3, highest: 9 });
+  assert.equal(extremes([]), undefined);
+});
+test("a scale without an end of its own ends at a round number above", () => {
+  assert.deepEqual([87, 155, 1002, 5190, 0.4].map((highest) => ceiling(highest)), [100, 200, 1500, 6000, 0.5]);
+  assert.equal(ceiling(38.4e6, 1024), 50 * 1024 ** 2, "in the unit it is written in");
+  assert.equal(ceiling(0), 1, "a rate that was always 0");
+  for (let highest = 1; highest < 1e7; highest *= 1.37) assert.ok(ceiling(highest) >= highest && ceiling(highest) <= highest * 2.2, String(highest));
+});
+test("a finger reads the moment under it, and nothing in a gap", () => {
+  const points = [[0, 1, 1], [1000, 2, 2], [60_000, 3, 3]];
+  assert.equal(nearest(points, 900, 3000)[1], 2);
+  assert.equal(nearest(points, 30_000, 3000), undefined);
+  assert.equal(nearest([], 0, 3000), undefined);
+  assert.deepEqual([0, 5000, 84_000, 300_000].map(ago), ["now", "0:05 ago", "1:24 ago", "5:00 ago"]);
+});
+
+const GB = 1024 ** 3, plain = { fahrenheit: false, bits: false, card: null };
+const device = (kind, id, readings, more = {}) => ({ kind, id, name: id, main: true, ...more, readings: Object.fromEntries(Object.entries(readings).map(([name, value]) => [name, typeof value === "number" ? { value } : value])) });
+const cpu = device("cpu", "cpu", { load: 53, clock: 4210, power: 87, temperature: { state: "needsApproval" } });
+const gpu = device("gpu", "gpu:1.0", { load: 25, temperature: 71, power: 178, fan: 1002, used: 11.2 * GB, total: 15.9 * GB }, { limit: 89 });
+const second = device("gpu", "gpu:0.2", { load: 2, used: 0.5 * GB, total: 15.9 * GB }, { main: false });
+const said = ({ label, text, word }) => [label, text, word].filter(Boolean).join(" ");
+
+test("the processor shows its power until its temperature is known", () => {
+  const now = card("cpu", [cpu], plain);
+  assert.deepEqual([now.big.text, now.beside.text, now.rows.map(({ text }) => text)], ["53%", "87 W", ["4.2 GHz"]]);
+  assert.deepEqual(now.graphs.map(({ label }) => label), ["Load", "Power", "Speed"]);
+  const warm = card("cpu", [device("cpu", "cpu", { load: 53, clock: 4210, power: 87, temperature: 92 }, { limit: 100 })], plain);
+  assert.deepEqual([said(warm.beside), warm.rows.map(({ text }) => text)], ["Temperature 92° Hot", ["87 W", "4.2 GHz"]]);
+});
+test("a card without its number says why, and one that was not read yet says nothing", () => {
+  const without = card("gpu", [device("gpu", "gpu:1.0", { load: { state: "driverMissing" }, temperature: { state: "driverMissing" } })], plain);
+  assert.deepEqual([without.big.text, without.beside.text, without.beside.word, without.graphs], ["–", "", "Driver missing", []]);
+  for (const part of ["cpu", "gpu", "memory", "drives", "network", "cooling"]) {
+    const empty = card(part, [], plain);
+    assert.ok([empty.big, empty.beside, ...empty.rows].every((one) => !one || /^–?$/.test(one.text) && !one.word), part);
+  }
+});
+test("the graphics card that was chosen is the one that counts, while it is there", () => {
+  assert.equal(card("gpu", [gpu, second], plain).big.text, "25%");
+  assert.equal(card("gpu", [gpu, second], { ...plain, card: "gpu:0.2" }).big.text, "2%");
+  assert.equal(card("gpu", [gpu], { ...plain, card: "gpu:0.2" }).big.text, "25%", "it was taken out");
+  assert.equal(card("memory", [gpu, second], { ...plain, card: "gpu:0.2" }).rows[1].text, "512 MB / 15.9 GB", "its memory as well");
+});
+test("the lists name what people know, in the units they chose", () => {
+  const ram = device("memory", "memory", { used: 18.6 * GB, total: 31.8 * GB });
+  const [first, vram] = card("memory", [ram, gpu], plain).rows;
+  assert.deepEqual([said(first), Math.round(first.level), said(vram)], ["RAM 18.6 / 31.8 GB", 58, "VRAM 11.2 / 15.9 GB"]);
+  const drives = [
+    device("disk", "a", { load: 0, temperature: 40 }, { name: "Samsung SSD 970 EVO Plus 250GB", limit: 85, main: false }),
+    device("disk", "b", { load: 12, temperature: 48 }, { name: "Samsung SSD 990 EVO Plus 1TB", detail: "C:", limit: 81 }),
+    device("disk", "c", { load: 31, temperature: { state: "needsApproval" } }, { name: "Samsung SSD 860 EVO 1TB", detail: "A: E:", main: false }),
+  ];
+  assert.deepEqual(card("drives", drives, plain).rows.map(said), ["C: 48° Cool", "A: E: – Needs approval", "970 EVO Plus 40° Cool"]);
+  assert.deepEqual(card("cooling", [...drives, gpu], { ...plain, fahrenheit: true }).rows.map(said), ["SSD 118° Cool", "GPU fan 1002 rpm"]);
+  const net = device("network", "net", { down: 3.66e7, up: 1.02e6 });
+  assert.deepEqual(card("network", [net], plain).rows.map(said), ["Download 34.9 MB/s", "Upload 996 KB/s"]);
+  assert.deepEqual(card("network", [net], { ...plain, bits: true }).rows.map(said), ["Download 293 Mbps", "Upload 8.2 Mbps"]);
+});
+test("a fan that the card has stopped is off, and no mistake", () => {
+  const cool = device("gpu", "gpu:1.0", { load: 25, temperature: 46, power: 58, fan: 0 }, { limit: 89 });
+  assert.deepEqual(card("cooling", [cool], plain).rows.map(said)[1], "GPU fan Off");
+  assert.deepEqual(card("gpu", [cool], plain).rows.map(({ text }) => text), ["58 W"], "beside the power it would not say what is off");
+});
+test("what hardly moves looks like it", () => {
+  const top = (name, highest, units = plain) => say(name, endOf(undefined, name, { lowest: 0, highest }, units).top, units);
+  assert.deepEqual([top("fan", 0), top("fan", 1002), top("power", 12), top("clock", 5190)], ["1000 rpm", "1500 rpm", "50 W", "6.0 GHz"]);
+  assert.deepEqual([top("down", 200), top("down", 200, { ...plain, bits: true }), top("down", 3.66e7)], ["1.0 MB/s", "10.0 Mbps", "50.0 MB/s"], "a quiet connection");
+  assert.equal(endOf(gpu, "used", { lowest: 0, highest: 1 }, plain).top, 15.9 * GB, "memory: as much as there is");
+});
+test("only what a layout shows is read", () => {
+  assert.deepEqual(readBy(["cpu", "memory"]).sort(), ["cpu", "gpu", "memory"]);
+  const home = readBy(places("discord", "6x3").map(({ part }) => part)).sort();
+  assert.deepEqual(home, ["cpu", "gpu", "memory"], "no drive, no network, no space");
+});
+test("without Discord its place has graphs that no card beside it has", () => {
+  const net = device("network", "net", { down: 1, up: 1 });
+  assert.deepEqual(instead("discord", [cpu, gpu, net], plain).map(({ label }) => label), ["CPU load", "GPU load"]);
+  assert.deepEqual(instead("big", [cpu, gpu, net], plain).map(({ label }) => label), ["GPU temperature", "Download"]);
+  assert.deepEqual(instead("big", [cpu], plain), []);
+});
+test("muted and deafened are said in words, and deafened first", () => {
+  const me = { name: "Θωμάς", speaking: false, muted: false, deafened: false, byServer: false };
+  assert.equal(standing(me).words, "");
+  assert.deepEqual([standing({ ...me, muted: true }).colour, standing({ ...me, muted: true }).words], ["muted", "YOU ARE MUTED"]);
+  assert.equal(standing({ ...me, muted: true, deafened: true }).colour, "deafened");
+  assert.equal(standing({ ...me, muted: true, byServer: true }).words, "Muted by the server");
+  assert.deepEqual([initial(me.name), initial("  "), initial("🐸 frog")], ["Θ", "?", "🐸"]);
+});
+
+test("the page keeps five minutes, and asks once for what was before it", async () => {
+  const history = new History(), series = { device: gpu, metric: "load" };
+  history.add([gpu, device("cpu", "cpu", { load: 1, "load.3": 9 })], 10_000);
+  before = [[4, 11, 12], [3, 12, 12], [2.9, 13, 40]];
+  assert.equal(history.of(series).length, 1);
+  history.of(series);
+  await new Promise((done) => setTimeout(done));
+  assert.deepEqual(asked, [["touch_dashboard_history", { kind: "gpu", device: "gpu:1.0", metric: "load" }]]);
+  assert.deepEqual(history.of(series).map(([, mean, peak]) => [mean, peak]).slice(0, 3), [[11, 12], [12, 12], [13, 40]]);
+  assert.deepEqual(history.of({ device: cpu, metric: "load.3" }), [], "a core has no graph");
+});
+test("a message between two readings, or an old one, is no point of a graph", async () => {
+  before = [];
+  const history = new History(), one = (value) => [device("disk", "a", { load: value })], series = { device: one(0)[0], metric: "load" };
+  for (const [at, value] of [[1000, 1], [1300, 1], [2000, 2], [3000, { value: 3, state: "stale" }], [4000, { state: "failed" }], [5000, 5]]) history.add(one(value), at);
+  assert.deepEqual(history.of(series).map(([at]) => at), [1000, 2000, 5000]);
+  await new Promise((done) => setTimeout(done));
+  assert.equal(history.of(series).length, 3, "nothing was before");
+  for (let at = 6000; at <= 400_000; at += 1000) history.add(one(6), at);
+  assert.ok(history.of(series)[0][0] >= 400_000 - SPAN - 3000 && history.of(series).length <= 304, "five minutes and no more");
+});

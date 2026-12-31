@@ -3,20 +3,57 @@
  * and shapes stay MYLE's own (styles/tokens.css); only the sizes change.
  * Nothing to touch is smaller than --touch, no letters smaller than --fs-xs.
  */
+/* The sizes on a 1024 × 600 screen. On a larger one they grow with the cells (--larger, from App.svelte). */
 :root {
-  --fs-xs: 16px;
-  --fs-sm: 16px;
-  --fs-md: 18px;
-  --fs-lg: 20px;
-  --fs-xl: 24px;
-  --fs-2xl: 30px;
-  --fs-3xl: 48px;
+  --xs: 16px;
+  --sm: 17px;
+  --md: 18px;
+  --lg: 21px;
+  --xl: 25px;
+  --2xl: 31px;
+  --3xl: 48px;
+}
+
+:root[data-text="small"] {
+  --xs: 16px;
+  --sm: 16px;
+  --md: 16px;
+  --lg: 19px;
+  --xl: 22px;
+  --2xl: 27px;
+  --3xl: 42px;
+}
+
+:root[data-text="large"] {
+  --xs: 18px;
+  --sm: 19px;
+  --md: 20px;
+  --lg: 23px;
+  --xl: 27px;
+  --2xl: 34px;
+  --3xl: 52px;
+}
+
+:root {
+  --fs-xs: calc(var(--xs) * var(--larger, 1));
+  --fs-sm: calc(var(--sm) * var(--larger, 1));
+  --fs-md: calc(var(--md) * var(--larger, 1));
+  --fs-lg: calc(var(--lg) * var(--larger, 1));
+  --fs-xl: calc(var(--xl) * var(--larger, 1));
+  --fs-2xl: calc(var(--2xl) * var(--larger, 1));
+  --fs-3xl: calc(var(--3xl) * var(--larger, 1));
 
   --touch: 56px;
   --btn-h: var(--touch);
   --btn-h-small: var(--touch);
   --field-h: var(--touch);
   --gap: 12px;
+
+  /* You are not heard, or hear nothing. These mean only that, so they are nowhere else. */
+  --voice-muted: linear-gradient(180deg, #f2a04a, #e0842a);
+  --voice-muted-ink: #1c1206;
+  --voice-deafened: linear-gradient(180deg, #d9453d, #b72b25);
+  --voice-deafened-ink: #ffffff;
 }
 
 /* A tap is a tap at once: no zoom, no menu, no marked words. */

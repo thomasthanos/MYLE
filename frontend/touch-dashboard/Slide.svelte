@@ -1,8 +1,15 @@
 <script lang="ts">
   /* A card that is a slider as a whole. The value follows the finger's move, and does not jump to where it went down. */
-  import { dragged, type Range } from "./touch";
+  import type { Snippet } from "svelte";
+  import { dragged, noGliding, type Range } from "./touch";
 
-  let { label, value = $bindable(), min, max, rest, step = 5 }: Range & { label: string; value: number; step?: number } = $props();
+  let { label, value = $bindable(), min, max, rest, step = 5, children }: Range & {
+    label: string;
+    value: number;
+    step?: number;
+    /** What stands on it, instead of the label and the percent. */
+    children?: Snippet;
+  } = $props();
 
   let card: HTMLDivElement;
   /** One finger at a time: a second one on the same card changes nothing. */
@@ -48,21 +55,20 @@
   onpointercancel={end}
   onlostpointercapture={end}
   onkeydown={key}
+  {@attach noGliding}
 >
-  <span>{label}</span>
-  <strong>{value}%</strong>
+  {#if children}{@render children()}{:else}<span>{label}</span><strong>{value}%</strong>{/if}
 </div>
 
 <style>
-  .slide { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 96px; padding: 0 24px; overflow: hidden; touch-action: none; cursor: ew-resize; font-size: var(--fs-xl); font-weight: 700; }
+  .slide { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--touch); padding: 0 24px; overflow: hidden; touch-action: none; cursor: ew-resize; font-size: var(--fs-xl); font-weight: 700; }
 
   /* The level fills the card behind its words. */
   .slide::before { content: ""; position: absolute; inset: 0; background: var(--selected); transform: scaleX(var(--at)); transform-origin: left; }
 
   .held { border-color: var(--accent); }
 
-  span,
-  strong { position: relative; pointer-events: none; }
+  .slide > :global(*) { position: relative; pointer-events: none; }
 
-  strong { font-size: var(--fs-3xl); font-variant-numeric: tabular-nums; line-height: 1; }
+  strong { font-size: var(--fs-2xl); line-height: 1; }
 </style>

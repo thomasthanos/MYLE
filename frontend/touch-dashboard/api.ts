@@ -42,13 +42,32 @@ export interface Now {
   called: number;
   trial: Trial | null;
 }
-export interface Begin { onPanel: boolean; trial: boolean }
+/** What is chosen on the dashboard (options.ts). */
+export interface Options {
+  layout: string;
+  text: string;
+  fahrenheit: boolean;
+  /** Network speeds in bits. */
+  bits: boolean;
+  /** Milliseconds from one reading to the next. */
+  pace: number;
+  /** How much darker the screen is, in percent. */
+  dim: number;
+  /** The graphics card that counts; without one, the one with the most memory. */
+  card: string | null;
+}
+export interface Begin { onPanel: boolean; trial: boolean; options: Options }
+/** Seconds ago, the mean of that moment, and the highest in it. */
+export type Moment = [ago: number, mean: number, peak: number];
 
 export const dashboard = {
   /** Once a second, until the window closes: these parts of the PC. */
   feed: (kinds: Kind[], onNow: (now: Now) => void) => invoke<Begin>("touch_dashboard_feed", { kinds, feed: channel(onNow) }),
   /** From now on these parts. */
   show: (kinds: Kind[]) => invoke<void>("touch_dashboard_show", { kinds }),
+  /** The last five minutes of one reading, the oldest first. */
+  history: (kind: Kind, device: string, metric: string) => invoke<Moment[]>("touch_dashboard_history", { kind, device, metric }),
+  setOptions: (options: Options) => invoke<void>("touch_dashboard_set_options", { options }),
   setMode: (edit: boolean) => invoke<void>("touch_dashboard_set_mode", { edit }),
   drawn: () => invoke<void>("touch_dashboard_drawn"),
   /** Out of sight until it is called again from MYLE. */

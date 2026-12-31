@@ -1,54 +1,87 @@
 <script lang="ts">
-  /* The first dashboard: live readings, and something to press and to drag, to try touches beside a game. The real screens come in later stages (docs/plans/touch-dashboard.md). */
-  import { onMount } from "svelte";
-  import Cpu from "@lucide/svelte/icons/cpu";
-  import Gpu from "@lucide/svelte/icons/gpu";
-  import MemoryStick from "@lucide/svelte/icons/memory-stick";
-  import Minus from "@lucide/svelte/icons/minus";
-  import X from "@lucide/svelte/icons/x";
+  /* The dashboard: a grid of cards, the bar below it, and the views the bar turns to. MYLE tells it once a second what the PC does (docs/plans/touch-dashboard.md). */
+  import { onMount, type Component } from "svelte";
+  import { innerHeight, innerWidth } from "svelte/reactivity/window";
+  import FlaskConical from "@lucide/svelte/icons/flask-conical";
+  import Gauge from "@lucide/svelte/icons/gauge";
+  import House from "@lucide/svelte/icons/house";
   import { errorMessage } from "../lib/errors";
-  import { dashboard, type Begin, type Kind, type Now } from "./api";
-  import { level, line, text } from "./readings";
+  import { dashboard, type Begin, type Kind, type Now, type Options } from "./api";
+  import Bar from "./Bar.svelte";
+  import Card from "./Card.svelte";
+  import { card, instead, readBy } from "./cards";
+  import Detail from "./Detail.svelte";
+  import { enlarged, gridFor, places, size, type Part } from "./grid";
+  import { History } from "./history.svelte";
+  import { DEFAULTS, layoutOf, textOf } from "./options";
+  import Plots from "./Plots.svelte";
   import Sensors from "./Sensors.svelte";
-  import Slide from "./Slide.svelte";
+  import Settings from "./Settings.svelte";
   import { leaveFocus } from "./touch";
-  import Trial from "./Trial.svelte";
+  import type TrialView from "./Trial.svelte";
+  import { standing } from "./voice/model";
+  import type { SampleVoice } from "./voice/sample.svelte";
+  import Voice from "./voice/Voice.svelte";
 
-  /** What each view shows, and MYLE therefore reads. */
-  const VIEWS: Record<"Home" | "Sensors", Kind[]> = {
-    Home: ["cpu", "gpu", "memory"],
-    Sensors: ["cpu", "memory", "gpu", "disk", "volume", "network"],
-  };
-  let view = $state<keyof typeof VIEWS>("Home");
+  type View = "Home" | "Sensors" | "Trial" | "Settings";
+  const EVERYTHING: Kind[] = ["cpu", "memory", "gpu", "disk", "volume", "network"];
+  /** So long a choice can be taken back, and so long after the last move of a slider it is kept. */
+  const UNDO_FOR = 10_000, KEEP_AFTER = 300;
+
+  const history = new History();
   let begin = $state.raw<Begin>();
   let now = $state.raw<Now>();
+  let options = $state.raw<Options>(DEFAULTS);
+  /** What it was before the last change, and what that was about. */
+  let before = $state.raw<{ options: Options; what: string }>();
+  let view = $state<View>("Home");
+  let open = $state<Exclude<Part, "voice"> | null>(null);
   let problem = $state("");
-  let taps = $state(0);
-  let volume = $state(100);
+  /** In debug builds: a view for the trials, and a made-up channel. */
+  let trial = $state.raw<{ View: typeof TrialView; sample: SampleVoice }>();
 
+  const devices = $derived(now?.devices ?? []);
   /** An ordinary window always has the keyboard. */
   const editing = $derived(begin?.onPanel === false || now?.editing === true);
   /** How often it was called when the page began: only what comes after that is answered. */
   let calledBefore = $state<number>();
   const calls = $derived(now && calledBefore !== undefined ? now.called - calledBefore : 0);
-  const cards = $derived.by(() => {
-    const main = (kind: Kind) => now?.devices.find((device) => device.kind === kind && device.main);
-    const cpu = main("cpu"), gpu = main("gpu"), memory = main("memory");
-    const full = level(memory);
-    return [
-      { icon: Cpu, title: "CPU", value: text(cpu, "load"), level: level(cpu), details: [line(cpu, ["temperature", "clock", "power"])] },
-      { icon: Gpu, title: gpu?.name ?? "GPU", value: text(gpu, "load"), level: level(gpu), details: [line(gpu, ["temperature", "power", "fan"]), line(gpu, ["used"])] },
-      { icon: MemoryStick, title: "RAM", value: full === undefined ? "–" : `${Math.round(full)}%`, level: full, details: [line(memory, ["used"])] },
-    ];
+
+  const width = $derived(innerWidth.current ?? 1024);
+  const height = $derived(innerHeight.current ?? 600);
+  const grid = $derived(gridFor(width, height));
+  const layout = $derived(layoutOf(options));
+  const cells = $derived(size(grid));
+  const cards = $derived(places(layout, grid));
+  const kinds = $derived(view === "Sensors" ? EVERYTHING : readBy(cards.map(({ part }) => part)));
+  const voice = $derived(trial?.sample.voice ?? null);
+  const views = $derived<{ name: View; icon: Component<{ size?: number }> }[]>([
+    { name: "Home", icon: House },
+    { name: "Sensors", icon: Gauge },
+    ...(trial ? [{ name: "Trial" as const, icon: FlaskConical }] : []),
+  ]);
+  const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const time = $derived.by(() => {
+    // Looked at once a second, with everything else.
+    void now;
+    return clock.format(new Date());
   });
 
   async function start() {
     problem = "";
     try {
-      begin = await dashboard.feed(VIEWS[view], (next) => {
+      const first = await dashboard.feed(kinds, (next) => {
         calledBefore ??= next.called;
+        history.add(next.devices);
         now = next;
       });
+      options = { ...DEFAULTS, ...first.options };
+      history.pace = options.pace;
+      begin = first;
+      if (first.trial) {
+        const [{ default: View }, { SampleVoice }] = await Promise.all([import("./Trial.svelte"), import("./voice/sample.svelte")]);
+        trial = { View, sample: new SampleVoice() };
+      }
     } catch (error) {
       problem = errorMessage(error);
     }
@@ -56,18 +89,59 @@
   async function attempt(what: () => Promise<void>) {
     try {
       await what();
+      problem = "";
     } catch (error) {
       problem = errorMessage(error);
     }
   }
-  function turnTo(next: keyof typeof VIEWS) {
+
+  let forget: ReturnType<typeof setTimeout>, keep: ReturnType<typeof setTimeout>;
+  let unsaved: Options | undefined;
+  async function save() {
+    clearTimeout(keep);
+    const chosen = unsaved;
+    unsaved = undefined;
+    if (chosen) await dashboard.setOptions(chosen);
+  }
+  function apply(next: Options) {
+    options = unsaved = next;
+    history.pace = next.pace;
+    clearTimeout(keep);
+    keep = setTimeout(() => void attempt(save), KEEP_AFTER);
+  }
+  function choose(change: Partial<Options>) {
+    const what = Object.keys(change).join();
+    // One move of the slider is one change, however many steps it had.
+    if (what !== "dim" || before?.what !== what) before = { options, what };
+    clearTimeout(forget);
+    forget = setTimeout(() => { before = undefined; }, UNDO_FOR);
+    apply({ ...options, ...change });
+  }
+  function undo() {
+    if (before) apply(before.options);
+    before = undefined;
+  }
+  function turnTo(next: View) {
     view = next;
-    void attempt(() => dashboard.show(VIEWS[next]));
+    open = null;
   }
   /** How soon a touch shows: told once the picture after it is there. */
   function touched() {
     if (begin?.trial) requestAnimationFrame(() => void dashboard.drawn());
   }
+
+  // What is not on screen is not read.
+  let asked = "";
+  $effect(() => {
+    if (!begin || kinds.join() === asked) return;
+    asked = kinds.join();
+    void attempt(() => dashboard.show(kinds));
+  });
+  $effect(() => {
+    const root = document.documentElement;
+    root.dataset.text = textOf(options);
+    root.style.setProperty("--larger", String(enlarged(grid, width, height)));
+  });
 
   onMount(() => {
     void start();
@@ -78,51 +152,37 @@
 <svelte:document onpointerdown={touched} />
 
 <main>
-  {#if view === "Sensors"}
-    <Sensors devices={now?.devices ?? []} />
-  {:else}
-    <div class="home">
-      <section class="readings" aria-label="Readings">
-        {#each cards as card, index (index)}
-          <article class="glass">
-            <h2><card.icon size={22} aria-hidden="true" /> {card.title}</h2>
-            <strong>{card.value}</strong>
-            <div class="bar" aria-hidden="true"><i style:transform={`scaleX(${(card.level ?? 0) / 100})`}></i></div>
-            {#each card.details as detail, at (at)}<p>{detail}</p>{/each}
-          </article>
-        {/each}
-      </section>
-
-      <section class="controls" aria-label="Try it">
-        <button class="btn tap" onclick={() => taps++}>
-          <strong>{taps}</strong>
-          {taps === 1 ? "tap" : "taps"}
-        </button>
-        <Slide label="Drag me" min={0} max={200} rest={100} bind:value={volume} />
-      </section>
-
-      {#if begin?.trial && now?.trial}
-        <Trial trial={now.trial} {editing} onPanel={begin.onPanel} onproblem={(text) => { problem = text; }} />
-      {/if}
-    </div>
-  {/if}
-
-  <footer>
-    {#each Object.keys(VIEWS) as (keyof typeof VIEWS)[] as name (name)}
-      <button class="btn" class:primary={view === name} aria-pressed={view === name} onclick={() => turnTo(name)}>{name}</button>
-    {/each}
-    {#if problem}
-      <p class="problem" role="alert">{problem}</p>
-      {#if !begin}<button class="btn" onclick={start}>Try again</button>{/if}
-    {:else if now?.tookFocus}
-      <p class="problem" role="alert">A touch took the keyboard from your game.</p>
+  <div class="view">
+    {#if !begin}
+      <!-- Not for long enough to say anything. -->
+    {:else if view === "Sensors"}
+      <Sensors {devices} units={options} />
+    {:else if view === "Settings"}
+      <Settings {options} {grid} cards={devices.filter(({ kind }) => kind === "gpu")} onchange={choose} />
+    {:else if view === "Trial" && trial && now?.trial}
+      <trial.View trial={now.trial} {editing} onPanel={begin.onPanel} sample={trial.sample} onproblem={(text) => { problem = text; }} />
     {:else}
-      <p>{begin?.onPanel && editing ? "Typing. The game waits." : ""}</p>
+      <div class="grid" style:grid-template={`repeat(${cells.rows}, minmax(0, 1fr)) / repeat(${cells.columns}, minmax(0, 1fr))`}>
+        {#each cards as { part, x, y, w, h } (part)}
+          <div class="place" style:grid-area={`${y + 1} / ${x + 1} / span ${h} / span ${w}`}>
+            {#if part !== "voice"}
+              <Card card={card(part, devices, options)} {history} units={options} onopen={() => { open = part; }} />
+            {:else if voice && trial}
+              <Voice {voice} actions={trial.sample} />
+            {:else}
+              {@const series = instead(layout, devices, options).slice(0, h > 1 ? 2 : 1)}
+              <section class="glass" aria-label="Graphs" style:--count={series.length}><Plots {series} {history} units={options} /></section>
+            {/if}
+          </div>
+        {/each}
+        {#if open}<Detail card={card(open, devices, options)} {history} units={options} onclose={() => { open = null; }} />{/if}
+      </div>
     {/if}
-    <button class="btn leave" aria-label="Put the dashboard away" onclick={() => attempt(dashboard.putAway)}><Minus size={28} /></button>
-    <button class="btn leave close" aria-label="Close the dashboard" onclick={() => attempt(dashboard.close)}><X size={28} /></button>
-  </footer>
+  </div>
+  <Bar {views} {view} onturn={turnTo} settings={view === "Settings"} onsettings={() => turnTo(view === "Settings" ? "Home" : "Settings")} {problem} onretry={begin ? undefined : start} note={now?.tookFocus ? "A touch took the keyboard from your game." : begin?.onPanel && editing ? "Typing. The game waits." : ""}
+    onundo={before && undo} standing={voice && view !== "Home" ? standing(voice.me) : undefined} {time} onputaway={() => attempt(dashboard.putAway)} onclose={() => attempt(() => save().then(dashboard.close))} />
 </main>
+{#if options.dim}<div class="dim" aria-hidden="true" style:opacity={options.dim / 100}></div>{/if}
 {#key calls}
   {#if calls > 0}<div class="here" aria-hidden="true"></div>{/if}
 {/key}
@@ -130,37 +190,16 @@
 <style>
   main { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--gap); height: 100%; padding: var(--gap); background: var(--shell-fill); }
 
-  .home { display: grid; grid-template-rows: auto 1fr auto; gap: var(--gap); min-height: 0; }
+  .view { min-width: 0; min-height: 0; }
 
-  .readings { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); }
+  .grid { position: relative; display: grid; gap: var(--gap); height: 100%; }
 
-  article { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 12px 18px; }
+  .place { min-width: 0; min-height: 0; container-type: size; }
 
-  h2 { display: flex; align-items: center; gap: 8px; overflow: hidden; color: var(--text-2); font-size: var(--fs-md); white-space: nowrap; }
+  .place section { height: 100%; padding: 14px 18px; }
 
-  article strong { font-size: var(--fs-3xl); font-variant-numeric: tabular-nums; line-height: 1.1; }
-
-  .bar { height: 10px; overflow: hidden; border-radius: 999px; background: var(--well); box-shadow: var(--sunk); }
-
-  .bar i { display: block; height: 100%; background: var(--accent); transform-origin: left; }
-
-  article p { min-height: 1.5em; overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-
-  .controls { display: grid; grid-template-columns: 1fr 2fr; gap: var(--gap); min-height: 96px; }
-
-  .controls :global(.slide) { height: 100%; }
-
-  .tap { flex-direction: column; gap: 0; height: 100%; font-size: var(--fs-lg); }
-
-  .tap strong { font-size: var(--fs-3xl); font-variant-numeric: tabular-nums; line-height: 1; }
-
-  footer { display: flex; align-items: center; gap: var(--gap); }
-
-  footer p { flex: 1; min-width: 0; font-size: var(--fs-md); }
-
-  .problem { color: var(--danger); font-weight: 700; }
-
-  .leave { width: 72px; padding: 0; }
+  /* For the night: the panel's own light cannot be changed from here. */
+  .dim { position: fixed; inset: 0; background: #000; pointer-events: none; }
 
   /* Called while it was open: its edge lights up once, to be found. */
   .here { position: fixed; inset: 0; border: 6px solid var(--accent); opacity: 0; pointer-events: none; animation: here 900ms var(--ease-out); }

@@ -42,6 +42,7 @@ const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_feed",
     "touch_dashboard_show",
     "touch_dashboard_history",
+    "touch_dashboard_set_options",
     "touch_dashboard_set_mode",
     "touch_dashboard_drawn",
     "touch_dashboard_put_away",
