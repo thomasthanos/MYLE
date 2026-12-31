@@ -1,0 +1,32 @@
+/*
+ * Sizes for a finger on a 7" screen, where a pixel is about 0.15 mm. Colours
+ * and shapes stay MYLE's own (styles/tokens.css); only the sizes change.
+ * Nothing to touch is smaller than --touch, no letters smaller than --fs-xs.
+ */
+:root {
+  --fs-xs: 16px;
+  --fs-sm: 16px;
+  --fs-md: 18px;
+  --fs-lg: 20px;
+  --fs-xl: 24px;
+  --fs-2xl: 30px;
+  --fs-3xl: 48px;
+
+  --touch: 56px;
+  --btn-h: var(--touch);
+  --btn-h-small: var(--touch);
+  --field-h: var(--touch);
+  --gap: 12px;
+}
+
+/* A tap is a tap at once: no zoom, no menu, no marked words. */
+body { touch-action: pan-x pan-y; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+
+#touch-dashboard { height: 100%; }
+
+/* There is one mouse cursor for all screens: a touch here must not give it the shape of what is under the finger. */
+[data-touched], [data-touched] * { cursor: default !important; }
+
+/* After a touch the browser takes the button for one with a mouse over it, and leaves it lit. */
+[data-touched] .btn:hover:not(:active, :disabled) { background: var(--btn-fill); box-shadow: var(--btn-sheen); }
+[data-touched] .btn.primary:hover:not(:active, :disabled) { background: var(--btn-primary); }

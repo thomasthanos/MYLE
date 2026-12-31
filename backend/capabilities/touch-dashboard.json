@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "touch-dashboard",
+  "description": "The Touch Dashboard asks for nothing of Tauri's own: no links, dialogs, files or windows. What it may ask of MYLE is in backend/src/touch_dashboard/mod.rs",
+  "windows": ["touch-dashboard"],
+  "permissions": []
+}

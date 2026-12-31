@@ -6,6 +6,7 @@ import IconGameSaves from "../../lib/icons/IconGameSaves.svelte";
 import IconProjectBackups from "../../lib/icons/IconProjectBackups.svelte";
 import IconGithubReleases from "../../lib/icons/IconGithubReleases.svelte";
 import IconSubtitleTranslator from "../../lib/icons/IconSubtitleTranslator.svelte";
+import IconTouchDashboard from "../../lib/icons/IconTouchDashboard.svelte";
 import IconSteamHelper from "../../lib/icons/IconSteamHelper.svelte";
 import IconSteamAutomation from "../../lib/icons/IconSteamAutomation.svelte";
 import IconCreativeHub from "../../lib/icons/IconCreativeHub.svelte";
@@ -76,6 +77,9 @@ const defs = [
   { id: "subtitle-translator", label: "AI Subtitle Translator", group: "owner", icon: IconSubtitleTranslator, ownerOnly: true, numbered: false,
     outline: "panes", load: () => import("./subtitle-translator/SubtitleTranslator.svelte"),
     description: "Greek subtitles for any video, with one button." },
+  { id: "touch-dashboard", label: "Touch Dashboard", group: "owner", icon: IconTouchDashboard, ownerOnly: true,
+    outline: "settings", load: () => import("./touch-dashboard/TouchDashboard.svelte"),
+    description: "Your PC at a glance on a small touch screen, while you play." },
   { id: "settings", label: "Settings", group: "bottom", icon: IconSettings,
     outline: "board", load: () => import("./settings/Settings.svelte"),
     description: "Your account, how MYLE looks and starts, and its updates." },

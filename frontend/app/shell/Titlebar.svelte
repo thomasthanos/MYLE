@@ -6,6 +6,7 @@
   import WindowButton from "../../lib/components/WindowButton.svelte";
   import { nav } from "../../lib/nav.svelte";
   import { pages } from "../pages/registry";
+  import DashboardButton from "./DashboardButton.svelte";
   import UpdateButton from "./UpdateButton.svelte";
 
   let { maximized = $bindable(false) }: { maximized?: boolean } = $props();
@@ -56,6 +57,7 @@
 
   <div class="controls">
     <UpdateButton />
+    <DashboardButton />
     <WindowButton kind="minimize" label="Minimize" onclick={() => win?.minimize()} />
     <WindowButton
       kind={maximized ? "restore" : "maximize"}

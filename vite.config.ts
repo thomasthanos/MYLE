@@ -31,9 +31,9 @@ const splashIcon: Plugin = {
 
 // https://v2.tauri.app/start/frontend/vite/
 //
-// The pages live in frontend/ (index.html, splash.html, installer.html,
-// mobile.html), static files in frontend/public/. Three builds come out of it:
-//   vite build                the app's two windows -> backend/target/web/
+// The pages live in frontend/ (index.html, splash.html, notice.html,
+// touch-dashboard.html, installer.html, mobile.html), static files in frontend/public/. Three builds come out of it:
+//   vite build                the app's windows -> backend/target/web/
 //                             (embedded by the app, backend/tauri.conf.json)
 //   vite build --mode setup   the setup and uninstaller window -> backend/target/web-setup/
 //                             (embedded by backend/installer only)
@@ -85,6 +85,8 @@ export default defineConfig(({ mode }): UserConfig => {
                 splash: resolve(frontend, "splash.html"),
                 // A scheduled Game Saves backup's notice, a window of its own.
                 notice: resolve(frontend, "notice.html"),
+                // The owner's touch screen, a second window beside the main one.
+                "touch-dashboard": resolve(frontend, "touch-dashboard.html"),
               },
       },
     },

@@ -38,6 +38,10 @@ pub(crate) fn offer_update(app: &AppHandle, version: Option<String>) {
     }
     *offered = version;
     drop(offered);
+    renew(app);
+}
+/// What the menu offers has changed.
+pub(crate) fn renew(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id(TRAY_ID)
         && let Ok(menu) = menu(app)
     {
@@ -47,6 +51,9 @@ pub(crate) fn offer_update(app: &AppHandle, version: Option<String>) {
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let menu = Menu::with_items(app, &[&item("open", "Open MYLE")?, &item("passwords", "Password Manager")?, &item("lock", "Lock the vault")?])?;
+    if app.state::<crate::account::AccountState>().is_owner(app) {
+        menu.append(&item("touch-dashboard", "Touch Dashboard")?)?;
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     if let Some(version) = UPDATE.lock().unwrap_or_else(|p| p.into_inner()).as_deref() {
         menu.append(&item("update", &format!("Restart to update to {version}"))?)?;
@@ -69,6 +76,7 @@ pub fn ensure(app: &AppHandle) -> tauri::Result<()> {
             "open" => show_window(app),
             "passwords" => crate::passwords::browser::open_vault(app),
             "lock" => crate::passwords::lock_now(app),
+            "touch-dashboard" => crate::touch_dashboard::open_from_icon(app),
             "update" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move { crate::updater::update_install(app).await });

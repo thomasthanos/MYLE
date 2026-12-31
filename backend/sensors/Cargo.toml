@@ -1,0 +1,16 @@
+[package]
+name = "myle-sensors"
+version = "0.0.0"
+description = "Live readings of this PC for the Touch Dashboard"
+authors = ["ThomasThanos"]
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+] }

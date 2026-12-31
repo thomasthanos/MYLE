@@ -235,10 +235,12 @@ fn sweep(dir: &std::path::Path) -> bool {
 /// helper window Tauri makes at once, which used to end this wait before the
 /// new version had anything to show. Should it exit without a window, this
 /// copy stays, in its place as before.
+///
+/// The Touch Dashboard goes with this copy; the new version opens it again.
 pub(super) async fn hand_over(app: &AppHandle, exe: &Path) -> Result<(), String> {
     crate::one_copy::let_go(app).await?;
     let started = std::time::Instant::now();
-    let opened = match std::process::Command::new(exe).arg(JUST_UPDATED_ARG).current_dir(exe.parent().unwrap_or(exe)).spawn() {
+    let opened = match std::process::Command::new(exe).arg(JUST_UPDATED_ARG).args(crate::touch_dashboard::reopen_argument(app)).current_dir(exe.parent().unwrap_or(exe)).spawn() {
         Ok(child) => {
             let pid = child.id();
             let waited = tokio::task::spawn_blocking(move || shown_window::wait_for_window(pid, HAND_OVER_WAIT))

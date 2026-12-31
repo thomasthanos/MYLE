@@ -14,7 +14,7 @@ for (const page of all) {
 const everyone = all.filter((page) => !page.ownerOnly);
 const keys = (key, extra = {}) => ({ key, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, ...extra });
 test("the registry lists every page once, grouped", () => {
-  assert.equal(all.length, 14);
+  assert.equal(all.length, 15);
   assert.equal(new Set(all.map((page) => page.id)).size, all.length);
   assert.equal(all[0].id, "install-apps", "the page the app opens on comes first");
   assert.ok(all.every((page) => page.lazy), "only the selected launch destination should load its page module");
@@ -24,7 +24,7 @@ test("the registry lists every page once, grouped", () => {
       ["apps", ["install-apps", "creative-hub", "spotify-hub", "auto-clicker", "steam-helper"]],
       ["data", ["password-manager", "game-saves"]],
       ["system", ["system-cleaner", "system-maintenance"]],
-      ["owner", ["project-backups", "github-releases", "steam-automation", "subtitle-translator"]],
+      ["owner", ["project-backups", "github-releases", "steam-automation", "subtitle-translator", "touch-dashboard"]],
     ],
   );
   assert.deepEqual(all.filter((page) => page.group === "bottom").map((page) => page.id), ["settings"]);
@@ -43,14 +43,14 @@ test("owner-only pages open only for the owner", () => {
 });
 test("the owner-only pages are their own group, loaded only when opened", () => {
   const owner = all.filter((page) => page.ownerOnly);
-  assert.deepEqual(owner.map((page) => page.id).sort(), ["github-releases", "project-backups", "steam-automation", "subtitle-translator"]);
+  assert.deepEqual(owner.map((page) => page.id).sort(), ["github-releases", "project-backups", "steam-automation", "subtitle-translator", "touch-dashboard"]);
   for (const page of owner) {
     assert.equal(page.group, "owner", page.id);
     assert.ok(page.lazy, `${page.id} is not loaded lazily`);
   }
   assert.ok(all.filter((page) => page.group === "owner").every((page) => page.ownerOnly));
   // Nothing imports them eagerly.
-  assert.ok(!/^import (GithubReleases|ProjectBackups|SteamHelper|SteamAutomation|SubtitleTranslator) from/m.test(registry));
+  assert.ok(!/^import (GithubReleases|ProjectBackups|SteamHelper|SteamAutomation|SubtitleTranslator|TouchDashboard) from/m.test(registry));
   // Everyone else never sees the group.
   assert.ok(!sections(everyone).some((section) => section.group === "owner"));
 });
@@ -78,7 +78,7 @@ test("Ctrl+period opens Settings, including when matching its physical key", () 
   assert.equal(pageForShortcut(everyone, keys(",", { code: "Comma" }))?.id, "settings");
   assert.equal(shortcutOf(everyone, "settings"), "Ctrl+.");
 });
-test("Ctrl+Shift+1..3 open the owner pages only when available", () => {
+test("Ctrl+Shift+1..4 open the owner pages only when available", () => {
   assert.equal(pageForShortcut(all, keys("1", { code: "Digit1", shiftKey: true }))?.id, "project-backups");
   assert.equal(shortcutOf(all, "project-backups"), "Ctrl+Shift+1");
   assert.equal(pageForShortcut(all, keys("2", { code: "Digit2", shiftKey: true }))?.id, "github-releases");
@@ -86,10 +86,13 @@ test("Ctrl+Shift+1..3 open the owner pages only when available", () => {
   assert.equal(pageForShortcut(all, keys("3", { code: "Digit3", shiftKey: true }))?.id, "steam-automation");
   assert.equal(shortcutOf(all, "steam-automation"), "Ctrl+Shift+3");
   assert.equal(shortcutOf(all, "subtitle-translator"), null);
+  assert.equal(pageForShortcut(all, keys("4", { code: "Digit4", shiftKey: true }))?.id, "touch-dashboard");
+  assert.equal(shortcutOf(all, "touch-dashboard"), "Ctrl+Shift+4");
 
   assert.equal(pageForShortcut(everyone, keys("1", { code: "Digit1", shiftKey: true })), undefined);
   assert.equal(pageForShortcut(everyone, keys("2", { code: "Digit2", shiftKey: true })), undefined);
   assert.equal(pageForShortcut(everyone, keys("3", { code: "Digit3", shiftKey: true })), undefined);
+  assert.equal(pageForShortcut(everyone, keys("4", { code: "Digit4", shiftKey: true })), undefined);
   assert.equal(shortcutOf(everyone, "project-backups"), null);
   assert.equal(shortcutOf(everyone, "github-releases"), null);
   assert.equal(shortcutOf(everyone, "steam-automation"), null);

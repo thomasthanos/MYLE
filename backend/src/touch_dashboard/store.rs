@@ -1,0 +1,95 @@
+//! What the dashboard remembers, in `touch-dashboard.json` beside MYLE's
+//! other settings.
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "touch-dashboard.json";
+const SCHEMA: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct Settings {
+    schema: u32,
+    /// The screen the user chose, by its device path. Without one it is found by itself.
+    pub(super) screen: Option<String>,
+    /// The one it was on last.
+    pub(super) last: Option<String>,
+    pub(super) open_with_windows: bool,
+    /// MYLE starts with Windows only since the switch above was turned on, so it stops with it.
+    pub(super) made_startup: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false }
+    }
+}
+
+/// One change at a time.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn path() -> Result<PathBuf, String> {
+    Ok(crate::storage::roaming_dir()?.join(FILE))
+}
+/// The defaults where nothing can be read.
+pub(super) fn load() -> Settings {
+    path().and_then(|path| read(&path)).unwrap_or_default()
+}
+pub(super) fn change(work: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let _one = CHANGING.lock().unwrap_or_else(|p| p.into_inner());
+    change_at(&path()?, work)
+}
+
+fn read(path: &Path) -> Result<Settings, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+fn change_at(path: &Path, work: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let before = read(path);
+    if before.as_ref().is_ok_and(|settings| settings.schema > SCHEMA) {
+        return Err("A newer MYLE wrote the dashboard's settings. Update MYLE to change them.".into());
+    }
+    // What cannot be read is kept beside the new file, not lost.
+    if before.is_err() && path.exists() {
+        std::fs::copy(path, path.with_extension("damaged.json")).map_err(|error| error.to_string())?;
+    }
+    let before = before.unwrap_or_default();
+    let mut after = before.clone();
+    work(&mut after);
+    if after == before && path.exists() {
+        return Ok(());
+    }
+    crate::game_saves::atomic::write(path, &serde_json::to_vec_pretty(&after).map_err(|error| error.to_string())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_is_there_the_next_time() {
+        let path = crate::test_dirs::temp_dir("touch-settings").join(FILE);
+        assert_eq!(read(&path), Ok(Settings::default()));
+        change_at(&path, |settings| settings.screen = Some("panel".into())).unwrap();
+        change_at(&path, |settings| settings.open_with_windows = true).unwrap();
+        let now = read(&path).unwrap();
+        assert_eq!((now.screen.as_deref(), now.open_with_windows), (Some("panel"), true));
+    }
+    #[test]
+    fn a_damaged_file_is_kept_and_a_newer_one_is_left_alone() {
+        let path = crate::test_dirs::temp_dir("touch-damaged").join(FILE);
+        std::fs::write(&path, "{ half").unwrap();
+        change_at(&path, |settings| settings.last = Some("panel".into())).unwrap();
+        assert_eq!(std::fs::read_to_string(path.with_extension("damaged.json")).unwrap(), "{ half");
+        assert_eq!(read(&path).unwrap().last.as_deref(), Some("panel"));
+
+        let newer = r#"{"schema":2,"screen":"x","layouts":[1]}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert!(change_at(&path, |settings| settings.screen = None).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+        assert_eq!(read(&path).unwrap().screen.as_deref(), Some("x"), "what is known of it still counts");
+    }
+}

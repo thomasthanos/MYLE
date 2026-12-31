@@ -30,6 +30,7 @@ const ownerPages = [
   "project-backups/ProjectBackups",
   "steam-automation/SteamAutomation",
   "subtitle-translator/SubtitleTranslator",
+  "touch-dashboard/TouchDashboard",
 ].map(page);
 const optionalPages = [
   "password-manager/PasswordManager",

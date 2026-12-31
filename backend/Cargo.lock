@@ -2856,6 +2856,7 @@ dependencies = [
  "icu_normalizer",
  "mslnk",
  "myle-burned",
+ "myle-sensors",
  "myle-vault",
  "notify",
  "png",
@@ -3047,6 +3048,14 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "myle-sensors"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

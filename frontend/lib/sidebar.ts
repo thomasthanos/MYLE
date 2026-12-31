@@ -13,7 +13,7 @@ export function canOpen(page: { id: string; ownerOnly?: boolean }, owner: boolea
 export function sections<T extends NavEntry>(pages: readonly T[]): NavSection<T>[] {
   return TOP_GROUPS.map((group) => ({ group, pages: pages.filter((page) => page.group === group) })).filter((section) => section.pages.length > 0);
 }
-/* Ctrl+1 … Ctrl+9, then Ctrl+0, follow the general tools' order (apps, data, system). Owner tools use Ctrl+Shift+1..3. Ctrl+. opens Settings; Ctrl+, remains an alias. */
+/* Ctrl+1 … Ctrl+9, then Ctrl+0, follow the general tools' order (apps, data, system). Owner tools use Ctrl+Shift+1..4. Ctrl+. opens Settings; Ctrl+, remains an alias. */
 const SETTINGS_SHORTCUT = "Ctrl+.";
 export const SIDEBAR_SHORTCUT = "Ctrl+B";
 export function shortcutOf<T extends NavEntry>(pages: readonly T[], id: string): string | null {

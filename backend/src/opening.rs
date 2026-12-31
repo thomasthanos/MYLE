@@ -260,6 +260,7 @@ async fn show_main(app: &AppHandle) -> tauri::Result<()> {
         // destroy() skips CloseRequested, which would otherwise quit the app.
         splash.destroy()?;
     }
+    crate::touch_dashboard::begin(app);
     Ok(())
 }
 

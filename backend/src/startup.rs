@@ -88,6 +88,10 @@ fn startup_links() -> Vec<PathBuf> {
         .filter(|path| path.is_file())
         .collect()
 }
+/// Whether MYLE starts with Windows.
+pub(crate) fn enabled() -> bool {
+    !startup_links().is_empty()
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupSettings {
@@ -102,10 +106,14 @@ fn target_exe() -> Option<std::path::PathBuf> {
         .or_else(crate::updater::installed_copy)
         .or_else(|| if cfg!(debug_assertions) { std::env::current_exe().ok() } else { None })
 }
+/// Whether the program that starts with Windows is this one: a copy run from elsewhere starts the installed MYLE.
+pub(crate) fn starts_this_one() -> bool {
+    target_exe().zip(std::env::current_exe().ok()).is_some_and(|(starts, this)| crate::paths::same_file(&starts, &this))
+}
 #[tauri::command(async)]
 pub fn startup_get() -> StartupSettings {
     StartupSettings {
-        enabled: !startup_links().is_empty(),
+        enabled: enabled(),
         minimized: start_minimized(),
         can_change: target_exe().is_some(),
     }

@@ -132,11 +132,13 @@ impl AccountState {
         if let Some(state) = app.try_state::<crate::steam_automation::commands::SteamAutomationState>() {
             state.wake();
         }
+        crate::tray::renew(app);
         let _ = app.emit(ACCESS_EVENT, owner);
     }
 }
-/// Stops the owner-only pages' builds, releases, backups and comparisons.
+/// Stops the owner-only pages' builds, releases, backups and comparisons, and closes the Touch Dashboard.
 fn stop_owner_only_work(app: &AppHandle) {
+    crate::touch_dashboard::close(app);
     if let Some(state) = app.try_state::<crate::github_releases::GithubReleasesState>() {
         state.cancel_all();
     }

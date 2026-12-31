@@ -12,9 +12,12 @@ use windows::core::Interface;
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 /// Only a change is passed on: resizing calls this all the time.
 pub(crate) fn set_hidden(window: &tauri::WebviewWindow, hidden: bool) {
-    if HIDDEN.swap(hidden, Ordering::SeqCst) == hidden {
-        return;
+    if HIDDEN.swap(hidden, Ordering::SeqCst) != hidden {
+        rest(window, hidden);
     }
+}
+/// Any window's web view, asleep or awake.
+pub(crate) fn rest(window: &tauri::WebviewWindow, hidden: bool) {
     let _ = window.with_webview(move |webview| {
         let level = if hidden { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
         let controller = webview.controller();

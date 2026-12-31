@@ -7,7 +7,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+    WaitForSingleObject,
 };
 
 pub struct Process {
@@ -77,6 +78,17 @@ pub fn program_of(pid: u32) -> Option<PathBuf> {
         let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut length);
         CloseHandle(process);
         (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize])))
+    }
+}
+/// Waits until `pid` has ended, not longer than `patience`. One that is gone already is not waited for.
+pub fn wait_for_end(pid: u32, patience: std::time::Duration) {
+    // SAFETY: the handle is closed below.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !process.is_null() {
+            WaitForSingleObject(process, patience.as_millis() as u32);
+            CloseHandle(process);
+        }
     }
 }
 /// Whether `pid` runs this very program.

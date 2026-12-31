@@ -14,7 +14,7 @@ name = "myle_lib"
 # file, one target folder. Commands run in this folder still act on the app
 # alone.
 [workspace]
-members = ["installer", "vault", "burned", "mobile"]
+members = ["installer", "vault", "burned", "mobile", "sensors"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -25,6 +25,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 myle-vault = { path = "vault" }
 myle-burned = { path = "burned" }
+myle-sensors = { path = "sensors" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
@@ -82,8 +83,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_WindowsProgramming",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Pointer",
     "Win32_UI_WindowsAndMessaging",
 ] }
 base64 = "0.22"

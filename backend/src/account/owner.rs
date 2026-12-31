@@ -6,7 +6,7 @@ pub(crate) const OWNER_EMAIL: &str = "thomasthanos28@gmail.com";
 /// The sign-in provider the owner has to use.
 const OWNER_PROVIDER: &str = "discord";
 /// The commands of the owner-only pages, by name prefix.
-const OWNER_ONLY_COMMANDS: &[&str] = &["github_releases_", "project_backups_", "steam_automation_", "subtitle_translator_"];
+const OWNER_ONLY_COMMANDS: &[&str] = &["github_releases_", "project_backups_", "steam_automation_", "subtitle_translator_", "touch_dashboard_"];
 /// How long a verdict counts when Supabase can't be reached to check again.
 pub(crate) const OFFLINE_GRACE_SECS: u64 = 30 * 24 * 3600;
 /// A verdict newer than this is not checked again when the page asks.
@@ -145,6 +145,7 @@ mod tests {
         assert!(!is_owner_only_command("steam_helper_free"), "the Helper is for everyone");
         assert!(is_owner_only_command("steam_automation_status"));
         assert!(is_owner_only_command("subtitle_translator_translate"));
+        assert!(is_owner_only_command("touch_dashboard_open"));
         assert!(!is_owner_only_command("account_profile"));
         assert!(!is_owner_only_command("game_saves_restore"));
         assert!(!is_owner_only_command("github_release"));

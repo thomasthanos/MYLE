@@ -80,7 +80,7 @@ fn changed(scan: &GameSavesScan, scheduled: Option<u64>) -> bool {
     seen.as_ref().is_none_or(|seen| seen.scheduled != scheduled || seen.at.elapsed() > ANYWAY_AFTER || seen.stamps != look(scan))
 }
 /// A program that fills the screen: a game, a film.
-fn full_screen() -> bool {
+pub(crate) fn full_screen() -> bool {
     use windows_sys::Win32::UI::Shell::{QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
     let mut state = 0;
     // SAFETY: fills in one number.

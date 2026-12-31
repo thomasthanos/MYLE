@@ -44,6 +44,7 @@ mod storage;
 #[cfg(test)]
 mod test_dirs;
 mod temp_leftovers;
+mod touch_dashboard;
 mod tray;
 mod updater;
 mod webview_cache;
@@ -96,6 +97,18 @@ fn owner_gate(
                     .reject("This page is only for the app's owner. Sign in with the owner's Discord account.");
                 return true;
             }
+        }
+        handler(invoke)
+    }
+}
+/// Refuses what is not for the window that asks (`touch_dashboard::allows`).
+fn window_gate(
+    handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if !touch_dashboard::allows(invoke.message.webview_ref().label(), invoke.message.command()) {
+            invoke.resolver.reject("This window may not ask for that.");
+            return true;
         }
         handler(invoke)
     }
@@ -204,6 +217,7 @@ pub fn run() {
         .manage(steam_helper::commands::SteamHelperState::default())
         .manage(steam_automation::commands::SteamAutomationState::default())
         .manage(updater::Updater::from_settings())
+        .manage(touch_dashboard::Dashboard::default())
         .setup({
             let cleanup = cleanup.clone();
             move |app| {
@@ -261,6 +275,9 @@ pub fn run() {
                     _ => {}
                 }
             }
+            if window.label() == touch_dashboard::LABEL {
+                touch_dashboard::window_event(window, event);
+            }
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;
             };
@@ -268,8 +285,12 @@ pub fn run() {
                 // Closing the splash (Alt+F4) before the main window is shown would leave a hidden, running app behind, so quit instead.
                 "splash" => window.app_handle().exit(0),
                 // "Keep running in the tray" on: the app stays next to the clock, so Ctrl+Shift+L and browser filling keep working.
-                "main" if tray::keep_running() => {
+                // The same while the Touch Dashboard is open: MYLE goes once that is closed too.
+                "main" if tray::keep_running() || touch_dashboard::is_open(window.app_handle()) => {
                     api.prevent_close();
+                    if !tray::keep_running() {
+                        touch_dashboard::stays_alone(window.app_handle());
+                    }
                     let _ = tray::ensure(window.app_handle());
                     let _ = window.hide();
                     if let Some(main) = window.app_handle().get_webview_window("main") {
@@ -280,7 +301,7 @@ pub fn run() {
                 _ => {}
             }
         })
-        .invoke_handler(owner_gate(tauri::generate_handler![
+        .invoke_handler(window_gate(owner_gate(tauri::generate_handler![
             autoclicker::autoclicker_start,
             autoclicker::autoclicker_stop,
             autoclicker::autoclicker_configure,
@@ -303,6 +324,17 @@ pub fn run() {
             taskbar::taskbar_open_notification_settings,
             boot::bootstrap_app,
             boot::feature_readiness,
+            touch_dashboard::touch_dashboard_status,
+            touch_dashboard::touch_dashboard_open,
+            touch_dashboard::touch_dashboard_close,
+            touch_dashboard::touch_dashboard_feed,
+            touch_dashboard::touch_dashboard_set_mode,
+            touch_dashboard::touch_dashboard_drawn,
+            touch_dashboard::touch_dashboard_put_away,
+            touch_dashboard::touch_dashboard_set_screen,
+            touch_dashboard::touch_dashboard_set_startup,
+            touch_dashboard::touch_dashboard_touch_settings,
+            touch_dashboard::touch_dashboard_choose,
             subtitle_translator::subtitle_translator_status,
             subtitle_translator::subtitle_translator_choose_video,
             subtitle_translator::subtitle_translator_import,
@@ -693,7 +725,7 @@ pub fn run() {
             game_saves::commands::game_saves_sync_import,
             game_saves::commands::game_saves_cancel,
             game_saves::covers::game_saves_covers
-        ]))
+        ])))
         .build(context())
         .expect("error while building the application");
     app.run(move |app, event| {
