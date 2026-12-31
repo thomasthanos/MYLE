@@ -39,7 +39,7 @@ pub(crate) fn in_sight(window: &WebviewWindow, seen: bool) {
     if seen {
         if RESTING.swap(false, Ordering::SeqCst) {
             crate::webview_memory::rest(window, false);
-            window.state::<Dashboard>().say_now();
+            window.state::<Dashboard>().feed.say_now();
         }
         return;
     }

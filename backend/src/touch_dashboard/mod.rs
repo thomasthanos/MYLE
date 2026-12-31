@@ -3,8 +3,10 @@
 //! `docs/plans/touch-dashboard.md`.
 mod cursor;
 mod environment;
+mod feed;
 mod fingers;
 mod guard;
+mod haste;
 mod life;
 mod screens;
 mod stay;
@@ -12,24 +14,20 @@ mod store;
 mod trace;
 mod window;
 
+pub(crate) use feed::*;
 pub(crate) use life::{begin, reopen_argument};
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
+use std::time::Duration;
 use serde::Serialize;
-use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
-use myle_sensors::{Sampler, Snapshot};
 
 pub(crate) const LABEL: &str = "touch-dashboard";
 /// The windows that ask which screen it is, with their number at the end.
 const CHOICE: &str = "touch-dashboard-choice-";
 /// Tells MYLE's main window that the dashboard opened, closed, or went out of sight.
 const CHANGED: &str = "touch-dashboard-changed";
-const EVERY: Duration = Duration::from_secs(1);
-/// The processor's load needs two points in time: the first one comes sooner.
-const FIRST: Duration = Duration::from_millis(300);
 
 /// Which of these commands each window may use.
 const FROM_MAIN: &[&str] = &[
@@ -42,6 +40,8 @@ const FROM_MAIN: &[&str] = &[
 ];
 const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_feed",
+    "touch_dashboard_show",
+    "touch_dashboard_history",
     "touch_dashboard_set_mode",
     "touch_dashboard_drawn",
     "touch_dashboard_put_away",
@@ -69,24 +69,14 @@ pub(crate) struct Dashboard {
     asked: Mutex<Vec<String>>,
     /// How often it was called while it was open: the page answers with a blink.
     called: AtomicU32,
-    /// The readings on their way to the page. They stop when this is dropped,
-    /// and one is sent at once when it is spoken to.
-    feed: Mutex<Option<mpsc::Sender<()>>>,
+    feed: feed::Feed,
     /// The main window was closed, and MYLE stays for the dashboard alone.
     alone: AtomicBool,
 }
 impl Dashboard {
-    fn say_now(&self) {
-        if let Some(feed) = self.feed.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            let _ = feed.send(());
-        }
-    }
     fn call(&self) {
         self.called.fetch_add(1, Ordering::SeqCst);
-        self.say_now();
-    }
-    fn feed_from(&self, feed: Option<mpsc::Sender<()>>) {
-        *self.feed.lock().unwrap_or_else(|p| p.into_inner()) = feed;
+        self.feed.say_now();
     }
 }
 
@@ -122,7 +112,7 @@ pub(crate) fn window_event(window: &tauri::Window, event: &WindowEvent) {
 /// The window is gone. If MYLE stayed only for it, MYLE goes as well.
 fn closed(app: &AppHandle) {
     let state = app.state::<Dashboard>();
-    state.feed_from(None);
+    state.feed.end();
     let _ = app.emit_to("main", CHANGED, ());
     let main_shows = app.get_webview_window("main").is_some_and(|main| main.is_visible().unwrap_or(false));
     match next(state.alone.swap(false, Ordering::SeqCst), crate::tray::keep_running(), main_shows) {
@@ -253,75 +243,11 @@ pub(crate) fn touch_dashboard_close(app: AppHandle) {
     close(&app);
 }
 
-/// Once a second, and whenever something of it changes.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Reading {
-    #[serde(flatten)]
-    sensors: Snapshot,
-    editing: bool,
-    took_focus: bool,
-    called: u32,
-    trial: Option<trace::Trial>,
-}
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Begin {
-    /// On a touch screen, beside a game; otherwise an ordinary window.
-    on_panel: bool,
-    /// A debug build: the page shows what the trials need.
-    trial: bool,
-}
-/// The page is there (again) and wants to be told. A page that was loaded anew takes the place of the one before.
-#[tauri::command]
-pub(crate) fn touch_dashboard_feed(app: AppHandle, state: State<'_, Dashboard>, feed: Channel<Reading>) -> Result<Begin, String> {
-    let (tell, told) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("touch-readings".into())
-        .spawn(move || read(&app, &feed, &told))
-        .map_err(|error| error.to_string())?;
-    state.feed_from(Some(tell));
-    trace::begin();
-    Ok(Begin { on_panel: guard::installed(), trial: cfg!(debug_assertions) })
-}
-fn read(app: &AppHandle, feed: &Channel<Reading>, told: &mpsc::Receiver<()>) {
-    let mut sampler = Sampler::default();
-    let mut wait = FIRST;
-    let mut last = Instant::now();
-    loop {
-        // Nobody looks: nothing is measured until somebody does.
-        if life::resting() && told.recv().is_err() {
-            return;
-        }
-        // After a rest, or a sleep of the PC, a load since the last reading would say nothing.
-        if last.elapsed() > EVERY * 3 {
-            sampler = Sampler::default();
-            wait = FIRST;
-        }
-        last = Instant::now();
-        // Signing out closes it at once; this is for a verdict that ran out while it was open.
-        if !owner(app) {
-            return close(app);
-        }
-        let reading = Reading {
-            sensors: sampler.sample(),
-            editing: guard::editing(),
-            took_focus: guard::took_focus(),
-            called: app.state::<Dashboard>().called.load(Ordering::SeqCst),
-            trial: trace::trial(),
-        };
-        if feed.send(reading).is_err() || matches!(told.recv_timeout(wait), Err(mpsc::RecvTimeoutError::Disconnected)) {
-            return;
-        }
-        wait = EVERY;
-    }
-}
-
 /// Edit: the dashboard takes the keyboard, and the game waits.
 #[tauri::command(async)]
 pub(crate) fn touch_dashboard_set_mode(window: WebviewWindow, state: State<'_, Dashboard>, edit: bool) -> Result<(), String> {
     guard::set_edit(&window, edit)?;
-    state.say_now();
+    state.feed.say_now();
     Ok(())
 }
 /// The page has drawn its answer to a touch.

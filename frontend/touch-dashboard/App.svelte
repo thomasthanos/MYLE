@@ -7,57 +7,62 @@
   import Minus from "@lucide/svelte/icons/minus";
   import X from "@lucide/svelte/icons/x";
   import { errorMessage } from "../lib/errors";
-  import { formatBytes } from "../lib/format";
-  import { dashboard, type Begin, type Reading } from "./api";
+  import { dashboard, type Begin, type Kind, type Now } from "./api";
+  import { level, line, text } from "./readings";
+  import Sensors from "./Sensors.svelte";
   import Slide from "./Slide.svelte";
   import { leaveFocus } from "./touch";
   import Trial from "./Trial.svelte";
 
+  /** What each view shows, and MYLE therefore reads. */
+  const VIEWS: Record<"Home" | "Sensors", Kind[]> = {
+    Home: ["cpu", "gpu", "memory"],
+    Sensors: ["cpu", "memory", "gpu", "disk", "volume", "network"],
+  };
+  let view = $state<keyof typeof VIEWS>("Home");
   let begin = $state.raw<Begin>();
-  let reading = $state.raw<Reading>();
+  let now = $state.raw<Now>();
   let problem = $state("");
   let taps = $state(0);
   let volume = $state(100);
 
   /** An ordinary window always has the keyboard. */
-  const editing = $derived(begin?.onPanel === false || reading?.editing === true);
+  const editing = $derived(begin?.onPanel === false || now?.editing === true);
   /** How often it was called when the page began: only what comes after that is answered. */
   let calledBefore = $state<number>();
-  const calls = $derived(reading && calledBefore !== undefined ? reading.called - calledBefore : 0);
-  const percent = (value: number | null | undefined) => (value == null ? "–" : `${Math.round(value)}%`);
+  const calls = $derived(now && calledBefore !== undefined ? now.called - calledBefore : 0);
   const cards = $derived.by(() => {
-    const { cpu, memory, gpu } = reading ?? {};
-    const vram = gpu?.memory;
+    const main = (kind: Kind) => now?.devices.find((device) => device.kind === kind && device.main);
+    const cpu = main("cpu"), gpu = main("gpu"), memory = main("memory");
+    const full = level(memory);
     return [
-      { icon: Cpu, title: "CPU", value: percent(cpu), level: cpu, detail: "" },
-      {
-        icon: Gpu, title: gpu?.name ?? "GPU", value: percent(gpu?.load), level: gpu?.load,
-        detail: [gpu?.temperature != null && `${Math.round(gpu.temperature)}°`, vram && `${formatBytes(vram.used)} of ${formatBytes(vram.total)}`].filter(Boolean).join(" · "),
-      },
-      {
-        icon: MemoryStick, title: "RAM", value: memory ? percent((memory.used / memory.total) * 100) : "–", level: memory ? (memory.used / memory.total) * 100 : null,
-        detail: memory ? `${formatBytes(memory.used)} of ${formatBytes(memory.total)}` : "",
-      },
+      { icon: Cpu, title: "CPU", value: text(cpu, "load"), level: level(cpu), details: [line(cpu, ["temperature", "clock", "power"])] },
+      { icon: Gpu, title: gpu?.name ?? "GPU", value: text(gpu, "load"), level: level(gpu), details: [line(gpu, ["temperature", "power", "fan"]), line(gpu, ["used"])] },
+      { icon: MemoryStick, title: "RAM", value: full === undefined ? "–" : `${Math.round(full)}%`, level: full, details: [line(memory, ["used"])] },
     ];
   });
 
   async function start() {
     problem = "";
     try {
-      begin = await dashboard.feed((next) => {
+      begin = await dashboard.feed(VIEWS[view], (next) => {
         calledBefore ??= next.called;
-        reading = next;
+        now = next;
       });
     } catch (error) {
       problem = errorMessage(error);
     }
   }
-  async function leave(way: () => Promise<void>) {
+  async function attempt(what: () => Promise<void>) {
     try {
-      await way();
+      await what();
     } catch (error) {
       problem = errorMessage(error);
     }
+  }
+  function turnTo(next: keyof typeof VIEWS) {
+    view = next;
+    void attempt(() => dashboard.show(VIEWS[next]));
   }
   /** How soon a touch shows: told once the picture after it is there. */
   function touched() {
@@ -73,40 +78,49 @@
 <svelte:document onpointerdown={touched} />
 
 <main>
-  <section class="readings" aria-label="Readings">
-    {#each cards as card, index (index)}
-      <article class="glass">
-        <h2><card.icon size={22} aria-hidden="true" /> {card.title}</h2>
-        <strong>{card.value}</strong>
-        <div class="bar" aria-hidden="true"><i style:transform={`scaleX(${(card.level ?? 0) / 100})`}></i></div>
-        <p>{card.detail}</p>
-      </article>
-    {/each}
-  </section>
+  {#if view === "Sensors"}
+    <Sensors devices={now?.devices ?? []} />
+  {:else}
+    <div class="home">
+      <section class="readings" aria-label="Readings">
+        {#each cards as card, index (index)}
+          <article class="glass">
+            <h2><card.icon size={22} aria-hidden="true" /> {card.title}</h2>
+            <strong>{card.value}</strong>
+            <div class="bar" aria-hidden="true"><i style:transform={`scaleX(${(card.level ?? 0) / 100})`}></i></div>
+            {#each card.details as detail, at (at)}<p>{detail}</p>{/each}
+          </article>
+        {/each}
+      </section>
 
-  <section class="controls" aria-label="Try it">
-    <button class="btn tap" onclick={() => taps++}>
-      <strong>{taps}</strong>
-      {taps === 1 ? "tap" : "taps"}
-    </button>
-    <Slide label="Drag me" min={0} max={200} rest={100} bind:value={volume} />
-  </section>
+      <section class="controls" aria-label="Try it">
+        <button class="btn tap" onclick={() => taps++}>
+          <strong>{taps}</strong>
+          {taps === 1 ? "tap" : "taps"}
+        </button>
+        <Slide label="Drag me" min={0} max={200} rest={100} bind:value={volume} />
+      </section>
 
-  {#if begin?.trial && reading?.trial}
-    <Trial trial={reading.trial} {editing} onPanel={begin.onPanel} onproblem={(text) => { problem = text; }} />
+      {#if begin?.trial && now?.trial}
+        <Trial trial={now.trial} {editing} onPanel={begin.onPanel} onproblem={(text) => { problem = text; }} />
+      {/if}
+    </div>
   {/if}
 
   <footer>
+    {#each Object.keys(VIEWS) as (keyof typeof VIEWS)[] as name (name)}
+      <button class="btn" class:primary={view === name} aria-pressed={view === name} onclick={() => turnTo(name)}>{name}</button>
+    {/each}
     {#if problem}
       <p class="problem" role="alert">{problem}</p>
       {#if !begin}<button class="btn" onclick={start}>Try again</button>{/if}
-    {:else if reading?.tookFocus}
+    {:else if now?.tookFocus}
       <p class="problem" role="alert">A touch took the keyboard from your game.</p>
     {:else}
       <p>{begin?.onPanel && editing ? "Typing. The game waits." : ""}</p>
     {/if}
-    <button class="btn leave" aria-label="Put the dashboard away" onclick={() => leave(dashboard.putAway)}><Minus size={28} /></button>
-    <button class="btn leave close" aria-label="Close the dashboard" onclick={() => leave(dashboard.close)}><X size={28} /></button>
+    <button class="btn leave" aria-label="Put the dashboard away" onclick={() => attempt(dashboard.putAway)}><Minus size={28} /></button>
+    <button class="btn leave close" aria-label="Close the dashboard" onclick={() => attempt(dashboard.close)}><X size={28} /></button>
   </footer>
 </main>
 {#key calls}
@@ -114,7 +128,9 @@
 {/key}
 
 <style>
-  main { display: grid; grid-template-rows: auto 1fr auto auto; gap: var(--gap); height: 100%; padding: var(--gap); background: var(--shell-fill); }
+  main { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--gap); height: 100%; padding: var(--gap); background: var(--shell-fill); }
+
+  .home { display: grid; grid-template-rows: auto 1fr auto; gap: var(--gap); min-height: 0; }
 
   .readings { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); }
 
@@ -128,7 +144,7 @@
 
   .bar i { display: block; height: 100%; background: var(--accent); transform-origin: left; }
 
-  article p { min-height: 1.5em; color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  article p { min-height: 1.5em; overflow: hidden; color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 
   .controls { display: grid; grid-template-columns: 1fr 2fr; gap: var(--gap); min-height: 96px; }
 

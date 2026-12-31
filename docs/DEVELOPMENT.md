@@ -104,6 +104,8 @@ scripts/
   sign.ps1                    exe signing (release.yml)
   smoke-test-setup.ps1        silent install and update, then interactive uninstall (CI)
   verify-install.ps1          checks one install, or with -Removed an uninstall
+  compare-readings.ps1        the Touch Dashboard's readings against nvidia-smi and Windows' counters
+  measure-dashboard.ps1       what the Touch Dashboard costs while it is open
   check-site.mjs              checks site/ (files, links, headers, stale references)
   android-sdk.mjs             one compileSdk for every Android plugin (mobile.yml)
   mobile-feeds.mjs            sidestore.json and mobile-latest.json for R2

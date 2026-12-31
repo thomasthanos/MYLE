@@ -1,71 +1,42 @@
-//! What the PC is doing right now, read without administrator rights. A
-//! reading that Windows or a driver does not give is `None`: never 0, never
-//! a guess.
+//! What the PC is doing right now, read without administrator rights.
+//!
+//! Nothing is read until somebody looks (`Sensors::want`), and a number that
+//! Windows or a driver does not give is never a 0 or a guess: the page gets a
+//! word for why it is missing. How each one compares to a known tool is what
+//! `scripts/compare-readings.ps1` measures.
+mod board;
+mod counters;
 mod cpu;
+mod device;
+mod disk;
 mod gpu;
 mod memory;
-mod source;
+mod model;
+mod network;
+mod rate;
+mod threads;
+mod volume;
 
-use serde::Serialize;
-use source::Source;
+pub use board::{Moment, Shown};
+pub use model::{Device, Kind, Metric, Reading, Reason, State, What};
+pub use threads::Sensors;
 
-pub use gpu::Gpu;
-pub use memory::Memory;
+use std::time::Duration;
+use threads::Spec;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Snapshot {
-    /// Percent of the whole processor, as Task Manager counts it.
-    pub cpu: Option<f32>,
-    pub memory: Option<Memory>,
-    /// The graphics card with the most memory of its own.
-    pub gpu: Option<Gpu>,
-}
-
-/// Keeps the counters open between readings. Each source fails and recovers
-/// by itself, so one that is gone leaves the others alone.
-#[derive(Default)]
-pub struct Sampler {
-    cpu: Source<cpu::Counter>,
-    gpu: Source<gpu::Card>,
-}
-
-impl Sampler {
-    /// The processor's load is measured since the last call, so the first
-    /// one has none.
-    pub fn sample(&mut self) -> Snapshot {
-        Snapshot {
-            cpu: self.cpu.read(cpu::Counter::open, cpu::Counter::read).flatten(),
-            memory: memory::read(),
-            gpu: self.gpu.read(gpu::Card::open, gpu::Card::read),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn windows_gives_the_processor_and_the_memory() {
-        let mut sampler = Sampler::default();
-        assert_eq!(sampler.sample().cpu, None, "a load needs two points in time");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let snapshot = sampler.sample();
-        assert!(snapshot.cpu.is_some_and(|cpu| (0.0..=100.0).contains(&cpu)), "{snapshot:?}");
-        assert!(snapshot.memory.is_some_and(|memory| memory.used > 0 && memory.used < memory.total), "{snapshot:?}");
-    }
-
-    /// Prints what this PC gives, to be held against Task Manager and `nvidia-smi`.
-    #[test]
-    #[ignore = "for looking at the readings of a real PC"]
-    fn what_this_pc_gives() {
-        let mut sampler = Sampler::default();
-        for _ in 0..5 {
-            let started = std::time::Instant::now();
-            let snapshot = sampler.sample();
-            println!("{:?} in {:?}", snapshot, started.elapsed());
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
-    }
+fn sources() -> Vec<Spec> {
+    let same = |pace: Duration| pace;
+    let slow = |pace: Duration| pace.max(Duration::from_secs(5));
+    let seldom = |_: Duration| Duration::from_secs(30);
+    vec![
+        Spec { name: "load", kind: Kind::Cpu, every: same, looks: cpu::LOOKS, open: Box::new(cpu::Load::open) },
+        Spec { name: "speed", kind: Kind::Cpu, every: same, looks: 1, open: Box::new(cpu::Speed::open) },
+        Spec { name: "memory", kind: Kind::Memory, every: same, looks: 1, open: Box::new(memory::Memory::open) },
+        Spec { name: "nvidia", kind: Kind::Gpu, every: same, looks: 1, open: Box::new(gpu::nvml::Nvidia::open) },
+        Spec { name: "adapters", kind: Kind::Gpu, every: same, looks: 1, open: Box::new(gpu::kernel::Adapters::open) },
+        Spec { name: "activity", kind: Kind::Disk, every: same, looks: 1, open: Box::new(disk::Activity::open) },
+        Spec { name: "health", kind: Kind::Disk, every: slow, looks: 1, open: Box::new(disk::Health::open) },
+        Spec { name: "space", kind: Kind::Volume, every: seldom, looks: 1, open: Box::new(volume::Volumes::open) },
+        Spec { name: "network", kind: Kind::Network, every: same, looks: 1, open: Box::new(network::Network::open) },
+    ]
 }

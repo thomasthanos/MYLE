@@ -328,6 +328,8 @@ pub fn run() {
             touch_dashboard::touch_dashboard_open,
             touch_dashboard::touch_dashboard_close,
             touch_dashboard::touch_dashboard_feed,
+            touch_dashboard::touch_dashboard_show,
+            touch_dashboard::touch_dashboard_history,
             touch_dashboard::touch_dashboard_set_mode,
             touch_dashboard::touch_dashboard_drawn,
             touch_dashboard::touch_dashboard_put_away,

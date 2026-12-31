@@ -10,6 +10,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::ProcessFailedEventHandler;
 use windows_sys::Win32::Foundation::HWND;
 use super::screens::{self, Pick, Screen};
+use super::haste::Haste;
 use super::{CHOICE, Dashboard, LABEL, environment, guard, life, owner, store};
 
 const PAGE: &str = "touch-dashboard.html";
@@ -60,6 +61,7 @@ fn build(app: &AppHandle, label: &str, page: String, title: &str, on_panel: bool
     let main = app.get_webview_window("main").ok_or("MYLE's main window is not there.")?;
     let home = main.url().map_err(text)?.origin();
     let environment = environment::with_host_input(&main)?;
+    let _until_it_is_made = Haste::begin();
     // The page's own background, so nothing changes colour when it comes (`--bg-0` in tokens.css).
     let background = if crate::game_saves::notice::theme() == "navy" { Color(20, 24, 32, 255) } else { Color(18, 18, 20, 255) };
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))

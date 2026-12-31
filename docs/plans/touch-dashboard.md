@@ -305,7 +305,7 @@
 
 | Ένδειξη | Τι ακριβώς | Συμφωνεί με | Ανοχή |
 |---|---|---|---|
-| CPU usage | `% Processor Utility`, το ίδιο που δείχνει το Task Manager | Task Manager | ±3 μονάδες |
+| CPU usage | Ο χρόνος που οι πυρήνες είχαν δουλειά, όπως το Task Manager από τα Windows 11 24H2. Πριν έδειχνε `% Processor Utility`, που μετράει και την ταχύτητα και βγαίνει μεγαλύτερο **[Μ]** | Task Manager | ±3 μονάδες |
 | CPU θερμοκρασία | Package, και χωριστά ο πιο ζεστός πυρήνας | Παλιό Touch ως Administrator (LHM) | ±2° |
 | GPU usage | NVML, μέσος όρος του δευτερολέπτου | NVIDIA overlay και `nvidia-smi`. Το Task Manager μετράει αλλιώς και μπορεί να διαφέρει | ±3 μονάδες |
 | GPU θερμοκρασία | NVML | `nvidia-smi` | ±1° |
@@ -325,8 +325,8 @@
 
 | Κατηγορία | Σήμερα | Νέα πηγή, σε Rust | Στο PC σου [Μ] | Έγκριση |
 |---|---|---|---|---|
-| CPU χρήση, συχνότητα | LHM | PDH, ανά πυρήνα `NtQuerySystemInformation` | 11,3%, ≈ 5,0 GHz | Όχι |
-| CPU ισχύς | Δεν φαινόταν | PDH `Energy Meter` | 55,4 W | Όχι |
+| CPU χρήση, συχνότητα | LHM | `NtQuerySystemInformation` ανά πυρήνα, συχνότητα από PDH | 11,3%, ≈ 5,0 GHz | Όχι |
+| CPU ισχύς | Δεν φαινόταν | Ο μετρητής του επεξεργαστή (EMI). Ο ίδιος μέσω PDH ήθελε 8 έως 50 ms **[Μ]** | 55,4 W | Όχι |
 | **CPU θερμοκρασία** | LHM, μόνο ως Administrator | MSR `0x1B1`, `0x19C`, `0x1A2` με το module `IntelMSR` | Κλειστό χωρίς έγκριση | **Ναι** |
 | GPU NVIDIA | LHM | `nvml.dll` του driver | 25%, 36°, 52,6 W, ανεμιστήρας 30% | Όχι |
 | GPU στροφές σε RPM, και κάθε άλλη GPU | LHM | D3DKMT | RTX: 1000 RPM. UHD 770: δεν δίνει θερμοκρασία | Όχι |
@@ -508,7 +508,8 @@ Script `scripts/measure-dashboard.ps1`, περίπου ένα λεπτό. Μία
 ```
 backend/sensors/                  νέο crate myle-sensors, χωρίς Tauri
   src/lib.rs, model.rs            Reading, Device, State, Reason
-  src/sampler.rs                  ένα thread, ρυθμοί, backoff, μόνο όσα ζητούνται
+  src/threads.rs                  ένα thread ανά πηγή, ρυθμοί, backoff, μόνο όσα ζητούνται
+  src/board.rs                    τελευταίες τιμές, ηλικία, ιστορικό 5 λεπτών
   src/cpu.rs, memory.rs, disk.rs, volume.rs, network.rs
   src/gpu/{mod,nvml,kernel}.rs
   src/bin/myle-sensors.rs         το service
@@ -519,6 +520,7 @@ backend/src/touch_dashboard/
   environment.rs, guard.rs        host input, focus, κέρσορας
   model.rs, store.rs, profiles.rs layouts, αποθήκευση, παιχνίδια
   feed.rs                         ροή προς τη σελίδα, ιστορικό 5 λεπτών
+  haste.rs                        κανονική προτεραιότητα στη σελίδα όσο ανοίγει
   sensors.rs                      εγκατάσταση, εκκίνηση και αφαίρεση του MYLE Sensors
   discord/{mod,rpc,voice,channels,messages,volumes,secrets}.rs
   microphone.rs                   στάθμη μικροφώνου

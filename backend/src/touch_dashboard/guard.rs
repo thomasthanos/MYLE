@@ -235,7 +235,7 @@ impl Guard {
         self.focus_moved();
         trace::edit(false);
         self.refresh();
-        self.window.state::<Dashboard>().say_now();
+        self.window.state::<Dashboard>().feed.say_now();
     }
 
     /// Five more minutes from here.
