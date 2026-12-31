@@ -112,9 +112,9 @@ jobs:
       # of their own, which hold the secret only while they run
       # (scripts/sign.ps1 writes it to a temporary file and deletes it).
       #
-      # 1. The app and its uninstaller. Also downloads and verifies the pinned
-      # Ludusavi runtime for Game Saves (scripts/bootstrap-game-saves.ps1).
-      - name: Build the app and the uninstaller
+      # 1. The app, its uninstaller and MYLE Sensors. Also downloads and verifies the
+      # pinned Ludusavi runtime for Game Saves (scripts/bootstrap-game-saves.ps1).
+      - name: Build the app, the uninstaller and MYLE Sensors
         shell: pwsh
         run: |
           if ($env:HAS_CERT -ne 'true') {
@@ -123,15 +123,16 @@ jobs:
           # Windows PowerShell, as `npm run build` runs it.
           powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-setup.ps1 -Phase binaries
 
-      - name: Sign the app and the uninstaller
+      # MYLE installs MYLE Sensors only if this has signed it.
+      - name: Sign the app, the uninstaller and MYLE Sensors
         if: env.HAS_CERT == 'true'
         shell: pwsh
         env:
           CERT_B64: ${{ secrets.WIN_CSC_LINK }}
           CERT_PASS: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: ./scripts/sign.ps1 -Path backend/target/release/MYLE.exe, backend/target/release/uninstall.exe
+        run: ./scripts/sign.ps1 -Path backend/target/release/MYLE.exe, backend/target/release/uninstall.exe, backend/target/release/myle-sensors.exe
 
-      # 2. The setup that carries both (backend/installer).
+      # 2. The setup that carries them (backend/installer).
       - name: Build the setup
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-setup.ps1 -Phase setup
@@ -163,7 +164,7 @@ jobs:
             $pinned = [regex]::Matches((Get-Content backend/src/updater/stage.rs -Raw), 'RELEASE_SIGNERS: &\[&str\] = &\[([^\]]*)\]')[0].Groups[1].Value
             $accepted = [regex]::Matches($pinned, '"([0-9A-Fa-f]{40})"') | ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() }
             if (-not $accepted) { throw "RELEASE_SIGNERS was not found in backend/src/updater/stage.rs" }
-            # The app and uninstaller inside the payload were signed before
+            # The programs inside the payload were signed before
             # packing; the setup itself is checked here. MYLE's certificate is
             # its own, so Windows reports UnknownError (an untrusted root) for
             # an intact signature: what matters is the hash and the signer.

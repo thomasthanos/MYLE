@@ -1,18 +1,20 @@
 <script lang="ts">
   /* What can be chosen. Every choice counts at once; the bar takes the last one back. */
   import type { Device, Options } from "./api";
+  import type { Approval } from "./approval.svelte";
   import Choice from "./Choice.svelte";
   import { LAYOUT_NAMES, places, size, type Grid } from "./grid";
   import { DARKEST, DEFAULTS, LAYOUT_LABELS, PACES, TEXT_SIZES, layoutOf, textOf } from "./options";
   import Slide from "./Slide.svelte";
   import { IN_SHORT, missing, type Shown } from "./voice/model";
 
-  let { options, cards, grid, discord, onconnect, onchange }: {
+  let { options, cards, grid, discord, approval, onconnect, onchange }: {
     options: Options;
     /** The graphics cards of this PC, the one with the most memory first. */
     cards: Device[];
     grid: Grid;
     discord: Shown;
+    approval: Approval;
     /** Whatever Discord is missing. */
     onconnect: () => void;
     onchange: (change: Partial<Options>) => void;
@@ -20,6 +22,8 @@
 
   const layout = $derived(layoutOf(options));
   const { columns, rows } = $derived(size(grid));
+  /** Where there is nothing to be turned on. */
+  const NONE: Partial<Record<string, string>> = { driverMissing: "PawnIO is missing", notSupported: "Not supported" };
 </script>
 
 <!-- On a screen that is not high enough for all of it, it moves up and down. -->
@@ -44,6 +48,10 @@
     {/if}
     <div><span>Discord</span><b>{IN_SHORT[discord.standing]}</b>{#if missing(discord).button}<button class="btn" onclick={onconnect}>{missing(discord).button}</button>{/if}</div>
     <div><span>Keep volumes when closed</span><Choice label="Keep volumes when the dashboard is closed" value={options.keep} options={[{ value: true, label: "On" }, { value: false, label: "Off" }]} onchoose={(keep) => onchange({ keep })} /></div>
+    <div><span>All temperatures</span>
+      {#if approval.why === "needsApproval"}<b>{approval.asking ? "Windows is asking you" : "Need one approval"}</b><button class="btn" disabled={approval.asking} onclick={approval.approve}>Turn on</button>
+      {:else if NONE[approval.why ?? ""]}<b>{NONE[approval.why ?? ""]}</b>
+      {:else}<Choice label="All temperatures" value={approval.on} options={[{ value: true, label: "On" }, { value: false, label: "Off" }]} onchoose={approval.use} />{/if}</div>
     <div class="wide"><span>Darker screen</span><Slide label="Darker screen" min={0} max={DARKEST} bind:value={() => options.dim, (dim) => onchange({ dim })}><strong>{options.dim ? `${options.dim}%` : "Off"}</strong></Slide>
       <button class="btn" onclick={() => onchange(DEFAULTS)}>Reset all</button></div>
   </div>
@@ -80,5 +88,12 @@
 
   @media (width < 760px) {
     .rows { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* On the 7" screen everything is in sight at once: the names of the layouts stand beside their pictures. */
+  @media (height < 700px) and (width >= 960px) {
+    section { grid-template-rows: minmax(72px, 1fr) auto; }
+
+    .layouts .btn { flex-direction: row; gap: 14px; }
   }
 </style>

@@ -1,7 +1,7 @@
 //! Asking a device of the PC something, by the way its driver offers.
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW};
-use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::core::GUID;
@@ -40,6 +40,10 @@ impl Open {
     }
     pub(crate) fn to_read(path: &str) -> Option<Self> {
         Self::with(path, GENERIC_READ)
+    }
+    /// Some drivers answer only whoever could also write, whatever is asked. Windows gives that to administrators.
+    pub(crate) fn as_administrator(path: &str) -> Option<Self> {
+        Self::with(path, GENERIC_READ | GENERIC_WRITE)
     }
     fn with(path: &str, access: u32) -> Option<Self> {
         let path: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();

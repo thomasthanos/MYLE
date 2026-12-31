@@ -293,16 +293,17 @@ fn machine_script() -> String {
 /// Runs `script` in Windows PowerShell as administrator, hidden, and waits for
 /// it: its exit code, or `None` when the user declined the prompt.
 fn run_elevated_powershell(script: &str) -> Result<Option<u32>, String> {
+    let parameters = format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {}", encoded_command(script));
+    run_elevated(&windows_powershell(), &parameters)
+}
+
+/// The same for any program.
+pub fn run_elevated(program: &std::path::Path, parameters: &str) -> Result<Option<u32>, String> {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    let parameters = wide(format!(
-        "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {}",
-        encoded_command(script)
-    ));
-    let program = wide(windows_powershell());
-    let verb = wide("runas");
+    let (verb, program, parameters) = (wide("runas"), wide(program), wide(parameters));
     // SAFETY: zero is a valid empty value for every field of this plain struct.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -329,7 +330,7 @@ fn run_elevated_powershell(script: &str) -> Result<Option<u32>, String> {
         let read = GetExitCodeProcess(info.hProcess, &mut code) != 0;
         CloseHandle(info.hProcess);
         if !finished || !read {
-            return Err("Changing the trusted certificates took too long.".into());
+            return Err("What an administrator was asked for took too long.".into());
         }
         Ok(Some(code))
     }

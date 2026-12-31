@@ -17,6 +17,7 @@ mod product;
 mod publisher;
 mod registry;
 mod relocate;
+mod sensors;
 mod shell;
 #[path = "../../src/shell_identity.rs"]
 mod shell_identity;
@@ -161,6 +162,9 @@ fn silent_install(payload: &'static [u8], cli: &Cli) -> i32 {
 }
 
 pub fn uninstall_main() -> i32 {
+    if let Some(code) = sensors::run_from_args() {
+        return code;
+    }
     let cli = cli::parse(std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()));
     // Read before the closure: `cli.parent` is moved out of `cli` further
     // down, which a closure holding `&cli` would make impossible.

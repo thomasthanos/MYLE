@@ -14,6 +14,7 @@ mod demo;
 mod feed;
 mod install;
 mod stage;
+pub(crate) use stage::read_own;
 pub(crate) mod state;
 
 pub(crate) use install::{installed_copy, installed_exe, sweep_leftovers_later};

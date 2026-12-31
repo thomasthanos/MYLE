@@ -4,8 +4,8 @@ import { channel } from "../lib/ipc";
 
 /** The parts of the PC. Only the ones the page shows are read. */
 export type Kind = "cpu" | "memory" | "gpu" | "disk" | "volume" | "network";
-/** Why there is no number: not yet, it was unplugged, it has no such thing, only an administrator gets it, asking would wake it up, … */
-export type Reason = "waiting" | "disconnected" | "notSupported" | "needsApproval" | "asleep" | "driverMissing" | "failed";
+/** Why there is no number: not yet, it was unplugged, it has no such thing, only an administrator gets it, the user turned it off, asking would wake it up, … */
+export type Reason = "waiting" | "disconnected" | "notSupported" | "needsApproval" | "turnedOff" | "asleep" | "driverMissing" | "failed";
 /** `value` is there only when it is known; `state` only when it is not from just now. */
 export interface Reading { value?: number; peak?: number; state?: "stale" | Reason }
 export interface Device {
@@ -18,7 +18,7 @@ export interface Device {
   limit?: number;
   /** The one that stands for its kind. */
   main: boolean;
-  /** `load` in %, `clock` in MHz, `power` in W, `temperature` in °C, `fan` in rpm, `used` and `total` in bytes, `read`, `write`, `down` and `up` per second, `wear` in %. Parts have a number: `load.1` is a core. */
+  /** `load` in %, `clock` in MHz, `power` in W, `temperature` in °C, `fan` in rpm, `used` and `total` in bytes, `read`, `write`, `down` and `up` per second, `wear` in %. Parts have a number: `load.1` is a core, `temperature.1` the hottest of them. */
   readings: Record<string, Reading>;
 }
 /** What the touches did so far, in debug builds. Times in milliseconds. */
@@ -72,6 +72,9 @@ export const dashboard = {
   /** The last five minutes of one reading, the oldest first. */
   history: (kind: Kind, device: string, metric: string) => invoke<Moment[]>("touch_dashboard_history", { kind, device, metric }),
   setOptions: (options: Options) => invoke<void>("touch_dashboard_set_options", { options }),
+  /** Windows asks for an approval, once: what it tells only an administrator, how hot the processor is. */
+  approve: () => invoke<void>("touch_dashboard_sensors_approve"),
+  useTemperatures: (on: boolean) => invoke<void>("touch_dashboard_sensors_use", { on }),
   setMode: (edit: boolean) => invoke<void>("touch_dashboard_set_mode", { edit }),
   drawn: () => invoke<void>("touch_dashboard_drawn"),
   /** Out of sight until it is called again from MYLE. */

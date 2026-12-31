@@ -33,6 +33,8 @@
       "resources/spicetify/placeholder-theme/color.ini": "spicetify/placeholder-theme/color.ini",
       "resources/spicetify/placeholder-theme/user.css": "spicetify/placeholder-theme/user.css",
       "resources/spicetify/MIT-NOTICE.txt": "spicetify/MIT-NOTICE.txt",
+      "sensors/modules/NOTICE.txt": "sensors/NOTICE.txt",
+      "sensors/modules/COPYING.LIB": "sensors/COPYING.LIB",
       "../extension/manifest.json": "extension/manifest.json",
       "../extension/psl.js": "extension/psl.js",
       "../extension/background.js": "extension/background.js",

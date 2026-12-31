@@ -1,0 +1,15 @@
+MYLE Sensors contains one program that is not MYLE's own, unaltered:
+
+  IntelMSR.bin, "PawnIO Modules - Modules for various hardware to be used with PawnIO"
+  Copyright (C) 2025 namazso
+  Licence: GNU Lesser General Public License, version 2.1 or later (COPYING.LIB)
+  Source: https://github.com/namazso/PawnIO.Modules, IntelMSR.p
+
+It is signed by its author and is run by their driver PawnIO, which has to be
+there already: MYLE does not bring it along, change it or remove it. MYLE
+Sensors hands the module to the driver as it is, so another version of it that
+the driver takes can stand in its place.
+
+This is the version that came with LibreHardwareMonitorLib 0.9.6. It can read
+a few registers of the processor and has no way to write to one.
+SHA-256: ed41a0d0de082f4668a9caccb9681ebbad97a8ed3452c41918dda1eb454b77a9

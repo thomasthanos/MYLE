@@ -10,6 +10,7 @@ const MISSING: Record<Reason, string> = {
   disconnected: "Disconnected",
   notSupported: "Not supported",
   needsApproval: "Needs approval",
+  turnedOff: "Turned off",
   asleep: "Asleep",
   driverMissing: "Driver missing",
   failed: "Not working",
@@ -85,6 +86,11 @@ function share(used: number, total: number): string {
   return whole.endsWith(` ${unit}`) ? `${amount} / ${whole}` : `${amount} ${unit} / ${whole}`;
 }
 export const known = (device: Device | undefined, name: string): boolean => device?.readings[name]?.value !== undefined;
+/** Why there is no temperature of the processor, which only an administrator gets. Not for a reason that is over in a moment. */
+export function withheld(devices: Device[]): Reason | undefined {
+  const state = main(devices, "cpu")?.readings.temperature?.state;
+  return (["needsApproval", "turnedOff", "driverMissing", "notSupported"] as const).find((reason) => reason === state);
+}
 
 /** The one that stands for its kind; the graphics card can be chosen. */
 export function main(devices: Device[], kind: Kind, chosen: string | null = null): Device | undefined {
@@ -96,9 +102,11 @@ export interface Panel { id: string; title: string; detail: string; rows: Fact[]
 /** The load of one core: they have a picture of their own. */
 const isCore = (name: string) => name.startsWith("load.");
 function rows(device: Device, units: Units): Fact[] {
-  const names = Object.keys(device.readings).filter((name) => !isCore(name));
+  // Why there is no temperature is said once, and not for the hottest core as well.
+  const names = Object.keys(device.readings).filter((name) => !isCore(name) && (name !== "temperature.1" || known(device, name)));
   const label = (key: string, name: string) => {
     if (name === "clock.1") return "Fastest core";
+    if (name === "temperature.1") return "Hottest core";
     if (name === "used" && device.kind === "memory") return "In use";
     const fans = key === "fan" && names.includes("fan.1");
     return `${METRICS[key]?.label}${fans ? ` ${Number(name.split(".")[1] ?? 0) + 1}` : ""}`;

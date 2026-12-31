@@ -87,6 +87,11 @@ function Press-UninstallControl($Window, [string]$Name, $ControlType) {
   [System.Windows.Forms.SendKeys]::SendWait(" ")
 }
 
+# MYLE Sensors stands in Program Files, for everybody on this PC: this must never touch one that is in use.
+$sensorsFolder = Join-Path $env:ProgramFiles "MYLE Sensors"
+function Test-Sensors { [bool](Get-Service -Name MyleSensors -ErrorAction SilentlyContinue) }
+if (Test-Sensors) { throw "MYLE Sensors is on this PC, and the uninstall would take it away. Remove it in MYLE (Touch Dashboard) first." }
+
 $registryEntries = @(
   @{ Name = "product"; Path = $productKey; NativePath = "HKEY_CURRENT_USER\Software\$publisher\MakeYourLifeEasier" }
   @{ Name = "uninstall"; Path = $uninstallKey; NativePath = "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\MakeYourLifeEasier" }
@@ -128,7 +133,7 @@ try {
 
 # Install
 Assert ((Invoke-Silently $Setup @("/S", "/D=$dir")) -eq 0) "silent install exits 0"
-foreach ($file in @("$binary.exe", "uninstall.exe", "install.json")) {
+foreach ($file in @("$binary.exe", "uninstall.exe", "myle-sensors.exe", "install.json")) {
   Assert (Test-Path (Join-Path $dir $file)) "installed $file"
 }
 foreach ($resource in $config.bundle.resources.PSObject.Properties) {
@@ -168,6 +173,26 @@ Assert ($choices.TaskbarPinPending -eq 1) "the taskbar request waits for the app
 # A completed/dismissed request must not clear the selected setup checkbox.
 Set-ItemProperty -LiteralPath $productKey -Name TaskbarPinPending -Value 0 -Type DWord
 
+# MYLE Sensors goes into Program Files only if MYLE's certificate has signed it, and all of it is as it was signed.
+# Only where Windows asks nobody, as on a CI runner: anywhere else the user would have to approve each step.
+$sensorsInstalled = $false
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  $account = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $sensors = Join-Path $dir "myle-sensors.exe"
+  $sensorsSigned = (Get-AuthenticodeSignature $sensors).Status -in @("Valid", "UnknownError")
+  $good = [IO.File]::ReadAllBytes($sensors)
+  $changed = [byte[]]$good.Clone()
+  $changed[600] = $changed[600] -bxor 0xFF
+  [IO.File]::WriteAllBytes($sensors, $changed)
+  Assert ((Invoke-Silently $expectedExe @("--myle-sensors", "install", $account)) -eq 22) "a changed MYLE Sensors is refused"
+  [IO.File]::WriteAllBytes($sensors, $good)
+  Assert (-not (Test-Sensors) -and -not (Test-Path -LiteralPath $sensorsFolder)) "nothing of it is left"
+  Assert ((Invoke-Silently $expectedExe @("--myle-sensors", "install", $account)) -eq $(if ($sensorsSigned) { 0 } else { 22 })) "MYLE Sensors is installed only when it is signed (signed: $sensorsSigned)"
+  $sensorsInstalled = Test-Sensors
+  Assert ($sensorsInstalled -eq $sensorsSigned) "Windows knows MYLE Sensors: $sensorsInstalled"
+  Assert ((Test-Path -LiteralPath $sensorsFolder) -eq $sensorsSigned) "and it stands in Program Files: $sensorsInstalled"
+}
+
 # The user switches "Start with Windows" on in Settings, which writes the
 # same shortcut the setup does and records it as made (backend/src/startup.rs).
 $link = $shell.CreateShortcut($shortcutPaths.Startup)
@@ -201,6 +226,7 @@ Assert (-not (Get-ItemProperty $uninstallKey).PSObject.Properties["QuietUninstal
 Assert ((Get-FileHash $legacyExe).Hash -eq (Get-FileHash $expectedExe).Hash) "old executable launches the new build"
 Assert ((Get-Content (Join-Path $dir "install.json") -Raw) -match '"MakeYourLifeEasier.exe"') "legacy executable is tracked for uninstall"
 Assert (-not (Get-ChildItem $dir -Recurse -Filter "*.myle-*")) "no leftovers from the update"
+Assert ((Test-Sensors) -eq $sensorsInstalled) "the update leaves MYLE Sensors as it was"
 Assert-Shortcuts $expectedExe @("Desktop", "StartMenu", "Startup")
 Assert ((Get-ItemProperty -LiteralPath $productKey).DesktopShortcut -eq 2) "the missing Desktop shortcut is repaired and remembered"
 Assert ((Get-ItemProperty -LiteralPath $productKey).TaskbarShortcut -eq 1) "the update keeps the selected taskbar checkbox"
@@ -253,6 +279,7 @@ Press-UninstallControl $window "Uninstall" $buttonType
 Press-UninstallControl $window "Finish" $buttonType
 Wait-UninstallExit $confirmed $copy 0
 Assert (-not (Test-Path $uninstallKey)) "Installed apps entry removed"
+Assert (-not (Test-Sensors) -and -not (Test-Path -LiteralPath $sensorsFolder)) "MYLE Sensors went with it"
 foreach ($name in $shortcutPaths.Keys) {
   Assert (-not (Test-Path -LiteralPath $shortcutPaths[$name])) "$name shortcut removed"
 }

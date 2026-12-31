@@ -1,12 +1,19 @@
 <script lang="ts">
   /* Every reading there is, device by device. The only view that scrolls. */
   import type { Device } from "./api";
+  import type { Approval } from "./approval.svelte";
   import { panels, type Units } from "./readings";
 
-  let { devices, units }: { devices: Device[]; units: Units } = $props();
+  let { devices, units, approval }: { devices: Device[]; units: Units; approval: Approval } = $props();
 </script>
 
 <section data-scrolls aria-label="Sensors">
+  {#if approval.why === "needsApproval"}
+    <article class="glass ask">
+      <p role="status">{approval.asking ? "Windows is asking on your main screen. The question may be waiting in the taskbar." : approval.problem || "Windows tells only an administrator how hot the processor is. Approve it once, and never again."}</p>
+      <button class="btn primary" disabled={approval.asking} onclick={approval.approve}>{approval.asking ? "Waiting for you…" : "Turn on all temperatures"}</button>
+    </article>
+  {/if}
   {#each panels(devices, units) as { id, title, detail, rows, cores } (id)}
     <article class="glass">
       <h2>{title} <small>{detail}</small></h2>
@@ -31,6 +38,12 @@
   section { display: grid; height: 100%; grid-template-columns: repeat(auto-fill, minmax(min(100%, 23em), 1fr)); font-size: var(--fs-md); align-content: start; gap: var(--gap); min-height: 0; overflow-y: auto; }
 
   article { min-width: 0; padding: 14px 18px; }
+
+  .ask { display: flex; grid-column: 1 / -1; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+
+  .ask p { flex: 1 1 16em; color: var(--text-2); font-size: var(--fs-md); line-height: 1.35; }
+
+  .ask .btn { flex: none; font-size: var(--fs-md); }
 
   h2 { overflow: hidden; font-size: var(--fs-lg); text-overflow: ellipsis; white-space: nowrap; }
 

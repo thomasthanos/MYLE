@@ -10,6 +10,7 @@
   import { dashboardState as dashboard } from "../../shell/dashboard.svelte";
   import SettingRow from "../settings/SettingRow.svelte";
   import Discord from "./Discord.svelte";
+  import Temperatures from "./Temperatures.svelte";
   import { AUTOMATIC, choices, standing } from "./model";
 
   const status = $derived(dashboard.status);
@@ -49,6 +50,7 @@
     </SettingRow>
   </section>
   <Discord />
+  <Temperatures />
 {/if}
 
 <style>

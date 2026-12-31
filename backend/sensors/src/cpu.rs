@@ -18,7 +18,7 @@ use crate::threads::Source;
 pub(crate) const LOOKS: u32 = 4;
 const MOST_CORES: usize = 256;
 
-fn device() -> Device {
+pub(crate) fn device() -> Device {
     Device { id: "cpu".into(), kind: Kind::Cpu, name: name().map_or_else(|| "Processor".into(), |name| tidy(&name)), detail: String::new(), limit: None, rank: 0 }
 }
 fn name() -> Option<String> {
@@ -137,9 +137,8 @@ impl Source for Speed {
             Some(meter) => readings.value(What::Power, meter.watts().ok_or(Reason::Failed)?),
             None => readings.given(What::Power, Err(Reason::NotSupported)),
         };
-        // The processor knows it, and Windows lets only administrators ask. What Windows itself calls a
-        // thermal zone is not it: that said 28° on this kind of board while the processor drew 55 W.
-        readings.given(What::Temperature, Err(Reason::NeedsApproval));
+        // Its temperature is `approved::Heat`'s. What Windows itself calls a thermal zone is not it: that said 28° on this
+        // kind of board while the processor drew 55 W.
         Ok(())
     }
 }

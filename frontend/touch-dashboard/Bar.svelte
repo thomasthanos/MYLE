@@ -65,7 +65,7 @@
 
   p { flex: 1; min-width: 0; overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
 
-  .problem { color: var(--danger); font-weight: 700; }
+  .problem { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; color: var(--danger); font-weight: 700; line-height: 1.25; white-space: normal; }
 
   .message { flex: 1; justify-content: flex-start; min-width: 0; font-weight: 400; animation: comes 300ms var(--ease-out); }
 

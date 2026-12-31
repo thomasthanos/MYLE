@@ -1,7 +1,10 @@
 //! Prints what this PC gives, a line of JSON every second: to be held against
 //! known tools by `scripts/compare-readings.ps1`, or looked at.
 //!
-//!     cargo run -p myle-sensors --example readings -- 10 [--table]
+//!     cargo run -p myle-sensors --example readings -- 10 [--table] [--approved]
+//!
+//! `--approved`: MYLE Sensors is asked as well, where it is approved. It speaks
+//! to one at a time, so the dashboard has to be closed.
 use std::time::{Duration, Instant, SystemTime};
 use myle_sensors::{Kind, Sensors, State};
 
@@ -9,6 +12,7 @@ fn main() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     let seconds = arguments.iter().find_map(|argument| argument.parse::<u64>().ok()).unwrap_or(5);
     let table = arguments.iter().any(|argument| argument == "--table");
+    myle_sensors::use_service(arguments.iter().any(|argument| argument == "--approved"));
     let began = Instant::now();
     let sensors = Sensors::default();
     sensors.want(&Kind::ALL);

@@ -68,6 +68,11 @@ jobs:
         working-directory: backend
         run: cargo test --locked --workspace
 
+      # The real service of Windows: the runner is an administrator, and is thrown away afterwards.
+      - name: Install, run and remove MYLE Sensors
+        working-directory: backend
+        run: cargo test --locked --workspace --test service -- --ignored --nocapture
+
       - name: Script tests
         run: node --test "scripts/tests/*.test.mjs"
 

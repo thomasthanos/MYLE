@@ -1,9 +1,12 @@
-//! What the PC is doing right now, read without administrator rights.
+//! What the PC is doing right now, read without administrator rights. Only the
+//! processor's temperature needs them: it comes from MYLE Sensors, a small
+//! service that the user approves once (`service`, `setup`).
 //!
 //! Nothing is read until somebody looks (`Sensors::want`), and a number that
 //! Windows or a driver does not give is never a 0 or a guess: the page gets a
 //! word for why it is missing. How each one compares to a known tool is what
 //! `scripts/compare-readings.ps1` measures.
+mod approved;
 mod board;
 mod counters;
 mod cpu;
@@ -13,10 +16,15 @@ mod gpu;
 mod memory;
 mod model;
 mod network;
+mod protected;
 mod rate;
+pub mod service;
+pub mod setup;
 mod threads;
 mod volume;
+mod wire;
 
+pub use approved::{Standing, has_driver, look_again, standing, use_service};
 pub use board::{Moment, Shown};
 pub use model::{Device, Kind, Metric, Reading, Reason, State, What};
 pub use threads::Sensors;
@@ -31,6 +39,7 @@ fn sources() -> Vec<Spec> {
     vec![
         Spec { name: "load", kind: Kind::Cpu, every: same, looks: cpu::LOOKS, open: Box::new(cpu::Load::open) },
         Spec { name: "speed", kind: Kind::Cpu, every: same, looks: 1, open: Box::new(cpu::Speed::open) },
+        Spec { name: "heat", kind: Kind::Cpu, every: same, looks: 1, open: Box::new(approved::Heat::open) },
         Spec { name: "memory", kind: Kind::Memory, every: same, looks: 1, open: Box::new(memory::Memory::open) },
         Spec { name: "nvidia", kind: Kind::Gpu, every: same, looks: 1, open: Box::new(gpu::nvml::Nvidia::open) },
         Spec { name: "adapters", kind: Kind::Gpu, every: same, looks: 1, open: Box::new(gpu::kernel::Adapters::open) },

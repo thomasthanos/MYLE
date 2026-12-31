@@ -810,6 +810,8 @@ pub fn uninstall(
             product::NAME
         ));
     }
+    // Windows asks an administrator for this one, so it comes before anything is gone: whoever says no still has all of MYLE.
+    crate::sensors::remove()?;
     // This program and, when it runs as a copy, the uninstaller in the
     // folder that waits for it: deleted once they have exited.
     let in_use: Vec<PathBuf> = std::env::current_exe()

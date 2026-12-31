@@ -31,7 +31,7 @@ fn everything_is_read_and_nothing_is_impossible() {
     for one in &now {
         println!("{:?} {} {}: {:?}", one.device.kind, one.device.name, one.device.detail, one.readings.iter().map(|(metric, reading)| (metric.to_string(), reading.value, reading.state)).collect::<Vec<_>>());
         for (metric, reading) in &one.readings {
-            let known = matches!(reading.state, State::Fresh | State::Missing(Reason::NotSupported | Reason::NeedsApproval | Reason::Asleep));
+            let known = matches!(reading.state, State::Fresh | State::Missing(Reason::NotSupported | Reason::NeedsApproval | Reason::TurnedOff | Reason::Asleep));
             assert!(known, "{} {metric} is {:?} after {:?}", one.device.name, reading.state, began.elapsed());
         }
         within(one, "load", 0.0, 100.0);
@@ -55,4 +55,53 @@ fn everything_is_read_and_nothing_is_impossible() {
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(resting, sensors.costs(), "nobody looks, and still it reads");
     println!("{:?}", looks.iter().map(|(source, took)| (source, took.len())).collect::<Vec<_>>());
+}
+
+/// How hot the processor is, or why not. `None`: nothing yet.
+fn heat(sensors: &Sensors) -> Option<Result<f64, Reason>> {
+    let now = sensors.now();
+    let (_, reading) = now.iter().find(|one| one.device.kind == Kind::Cpu)?.readings.iter().find(|(metric, _)| metric.to_string() == "temperature")?;
+    match reading.state {
+        State::Missing(Reason::Waiting) => None,
+        State::Missing(reason) => Some(Err(reason)),
+        _ => reading.value.map(Ok),
+    }
+}
+/// Until there is a number, and how long that took.
+fn first(sensors: &Sensors) -> Duration {
+    let began = Instant::now();
+    sensors.want(&[Kind::Cpu]);
+    loop {
+        match heat(sensors) {
+            Some(Ok(degrees)) => {
+                assert!((5.0..=125.0).contains(&degrees));
+                return began.elapsed();
+            }
+            other => assert!(began.elapsed() < Duration::from_secs(12), "still {other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+#[test]
+#[ignore = "needs a real PC on which MYLE Sensors is approved, and no dashboard that is open"]
+fn the_processors_temperature_is_there_each_time_somebody_looks() {
+    assert_ne!(myle_sensors::standing(), myle_sensors::Standing::Missing, "it is not approved for this account");
+    myle_sensors::use_service(true);
+    // Opened and closed, at once and after a while, as a dashboard is.
+    for pause in [0, 200, 1200, 2500, 0] {
+        let sensors = Sensors::default();
+        println!("the first number after {:?}", first(&sensors));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(matches!(heat(&sensors), Some(Ok(_))));
+        drop(sensors);
+        std::thread::sleep(Duration::from_millis(pause));
+    }
+    // And while the service is just going, as it does a minute after nobody looks any more.
+    for wait in 0..12 {
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut stop = std::process::Command::new(r"C:\Windows\System32\sc.exe").args(["stop", "MyleSensors"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(wait * 3));
+        println!("{} ms after it was told to stop: {:?}", wait * 3, first(&Sensors::default()));
+        stop.wait().unwrap();
+    }
 }

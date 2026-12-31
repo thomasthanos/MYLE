@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { AUTOMATIC, choices, discord, standing } from "../../frontend/app/pages/touch-dashboard/model.ts";
+import { AUTOMATIC, choices, discord, standing, temperatures } from "../../frontend/app/pages/touch-dashboard/model.ts";
 import { dragged, leaveFocus, noClick, noGliding, tellTouchFromMouse } from "../../frontend/touch-dashboard/touch.ts";
 
 const frontend = new URL("../../frontend/", import.meta.url);
@@ -11,7 +11,7 @@ const hooks = registerHooks({
     return next(context.parentURL?.startsWith(frontend.href) && specifier.startsWith(".") && !specifier.endsWith(".ts") ? `${specifier}.ts` : specifier, context);
   },
 });
-const { fact, known, panels, say, warmth } = await import(new URL("touch-dashboard/readings.ts", frontend));
+const { fact, known, panels, say, warmth, withheld } = await import(new URL("touch-dashboard/readings.ts", frontend));
 hooks.deregister();
 
 const volume = { min: 0, max: 200, rest: 100 };
@@ -121,6 +121,21 @@ test("MYLE's page says how it stands with Discord, and offers what helps", () =>
     assert.ok(title && remedies.includes("forget"), `${standing}: it can always be forgotten`);
   }
 });
+test("MYLE's page asks for one approval, and says what it is for", () => {
+  const missing = temperatures({ standing: "missing", driver: true });
+  assert.deepEqual([missing.button, missing.installed, missing.on], ["Turn on all temperatures", false, false]);
+  assert.match(missing.detail, /once/);
+  const outdated = temperatures({ standing: "outdated", driver: true });
+  assert.ok(outdated.button && outdated.installed, "it can be approved anew, and removed");
+  for (const standing of ["on", "off"]) {
+    const { button, installed, on } = temperatures({ standing, driver: true });
+    assert.deepEqual([button, installed, on], ["", true, standing === "on"], "a switch, and no button");
+  }
+  for (const standing of ["missing", "outdated", "on", "off"]) {
+    assert.match(temperatures({ standing, driver: false }).detail, /PawnIO/, standing);
+    assert.doesNotMatch(temperatures({ standing, driver: true }).detail, /PawnIO/, standing);
+  }
+});
 const GB = 1024 ** 3, units = { fahrenheit: false, bits: false };
 const card = {
   id: "gpu:1.0", kind: "gpu", name: "RTX 5060 Ti", limit: 89, main: true,
@@ -136,6 +151,12 @@ test("a reading that is not known is never a number", () => {
     assert.deepEqual([fact(device, "load", units).text, fact(device, "temperature", units).text, fact(device, "load", units).level, known(device, "used")], ["–", "–", undefined, false]);
   }
   assert.deepEqual(panels([without], units)[0].rows.map(line), ["Load –", "Temperature – Not supported", "Memory – Not working"]);
+});
+test("the dashboard says why the processor's temperature is missing, by the reading itself", () => {
+  const why = (temperature) => withheld([{ kind: "disk", main: true, readings: { temperature: { state: "notSupported" } } }, { kind: "cpu", main: true, readings: temperature ? { temperature } : {} }]);
+  for (const state of ["needsApproval", "turnedOff", "driverMissing", "notSupported"]) assert.equal(why({ state }), state);
+  for (const there of [{ value: 54 }, { value: 54, state: "stale" }, { state: "waiting" }, { state: "failed" }, undefined]) assert.equal(why(there), undefined, "nothing is claimed that may be over in a moment");
+  assert.equal(withheld([]), undefined);
 });
 test("a number has its unit, and a word that says whether it is much", () => {
   assert.equal(line(fact(card, "load", units)), "Load 22%");
@@ -154,6 +175,10 @@ test("the view of all sensors names each reading once, and what is wrong with it
   assert.equal(more.length, 0);
   assert.deepEqual(processor.rows.map(line), ["Load 11%", "Temperature – Needs approval", "Speed 4.2 GHz", "Fastest core 5.2 GHz", "Power 55 W"]);
   assert.deepEqual(processor.rows.filter(({ old }) => old).map(({ label }) => label), ["Power"]);
+  const approved = { ...cpu, limit: 100, readings: { ...cpu.readings, temperature: { value: 91 }, "temperature.1": { value: 90 } } };
+  assert.deepEqual(panels([approved], units)[0].rows.map(line).slice(1, 3), ["Temperature 91° Hot", "Hottest core 90°"]);
+  const off = { ...cpu, readings: { ...cpu.readings, temperature: { state: "turnedOff" }, "temperature.1": { state: "turnedOff" } } };
+  assert.deepEqual(panels([off], units)[0].rows.map(line).slice(1, 3), ["Temperature – Turned off", "Speed 4.2 GHz"], "that is said once");
   assert.deepEqual(processor.cores, [30, 0]);
   assert.deepEqual(graphics.rows.map(({ label }) => label), ["Load", "Temperature", "Speed", "Power", "Fan 1", "Fan 2", "Memory"]);
   assert.deepEqual(space.rows.map(line), ["C: 600 / 931 GB", "D: games 600 / 931 GB"]);

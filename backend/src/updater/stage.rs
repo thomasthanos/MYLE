@@ -2,7 +2,7 @@
 //! own, checked, and kept until it is installed. It is checked once more right
 //! before it runs, however long it has waited.
 use std::fs::File;
-use std::io::Seek;
+use std::io::{Read, Seek};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use semver::Version;
@@ -195,24 +195,66 @@ pub(super) async fn open(waiting: &Waiting) -> Result<Checked, String> {
     let (root, waiting) = (root()?, waiting.clone());
     blocking(move || check(&waiting.path(&root)?, &waiting)).await
 }
-fn check(path: &Path, expected: &Waiting) -> Result<Checked, String> {
-    let mut file = File::options()
+/// A program that came with this MYLE, all of it: signed by MYLE, the one that it is called, and of the same version. It is
+/// held meanwhile, so what was checked is what is read.
+pub(crate) fn read_own(path: &Path) -> Result<Vec<u8>, String> {
+    let (mut file, path) = hold(path)?;
+    // Nothing is signed where it is built, and no debug build is given to anybody.
+    if !cfg!(debug_assertions) {
+        signed_by_myle(authenticode_signer(&path, &file))?;
+    }
+    if crate::elevated_pipe::exe_version(&path) != crate::elevated_pipe::running_version() {
+        return Err("is of another version".into());
+    }
+    let mut program = Vec::new();
+    file.rewind().map_err(err)?;
+    file.read_to_end(&mut program).map_err(err)?;
+    // MYLE's other programs are signed by MYLE as well.
+    if !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| is_called(&program, name)) {
+        return Err("is another program".into());
+    }
+    Ok(program)
+}
+/// Whether this is what the program was called when it was built, by its own version resource. That is looked for in what the
+/// signature covers, and not asked of Windows, which would take it from a file beside the program as well.
+fn is_called(program: &[u8], name: &str) -> bool {
+    let words: Vec<u8> = format!("OriginalFilename\0{name}\0").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    covered(program).is_some_and(|covered| covered.windows(words.len()).any(|bytes| bytes == words))
+}
+/// All of a 64-bit program but the signature itself, at its end: that can hold anything, and is still a good one.
+fn covered(program: &[u8]) -> Option<&[u8]> {
+    let number = |at: usize| Some(u32::from_le_bytes(program.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize);
+    let header = number(0x3C)?.checked_add(24)?;
+    if program.get(header..header + 2)? != [0x0B, 0x02] {
+        return None;
+    }
+    // The fifth of its directories says where the signature is, and how long.
+    let signature = number(header + 112 + 4 * 8 + 4)?;
+    program.get(..program.len().checked_sub(signature)?)
+}
+/// Opened so that nobody can change it or put another in its place, and where it really is: a link among the folders of `path`
+/// could be turned elsewhere after a check, and the file at its real place cannot. `Err`: what is wrong with it.
+fn hold(path: &Path) -> Result<(File, PathBuf), String> {
+    let file = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .map_err(|error| format!("The downloaded update could not be opened: {error}"))?;
+        .map_err(|error| format!("could not be opened: {error}"))?;
     let attributes = file.metadata().map_err(err)?.file_attributes();
     if attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-        return Err("The downloaded update is not a regular file.".into());
+        return Err("is not a regular file.".into());
     }
-    // Where it really is: a link among the folders of `path` could be turned elsewhere after the check, and the file at its real place cannot.
     let path = real_path(&file)?;
+    Ok((file, path))
+}
+fn check(path: &Path, expected: &Waiting) -> Result<Checked, String> {
+    let (mut file, path) = hold(path).map_err(|wrong| format!("The downloaded update {wrong}"))?;
     if download::hash_open_file(&mut file)? != expected.sha256 {
         return Err("The downloaded update is damaged. Try again.".into());
     }
     file.rewind().map_err(err)?;
-    release_signature(authenticode_signer(&path, &file))?;
+    signed_by_myle(authenticode_signer(&path, &file)).map_err(|wrong| format!("The downloaded update {wrong}, so it was not installed."))?;
     // An older setup is signed by MYLE as well.
     let version = expected.version().ok_or("The note about the waiting update cannot be read.")?;
     if crate::elevated_pipe::exe_version(&path).is_none_or(|(major, minor, patch)| {
@@ -316,10 +358,10 @@ fn authenticode_signer(path: &Path, installer: &File) -> Result<String, String> 
     signer
 }
 /// Whether the signer `authenticode_signer` found is one of MYLE's release certificates.
-fn release_signature(signer: Result<String, String>) -> Result<(), String> {
-    let thumbprint = signer.map_err(|code| format!("The downloaded update is not properly signed ({code}), so it was not installed."))?;
+fn signed_by_myle(signer: Result<String, String>) -> Result<(), String> {
+    let thumbprint = signer.map_err(|code| format!("is not properly signed ({code})"))?;
     if !RELEASE_SIGNERS.iter().any(|known| known.eq_ignore_ascii_case(&thumbprint)) {
-        return Err("The downloaded update is not signed by MYLE, so it was not installed.".into());
+        return Err("is not signed by MYLE".into());
     }
     Ok(())
 }
@@ -397,8 +439,34 @@ mod tests {
         assert!(check(&path, &waiting).err().unwrap().contains("not version"));
     }
     #[test]
+    fn a_program_that_came_with_another_version_is_not_taken() {
+        let folder = crate::test_dirs::temp_dir("update-own");
+        std::fs::copy(crate::apps::process::system32("whoami.exe"), folder.join("whoami.exe")).unwrap();
+        assert!(read_own(&folder.join("whoami.exe")).unwrap_err().contains("another version"));
+        assert!(read_own(&folder.join("none.exe")).unwrap_err().contains("could not be opened"));
+        assert!(read_own(&folder).is_err(), "a folder is no program");
+    }
+    #[test]
+    fn a_program_is_what_its_signature_covers_and_not_what_was_added_to_it() {
+        let whoami = std::fs::read(crate::apps::process::system32("whoami.exe")).unwrap();
+        assert!(is_called(&whoami, "whoami.exe") && !is_called(&whoami, "myle-sensors.exe"));
+        assert!(!is_called(b"no program", "whoami.exe") && !is_called(&[], "") && covered(&[0xFF; 100]).is_none());
+        // Another name behind it: that is the program itself as long as it is not called a signature. Then its signature is no good any more.
+        let mut changed = whoami.clone();
+        let length = |program: &[u8]| {
+            let at = u32::from_le_bytes(program[0x3C..0x40].try_into().unwrap()) as usize + 24 + 112 + 36;
+            (at, u32::from_le_bytes(program[at..at + 4].try_into().unwrap()))
+        };
+        let more: Vec<u8> = "OriginalFilename\0myle-sensors.exe\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        changed.extend(&more);
+        let (at, before) = length(&changed);
+        assert_eq!(is_called(&changed, "myle-sensors.exe"), before < more.len() as u32);
+        // As a part of the signature it changes nothing about who signed it, and so it does not count.
+        changed[at..at + 4].copy_from_slice(&(before + more.len() as u32).to_le_bytes());
+        assert!(!is_called(&changed, "myle-sensors.exe") && is_called(&changed, "whoami.exe"));
+    }
+    #[test]
     fn a_held_setup_cannot_be_changed_replaced_or_moved() {
-        use std::io::Read;
         let root = crate::test_dirs::temp_dir("update-held").join("update");
         let waiting = kept(&root, "1.1.0", b"abc");
         let path = waiting.path(&root).unwrap();
@@ -465,15 +533,15 @@ mod tests {
             RELEASE_SIGNERS.contains(&thumbprint.as_str()),
             "add {thumbprint} to RELEASE_SIGNERS, in a release signed with the old certificate"
         );
-        assert!(release_signature(Ok(thumbprint)).is_ok());
+        assert!(signed_by_myle(Ok(thumbprint)).is_ok());
     }
     #[test]
     fn an_update_must_be_signed_by_a_release_certificate() {
         let mine = RELEASE_SIGNERS[0];
-        assert!(release_signature(Ok(mine.to_string())).is_ok());
-        assert!(release_signature(Ok(mine.to_lowercase())).is_ok());
-        assert!(release_signature(Ok("0123456789ABCDEF0123456789ABCDEF01234567".into())).is_err());
-        assert!(release_signature(Err("0x80096010".into())).is_err());
+        assert!(signed_by_myle(Ok(mine.to_string())).is_ok());
+        assert!(signed_by_myle(Ok(mine.to_lowercase())).is_ok());
+        assert!(signed_by_myle(Ok("0123456789ABCDEF0123456789ABCDEF01234567".into())).is_err());
+        assert!(signed_by_myle(Err("0x80096010".into())).is_err());
     }
     #[test]
     fn an_unsigned_or_altered_file_has_no_signer() {

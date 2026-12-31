@@ -12,6 +12,7 @@ mod import;
 mod life;
 mod microphone;
 mod screens;
+mod sensors;
 mod stay;
 mod store;
 mod trace;
@@ -20,6 +21,7 @@ mod window;
 pub(crate) use discord::*;
 pub(crate) use feed::*;
 pub(crate) use life::{begin, reopen_argument};
+pub(crate) use sensors::*;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -47,6 +49,10 @@ const FROM_MAIN: &[&str] = &[
     "touch_dashboard_discord_ask",
     "touch_dashboard_discord_forget",
     "touch_dashboard_old_off",
+    "touch_dashboard_sensors",
+    "touch_dashboard_sensors_approve",
+    "touch_dashboard_sensors_use",
+    "touch_dashboard_sensors_remove",
 ];
 const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_feed",
@@ -67,6 +73,8 @@ const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_messages",
     "touch_dashboard_read_messages",
     "touch_dashboard_connect",
+    "touch_dashboard_sensors_approve",
+    "touch_dashboard_sensors_use",
     "touch_dashboard_set_mode",
     "touch_dashboard_drawn",
     "touch_dashboard_put_away",

@@ -188,7 +188,7 @@ pub fn exe_version(path: &Path) -> Option<(u16, u16, u16)> {
     }
 }
 /// This build's version, as its version resource has it.
-fn running_version() -> Option<(u16, u16, u16)> {
+pub(crate) fn running_version() -> Option<(u16, u16, u16)> {
     let mut parts = env!("CARGO_PKG_VERSION").split(['.', '-', '+']).map(|part| part.parse::<u16>().ok());
     Some((parts.next()??, parts.next()??, parts.next()??))
 }

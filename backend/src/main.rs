@@ -13,6 +13,9 @@ fn main() {
     if let Some(exit_code) = myle_lib::run_disk_analyzer_helper() {
         std::process::exit(exit_code);
     }
+    if let Some(exit_code) = myle_lib::run_sensors_setup() {
+        std::process::exit(exit_code);
+    }
     // Remove an old cleanup service or reject a launch from its retired mode.
     if let Some(exit_code) = myle_lib::cleanup_service::run_from_args() {
         std::process::exit(exit_code);

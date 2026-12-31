@@ -88,6 +88,7 @@ pub(crate) struct Begin {
 #[tauri::command]
 pub(crate) fn touch_dashboard_feed(app: AppHandle, state: State<'_, Dashboard>, kinds: Vec<Kind>, feed: Channel<Now>) -> Result<Begin, String> {
     let options = store::load().options.within_bounds();
+    super::sensors::begin();
     let (sensors, told) = state.feed.begin(kinds, options.pace());
     std::thread::Builder::new()
         .name("touch-readings".into())

@@ -25,10 +25,12 @@ pub(super) struct Settings {
     pub(super) options: Options,
     /// Discord's channels that are one tap away.
     pub(super) channels: Vec<Favourite>,
+    /// MYLE Sensors may be asked, once it is approved.
+    pub(super) temperatures: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false, options: Options::default(), channels: Vec::new() }
+        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false, options: Options::default(), channels: Vec::new(), temperatures: true }
     }
 }
 

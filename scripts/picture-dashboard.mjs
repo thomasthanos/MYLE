@@ -19,7 +19,7 @@ const PATIENCE = 20_000;
 const SIZES = { "1024x600": [1024, 600], "800x480": [800, 480], "1280x800": [1280, 800], "1920x1080": [1920, 1080], "600x1024": [600, 1024], "1366x768": [1366, 768] };
 
 /** Runs in the page before its own code: MYLE, as far as the page asks it. */
-function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false }) {
+function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false, withheld, declined = false }) {
   const GB = 1024 ** 3, callbacks = new Map();
   let last = 0;
   const wave = (seconds, middle, swing, pace) => middle + swing * Math.sin(seconds / pace) * Math.cos(seconds / (pace * 2.7) + middle);
@@ -34,14 +34,14 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
     device("disk", "disk:a", "Samsung SSD 990 EVO Plus 1TB", { load: known(3), temperature: not("disconnected") }, { detail: "C:" }),
     device("network", "net:a", "Ethernet", { down: not("disconnected"), up: not("disconnected") }),
   ] : [
-    device("cpu", "cpu", "Core i5-13600K", { load: { value: 53, peak: 71 }, ...Object.fromEntries(Array.from({ length: 20 }, (_, core) => [`load.${core + 1}`, known((core * 37) % 101)])), clock: known(4210), "clock.1": known(5190), power: known(87), temperature: not("needsApproval") }),
+    device("cpu", "cpu", "Core i5-13600K", { load: { value: 53, peak: 71 }, ...Object.fromEntries(Array.from({ length: 20 }, (_, core) => [`load.${core + 1}`, known((core * 37) % 101)])), clock: known(4210), "clock.1": known(5190), power: known(87), ...(withheld ? { temperature: not(withheld) } : { temperature: known(83), "temperature.1": known(81) }) }, { limit: 100 }),
     device("memory", "memory", "Memory", { used: known(18.6 * GB), total: known(31.8 * GB) }),
     device("gpu", "gpu:1.0", "RTX 5060 Ti", { load: { value: 100, peak: 100 }, temperature: known(71), power: known(178), clock: known(2850), fan: known(1002), "fan.1": known(1000), used: known(11.2 * GB), total: known(15.9 * GB) }, { limit: 89 }),
     device("gpu", "gpu:0.2", "UHD Graphics 770", { load: known(2), temperature: not("notSupported"), used: known(0.5 * GB), total: known(15.9 * GB) }, { main: false }),
     device("disk", "disk:a", "Samsung SSD 990 EVO Plus 1TB", { load: known(12), temperature: known(48), read: known(2.2e6), write: known(4.7e7), wear: known(8) }, { detail: "C:", limit: 81 }),
     device("disk", "disk:b", "Samsung SSD 970 EVO Plus 250GB", { load: known(0), temperature: known(40), read: known(0), write: known(0), wear: known(33) }, { limit: 85, main: false }),
     device("disk", "disk:c", "ADATA SX8200PNP", { load: known(64), temperature: known(67), read: known(1.9e8), write: known(3e5), wear: known(50) }, { detail: "D:", limit: 75, main: false }),
-    device("disk", "disk:d", "Samsung SSD 860 EVO 1TB", { load: known(31), temperature: not("needsApproval"), read: known(0), write: known(9.7e7) }, { detail: "A: E:", main: false }),
+    device("disk", "disk:d", "Samsung SSD 860 EVO 1TB", { load: known(31), temperature: known(33), read: known(0), write: known(9.7e7), wear: known(19) }, { detail: "A: E:", main: false }),
     ...[["C", "", 606, 931], ["A", "Projects", 370, 391], ["D", "games", 224, 477], ["E", "SSD", 437, 541]].map(([letter, detail, used, total], index) => device("volume", `volume:${letter}`, `${letter}:`, { used: known(used * GB), total: known(total * GB) }, { detail, main: !index })),
     device("network", "net:a", "Ethernet", { down: known(3.66e7), up: known(1.02e6) }, { detail: "Ethernet Controller I225-V" }),
   ];
@@ -91,6 +91,8 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
       setTimeout(send);
       return { onPanel: true, trial, options: { layout: "", text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, messages: "names", ...options } };
     },
+    // Windows asks, and nobody has answered yet, or said no.
+    touch_dashboard_sensors_approve: () => (declined ? Promise.reject("Windows did not get your OK.") : new Promise(() => {})),
     touch_dashboard_show: ({ kinds }) => { window.shown = kinds; setTimeout(window.tell); },
     touch_dashboard_history: ({ metric }) => {
       const shape = shapes[metric.split(".")[0]];
@@ -120,7 +122,7 @@ async function look(picture) {
     if (!shows(element)) continue;
     const { width, height, left, right, top, bottom } = element.getBoundingClientRect();
     if (Math.min(width, height) < 55.5) problems.push(`too small to touch: "${name(element)}" ${Math.round(width)} x ${Math.round(height)}`);
-    if (left < 0 || right > innerWidth + 1 || top < 0 || (bottom > innerHeight + 1 && !element.closest("[data-scrolls]"))) problems.push(`off the screen: "${name(element)}"`);
+    if (left < 0 || right > innerWidth + 1 || ((top < 0 || bottom > innerHeight + 1) && !element.closest("[data-scrolls]"))) problems.push(`off the screen: "${name(element)}"`);
   }
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
@@ -245,6 +247,14 @@ for (const size of Object.keys(SIZES)) {
   shots.push({ name: `${size}-voice-the-messages`, size, given: { options: { messages: "full" } }, then: ["Voice", ...(SIZES[size][0] < 960 && size !== "600x1024" ? ["Messages"] : [])] });
   shots.push({ name: `${size}-news`, size, given: { news: true, trial: false, options: { messages: "full" } } }, { name: `${size}-news-while-muted`, size, given: { news: true, trial: false, me: { muted: true } }, then: ["Sensors"] });
   shots.push({ name: `${size}-discord-large-letters`, size, given: { friends: 8, me: { muted: true }, discord: { talking: true }, options: { text: "large" } } });
+  for (const [why, given] of Object.entries({ needsApproval: {}, needsApprovalLarge: { options: { text: "large" } } })) {
+    const unapproved = { withheld: "needsApproval", ...given };
+    shots.push({ name: `${size}-heat-${why}`, size, given: unapproved }, { name: `${size}-heat-${why}-sensors`, size, given: unapproved, then: ["Sensors"] }, { name: `${size}-heat-${why}-settings`, size, given: unapproved, then: ["Settings"] });
+    shots.push({ name: `${size}-heat-${why}-asking`, size, given: unapproved, then: ["Sensors", "Turn on all temperatures"] }, { name: `${size}-heat-${why}-asking-settings`, size, given: unapproved, then: ["Settings", "Turn on"] });
+  }
+  for (const withheld of ["turnedOff", "driverMissing", "notSupported"]) shots.push({ name: `${size}-heat-${withheld}-settings`, size, given: { withheld }, then: ["Settings"] });
+  for (const [view, press] of [["Sensors", "Turn on all temperatures"], ["Settings", "Turn on"]]) shots.push({ name: `${size}-heat-declined-${view.toLowerCase()}`, size, given: { withheld: "needsApproval", declined: true, trial: false }, then: [view, press] });
+  shots.push({ name: `${size}-heat-turnedOff-sensors`, size, given: { withheld: "turnedOff" }, then: ["Sensors"] });
   shots.push({ name: `${size}-settings-discord`, size, given: without("wrongApplication"), then: ["Settings"] });
   for (const text of ["medium", "large"]) {
     const given = { options: { text } };

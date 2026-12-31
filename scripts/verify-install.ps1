@@ -111,6 +111,10 @@ Write-Host ""
 CheckGone "Publisher key" (Test-Path $publisherKey) $publisherKey
 CheckGone "myle: links" (Test-Path "HKCU:\Software\Classes\myle") "HKCU:\Software\Classes\myle"
 
+# The Touch Dashboard's service: approved once by an administrator, and taken away by one.
+$sensorsFolder = Join-Path $env:ProgramFiles "MYLE Sensors"
+CheckGone "MYLE Sensors" ([bool](Get-Service -Name MyleSensors -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $sensorsFolder)) $sensorsFolder
+
 $hostLeft = @($nativeHosts | Where-Object { Test-Path $_ })
 CheckGone "Native hosts" ($hostLeft.Count -gt 0) ($hostLeft -join "; ")
 

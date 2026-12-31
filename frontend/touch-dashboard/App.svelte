@@ -8,6 +8,7 @@
   import House from "@lucide/svelte/icons/house";
   import { errorMessage } from "../lib/errors";
   import { dashboard, type Begin, type Kind, type Now, type Options } from "./api";
+  import { Approval } from "./approval.svelte";
   import Bar from "./Bar.svelte";
   import Card from "./Card.svelte";
   import { card, instead, readBy } from "./cards";
@@ -51,6 +52,7 @@
   let Trial = $state.raw<typeof TrialView>();
 
   const devices = $derived(now?.devices ?? []);
+  const approval = new Approval(() => devices);
   /** An ordinary window always has the keyboard. */
   const editing = $derived(begin?.onPanel === false || now?.editing === true);
   /** How often it was called when the page began: only what comes after that is answered. */
@@ -140,6 +142,7 @@
   function turnTo(next: View) {
     view = next;
     open = friend = null;
+    approval.problem = "";
   }
   /** How soon a touch shows: told once the picture after it is there. */
   function touched() {
@@ -181,14 +184,14 @@
     {#if !begin}
       <!-- Not for long enough to say anything. -->
     {:else if view === "Sensors"}
-      <Sensors {devices} units={options} />
+      <Sensors {devices} units={options} {approval} />
     {:else if view === "Voice"}
       <div class="whole">
         <VoiceView shown={discord.shown} actions={discord} {channels} {messages} shows={showsOf(options)} onshow={(shows) => choose({ messages: shows })} onopen={(id) => { friend = id; }} />
         {#if person}<Close {person} actions={discord} onclose={() => { friend = null; }} />{/if}
       </div>
     {:else if view === "Settings"}
-      <Settings {options} {grid} cards={devices.filter(({ kind }) => kind === "gpu")} discord={discord.shown} onconnect={discord.connect} onchange={choose} />
+      <Settings {options} {grid} cards={devices.filter(({ kind }) => kind === "gpu")} discord={discord.shown} {approval} onconnect={discord.connect} onchange={choose} />
     {:else if view === "Trial" && Trial && now?.trial}
       <Trial trial={now.trial} {editing} onPanel={begin.onPanel} onproblem={(text) => { problem = text; }} />
     {:else}
@@ -214,7 +217,7 @@
       </div>
     {/if}
   </div>
-  <Bar {views} {view} onturn={turnTo} settings={view === "Settings"} onsettings={() => turnTo(view === "Settings" ? "Home" : "Settings")} {problem} onretry={begin ? undefined : start} note={now?.tookFocus ? "A touch took the keyboard from your game." : begin?.onPanel && editing ? "Typing. The game waits." : ""}
+  <Bar {views} {view} onturn={turnTo} settings={view === "Settings"} onsettings={() => turnTo(view === "Settings" ? "Home" : "Settings")} problem={problem || (view === "Settings" ? approval.problem : "")} onretry={begin ? undefined : start} note={now?.tookFocus ? "A touch took the keyboard from your game." : begin?.onPanel && editing ? "Typing. The game waits." : ""}
     onundo={before && undo} standing={mine} message={view === "Voice" ? null : messages.fresh} onmessage={() => turnTo("Voice")} {time} onputaway={() => attempt(dashboard.putAway)} onclose={() => attempt(() => save().then(dashboard.close))} />
 </main>
 {#if options.dim}<div class="dim" aria-hidden="true" style:opacity={options.dim / 100}></div>{/if}

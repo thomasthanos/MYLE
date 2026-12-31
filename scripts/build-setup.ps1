@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   1. the app's release exe (Tauri, no bundle) and the pinned Game Saves files
-  2. the setup window's page and uninstall.exe
+  2. the setup window's page, uninstall.exe and myle-sensors.exe (backend/sensors)
   3. the install folder, staged exactly as it lands on a PC
      (bundle.resources in backend/tauri.conf.json says where each file goes)
   4. that folder packed into one XZ payload, then setup.exe built around it
@@ -13,12 +13,12 @@
   Output: backend/target/release/bundle/setup/<mainBinaryName>.exe (MYLE.exe).
   release.yml gives the published copy its versioned name.
 
-  The app, the uninstaller and the setup are signed when MYLE_SIGN_PFX is set
-  (a local build); see scripts/sign.ps1.
+  The app, the uninstaller, MYLE Sensors and the setup are signed when
+  MYLE_SIGN_PFX is set (a local build); see scripts/sign.ps1.
 
 .PARAMETER Phase
   all       everything, in order (the default)
-  binaries  steps 1 and 2: the app and the uninstaller
+  binaries  steps 1 and 2: the app, the uninstaller and MYLE Sensors
   setup     steps 3 and 4: the payload and the setup around it
   release.yml runs the two halves with no certificate in the environment and
   signs in steps of its own in between, so no build tool can read it.
@@ -78,24 +78,27 @@ Push-Location $root
 try {
   $appExe = Join-Path $binaries "$binary.exe"
   $uninstaller = Join-Path $binaries "uninstall.exe"
+  $sensors = Join-Path $binaries "myle-sensors.exe"
   $packer = Join-Path $binaries "myle-pack.exe"
   if ($Phase -ne "setup") {
     # 1. The app. Tauri's build hook prepares and verifies the bundled resources.
     Invoke-Step "App $version ($buildProfile)" { npx tauri build @tauriArgs }
     Set-Signature $appExe
 
-    # 2. The uninstaller, which the setup carries inside it.
+    # 2. The uninstaller, and the service that MYLE puts in its place once the user
+    # approves it (backend/src/touch_dashboard/sensors.rs). The setup carries both.
     Invoke-Step "Setup window" { npx vite build --mode setup }
-    Invoke-Step "Uninstaller" {
-      cargo build --profile $buildProfile --locked --manifest-path $manifest -p myle-setup --bin uninstall --bin myle-pack
+    Invoke-Step "Uninstaller and MYLE Sensors" {
+      cargo build --profile $buildProfile --locked --manifest-path $manifest -p myle-setup -p myle-sensors --bin uninstall --bin myle-pack --bin myle-sensors
     }
     Set-Signature $uninstaller
+    Set-Signature $sensors
   }
   if ($Phase -eq "binaries") {
-    Write-Host "==> Built: $appExe, $uninstaller"
+    Write-Host "==> Built: $appExe, $uninstaller, $sensors"
     return
   }
-  foreach ($built in @($appExe, $uninstaller, $packer)) {
+  foreach ($built in @($appExe, $uninstaller, $sensors, $packer)) {
     if (-not (Test-Path -LiteralPath $built)) { throw "Missing ${built}: run the binaries phase first." }
   }
 
@@ -113,6 +116,7 @@ try {
   New-Item -ItemType Directory -Force $stage | Out-Null
   Copy-Item $appExe (Join-Path $stage "$binary.exe")
   Copy-Item $uninstaller (Join-Path $stage "uninstall.exe")
+  Copy-Item $sensors (Join-Path $stage "myle-sensors.exe")
   foreach ($resource in $config.bundle.resources.PSObject.Properties) {
     $source = Join-Path $tauriDir $resource.Name
     $target = Join-Path $stage $resource.Value

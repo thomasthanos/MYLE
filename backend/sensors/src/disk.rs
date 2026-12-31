@@ -19,6 +19,8 @@ const DRIVES: GUID = GUID::from_u128(0x53f56307_b6bf_11d0_94f2_00a0c91efb8b);
 const QUERY_PROPERTY: u32 = 0x002D_1400;
 const DEVICE_NUMBER: u32 = 0x002D_1080;
 const PERFORMANCE: u32 = 0x0007_0020;
+/// An ATA drive's own health data (SMART), which Windows fetches for whoever asks.
+const PREDICT_FAILURE: u32 = 0x002D_1100;
 /// `STORAGE_PROPERTY_ID` and `STORAGE_BUS_TYPE`.
 const DESCRIPTION: u32 = 0;
 const NVME_LOG: u32 = 50;
@@ -27,6 +29,10 @@ const BUS_ATA: u32 = 3;
 const BUS_SATA: u32 = 11;
 const BUS_NVME: u32 = 17;
 const LOG_SIZE: usize = 512;
+/// The numbers of what an ATA drive knows about itself: its temperature, and the one of the air around it, which is all that some have.
+const DEGREES: [u8; 2] = [194, 190];
+/// How much of its life is left, as Samsung counts it. Others mean something else by the same number.
+const SAMSUNGS_LIFE: u8 = 177;
 /// Drives come and go, and so do their letters.
 const LIST_AGAIN: Duration = Duration::from_secs(10);
 
@@ -70,6 +76,16 @@ fn health(log: &[u8]) -> Option<(f64, f64)> {
     // It counts from absolute zero; 0 is a drive that does not measure.
     let kelvin = u16_at(log, 1).filter(|&kelvin| kelvin > 0)?;
     Some((f64::from(kelvin) - 273.0, f64::from(*log.get(5)?)))
+}
+/// `STORAGE_PREDICT_FAILURE`: °C, and percent of its life used.
+fn ata_health(answer: &[u8], name: &str) -> Option<(f64, Option<f64>)> {
+    // Behind whether it expects to fail soon. All bytes of it together make a round number, by which the drive says that they are right.
+    let data = answer.get(4..4 + LOG_SIZE).filter(|data| data.iter().fold(0_u8, |sum, byte| sum.wrapping_add(*byte)) == 0)?;
+    // Thirty of 12 bytes: its number, two of flags, how good it is (100 is as new) and was at worst, and what the drive counted.
+    let one = |number: u8| data[2..2 + 30 * 12].as_chunks::<12>().0.iter().find(|one| one[0] == number);
+    let degrees = DEGREES.into_iter().filter_map(one).map(|one| f64::from(one[5])).find(|degrees| (5.0..=125.0).contains(degrees))?;
+    let life = one(SAMSUNGS_LIFE).filter(|_| name.starts_with("Samsung")).map(|one| 100.0 - f64::from(one[3].min(100)));
+    Some((degrees, life))
 }
 fn health_log(drive: &Open) -> Option<Vec<u8>> {
     // STORAGE_PROPERTY_QUERY with STORAGE_PROTOCOL_SPECIFIC_DATA: NVMe, log page, 2 for health; the answer comes 40 bytes after that begins.
@@ -216,14 +232,15 @@ impl Source for Health {
                 continue;
             };
             let found = match drive.bus {
-                BUS_NVME if !open.is_awake() => Err(Reason::Asleep),
-                BUS_NVME => health_log(&open).as_deref().and_then(health).ok_or(Reason::NotSupported),
-                BUS_ATA | BUS_SATA => Err(Reason::NeedsApproval),
+                BUS_NVME | BUS_ATA | BUS_SATA if !open.is_awake() => Err(Reason::Asleep),
+                BUS_NVME => health_log(&open).as_deref().and_then(health).map(|(degrees, wear)| (degrees, Some(wear))).ok_or(Reason::NotSupported),
+                BUS_ATA | BUS_SATA => open.ask(PREDICT_FAILURE, &[], 4 + LOG_SIZE).and_then(|answer| ata_health(&answer, &drive.device.name)).ok_or(Reason::NotSupported),
                 _ => Err(Reason::NotSupported),
             };
             let mut readings = report.device(drive.device.clone());
             match found {
-                Ok((degrees, wear)) => readings.value(What::Temperature, Some(degrees)).value(What::Wear, Some(wear)),
+                Ok((degrees, None)) => readings.value(What::Temperature, Some(degrees)),
+                Ok((degrees, wear)) => readings.value(What::Temperature, Some(degrees)).value(What::Wear, wear),
                 Err(reason) => readings.given(What::Temperature, Err(reason)),
             };
         }
@@ -248,6 +265,30 @@ mod tests {
         log[2] = 0;
         assert_eq!(health(&log), None, "a drive that does not measure");
         assert_eq!(health(&[0, 1]), None);
+    }
+    #[test]
+    fn an_ata_drive_says_how_warm_it_is_and_how_much_it_was_used() {
+        let answer = |known: &[(u8, u8, u8)]| {
+            let mut answer = vec![0_u8; 4 + LOG_SIZE];
+            for (index, &(number, good, counted)) in known.iter().enumerate() {
+                let at = 6 + index * 12;
+                (answer[at], answer[at + 3], answer[at + 5]) = (number, good, counted);
+            }
+            let sum = answer.iter().fold(0_u8, |sum, byte| sum.wrapping_add(*byte));
+            *answer.last_mut().unwrap() = 0_u8.wrapping_sub(sum);
+            answer
+        };
+        // As a Samsung SSD 860 EVO said it: 31°, and 19% of its life gone.
+        let evo = answer(&[(5, 100, 0), (9, 94, 0), (12, 95, 0x17), (177, 81, 0x15), (190, 69, 31), (241, 99, 0xFA)]);
+        assert_eq!(ata_health(&evo, "Samsung SSD 860 EVO 1TB"), Some((31.0, Some(19.0))));
+        assert_eq!(ata_health(&evo, "Another SSD"), Some((31.0, None)), "nobody knows how the others count");
+        assert_eq!(ata_health(&answer(&[(190, 55, 45), (194, 62, 38)]), ""), Some((38.0, None)), "its own before the air around it");
+        assert_eq!(ata_health(&answer(&[(194, 0, 0), (190, 59, 41)]), ""), Some((41.0, None)), "one of the two is not measured");
+        assert_eq!(ata_health(&answer(&[(9, 100, 33)]), ""), None, "it has no temperature");
+        let mut wrong = evo.clone();
+        wrong[400] ^= 1;
+        assert_eq!(ata_health(&wrong, ""), None, "the bytes do not add up");
+        assert_eq!((ata_health(&evo[..300], ""), ata_health(&[], "")), (None, None));
     }
     #[test]
     fn a_drive_says_its_name_and_when_it_is_too_warm() {

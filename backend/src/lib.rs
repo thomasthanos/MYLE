@@ -66,6 +66,10 @@ pub fn run_steam_helper() -> Option<i32> {
 pub fn run_disk_analyzer_helper() -> Option<i32> {
     disk_analyzer::run_elevated_helper_from_args()
 }
+/// Installs or removes MYLE Sensors, as an administrator, before Tauri starts.
+pub fn run_sensors_setup() -> Option<i32> {
+    touch_dashboard::run_from_args()
+}
 use tauri::{AppHandle, Manager, WindowEvent};
 fn page_asked(args: &[String]) -> Option<&'static str> {
     if args.iter().any(|a| a == passwords::browser::OPEN_FLAG) {
@@ -351,6 +355,10 @@ pub fn run() {
             touch_dashboard::touch_dashboard_discord_ask,
             touch_dashboard::touch_dashboard_discord_forget,
             touch_dashboard::touch_dashboard_old_off,
+            touch_dashboard::touch_dashboard_sensors,
+            touch_dashboard::touch_dashboard_sensors_approve,
+            touch_dashboard::touch_dashboard_sensors_use,
+            touch_dashboard::touch_dashboard_sensors_remove,
             touch_dashboard::touch_dashboard_set_mode,
             touch_dashboard::touch_dashboard_drawn,
             touch_dashboard::touch_dashboard_put_away,

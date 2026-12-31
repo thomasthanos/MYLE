@@ -127,8 +127,10 @@ pub enum Reason {
     /// The device was there and has left.
     Disconnected,
     NotSupported,
-    /// Windows gives it to administrators only.
+    /// Windows gives it to administrators only, and MYLE Sensors, which asks for MYLE, is not there.
     NeedsApproval,
+    /// The user does not want MYLE Sensors to be asked.
+    TurnedOff,
     /// A drive that rests: the question would wake it up.
     Asleep,
     DriverMissing,

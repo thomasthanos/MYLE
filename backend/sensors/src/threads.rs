@@ -133,12 +133,19 @@ impl Shared {
         drop(wanted);
         self.changed.notify_all();
     }
-    /// Blocks while nobody wants `kind`. `None`: it is over. The flag: it had to wait.
-    fn until_wanted(&self, kind: Kind) -> Option<(Wanted, bool)> {
+    /// Blocks while nobody wants `kind`, and lets go of what it was read with before that. `None`: it is over. The flag: it had to wait.
+    fn until_wanted(&self, kind: Kind, mut let_go: impl FnMut()) -> Option<(Wanted, bool)> {
         let mut wanted = lock(&self.wanted);
         let mut rested = false;
         while !wanted.end && !wanted.kinds.contains(&kind) {
-            rested = true;
+            if !rested {
+                rested = true;
+                // It may take a while, and nobody else should wait for it. Meanwhile it can be wanted again.
+                drop(wanted);
+                let_go();
+                wanted = lock(&self.wanted);
+                continue;
+            }
             wanted = self.changed.wait(wanted).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
         (!wanted.end).then(|| (wanted.clone(), rested))
@@ -168,11 +175,10 @@ fn work(spec: &Spec, shared: &Shared) {
     let mut last = None::<u64>;
     let mut due = Instant::now();
     let mut pace = None;
-    while let Some((wanted, rested)) = shared.until_wanted(spec.kind) {
+    while let Some((wanted, rested)) = shared.until_wanted(spec.kind, || source = None) {
         let every = (spec.every)(wanted.pace);
         let step = every / spec.looks;
         if rested {
-            source = None;
             lock(&shared.board).rested(spec.name);
         }
         if rested || pace.replace(every) != Some(every) {
@@ -390,6 +396,34 @@ mod tests {
         eventually("it is opened again", || opened.load(SeqCst) == 2);
         std::thread::sleep(FAST * 4);
         assert_eq!((opened.load(SeqCst), state(&sensors, Kind::Network)), (2, Some(State::Fresh)));
+    }
+    #[test]
+    fn what_it_reads_with_is_let_go_of_as_soon_as_nobody_looks() {
+        struct Held(Arc<AtomicU32>);
+        impl Source for Held {
+            fn look(&mut self, report: &mut Report) -> Result<(), Reason> {
+                report.device(device(Kind::Network)).value(What::Load, Some(1.0));
+                Ok(())
+            }
+        }
+        impl Drop for Held {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, SeqCst);
+            }
+        }
+        let held = Arc::new(AtomicU32::new(0));
+        let count = held.clone();
+        let open: Open = Box::new(move || {
+            count.fetch_add(1, SeqCst);
+            Ok(Box::new(Held(count.clone())))
+        });
+        let sensors = Sensors::with(vec![Spec { name: "held", kind: Kind::Network, every: |_| FAST, looks: 1, open }], TIMES);
+        for _ in 0..2 {
+            sensors.want(&[Kind::Network]);
+            eventually("it reads", || held.load(SeqCst) == 1);
+            sensors.want(&[]);
+            eventually("nothing is held for nobody", || held.load(SeqCst) == 0);
+        }
     }
     #[test]
     fn what_changes_for_one_does_not_hurry_the_others() {

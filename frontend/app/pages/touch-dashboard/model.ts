@@ -48,6 +48,24 @@ export function discord({ known, standing, name, old }: Connection): { title: st
   }
 }
 
+/** What Windows tells administrators only, how hot the processor is, as MYLE finds it. */
+export interface Temperatures {
+  /** MYLE Sensors, the program that reads it: not approved, changed since, turned off, or on. */
+  standing: "missing" | "outdated" | "off" | "on";
+  /** PawnIO, the driver that reads the processor, runs on this PC. */
+  driver: boolean;
+}
+export function temperatures({ standing, driver }: Temperatures): { detail: string; button: string; on: boolean; installed: boolean } {
+  const without = driver ? "" : " It also needs PawnIO, a driver that is not on this PC. MYLE does not install it.";
+  const say = (detail: string, button = "") => ({ detail: detail + without, button, on: standing === "on", installed: standing !== "missing" });
+  switch (standing) {
+    case "missing": return say("Windows tells only an administrator how hot the processor is. Approve MYLE Sensors once: a small program that can do nothing but read it.", "Turn on all temperatures");
+    case "outdated": return say("MYLE Sensors has changed with this version, and needs your approval once more.", "Approve it again");
+    case "on": return say("MYLE Sensors reads the processor's, and runs only while the dashboard shows it. Turn it off if a game complains about it.");
+    case "off": return say("MYLE Sensors does not run. It stays approved.");
+  }
+}
+
 /** The screens to choose from, by where they stand on the desk: Windows' own names for them can be wrong. */
 export function choices({ screens, chosen }: Pick<Status, "screens" | "chosen">): { value: string; label: string }[] {
   const name = (screen: Screen, index: number) => `Screen ${index + 1} from the left, ${screen.width} × ${screen.height}${screen.touch ? ", touch" : ""}`;
