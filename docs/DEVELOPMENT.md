@@ -276,7 +276,7 @@ The main window is sized for the screen the cursor is on, in physical pixels:
 | 7680×2160 (Dual 4K) | 5120×1440 |
 | smaller | 90% of the usable area |
 
-Ultrawide displays at 1080p or above use their aspect ratio to set the window width. The target size is capped at 95% of the work area outside the taskbar before applying the DPI-aware window minimum (`src/window_sizing.rs`). Resizing, snapping and maximizing change the space available to the page. Responsive grids use that space to add columns, with spacing and text that account for the available height. While it is minimised or hidden in the tray, the web view is asked to keep little in memory (`src/webview_memory.rs`).
+Ultrawide displays at 1080p or above use their aspect ratio to set the window width. The target size is capped at 95% of the work area outside the taskbar before applying the DPI-aware window minimum (`src/window_sizing.rs`). Resizing, snapping and maximizing change the space available to the page. Responsive grids use that space to add columns, with spacing and text that account for the available height. While it is minimised or hidden in the tray, the web view draws nothing and keeps little in memory (`src/webview_memory.rs`). A hidden window still gets events, such as the focus as the splash goes: they do not wake it, `tray::show_window` does.
 
 ### Shared backend modules
 

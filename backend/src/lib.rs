@@ -268,13 +268,14 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
-            // Out of sight (minimized), the page rests; back in use (restored, focused from the tray), it draws again.
+            // Minimized, the page rests; restored, it draws again. Hidden in the tray the window gets events too (the focus, as the splash goes): they must not wake it, `tray::show_window` does.
             if window.label() == "main"
                 && let Some(main) = window.app_handle().get_webview_window("main")
             {
                 match event {
-                    WindowEvent::Resized(_) => webview_memory::set_hidden(&main, window.is_minimized().unwrap_or(false)),
-                    WindowEvent::Focused(true) => webview_memory::set_hidden(&main, false),
+                    WindowEvent::Resized(_) | WindowEvent::Focused(true) if window.is_visible().unwrap_or(true) => {
+                        webview_memory::set_hidden(&main, window.is_minimized().unwrap_or(false));
+                    }
                     WindowEvent::ScaleFactorChanged { .. } => shell_identity::set_window_icon(&main),
                     _ => {}
                 }
