@@ -1,15 +1,26 @@
-MYLE Sensors contains one program that is not MYLE's own, unaltered:
+MYLE Sensors contains three programs that are not MYLE's own, unaltered, from
+"PawnIO Modules - Modules for various hardware to be used with PawnIO"
+(https://github.com/namazso/PawnIO.Modules):
 
-  IntelMSR.bin, "PawnIO Modules - Modules for various hardware to be used with PawnIO"
-  Copyright (C) 2025 namazso
+  IntelMSR.bin    Copyright (C) 2025 namazso
+  LpcIO.bin       Copyright (C) 2023 namazso
+  SmbusI801.bin   Copyright (C) 2025 Steve-Tech
+
   Licence: GNU Lesser General Public License, version 2.1 or later (COPYING.LIB)
-  Source: https://github.com/namazso/PawnIO.Modules, IntelMSR.p
+  Source: IntelMSR.p, LpcIO.p and SmbusI801.p, there
 
-It is signed by its author and is run by their driver PawnIO, which has to be
-there already: MYLE does not bring it along, change it or remove it. MYLE
-Sensors hands the module to the driver as it is, so another version of it that
-the driver takes can stand in its place.
+They are signed by the author of PawnIO and are run by the driver PawnIO, which
+has to be there already: MYLE does not bring it along, change it or remove it.
+MYLE Sensors hands them to the driver as they are, so another version of them
+that the driver takes can stand in their place.
 
-This is the version that came with LibreHardwareMonitorLib 0.9.6. It can read
-a few registers of the processor and has no way to write to one.
-SHA-256: ed41a0d0de082f4668a9caccb9681ebbad97a8ed3452c41918dda1eb454b77a9
+These are the versions that came with LibreHardwareMonitorLib 0.9.6. The first
+can read a few registers of the processor and has no way to write to one. The
+other two can write as well. MYLE Sensors writes nothing with them but which
+register of the board's chip is to be read next, and nothing at all to the
+memory.
+
+SHA-256:
+  IntelMSR.bin    ed41a0d0de082f4668a9caccb9681ebbad97a8ed3452c41918dda1eb454b77a9
+  LpcIO.bin       3dcf8b2bc80ff642d97c4608511a818642b5bf315ff53df3df393d043e71d101
+  SmbusI801.bin   76b082a144027244fe7bbf3ca0e987e7dfa279aa87e0ccc2a6a918e10e2038e1

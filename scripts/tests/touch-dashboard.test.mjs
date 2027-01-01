@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { AUTOMATIC, choices, discord, standing, temperatures } from "../../frontend/app/pages/touch-dashboard/model.ts";
+import { AUTOMATIC, choices, discord, rounds, standing, temperatures } from "../../frontend/app/pages/touch-dashboard/model.ts";
 import { dragged, leaveFocus, noClick, noGliding, tellTouchFromMouse } from "../../frontend/touch-dashboard/touch.ts";
 
 const frontend = new URL("../../frontend/", import.meta.url);
@@ -11,7 +11,7 @@ const hooks = registerHooks({
     return next(context.parentURL?.startsWith(frontend.href) && specifier.startsWith(".") && !specifier.endsWith(".ts") ? `${specifier}.ts` : specifier, context);
   },
 });
-const { fact, known, panels, say, warmth, withheld } = await import(new URL("touch-dashboard/readings.ts", frontend));
+const { fact, known, panels, plug, say, warmth, withheld } = await import(new URL("touch-dashboard/readings.ts", frontend));
 hooks.deregister();
 
 const volume = { min: 0, max: 200, rest: 100 };
@@ -183,6 +183,14 @@ test("the view of all sensors names each reading once, and what is wrong with it
   assert.deepEqual(graphics.rows.map(({ label }) => label), ["Load", "Temperature", "Speed", "Power", "Fan 1", "Fan 2", "Memory"]);
   assert.deepEqual(space.rows.map(line), ["C: 600 / 931 GB", "D: games 600 / 931 GB"]);
   for (const panel of [processor, graphics, space]) assert.equal(new Set(panel.rows.map(({ label }) => label)).size, panel.rows.length, panel.title);
+});
+test("the board's readings are called what they are, and its fans what the user calls them", () => {
+  const board = { id: "board", kind: "board", name: "MAG Z790 TOMAHAWK MAX WIFI", main: true, readings: { "fan.1": { value: 1180 }, "fan.3": { value: 0 }, "fan.9": { value: 700 }, "temperature.1": { value: 52.5 }, "temperature.3": { value: 41 }, "temperature.4": { state: "failed" } } };
+  assert.deepEqual(panels([board], { ...units, fans: { 3: "Front" } })[0].rows.map(line), ["Processor 53°", "VRM 41°", "CPU fan 1180 rpm", "Front Off", "Fan 9 700 rpm"]);
+  assert.deepEqual([plug(1), plug(8), plug(12)], [{ print: "CPU_FAN1", name: "CPU fan" }, { print: "SYS_FAN6", name: "System fan 6" }, { print: "FAN12", name: "Fan 12" }]);
+  const memory = { id: "memory", kind: "memory", name: "Memory", main: true, limit: 85, readings: { used: { value: 8 * GB }, total: { value: 32 * GB }, temperature: { value: 41.25 }, "temperature.2": { value: 41.25 }, "temperature.4": { value: 39.5 }, "temperature.5": { value: 38 } } };
+  assert.deepEqual(panels([memory], units)[0].rows.map(line), ["Temperature 41° Cool", "Slot A2 41°", "Slot B2 40°", "Slot 5 38°", "In use 8.0 / 32.0 GB"]);
+  assert.deepEqual([rounds({ rounds: null }), rounds({ rounds: 0 }), rounds({ rounds: 1180.4 })], ["–", "Off", "1180 rpm"]);
 });
 test("the dashboard's window may ask nothing of Tauri itself", () => {
   const read = (path) => JSON.parse(readFileSync(new URL(`../../backend/capabilities/${path}`, import.meta.url), "utf8"));

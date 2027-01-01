@@ -57,6 +57,35 @@ fn everything_is_read_and_nothing_is_impossible() {
     println!("{:?}", looks.iter().map(|(source, took)| (source, took.len())).collect::<Vec<_>>());
 }
 
+#[test]
+#[ignore = "needs a real PC on which MYLE Sensors is approved, with a board and memory that it knows, and no dashboard that is open"]
+fn the_fans_and_the_memory_are_there_and_stay_there() {
+    myle_sensors::use_service(true);
+    let sensors = Sensors::default();
+    sensors.want(&[Kind::Board, Kind::Memory]);
+    let numbers = |kind: Kind, what: &str| -> Vec<f64> {
+        let now = sensors.now();
+        let readings = now.iter().filter(|one| one.device.kind == kind).flat_map(|one| &one.readings);
+        readings.filter(|(metric, _)| metric.to_string().starts_with(what)).filter_map(|(_, reading)| reading.value.filter(|_| reading.state == State::Fresh)).collect()
+    };
+    let all = || (numbers(Kind::Board, "fan."), numbers(Kind::Board, "temperature."), numbers(Kind::Memory, "temperature"));
+    let began = Instant::now();
+    // The first may have been asked just before the service knew.
+    while matches!(all(), (fans, board, memory) if fans.is_empty() || board.is_empty() || memory.is_empty()) {
+        assert!(began.elapsed() < Duration::from_secs(15), "{:?}", all());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("all of them after {:?}", began.elapsed());
+    let first = all();
+    for _ in 0..20 {
+        let (fans, board, memory) = all();
+        println!("{fans:?} {board:?} {memory:?}");
+        assert!(fans.len() >= first.0.len() && board.len() >= first.1.len() && memory.len() >= first.2.len(), "one of them is gone");
+        assert!(fans.iter().all(|rounds| (0.0..6000.0).contains(rounds)) && board.iter().chain(&memory).all(|degrees| (5.0..110.0).contains(degrees)));
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 /// How hot the processor is, or why not. `None`: nothing yet.
 fn heat(sensors: &Sensors) -> Option<Result<f64, Reason>> {
     let now = sensors.now();

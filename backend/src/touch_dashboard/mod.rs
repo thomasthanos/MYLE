@@ -4,6 +4,7 @@
 mod cursor;
 mod discord;
 mod environment;
+mod fans;
 mod feed;
 mod fingers;
 mod guard;
@@ -19,6 +20,7 @@ mod trace;
 mod window;
 
 pub(crate) use discord::*;
+pub(crate) use fans::*;
 pub(crate) use feed::*;
 pub(crate) use life::{begin, reopen_argument};
 pub(crate) use sensors::*;
@@ -53,6 +55,8 @@ const FROM_MAIN: &[&str] = &[
     "touch_dashboard_sensors_approve",
     "touch_dashboard_sensors_use",
     "touch_dashboard_sensors_remove",
+    "touch_dashboard_fans",
+    "touch_dashboard_name_fan",
 ];
 const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_feed",
@@ -103,6 +107,7 @@ pub(crate) struct Dashboard {
     /// How often it was called while it was open: the page answers with a blink.
     called: AtomicU32,
     feed: feed::Feed,
+    fans: fans::Fans,
     discord: discord::Discord,
     /// The main window was closed, and MYLE stays for the dashboard alone.
     alone: AtomicBool,

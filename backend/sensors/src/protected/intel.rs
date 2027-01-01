@@ -4,10 +4,26 @@
 use std::ptr::null_mut;
 use windows_sys::Win32::System::SystemInformation::{GROUP_AFFINITY, GetLogicalProcessorInformationEx, RelationProcessorCore};
 use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadGroupAffinity};
-use super::pawnio::{Register, Registers};
+use super::pawnio::{Asks, Module, PROCESSOR};
 use crate::device::{u16_at, u32_at, u64_at};
 use crate::model::Reason;
 use crate::wire::Heat;
+
+/// What is read, and nothing else (Intel's manual, volume 4).
+#[derive(Clone, Copy, Debug)]
+#[repr(u64)]
+enum Register {
+    /// `IA32_THERM_STATUS`: of the core that is asked.
+    Core = 0x19C,
+    /// `MSR_TEMPERATURE_TARGET`
+    Limit = 0x1A2,
+    /// `IA32_PACKAGE_THERM_STATUS`
+    Package = 0x1B1,
+}
+/// From the core that this thread runs on.
+fn read(registers: &Module, register: Register) -> Option<u64> {
+    registers.one("ioctl_read_msr", &[register as u64])
+}
 
 /// How far below its limit. The highest bit says whether the sensor has anything to say at all.
 fn below(status: u64) -> Option<f32> {
@@ -67,18 +83,18 @@ fn on<T>(core: Core, work: impl FnOnce() -> T) -> Option<T> {
 }
 
 pub(super) struct Intel {
-    registers: Registers,
+    registers: Module,
     /// Each core with its own limit.
     cores: Vec<(Core, f32)>,
 }
 impl Intel {
     pub(super) fn open() -> Result<Self, Reason> {
-        let registers = Registers::open()?;
-        let cores = cores().into_iter().filter_map(|core| Some((core, on(core, || registers.read(Register::Limit)).flatten().and_then(limit)?))).collect::<Vec<_>>();
+        let registers = Module::load(PROCESSOR)?;
+        let cores = cores().into_iter().filter_map(|core| Some((core, on(core, || read(&registers, Register::Limit)).flatten().and_then(limit)?))).collect::<Vec<_>>();
         if cores.is_empty() { Err(Reason::NotSupported) } else { Ok(Self { registers, cores }) }
     }
     pub(super) fn heat(&self) -> Result<Heat, Reason> {
-        let ask = |core: Core, limit: f32, register| on(core, || self.registers.read(register)).flatten().and_then(below).map(|below| limit - below);
+        let ask = |core: Core, limit: f32, register| on(core, || read(&self.registers, register)).flatten().and_then(below).map(|below| limit - below);
         let cores: Vec<_> = self.cores.iter().map(|&(core, limit)| ask(core, limit, Register::Core)).collect();
         let first = self.cores.first().copied();
         let package = first.and_then(|(core, limit)| ask(core, limit, Register::Package));

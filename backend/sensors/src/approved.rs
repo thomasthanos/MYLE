@@ -1,13 +1,14 @@
-//! What MYLE Sensors tells: how hot the processor is. It is started when
-//! somebody looks, by the account that it was approved for, and goes by itself
-//! a minute after nobody does any more.
+//! What MYLE Sensors tells: how hot the processor is, how fast the fans turn,
+//! and how warm the board and the memory are. It is started when somebody
+//! looks, by the account that it was approved for, and goes by itself a minute
+//! after nobody does any more.
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::ptr::null;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{ERROR_SERVICE_ALREADY_RUNNING, GetLastError};
 use windows_sys::Win32::Storage::FileSystem::{SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT};
@@ -17,12 +18,12 @@ use windows_sys::Win32::System::Services::{
     SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, StartServiceW,
 };
 use crate::board::Report;
-use crate::cpu;
-use crate::model::{Device, Reason, What};
+use crate::model::{Device, Kind, Reason, What};
+use crate::{cpu, memory};
 use crate::protected::line::wide;
 use crate::service;
 use crate::threads::Source;
-use crate::wire::{self, LONGEST_LINE, PIPE, greets};
+use crate::wire::{LONGEST_LINE, PIPE, Round, greets};
 
 /// From being started to its first word.
 const BEGINS_WITHIN: Duration = Duration::from_secs(4);
@@ -120,10 +121,13 @@ fn stop() {
     }
 }
 
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 /// Somebody who listens to it, on a thread that is there as long as this is: the service notices when it goes.
 #[derive(Default)]
 struct Listener {
-    last: Mutex<Option<(Instant, Result<wire::Heat, Reason>)>>,
+    last: Mutex<Option<(Instant, Round)>>,
     gone: AtomicBool,
 }
 impl Listener {
@@ -131,17 +135,23 @@ impl Listener {
         let mut line = connect()?;
         let new = Arc::new(Self::default());
         // It has looked for whoever comes before it says anything else, so there is no waiting for the first number.
-        new.heard(wire::read(&next_line(&mut line).ok_or(Reason::Failed)?));
+        new.heard(next_round(&mut line).ok_or(Reason::Failed)?);
         let weak = Arc::downgrade(&new);
         std::thread::Builder::new().name("sensor-approved".into()).stack_size(128 * 1024).spawn(move || listen(line, &weak)).map_err(|_| Reason::Failed)?;
         Ok(new)
     }
-    fn heard(&self, said: Result<wire::Heat, Reason>) {
-        *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), said));
+    fn heard(&self, round: Round) {
+        if let Some(Ok(board)) = &round.board {
+            lock(&FANS).hear(&board.fans);
+        }
+        *lock(&self.last) = Some((Instant::now(), round));
     }
-    fn now(&self) -> Result<wire::Heat, Reason> {
-        match &*self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
-            Some((at, said)) if at.elapsed() < OLD => said.clone(),
+    fn is_there(&self) -> bool {
+        !self.gone.load(Ordering::SeqCst)
+    }
+    fn now(&self) -> Result<Round, Reason> {
+        match &*lock(&self.last) {
+            Some((at, round)) if at.elapsed() < OLD => Ok(round.clone()),
             Some(_) => Err(Reason::Failed),
             None => Err(Reason::Waiting),
         }
@@ -149,12 +159,23 @@ impl Listener {
 }
 /// Until nobody wants it any more, or it is over. It says something every second, so this never waits long.
 fn listen(mut line: BufReader<File>, to: &Weak<Listener>) {
-    while let Some(text) = next_line(&mut line) {
+    while let Some(round) = next_round(&mut line) {
         let Some(listener) = to.upgrade() else { return };
-        listener.heard(wire::read(&text));
+        listener.heard(round);
     }
     if let Some(listener) = to.upgrade() {
         listener.gone.store(true, Ordering::SeqCst);
+    }
+}
+/// All of it up to the empty line at its end.
+fn next_round(line: &mut BufReader<File>) -> Option<Round> {
+    let mut round = Round::default();
+    loop {
+        let text = next_line(line)?;
+        if text.is_empty() {
+            return Some(round);
+        }
+        round.take(&text);
     }
 }
 fn next_line(line: &mut BufReader<File>) -> Option<String> {
@@ -210,31 +231,37 @@ fn greeted(line: File, entry: &Entry) -> Option<Result<BufReader<File>, Reason>>
     })
 }
 
-/// The processor's temperature, or why there is none. It never fails as a source: that would be tried less and less often.
-#[derive(Default)]
-pub(crate) struct Heat {
-    listener: Option<Arc<Listener>>,
+/// The one who listens, for everybody who wants to know something: the service speaks to one at a time.
+struct Shared {
+    listener: Weak<Listener>,
     /// When it did not work, what was known then, and why.
     tried: Option<(Instant, u64, Reason)>,
-    /// The cores had numbers: whatever comes next is about them as well.
-    cores: bool,
 }
-impl Heat {
-    pub(crate) fn open() -> Result<Box<dyn Source>, Reason> {
-        Ok(Box::new(Self::default()))
-    }
-    fn now(&mut self) -> Result<wire::Heat, Reason> {
+static SHARED: Mutex<Shared> = Mutex::new(Shared { listener: Weak::new(), tried: None });
+
+/// Somebody who wants to know what it says. With the last of them the listener goes, and then the service.
+#[derive(Default)]
+struct Asks(Option<Arc<Listener>>);
+impl Asks {
+    fn now(&mut self) -> Result<Round, Reason> {
         let (wanted, news) = (WANTED.load(Ordering::SeqCst), NEWS.load(Ordering::SeqCst));
-        match &self.listener {
-            Some(listener) if wanted && !listener.gone.load(Ordering::SeqCst) => return listener.now(),
-            // One that ends by itself, again and again, is not started again at once each time.
-            Some(_) => {
-                self.listener = None;
-                self.tried = wanted.then(|| (Instant::now(), news, Reason::Failed));
-            }
-            None => {}
+        if let Some(listener) = &self.0
+            && wanted
+            && listener.is_there()
+        {
+            return listener.now();
         }
-        if let Some((at, before, reason)) = self.tried
+        let lost = self.0.take().is_some() && wanted;
+        // One of them sees to it, and the others wait for that.
+        let mut shared = lock(&SHARED);
+        if let Some(there) = shared.listener.upgrade().filter(|there| wanted && there.is_there()) {
+            return self.0.insert(there).now();
+        }
+        // One that ends by itself, again and again, is not started again at once each time.
+        if lost {
+            shared.tried = Some((Instant::now(), news, Reason::Failed));
+        }
+        if let Some((at, before, reason)) = shared.tried
             && before == news
             && at.elapsed() < TRY_AGAIN
         {
@@ -245,31 +272,131 @@ impl Heat {
             Standing::Off => Err(Reason::TurnedOff),
             Standing::On => Listener::new(),
         };
-        match got {
-            Ok(listener) => self.listener.insert(listener).now(),
-            Err(reason) => {
-                self.tried = Some((Instant::now(), news, reason));
-                Err(reason)
+        shared.tried = got.as_ref().err().map(|reason| (Instant::now(), news, *reason));
+        let listener = got?;
+        shared.listener = Arc::downgrade(&listener);
+        self.0.insert(listener).now()
+    }
+}
+
+/// The sources never fail as such: they would be tried less and less often.
+macro_rules! source {
+    ($name:ident, $tell:expr) => {
+        #[derive(Default)]
+        pub(crate) struct $name(Asks);
+        impl $name {
+            pub(crate) fn open() -> Result<Box<dyn Source>, Reason> {
+                Ok(Box::new(Self::default()))
+            }
+        }
+        impl Source for $name {
+            fn look(&mut self, report: &mut Report) -> Result<(), Reason> {
+                $tell(self.0.now(), report);
+                Ok(())
+            }
+        }
+    };
+}
+source!(Heat, heat);
+source!(Board, board);
+source!(Modules, modules);
+
+/// What has had numbers goes on to be told about, whatever comes next: the hottest core, and each fan.
+static CORES: AtomicBool = AtomicBool::new(false);
+static FANS: Mutex<Places> = Mutex::new(Places::NONE);
+
+/// At which places of the board there is a fan. An empty one says 0, and now and then a number for a second or two, when the
+/// fans beside it speed up.
+struct Places {
+    /// These are there, whether they turn or not.
+    known: u32,
+    /// For how many rounds in a row each has turned.
+    turned: [u32; 32],
+    rounds: u32,
+}
+impl Places {
+    const NONE: Self = Self { known: 0, turned: [0; 32], rounds: 0 };
+    /// So many of them make a fan.
+    const SURE: u32 = 5;
+
+    fn hear(&mut self, fans: &[Option<u16>]) {
+        self.rounds += 1;
+        for (place, (turned, rounds)) in self.turned.iter_mut().zip(fans).enumerate() {
+            *turned = if rounds.is_some_and(|rounds| rounds > 0) { *turned + 1 } else { 0 };
+            if *turned >= Self::SURE {
+                self.known |= 1 << place;
+            }
+        }
+    }
+    /// Nobody waits for that at the beginning: what has turned since then is shown at once.
+    fn are_there(&self) -> u32 {
+        (0..32).filter(|&place| self.rounds > 0 && self.turned[place] == self.rounds).fold(self.known, |all, place| all | 1 << place)
+    }
+}
+/// These are there, by their places from 1, even if they have stood still so far: the user has given them names.
+pub fn fans_are_there(places: impl IntoIterator<Item = u8>) {
+    let known = places.into_iter().filter(|place| (1..=32).contains(place)).fold(0, |all, place| all | 1 << (place - 1));
+    lock(&FANS).known |= known;
+}
+
+fn degrees(degrees: Option<f32>) -> Result<crate::board::Value, Reason> {
+    degrees.map(|degrees| f64::from(degrees).into()).ok_or(Reason::NotSupported)
+}
+/// The processor's temperature.
+fn heat(round: Result<Round, Reason>, report: &mut Report) {
+    let heat = round.and_then(|round| round.cpu.unwrap_or(Err(Reason::Waiting)));
+    let heat = heat.as_ref().map_err(|reason| *reason);
+    let mut readings = report.device(Device { limit: heat.ok().and_then(|heat| heat.limit), ..cpu::device() });
+    // The whole chip is as hot as its hottest place. Where that does not say, the hottest core does.
+    readings.given(What::Temperature, heat.and_then(|heat| degrees(heat.package.or(heat.hottest()))));
+    if CORES.fetch_or(heat.is_ok_and(|heat| heat.hottest().is_some()), Ordering::SeqCst) || heat.is_ok_and(|heat| heat.hottest().is_some()) {
+        readings.given(What::Temperature.of(1), heat.and_then(|heat| degrees(heat.hottest())));
+    }
+}
+/// The board: its fans and temperatures by their places, counted from 1. What they are called is the page's.
+fn board(round: Result<Round, Reason>, report: &mut Report) {
+    match round.map(|round| round.board) {
+        Ok(Some(Ok(board))) => {
+            let there = lock(&FANS).are_there();
+            let mut readings = report.device(device());
+            for (place, rounds) in board.fans.iter().enumerate().filter(|(place, _)| there >> place & 1 == 1) {
+                readings.given(What::Fan.of(place + 1), rounds.map(|rounds| f64::from(rounds).into()).ok_or(Reason::Failed));
+            }
+            for (place, one) in board.degrees.iter().enumerate().filter(|(_, one)| one.is_some()) {
+                readings.given(What::Temperature.of(place + 1), degrees(*one));
+            }
+        }
+        // Not a word about a board with another chip. The first fan is the processor's: it says why there is nothing.
+        Ok(Some(Err(Reason::NotSupported)) | None) => {}
+        Ok(Some(Err(reason))) | Err(reason) => {
+            let there = lock(&FANS).are_there() | 1;
+            let mut readings = report.device(device());
+            for place in (0..32).filter(|place| there >> place & 1 == 1) {
+                readings.given(What::Fan.of(place + 1), Err(reason));
             }
         }
     }
 }
-impl Source for Heat {
-    fn look(&mut self, report: &mut Report) -> Result<(), Reason> {
-        let heat = self.now();
-        self.cores |= heat.as_ref().is_ok_and(|heat| heat.hottest().is_some());
-        tell(heat, self.cores, report);
-        Ok(())
-    }
+fn device() -> Device {
+    let name = cpu::text(windows_sys::w!(r"HARDWARE\DESCRIPTION\System\BIOS"), windows_sys::w!("BaseBoardProduct"));
+    // "MAG Z790 TOMAHAWK MAX WIFI (MS-7E25)"
+    let name = name.map(|name| name.split('(').next().unwrap_or_default().trim().to_owned()).filter(|name| !name.is_empty());
+    Device { id: "board".into(), kind: Kind::Board, name: name.unwrap_or_else(|| "Motherboard".into()), detail: String::new(), limit: None, rank: 0 }
 }
-fn tell(heat: Result<wire::Heat, Reason>, cores: bool, report: &mut Report) {
-    let limit = heat.as_ref().ok().and_then(|heat| heat.limit);
-    let given = |degrees: fn(&wire::Heat) -> Option<f32>| heat.as_ref().map_err(|reason| *reason).and_then(|heat| degrees(heat).map(|degrees| f64::from(degrees).into()).ok_or(Reason::NotSupported));
-    let mut readings = report.device(Device { limit, ..cpu::device() });
-    // The whole chip is as hot as its hottest place. Where that does not say, the hottest core does.
-    readings.given(What::Temperature, given(|heat| heat.package.or(heat.hottest())));
-    if cores {
-        readings.given(What::Temperature.of(1), given(wire::Heat::hottest));
+/// The memory's temperature: the warmest of its modules, and each by its slot.
+fn modules(round: Result<Round, Reason>, report: &mut Report) {
+    match round.map(|round| round.memory) {
+        Ok(Some(Ok(memory))) => {
+            let mut readings = report.device(Device { limit: memory.limit, ..memory::device() });
+            readings.given(What::Temperature, degrees(memory.modules.iter().filter_map(|(_, degrees)| *degrees).max_by(f32::total_cmp)));
+            for (slot, one) in memory.modules {
+                readings.given(What::Temperature.of(slot.into()), degrees(one));
+            }
+        }
+        Ok(None) => {}
+        Ok(Some(Err(reason))) | Err(reason) => {
+            report.device(memory::device()).given(What::Temperature, Err(reason));
+        }
     }
 }
 
@@ -278,12 +405,14 @@ mod tests {
     use super::*;
     use crate::board::{Given, Value};
     use crate::model::Metric;
+    use crate::wire;
 
-    fn told(heat: Result<wire::Heat, Reason>, cores: bool) -> (Option<f32>, Vec<(Metric, Given)>) {
+    /// The tests share what has been seen, and look at it one after the other.
+    static ONE: Mutex<()> = Mutex::new(());
+    fn told(tell: fn(Result<Round, Reason>, &mut Report), round: Result<Round, Reason>) -> Option<(Device, Vec<(Metric, Given)>)> {
         let mut report = Report::default();
-        tell(heat, cores, &mut report);
-        let (device, readings) = report.devices.remove(0);
-        (device.limit, readings)
+        tell(round, &mut report);
+        report.devices.pop()
     }
     fn is(value: f64) -> Given {
         Ok(Value { mean: value, peak: value })
@@ -291,36 +420,93 @@ mod tests {
 
     #[test]
     fn the_chip_and_its_hottest_core_have_a_number_each() {
-        let heat = wire::Heat { limit: Some(100.0), package: Some(61.0), cores: vec![Some(52.0), None, Some(60.0)] };
-        assert_eq!(told(Ok(heat.clone()), true), (Some(100.0), vec![(What::Temperature.into(), is(61.0)), (What::Temperature.of(1), is(60.0))]));
-        assert_eq!(told(Ok(wire::Heat { package: None, ..heat }), true).1[0], (What::Temperature.into(), is(60.0)));
-        assert_eq!(told(Ok(wire::Heat::default()), false).1, [(What::Temperature.into(), Err(Reason::NotSupported))]);
-        assert_eq!(told(Err(Reason::NeedsApproval), false), (None, vec![(What::Temperature.into(), Err(Reason::NeedsApproval))]));
+        let _one = lock(&ONE);
+        CORES.store(false, Ordering::SeqCst);
+        let say = |cpu| told(heat, Ok(Round { cpu, ..Round::default() })).map(|(device, readings)| (device.limit, readings)).unwrap();
+        let whole = |given| (What::Temperature.into(), given);
+        let hottest = |given| (What::Temperature.of(1), given);
+        assert_eq!(told(heat, Err(Reason::NeedsApproval)).unwrap().1, [whole(Err(Reason::NeedsApproval))]);
+        assert_eq!(say(Some(Ok(wire::Heat::default()))), (None, vec![whole(Err(Reason::NotSupported))]));
+        assert_eq!(say(None).1, [whole(Err(Reason::Waiting))]);
+        let all = wire::Heat { limit: Some(100.0), package: Some(61.0), cores: vec![Some(52.0), None, Some(60.0)] };
+        assert_eq!(say(Some(Ok(all.clone()))), (Some(100.0), vec![whole(is(61.0)), hottest(is(60.0))]));
+        assert_eq!(say(Some(Ok(wire::Heat { package: None, ..all }))).1[0], whole(is(60.0)));
         // Turned off after a while, neither of them goes on with its last number.
-        assert_eq!(told(Err(Reason::TurnedOff), true).1, [(What::Temperature.into(), Err(Reason::TurnedOff)), (What::Temperature.of(1), Err(Reason::TurnedOff))]);
+        assert_eq!(told(heat, Err(Reason::TurnedOff)).unwrap().1, [whole(Err(Reason::TurnedOff)), hottest(Err(Reason::TurnedOff))]);
+    }
+    #[test]
+    fn a_place_without_a_fan_is_no_fan_that_stands_still() {
+        let _one = lock(&ONE);
+        *lock(&FANS) = Places::NONE;
+        let listener = Listener::default();
+        let say = |fans: &[Option<u16>], degrees: &[Option<f32>]| {
+            listener.heard(Round { board: Some(Ok(wire::Board { fans: fans.to_vec(), degrees: degrees.to_vec() })), ..Round::default() });
+            told(board, listener.now()).unwrap().1
+        };
+        let (fan, warm) = (|place| What::Fan.of(place), |place| What::Temperature.of(place));
+        for _ in 0..Places::SURE {
+            assert_eq!(say(&[Some(1180), Some(0), Some(800), None], &[Some(52.5), None, Some(41.0)]), [(fan(1), is(1180.0)), (fan(3), is(800.0)), (warm(1), is(52.5)), (warm(3), is(41.0))]);
+        }
+        assert_eq!(say(&[Some(1180), Some(0), Some(0), None], &[]), [(fan(1), is(1180.0)), (fan(3), is(0.0))], "this one has turned, and is off now");
+        assert_eq!(say(&[Some(1180), Some(0), None, None], &[])[1], (fan(3), Err(Reason::Failed)));
+        assert_eq!(told(board, Err(Reason::TurnedOff)).unwrap().1, [(fan(1), Err(Reason::TurnedOff)), (fan(3), Err(Reason::TurnedOff))]);
+        fans_are_there([2, 0, 32, 200]);
+        assert_eq!(say(&[Some(1180), Some(0), Some(0), Some(0)], &[])[1], (fan(2), is(0.0)), "the user knows of this one, which has not turned yet");
+        let none = |why| told(board, Ok(Round { board: why, ..Round::default() }));
+        assert_eq!((none(None), none(Some(Err(Reason::NotSupported)))), (None, None), "not a word about a board with another chip");
+        *lock(&FANS) = Places::NONE;
+        let (device, readings) = told(board, Err(Reason::NeedsApproval)).unwrap();
+        assert_eq!((device.kind, readings), (Kind::Board, vec![(fan(1), Err(Reason::NeedsApproval))]));
+        assert!(!device.name.is_empty() && !device.name.contains('('), "{}", device.name);
+    }
+    #[test]
+    fn an_empty_plug_that_says_something_for_a_moment_is_no_fan() {
+        let mut places = Places::NONE;
+        let mut hear = |second: u16| {
+            places.hear(&[Some(900), Some(second)]);
+            places.are_there()
+        };
+        assert_eq!((hear(1100), hear(0)), (0b11, 0b01), "at the very beginning it is believed until it stops");
+        // As SYS_FAN5 of a Z790 TOMAHAWK did, when the processor had work and the fans beside it sped up.
+        for rounds in [0, 0, 1051, 1051, 0, 0, 0, 0, 0, 1235, 1139, 0, 0, 0, 1154, 0] {
+            assert_eq!(hear(rounds), 0b01, "{rounds}");
+        }
+        // One that stands still while the PC is cool, and begins later.
+        assert_eq!([400, 500, 600, 600, 600, 0].map(hear), [0b01, 0b01, 0b01, 0b01, 0b11, 0b11]);
+    }
+    #[test]
+    fn the_memory_is_as_warm_as_its_warmest_module() {
+        let say = |memory| told(modules, Ok(Round { memory, ..Round::default() }));
+        let (all, slot) = (|given| (What::Temperature.into(), given), |slot, given| (What::Temperature.of(slot), given));
+        let two = wire::Memory { limit: Some(85.0), modules: vec![(2, Some(41.25)), (4, Some(39.5))] };
+        let (device, readings) = say(Some(Ok(two))).unwrap();
+        assert_eq!((device.id.as_str(), device.limit, readings), ("memory", Some(85.0), vec![all(is(41.25)), slot(2, is(41.25)), slot(4, is(39.5))]));
+        assert_eq!(say(Some(Ok(wire::Memory { limit: None, modules: vec![(2, None)] }))).unwrap().1, [all(Err(Reason::NotSupported)), slot(2, Err(Reason::NotSupported))]);
+        assert_eq!(say(None), None);
+        assert_eq!(told(modules, Err(Reason::NeedsApproval)).unwrap().1, [all(Err(Reason::NeedsApproval))]);
     }
     #[test]
     fn without_the_users_word_nobody_is_asked() {
         // The tests never say that they want it, so nothing is started on a PC where it is there.
-        let mut heat = Heat::default();
-        assert!(matches!(heat.now(), Err(Reason::NeedsApproval | Reason::TurnedOff)));
-        assert!(heat.listener.is_none());
+        let mut asks = Asks::default();
+        assert!(matches!(asks.now(), Err(Reason::NeedsApproval | Reason::TurnedOff)));
+        assert!(asks.0.is_none());
     }
     #[test]
     fn what_was_said_long_ago_is_not_of_now() {
         let listener = Listener::default();
         assert_eq!(listener.now(), Err(Reason::Waiting));
-        listener.heard(Err(Reason::DriverMissing));
-        assert_eq!(listener.now(), Err(Reason::DriverMissing));
-        listener.heard(Ok(wire::Heat::default()));
-        assert_eq!(listener.now(), Ok(wire::Heat::default()));
-        listener.last.lock().unwrap().as_mut().unwrap().0 = Instant::now().checked_sub(OLD).unwrap();
+        let round = Round { cpu: Some(Err(Reason::DriverMissing)), ..Round::default() };
+        listener.heard(round.clone());
+        assert_eq!(listener.now(), Ok(round));
+        lock(&listener.last).as_mut().unwrap().0 = Instant::now().checked_sub(OLD).unwrap();
         assert_eq!(listener.now(), Err(Reason::Failed));
     }
     #[test]
     fn it_listens_as_long_as_somebody_wants_to_know() {
         use std::io::{Write, pipe};
         use std::os::windows::io::OwnedHandle;
+        let _one = lock(&ONE);
         let line = || {
             let (hears, says) = pipe().unwrap();
             (BufReader::new(File::from(OwnedHandle::from(hears))), says)
@@ -330,25 +516,29 @@ mod tests {
             std::thread::spawn(move || listen(line, &weak))
         };
         let until = |what: &dyn Fn() -> bool| (0..500).any(|_| what() || { std::thread::sleep(Duration::from_millis(10)); false });
+        let package = |listener: &Listener| listener.now().ok()?.cpu?.ok()?.package;
 
         let (first, mut says) = line();
         let listener = Arc::new(Listener::default());
         let thread = listens(first, &listener);
-        says.write_all(b"100 54 52\n").unwrap();
-        assert!(until(&|| listener.now().is_ok_and(|heat| heat.package == Some(54.0))));
-        // The service is gone, or was cut off in the middle of a line.
-        says.write_all(b"100 5").unwrap();
+        says.write_all(b"cpu 100 54 52\nfans 900\n").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(listener.now(), Err(Reason::Waiting), "not all of it was said");
+        says.write_all(b"\n").unwrap();
+        assert!(until(&|| package(&listener) == Some(54.0)));
+        // The service is gone, or was cut off in the middle of it.
+        says.write_all(b"cpu 100 99\n").unwrap();
         drop(says);
         thread.join().unwrap();
-        assert!(listener.gone.load(Ordering::SeqCst));
+        assert_eq!((listener.is_there(), package(&listener)), (false, Some(54.0)));
 
-        // Nobody wants to know any more: with the next word that it hears it hangs up.
+        // Nobody wants to know any more: with the next round that it hears it hangs up.
         let (second, mut says) = line();
         let listener = Arc::new(Listener::default());
         let thread = listens(second, &listener);
         drop(listener);
-        says.write_all(b"100 54 52\n").unwrap();
+        says.write_all(b"cpu 100 54 52\n\n").unwrap();
         thread.join().unwrap();
-        assert!(says.write_all(b"100 54 52\n").is_err());
+        assert!(says.write_all(b"cpu 100 54 52\n\n").is_err());
     }
 }

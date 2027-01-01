@@ -164,6 +164,15 @@ test("the lists name what people know, in the units they chose", () => {
   assert.deepEqual(card("network", [net], plain).rows.map(said), ["Download 34.9 MB/s", "Upload 996 KB/s"]);
   assert.deepEqual(card("network", [net], { ...plain, bits: true }).rows.map(said), ["Download 293 Mbps", "Upload 8.2 Mbps"]);
 });
+test("the cooling card begins with the processor's fan, and calls each as the user does", () => {
+  const board = device("board", "board", { "fan.1": 1180, "fan.3": 805, "fan.4": 0, "temperature.1": 52.5, "temperature.2": 38 });
+  const drive = device("disk", "b", { temperature: 48 }, { limit: 81 }), ram = device("memory", "memory", { temperature: 41.25 }, { limit: 85 });
+  const rows = (devices, fans) => card("cooling", devices, { ...plain, fans }).rows.map(said);
+  assert.deepEqual(rows([board, drive, gpu, ram], { 3: "Front" }), ["CPU fan 1180 rpm", "SSD 48° Cool", "Front 805 rpm", "System fan 2 Off", "GPU fan 1002 rpm", "System 38°", "RAM 41° Cool"]);
+  assert.deepEqual(rows([device("board", "board", { "fan.1": { state: "needsApproval" } }), drive, gpu]), ["SSD 48° Cool", "GPU fan 1002 rpm"], "without an approval it is as it was");
+  assert.deepEqual(card("cooling", [board, drive, gpu], plain).graphs.map(({ label }) => label), ["CPU fan", "System fan 1", "SSD"]);
+  assert.deepEqual(readBy(["cooling"]), ["board", "disk", "gpu", "memory"]);
+});
 test("a fan that the card has stopped is off, and no mistake", () => {
   const cool = device("gpu", "gpu:1.0", { load: 25, temperature: 46, power: 58, fan: 0 }, { limit: 89 });
   assert.deepEqual(card("cooling", [cool], plain).rows.map(said)[1], "GPU fan Off");

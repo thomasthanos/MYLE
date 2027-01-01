@@ -6,6 +6,9 @@ use crate::counters::{Counter, Query};
 use crate::model::{Device, Kind, Reason, What};
 use crate::threads::Source;
 
+pub(crate) fn device() -> Device {
+    Device { id: "memory".into(), kind: Kind::Memory, name: "Memory".into(), detail: String::new(), limit: None, rank: 0 }
+}
 pub(crate) struct Memory {
     query: Option<(Query, Counter)>,
 }
@@ -24,8 +27,7 @@ impl Source for Memory {
         }
         let waiting = self.query.as_ref().filter(|(query, _)| query.collect()).and_then(|(query, waiting)| query.values(*waiting).first().map(|(_, bytes)| *bytes));
         let used = (status.ullTotalPhys.saturating_sub(status.ullAvailPhys)) as f64 - waiting.unwrap_or_default();
-        let device = Device { id: "memory".into(), kind: Kind::Memory, name: "Memory".into(), detail: String::new(), limit: None, rank: 0 };
-        report.device(device).value(What::Used, Some(used.max(0.0))).value(What::Total, Some(status.ullTotalPhys as f64));
+        report.device(device()).value(What::Used, Some(used.max(0.0))).value(What::Total, Some(status.ullTotalPhys as f64));
         Ok(())
     }
 }

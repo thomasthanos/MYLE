@@ -7,7 +7,7 @@ use std::ptr::null_mut;
 use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessorPerformanceInformation};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION;
-use windows_sys::core::GUID;
+use windows_sys::core::{GUID, PCWSTR};
 use crate::board::{Report, Value};
 use crate::counters::{Counter, Query};
 use crate::device::{Open, paths, u16_at, u64_at};
@@ -19,24 +19,16 @@ pub(crate) const LOOKS: u32 = 4;
 const MOST_CORES: usize = 256;
 
 pub(crate) fn device() -> Device {
-    Device { id: "cpu".into(), kind: Kind::Cpu, name: name().map_or_else(|| "Processor".into(), |name| tidy(&name)), detail: String::new(), limit: None, rank: 0 }
+    let name = text(windows_sys::w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"), windows_sys::w!("ProcessorNameString"));
+    Device { id: "cpu".into(), kind: Kind::Cpu, name: name.map_or_else(|| "Processor".into(), |name| tidy(&name)), detail: String::new(), limit: None, rank: 0 }
 }
-fn name() -> Option<String> {
-    let mut name = [0_u16; 128];
-    let mut bytes = size_of_val(&name) as u32;
+/// What Windows has written down about this PC. Both names end with a zero, as `w!` makes them.
+pub(crate) fn text(key: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut text = [0_u16; 128];
+    let mut bytes = size_of_val(&text) as u32;
     // SAFETY: both names end with a zero, and the room is as large as it is said to be.
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            windows_sys::w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"),
-            windows_sys::w!("ProcessorNameString"),
-            RRF_RT_REG_SZ,
-            null_mut(),
-            name.as_mut_ptr().cast(),
-            &mut bytes,
-        )
-    };
-    (read == 0).then(|| String::from_utf16_lossy(&name[..(bytes as usize / 2).saturating_sub(1).min(name.len())]))
+    let read = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, null_mut(), text.as_mut_ptr().cast(), &mut bytes) };
+    (read == 0).then(|| String::from_utf16_lossy(&text[..(bytes as usize / 2).saturating_sub(1).min(text.len())]))
 }
 
 /// How long a core has been at work, and how long it has been there at all.

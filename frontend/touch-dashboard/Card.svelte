@@ -22,7 +22,8 @@
     {@render word(card.beside)}
   {:else}
     <span class="rows">
-      {#each card.rows as one (one.label)}
+      <!-- Not by their names: the user may call two fans the same. -->
+      {#each card.rows as one, index (index)}
         <span class="row" class:old={one.old}>
           <span class="label">{one.label}</span>
           <span class="value"><b>{one.text}</b> {@render word(one)}</span>
@@ -108,7 +109,14 @@
 
   @container (180px <= height < 300px) {
     .list:has(.row:nth-child(3)) :is(.plot, .caption) { display: none; }
+  }
 
+  /* The first of them count the most. All of them are in the view of the sensors. */
+  @container (180px <= height < 400px) {
     .list .row:nth-child(n + 5) { display: none; }
+  }
+
+  @container (height >= 400px) {
+    .list .row:nth-child(n + 7) { display: none; }
   }
 </style>

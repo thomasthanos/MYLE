@@ -19,7 +19,7 @@ const PATIENCE = 20_000;
 const SIZES = { "1024x600": [1024, 600], "800x480": [800, 480], "1280x800": [1280, 800], "1920x1080": [1920, 1080], "600x1024": [600, 1024], "1366x768": [1366, 768] };
 
 /** Runs in the page before its own code: MYLE, as far as the page asks it. */
-function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false, withheld, declined = false }) {
+function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false, withheld, declined = false, fans = { 3: "Front" } }) {
   const GB = 1024 ** 3, callbacks = new Map();
   let last = 0;
   const wave = (seconds, middle, swing, pace) => middle + swing * Math.sin(seconds / pace) * Math.cos(seconds / (pace * 2.7) + middle);
@@ -35,7 +35,8 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
     device("network", "net:a", "Ethernet", { down: not("disconnected"), up: not("disconnected") }),
   ] : [
     device("cpu", "cpu", "Core i5-13600K", { load: { value: 53, peak: 71 }, ...Object.fromEntries(Array.from({ length: 20 }, (_, core) => [`load.${core + 1}`, known((core * 37) % 101)])), clock: known(4210), "clock.1": known(5190), power: known(87), ...(withheld ? { temperature: not(withheld) } : { temperature: known(83), "temperature.1": known(81) }) }, { limit: 100 }),
-    device("memory", "memory", "Memory", { used: known(18.6 * GB), total: known(31.8 * GB) }),
+    device("board", "board", "MAG Z790 TOMAHAWK MAX WIFI", withheld ? { "fan.1": not(withheld) } : { "fan.1": known(1180), "fan.2": known(2410), "fan.3": known(805), "fan.4": known(0), "temperature.1": known(82.5), "temperature.2": known(38), "temperature.3": known(61), "temperature.4": known(55.5) }),
+    device("memory", "memory", "Memory", { used: known(18.6 * GB), total: known(31.8 * GB), ...(withheld ? { temperature: not(withheld) } : { temperature: known(41.25), "temperature.2": known(41.25), "temperature.4": known(39.5) }) }, { limit: 85 }),
     device("gpu", "gpu:1.0", "RTX 5060 Ti", { load: { value: 100, peak: 100 }, temperature: known(71), power: known(178), clock: known(2850), fan: known(1002), "fan.1": known(1000), used: known(11.2 * GB), total: known(15.9 * GB) }, { limit: 89 }),
     device("gpu", "gpu:0.2", "UHD Graphics 770", { load: known(2), temperature: not("notSupported"), used: known(0.5 * GB), total: known(15.9 * GB) }, { main: false }),
     device("disk", "disk:a", "Samsung SSD 990 EVO Plus 1TB", { load: known(12), temperature: known(48), read: known(2.2e6), write: known(4.7e7), wear: known(8) }, { detail: "C:", limit: 81 }),
@@ -57,7 +58,7 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
     ["Maria (#general)", "έρχεσαι;", 1], ["Nikos", "gg", 4], ["Konstantinos-Alexandros (#a-channel-with-a-long-name)", "I will be there in ten minutes, start without me and keep a place free, if there is one left by then", 9], ["Alex", "https://example.com/a/very/long/address/that/does/not/end", 31], ["Sofia (#general)", "καλησπέρα", 55], ["Petros", "👍", 80],
   ].map(([title, words, ago], index) => ({ id: String(9 - index), title, words: full ? words : null, picture: index % 2 ? face(index * 60) : null, at: now - (index || !news ? ago * 60_000 : 1000) }));
   // Names, and what has them in it.
-  window.names = [...(names ?? []), "Konstantinos", "A server with a long name", "Sofia", "Αίθουσα", "The old channel", ...written.flatMap(({ title, words }) => [title, words]).filter(Boolean)];
+  window.names = [...(names ?? []), ...Object.values(fans), "Konstantinos", "A server with a long name", "Sofia", "Αίθουσα", "The old channel", ...written.flatMap(({ title, words }) => [title, words]).filter(Boolean)];
   const voice = {
     channel: "General", channelId: "10", server: "My server", ping: 24, refused: false, going: null, leaving: false, stuck: null,
     me: { name: "Θωμάς", picture: face(210), speaking: true, muted: false, deafened: false, byServer: false, ...me },
@@ -85,7 +86,7 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
     touch_dashboard_volume: ({ person, percent }) => change(() => { shown.voice.people.find(({ id }) => id === person).volume = percent; })(),
     touch_dashboard_feed: ({ kinds, feed }) => {
       let index = 0;
-      const send = () => callbacks.get(feed.id)?.({ index: index++, message: { devices: devices().filter(({ kind }) => window.shown.includes(kind)), editing: false, tookFocus: false, called: 0, trial: trial ? { touches: 12, focusChanged: 0, tookFocus: 0, refused: 0, cursorWrong: 3, answered: 21 } : null } });
+      const send = () => callbacks.get(feed.id)?.({ index: index++, message: { devices: devices().filter(({ kind }) => window.shown.includes(kind)), fans, editing: false, tookFocus: false, called: 0, trial: trial ? { touches: 12, focusChanged: 0, tookFocus: 0, refused: 0, cursorWrong: 3, answered: 21 } : null } });
       window.shown = kinds;
       window.tell = send;
       setTimeout(send);
@@ -252,6 +253,10 @@ for (const size of Object.keys(SIZES)) {
     shots.push({ name: `${size}-heat-${why}`, size, given: unapproved }, { name: `${size}-heat-${why}-sensors`, size, given: unapproved, then: ["Sensors"] }, { name: `${size}-heat-${why}-settings`, size, given: unapproved, then: ["Settings"] });
     shots.push({ name: `${size}-heat-${why}-asking`, size, given: unapproved, then: ["Sensors", "Turn on all temperatures"] }, { name: `${size}-heat-${why}-asking-settings`, size, given: unapproved, then: ["Settings", "Turn on"] });
   }
+  const named = { 1: "Επεξεργαστής", 2: "W".repeat(24), 3: "Front, at the bottom", 4: "Front, at the bottom" };
+  shots.push({ name: `${size}-fans-named-sensors`, size, given: { fans: named }, then: ["Sensors"] }, { name: `${size}-fans-named-large`, size, given: { fans: named, options: { layout: "readings", text: "large" } } });
+  // The smallest screen has no room for that card.
+  if (size !== "800x480") shots.push({ name: `${size}-fans-opened`, size, given: { options: { layout: "readings" } }, then: ["Cooling"] });
   for (const withheld of ["turnedOff", "driverMissing", "notSupported"]) shots.push({ name: `${size}-heat-${withheld}-settings`, size, given: { withheld }, then: ["Settings"] });
   for (const [view, press] of [["Sensors", "Turn on all temperatures"], ["Settings", "Turn on"]]) shots.push({ name: `${size}-heat-declined-${view.toLowerCase()}`, size, given: { withheld: "needsApproval", declined: true, trial: false }, then: [view, press] });
   shots.push({ name: `${size}-heat-turnedOff-sensors`, size, given: { withheld: "turnedOff" }, then: ["Sensors"] });

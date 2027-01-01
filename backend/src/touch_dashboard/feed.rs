@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use myle_sensors::{Kind, Metric, Moment, Sensors, Shown};
+use super::fans::Names;
 use super::store::{self, Options};
 use super::{Dashboard, close, guard, life, owner, trace};
 
@@ -70,6 +71,8 @@ impl Feed {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Now {
     devices: Vec<Shown>,
+    /// What the user calls the fans on the board.
+    fans: Names,
     editing: bool,
     took_focus: bool,
     called: u32,
@@ -119,6 +122,7 @@ fn send(app: &AppHandle, sensors: &Sensors, feed: &Channel<Now>, told: &mpsc::Re
         }
         let now = Now {
             devices: sensors.now(),
+            fans: state.fans.names(),
             editing: guard::editing(),
             took_focus: guard::took_focus(),
             called: state.called.load(Ordering::SeqCst),

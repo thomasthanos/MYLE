@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-  Holds the processor's temperature, as MYLE Sensors reads it, against
-  LibreHardwareMonitor.
+  Holds the temperatures of processor and memory, as MYLE Sensors reads them,
+  against LibreHardwareMonitor. (That one reads fans only after it has written
+  to the board's chip: those are held against MSI Center, by eye.)
 
 .DESCRIPTION
   For a minute, once a second, both are asked at the same moment: first with
@@ -52,10 +53,13 @@ public static class Busy {
 Add-Type -Path (Resolve-Path -LiteralPath $Library)
 $computer = [LibreHardwareMonitor.Hardware.Computer]::new()
 $computer.IsCpuEnabled = $true
+$computer.IsMemoryEnabled = $true
 $computer.Open()
 $pipe = $null
 try {
   $cpu = $computer.Hardware | Where-Object { "$($_.HardwareType)" -eq "Cpu" } | Select-Object -First 1
+  # The modules, in the order of their slots, as MYLE Sensors has them too. Of the temperatures of each the first is its own, and the others are limits.
+  $modules = @($computer.Hardware | Where-Object { "$($_.HardwareType)" -eq "Memory" -and ($_.Sensors | Where-Object { "$($_.SensorType)" -eq "Temperature" }) })
   function Get-Theirs([string]$Name) { ($cpu.Sensors | Where-Object { "$($_.SensorType)" -eq "Temperature" -and $_.Name -eq $Name } | Select-Object -First 1).Value }
   $cpu.Update()
   if ($null -eq (Get-Theirs "CPU Package")) { throw "LibreHardwareMonitor reads nothing: run this as an administrator." }
@@ -66,20 +70,36 @@ try {
   $lines = [IO.StreamReader]::new($pipe)
   Write-Host "$($lines.ReadLine()) and LibreHardwareMonitor $($computer.GetType().Assembly.GetName().Version), on $($cpu.Name)"
 
+  # All that it says at once, up to an empty line: each line by its first word.
+  function Read-Round {
+    $round = @{ cpu = ""; memory = "" }
+    while ($line = $lines.ReadLine()) { $what, $rest = $line -split " ", 2; $round[$what] = $rest }
+    $round
+  }
   $pairs = foreach ($phase in "at rest", "busy") {
     if ($phase -eq "busy") { [Busy]::Begin() }
     $seconds = if ($phase -eq "busy") { $Work } else { $Rest }
     foreach ($second in 1..$seconds) {
-      # It says a line every second, right after it has looked.
-      $said = $lines.ReadLine()
+      # It speaks every second, right after it has looked.
+      $said = Read-Round
       $cpu.Update()
-      if ($said -notmatch "^\d+ \d+( (\d+|-))+$") { throw "MYLE Sensors says: $said" }
-      $limit, $package, $cores = $said -split " "
+      if ($said.cpu -notmatch "^\d+ \d+( (\d+|-))+$") { throw "MYLE Sensors says: $($said.cpu)" }
+      $limit, $package, $cores = $said.cpu -split " "
       $hottest = ($cores | Where-Object { $_ -ne "-" } | Measure-Object -Maximum).Maximum
       Write-Progress "The processor $phase" "MYLE $package, LibreHardwareMonitor $([Math]::Round((Get-Theirs 'CPU Package')))" -PercentComplete (100 * $second / $seconds)
       if ($phase -eq "busy" -and $second -le $WARMING) { continue }
       [pscustomobject]@{ Phase = $phase; What = "the whole chip"; Mine = [double]$package; Theirs = [double](Get-Theirs "CPU Package") }
       [pscustomobject]@{ Phase = $phase; What = "the hottest core"; Mine = [double]$hottest; Theirs = [double](Get-Theirs "Core Max") }
+      if ($said.memory -match "^\S+( \d+ \S+)+$" -and $second % 5 -eq 0) {
+        $slots = @($said.memory -split " " | Select-Object -Skip 1)
+        for ($at = 0; $at -lt $slots.Count -and $modules.Count -eq $slots.Count / 2; $at += 2) {
+          if ($slots[$at + 1] -eq "-") { continue }
+          $module = $modules[$at / 2]
+          $module.Update()
+          $sensor = $module.Sensors | Where-Object { "$($_.SensorType)" -eq "Temperature" } | Select-Object -First 1
+          [pscustomobject]@{ Phase = $phase; What = "the memory in slot $($slots[$at])"; Mine = [double]::Parse($slots[$at + 1], [cultureinfo]::InvariantCulture); Theirs = [double]$sensor.Value }
+        }
+      }
     }
   }
 } finally {

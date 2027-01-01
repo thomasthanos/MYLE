@@ -1,8 +1,9 @@
 <script lang="ts">
-  /* What Windows tells administrators only, how hot the processor is: approved once, turned off, or removed (backend/src/touch_dashboard/sensors.rs). */
+  /* What Windows tells administrators only, temperatures and fans: approved once, turned off, or removed (backend/src/touch_dashboard/sensors.rs). */
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import FanIcon from "@lucide/svelte/icons/fan";
   import ShieldCheck from "@lucide/svelte/icons/shield-check";
   import Thermometer from "@lucide/svelte/icons/thermometer";
   import Banner from "../../../lib/components/Banner.svelte";
@@ -10,12 +11,14 @@
   import { errorMessage } from "../../../lib/errors";
   import { CHANGED } from "../../shell/dashboard.svelte";
   import SettingRow from "../settings/SettingRow.svelte";
+  import Fans from "./Fans.svelte";
   import { temperatures, type Temperatures } from "./model";
 
   type Work = "approve" | "remove" | "use";
   let found = $state.raw<Temperatures>();
   let busy = $state<Work>();
   let error = $state("");
+  let naming = $state(false);
   const now = $derived(found && temperatures(found));
   const asking = $derived(busy === "approve" || busy === "remove");
 
@@ -40,7 +43,7 @@
     }
   }
   async function remove() {
-    if (await confirm({ title: "Remove MYLE Sensors?", message: "The processor's temperature goes with it. Windows asks for your approval.", confirmLabel: "Remove", danger: true })) await attempt("remove");
+    if (await confirm({ title: "Remove MYLE Sensors?", message: "The temperatures of processor, board and memory go with it, and the speeds of your fans. Windows asks for your approval.", confirmLabel: "Remove", danger: true })) await attempt("remove");
   }
 
   onMount(() => {
@@ -65,6 +68,11 @@
     {:else}
       <SettingRow icon={Thermometer} title="All temperatures" detail={now.detail} busy={busy === "use"} checked={now.on} disabled={!!busy} onchange={(on) => void attempt("use", { on })} />
     {/if}
+    {#if now.on}
+      <SettingRow icon={FanIcon} title="Your fans" detail="The dashboard shows how fast they turn, by the names you give them.">
+        <button class="btn small" disabled={!!busy} onclick={() => { naming = true; }}>Name them…</button>
+      </SettingRow>
+    {/if}
     {#if now.installed}
       <SettingRow icon={ShieldCheck} title="MYLE Sensors is installed" detail="In Program Files, where only an administrator can change it. Updates of MYLE leave it as it is." busy={busy === "remove"}>
         <button class="btn small" disabled={!!busy} onclick={remove}>Remove…</button>
@@ -73,6 +81,7 @@
     {#if asking}<p role="status">Windows is asking for your approval. The question may be waiting in the taskbar.</p>{/if}
   </section>
 {/if}
+{#if naming}<Fans onclose={() => { naming = false; }} />{/if}
 
 <style>
   section { margin-top: 14px; padding: 10px 20px; }

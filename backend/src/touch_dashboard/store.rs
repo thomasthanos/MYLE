@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use super::discord::{Favourite, MOST_FAVOURITES, Shows};
+use super::fans::{self, Names};
 
 const FILE: &str = "touch-dashboard.json";
 const SCHEMA: u32 = 1;
@@ -27,10 +28,12 @@ pub(super) struct Settings {
     pub(super) channels: Vec<Favourite>,
     /// MYLE Sensors may be asked, once it is approved.
     pub(super) temperatures: bool,
+    /// What the user calls the fans that are plugged into the board.
+    pub(super) fans: Names,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false, options: Options::default(), channels: Vec::new(), temperatures: true }
+        Self { schema: SCHEMA, screen: None, last: None, open_with_windows: false, made_startup: false, options: Options::default(), channels: Vec::new(), temperatures: true, fans: Names::new() }
     }
 }
 
@@ -96,6 +99,7 @@ fn path() -> Result<PathBuf, String> {
 pub(super) fn load() -> Settings {
     let mut settings = path().and_then(|path| read(&path)).unwrap_or_default();
     settings.channels.truncate(MOST_FAVOURITES);
+    settings.fans = fans::within_bounds(settings.fans);
     settings
 }
 pub(super) fn change(work: impl FnOnce(&mut Settings)) -> Result<(), String> {

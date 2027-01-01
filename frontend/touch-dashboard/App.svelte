@@ -31,7 +31,7 @@
   import VoiceView from "./voice/VoiceView.svelte";
 
   type View = "Home" | "Voice" | "Sensors" | "Trial" | "Settings";
-  const EVERYTHING: Kind[] = ["cpu", "memory", "gpu", "disk", "volume", "network"];
+  const EVERYTHING: Kind[] = ["cpu", "board", "memory", "gpu", "disk", "volume", "network"];
   /** So long a choice can be taken back, and so long after the last move of a slider it is kept. */
   const UNDO_FOR = 10_000, KEEP_AFTER = 300;
 
@@ -53,6 +53,7 @@
 
   const devices = $derived(now?.devices ?? []);
   const approval = new Approval(() => devices);
+  const units = $derived({ ...options, fans: now?.fans });
   /** An ordinary window always has the keyboard. */
   const editing = $derived(begin?.onPanel === false || now?.editing === true);
   /** How often it was called when the page began: only what comes after that is answered. */
@@ -184,7 +185,7 @@
     {#if !begin}
       <!-- Not for long enough to say anything. -->
     {:else if view === "Sensors"}
-      <Sensors {devices} units={options} {approval} />
+      <Sensors {devices} {units} {approval} />
     {:else if view === "Voice"}
       <div class="whole">
         <VoiceView shown={discord.shown} actions={discord} {channels} {messages} shows={showsOf(options)} onshow={(shows) => choose({ messages: shows })} onopen={(id) => { friend = id; }} />
@@ -199,20 +200,20 @@
         {#each cards as { part, x, y, w, h } (part)}
           <div class="place" style:grid-area={`${y + 1} / ${x + 1} / span ${h} / span ${w}`}>
             {#if part !== "voice"}
-              <Card card={card(part, devices, options)} {history} units={options} onopen={() => { open = part; }} />
+              <Card card={card(part, devices, units)} {history} {units} onopen={() => { open = part; }} />
             {:else}
-              {@const series = instead(layout, devices, options).slice(0, h > 2 ? 2 : 1)}
+              {@const series = instead(layout, devices, units).slice(0, h > 2 ? 2 : 1)}
               <Voice shown={discord.shown} actions={discord} onopen={(id) => { friend = id; }}>
                 {#if voice && channels.favourites.length}
                   <div class="favourites" data-scrolls>{#each channels.favourites as place (place.id)}<Place {place} {voice} onjoin={(moves) => channels.join(place, moves)} />{/each}</div>
                 {:else}
-                  <div class="graphs" style:--count={series.length}><Plots {series} {history} units={options} /></div>
+                  <div class="graphs" style:--count={series.length}><Plots {series} {history} {units} /></div>
                 {/if}
               </Voice>
             {/if}
           </div>
         {/each}
-        {#if open}<Detail card={card(open, devices, options)} {history} units={options} onclose={() => { open = null; }} />
+        {#if open}<Detail card={card(open, devices, units)} {history} {units} onclose={() => { open = null; }} />
         {:else if person}<Close {person} actions={discord} onclose={() => { friend = null; }} />{/if}
       </div>
     {/if}

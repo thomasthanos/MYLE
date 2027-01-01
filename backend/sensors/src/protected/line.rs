@@ -125,9 +125,9 @@ impl Line {
         });
         matches!(said, Ok(Waited::Done))
     }
-    /// Says a line to whoever comes, every `every`, until it is told to stop or nobody has listened for `idle`. For nobody
-    /// nothing is looked at.
-    pub(crate) fn speak(&self, stop: &Signal, idle: Duration, every: Duration, mut line: impl FnMut() -> String) -> io::Result<()> {
+    /// Tells whoever comes `what` there is to say, every `every`, until it is told to stop or nobody has listened for `idle`.
+    /// For nobody nothing is looked at.
+    pub(crate) fn speak(&self, stop: &Signal, idle: Duration, every: Duration, mut what: impl FnMut() -> String) -> io::Result<()> {
         loop {
             let came = self.wait(stop, idle, |pipe, work| {
                 // SAFETY: the pipe is open, and `work` outlives the wait.
@@ -143,7 +143,7 @@ impl Line {
             if self.say(stop, &greeting()) {
                 loop {
                     let began = Instant::now();
-                    if !self.say(stop, &line()) || !stop.pause(every.saturating_sub(began.elapsed())) {
+                    if !self.say(stop, &what()) || !stop.pause(every.saturating_sub(began.elapsed())) {
                         break;
                     }
                 }

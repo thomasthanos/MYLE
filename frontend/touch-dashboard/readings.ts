@@ -3,7 +3,10 @@ import { formatBytes } from "../lib/format";
 import type { Device, Kind, Options, Reading, Reason } from "./api";
 import { ceiling, type Extremes, type Scale } from "./graph";
 
-export type Units = Pick<Options, "fahrenheit" | "bits">;
+export interface Units extends Pick<Options, "fahrenheit" | "bits"> {
+  /** What the user calls the fans on the board, by their plugs. */
+  fans?: Record<string, string>;
+}
 const NONE = "–";
 const MISSING: Record<Reason, string> = {
   waiting: "",
@@ -46,6 +49,19 @@ const METRICS: Record<string, Metric> = {
 };
 /** "fan.1" is a fan. */
 const metric = (name: string): Metric | undefined => METRICS[name.split(".")[0]!];
+/** What the chip on an MSI board measures, place by place. The plugs for fans are printed on the board itself. */
+const PLUGS = ["CPU_FAN1", "PUMP_FAN1", "SYS_FAN1", "SYS_FAN2", "SYS_FAN3", "SYS_FAN4", "SYS_FAN5", "SYS_FAN6"];
+const PLUGGED = ["CPU fan", "Pump", "System fan 1", "System fan 2", "System fan 3", "System fan 4", "System fan 5", "System fan 6"];
+const MEASURED = ["Processor", "System", "VRM", "Chipset", "CPU socket", "PCIe slot", "M.2 slot"];
+/** The slots for memory, as they are printed beside them. */
+const SLOTS = ["A1", "A2", "B1", "B2"];
+/** What is printed beside the plug of a fan, and what a fan there is for. */
+export const plug = (number: number): { print: string; name: string } => ({ print: PLUGS[number - 1] ?? `FAN${number}`, name: PLUGGED[number - 1] ?? `Fan ${number}` });
+/** What a reading of the board is called: a fan as the user calls it. */
+export function onBoard(name: string, { fans }: Units): string {
+  const [what, part = "0"] = name.split("."), number = Number(part);
+  return what === "fan" ? fans?.[part] ?? plug(number).name : MEASURED[number - 1] ?? `Sensor ${number}`;
+}
 
 /** Nobody has to know whether 80° is much: a word says it, by the temperature at which this device slows down or warns. */
 export function warmth(value: number | undefined, limit: number | undefined): "" | "Cool" | "Warm" | "Hot" {
@@ -103,10 +119,11 @@ export interface Panel { id: string; title: string; detail: string; rows: Fact[]
 const isCore = (name: string) => name.startsWith("load.");
 function rows(device: Device, units: Units): Fact[] {
   // Why there is no temperature is said once, and not for the hottest core as well.
-  const names = Object.keys(device.readings).filter((name) => !isCore(name) && (name !== "temperature.1" || known(device, name)));
+  const names = Object.keys(device.readings).filter((name) => !isCore(name) && (!name.startsWith("temperature.") || known(device, name)));
   const label = (key: string, name: string) => {
+    if (device.kind === "board") return onBoard(name, units);
     if (name === "clock.1") return "Fastest core";
-    if (name === "temperature.1") return "Hottest core";
+    if (key === "temperature" && name !== key) return device.kind === "memory" ? `Slot ${SLOTS[Number(name.split(".")[1]) - 1] ?? name.split(".")[1]}` : "Hottest core";
     if (name === "used" && device.kind === "memory") return "In use";
     const fans = key === "fan" && names.includes("fan.1");
     return `${METRICS[key]?.label}${fans ? ` ${Number(name.split(".")[1] ?? 0) + 1}` : ""}`;

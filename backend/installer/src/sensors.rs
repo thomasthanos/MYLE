@@ -26,7 +26,7 @@ fn said(code: Option<u32>) -> Result<(), String> {
         Some(code) => i32::try_from(code).ok().and_then(Failure::from_code).map_or("It could not be taken away.", Failure::text),
         None => "Windows did not get your OK.",
     };
-    Err(format!("Nothing was removed yet. MYLE Sensors, which reads the processor's temperature for the Touch Dashboard, goes first, and Windows lets only an administrator take it away. {why}"))
+    Err(format!("Nothing was removed yet. MYLE Sensors, which reads temperatures for the Touch Dashboard, goes first, and Windows lets only an administrator take it away. {why}"))
 }
 
 #[cfg(test)]

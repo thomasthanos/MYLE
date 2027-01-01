@@ -360,6 +360,8 @@ pub fn run() {
             touch_dashboard::touch_dashboard_sensors_approve,
             touch_dashboard::touch_dashboard_sensors_use,
             touch_dashboard::touch_dashboard_sensors_remove,
+            touch_dashboard::touch_dashboard_fans,
+            touch_dashboard::touch_dashboard_name_fan,
             touch_dashboard::touch_dashboard_set_mode,
             touch_dashboard::touch_dashboard_drawn,
             touch_dashboard::touch_dashboard_put_away,

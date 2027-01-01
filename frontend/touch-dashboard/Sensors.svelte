@@ -10,7 +10,7 @@
 <section data-scrolls aria-label="Sensors">
   {#if approval.why === "needsApproval"}
     <article class="glass ask">
-      <p role="status">{approval.asking ? "Windows is asking on your main screen. The question may be waiting in the taskbar." : approval.problem || "Windows tells only an administrator how hot the processor is. Approve it once, and never again."}</p>
+      <p role="status">{approval.asking ? "Windows is asking on your main screen. The question may be waiting in the taskbar." : approval.problem || "Windows tells only an administrator how hot the processor is and how fast the fans turn. One approval turns them on."}</p>
       <button class="btn primary" disabled={approval.asking} onclick={approval.approve}>{approval.asking ? "Waiting for you…" : "Turn on all temperatures"}</button>
     </article>
   {/if}
@@ -18,7 +18,7 @@
     <article class="glass">
       <h2>{title} <small>{detail}</small></h2>
       <dl>
-        {#each rows as { label, text, word, old } (label)}
+        {#each rows as { label, text, word, old }, index (index)}
           <div class:old>
             <dt>{label}</dt>
             <dd>{text} {#if word}<span class={word.toLowerCase()}>{word}</span>{/if}</dd>

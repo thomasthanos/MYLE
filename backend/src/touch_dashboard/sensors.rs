@@ -1,6 +1,6 @@
-//! MYLE Sensors: what Windows tells administrators only, how hot the processor
-//! is, after one approval. The program itself, and what is done with it once
-//! Windows has asked, is `backend/sensors`.
+//! MYLE Sensors: what Windows tells administrators only, some temperatures and
+//! the speeds of the fans, after one approval. The program itself, and what is
+//! done with it once Windows has asked, is `backend/sensors`.
 use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};

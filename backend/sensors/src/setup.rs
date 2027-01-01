@@ -27,7 +27,7 @@ use crate::service::NAME;
 pub const PROGRAM: &str = "myle-sensors.exe";
 /// In Program Files itself: whoever could change a folder in between could put another in the place of this one.
 const FOLDER: &str = "MYLE Sensors";
-const DESCRIPTION: &str = "Reads the processor's temperature for MYLE's Touch Dashboard. Runs only while the dashboard shows it, and changes nothing.";
+const DESCRIPTION: &str = "Reads temperatures and the speeds of fans for MYLE's Touch Dashboard. Runs only while the dashboard shows them, and changes nothing.";
 /// `DELETE`, of an entry in the list of services.
 const DELETE: u32 = 0x0001_0000;
 const STOPS_WITHIN: Duration = Duration::from_secs(12);

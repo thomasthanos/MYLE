@@ -1,6 +1,7 @@
 //! What the PC is doing right now, read without administrator rights. Only the
-//! processor's temperature needs them: it comes from MYLE Sensors, a small
-//! service that the user approves once (`service`, `setup`).
+//! processor, the board with its fans and the memory tell how warm they are to
+//! nobody else: that comes from MYLE Sensors, a small service that the user
+//! approves once (`service`, `setup`).
 //!
 //! Nothing is read until somebody looks (`Sensors::want`), and a number that
 //! Windows or a driver does not give is never a 0 or a guess: the page gets a
@@ -24,7 +25,7 @@ mod threads;
 mod volume;
 mod wire;
 
-pub use approved::{Standing, has_driver, look_again, standing, use_service};
+pub use approved::{Standing, fans_are_there, has_driver, look_again, standing, use_service};
 pub use board::{Moment, Shown};
 pub use model::{Device, Kind, Metric, Reading, Reason, State, What};
 pub use threads::Sensors;
@@ -40,6 +41,8 @@ fn sources() -> Vec<Spec> {
         Spec { name: "load", kind: Kind::Cpu, every: same, looks: cpu::LOOKS, open: Box::new(cpu::Load::open) },
         Spec { name: "speed", kind: Kind::Cpu, every: same, looks: 1, open: Box::new(cpu::Speed::open) },
         Spec { name: "heat", kind: Kind::Cpu, every: same, looks: 1, open: Box::new(approved::Heat::open) },
+        Spec { name: "board", kind: Kind::Board, every: same, looks: 1, open: Box::new(approved::Board::open) },
+        Spec { name: "modules", kind: Kind::Memory, every: same, looks: 1, open: Box::new(approved::Modules::open) },
         Spec { name: "memory", kind: Kind::Memory, every: same, looks: 1, open: Box::new(memory::Memory::open) },
         Spec { name: "nvidia", kind: Kind::Gpu, every: same, looks: 1, open: Box::new(gpu::nvml::Nvidia::open) },
         Spec { name: "adapters", kind: Kind::Gpu, every: same, looks: 1, open: Box::new(gpu::kernel::Adapters::open) },

@@ -1,5 +1,5 @@
-// What Windows tells administrators only, the processor's temperature, comes through MYLE Sensors after one approval
-// (backend/src/touch_dashboard/sensors.rs). How it stands with that, the reading itself says.
+// What Windows tells administrators only, some temperatures and the fans, comes through MYLE Sensors after one approval
+// (backend/src/touch_dashboard/sensors.rs). How it stands with that, the processor's temperature itself says.
 import { errorMessage } from "../lib/errors";
 import { dashboard, type Device } from "./api";
 import { withheld } from "./readings";

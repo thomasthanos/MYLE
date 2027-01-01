@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use crate::protected::Reader;
 use crate::protected::line::{Line, Signal, wide};
-use crate::wire::{PIPE, write};
+use crate::wire::PIPE;
 
 pub(crate) const NAME: &str = "MyleSensors";
 /// So long it waits for somebody to listen before it goes.
@@ -94,7 +94,7 @@ fn run(status: SERVICE_STATUS_HANDLE) -> Result<(), u32> {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     say(status, SERVICE_RUNNING, NO_ERROR);
     let mut reader = Reader::default();
-    line.speak(stop, IDLE, EVERY, || write(&reader.heat())).map_err(|_| 4)
+    line.speak(stop, IDLE, EVERY, || reader.round().text()).map_err(|_| 4)
 }
 
 #[cfg(test)]
@@ -118,8 +118,8 @@ mod tests {
         give_up();
         assert!(another().is_err(), "it starts no other program");
         let mut reader = Reader::default();
-        assert!(matches!(reader.heat(), Err(Reason::DriverMissing | Reason::NotSupported) | Ok(_)));
+        assert!(matches!(reader.round().cpu, Some(Err(Reason::DriverMissing | Reason::NotSupported) | Ok(_))));
         let line = Line::open(&format!(r"\\.\pipe\myle-sensors-test-{}-given-up", std::process::id()), "S-1-5-21-1-2-3-1001").unwrap();
-        line.speak(&Signal::new().unwrap(), Duration::from_millis(50), EVERY, || write(&reader.heat())).unwrap();
+        line.speak(&Signal::new().unwrap(), Duration::from_millis(50), EVERY, || reader.round().text()).unwrap();
     }
 }

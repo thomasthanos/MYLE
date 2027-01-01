@@ -1,7 +1,7 @@
 // What each card says, from the readings of the PC.
 import type { Device, Kind } from "./api";
 import type { Layout, Part } from "./grid";
-import { fact, known, main, type Fact, type Units } from "./readings";
+import { fact, known, main, onBoard, type Fact, type Units } from "./readings";
 
 /** The five minutes of one reading. */
 export interface Series { label: string; device: Device; metric: string }
@@ -27,7 +27,7 @@ export const READS: Record<Part, Kind[]> = {
   memory: ["memory", "gpu"],
   drives: ["disk"],
   network: ["network"],
-  cooling: ["disk", "gpu"],
+  cooling: ["board", "disk", "gpu", "memory"],
 };
 export const readBy = (parts: Part[]): Kind[] => [...new Set(parts.flatMap((part) => READS[part]))];
 
@@ -69,11 +69,17 @@ export function card(part: Exclude<Part, "voice">, devices: Device[], choice: Ch
       return { title: "Network", detail: net?.name ?? "", rows: [say(net, "down"), say(net, "up")], graphs: all(net, [["down", "Download"], ["up", "Upload"]]) };
     }
     case "cooling": {
-      const drive = one("disk"), gpu = one("gpu");
+      const drive = one("disk"), gpu = one("gpu"), board = one("board"), ram = one("memory");
+      // By their plugs, which is how much they count: the processor's is the first.
+      const fans = Object.keys(board?.readings ?? {}).filter((name) => name.startsWith("fan.") && known(board, name)).map((name): [string, string] => [name, onBoard(name, choice)]);
+      const [first, ...others] = fans.map(([name, label]) => say(board, name, label));
       return {
         title: "Cooling", detail: "",
-        rows: [say(drive, "temperature", "SSD"), say(gpu, "fan", "GPU fan")],
-        graphs: [...series(drive, "temperature", "SSD"), ...all(gpu, [["fan", "GPU fan"], ["temperature", "GPU"]])],
+        rows: [
+          ...(first ? [first] : []), say(drive, "temperature", "SSD"), ...others, say(gpu, "fan", "GPU fan"),
+          ...(known(board, "temperature.2") ? [say(board, "temperature.2", "System")] : []), ...(known(ram, "temperature") ? [say(ram, "temperature", "RAM")] : []),
+        ],
+        graphs: [...all(board, fans.slice(0, 2)), ...series(drive, "temperature", "SSD"), ...all(gpu, [["fan", "GPU fan"], ["temperature", "GPU"]])].slice(0, 3),
       };
     }
   }

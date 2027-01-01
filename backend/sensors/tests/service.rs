@@ -14,7 +14,7 @@ const NAME: &str = "MyleSensors";
 const FOLDER: &str = r"C:\Program Files\MYLE Sensors";
 /// Somebody without any rights who takes the name of its line, says so, and tells whoever comes that it is 99°.
 const IMPOSTOR: &str = "$line = [IO.Pipes.NamedPipeServerStream]::new('MYLE Sensors', [IO.Pipes.PipeDirection]::Out); 'here'; $line.WaitForConnection();
-    $words = [Text.Encoding]::ASCII.GetBytes(\"MYLE Sensors 1`n100 99 99`n100 99 99`n\"); $line.Write($words, 0, $words.Length); Start-Sleep 60";
+    $words = [Text.Encoding]::ASCII.GetBytes(\"MYLE Sensors 2`ncpu 100 99 99`n`ncpu 100 99 99`n`n\"); $line.Write($words, 0, $words.Length); Start-Sleep 60";
 
 fn windows(program: &str, arguments: &[&str]) -> String {
     let said = Command::new(Path::new(r"C:\Windows\System32").join(program)).args(arguments).output().unwrap();
@@ -48,11 +48,14 @@ fn nobody_else_is_believed(sensors: &Sensors) {
     impostor.wait().unwrap();
     within("without them it is back", Duration::from_secs(20), || speaks(sensors));
 }
-/// What is said about the processor's temperature. `None`: nothing yet.
 fn temperature(sensors: &Sensors) -> Option<Result<f64, Reason>> {
+    word(sensors, Kind::Cpu, "temperature")
+}
+/// What is said about that. `None`: nothing yet.
+fn word(sensors: &Sensors, kind: Kind, what: &str) -> Option<Result<f64, Reason>> {
     let now = sensors.now();
-    let cpu = now.iter().find(|one| one.device.kind == Kind::Cpu)?;
-    let reading = cpu.readings.iter().find(|(metric, _)| metric.to_string() == "temperature")?.1;
+    let device = now.iter().find(|one| one.device.kind == kind)?;
+    let reading = device.readings.iter().find(|(metric, _)| metric.to_string() == what)?.1;
     match (reading.state, reading.value) {
         (State::Missing(Reason::Waiting), _) => None,
         (State::Missing(reason), _) => Some(Err(reason)),
@@ -98,10 +101,17 @@ fn approved_once_it_runs_while_somebody_looks_and_leaves_nothing_behind() {
     // Somebody looks.
     use_service(true);
     let sensors = Sensors::default();
-    sensors.want(&[Kind::Cpu]);
+    sensors.want(&[Kind::Cpu, Kind::Board, Kind::Memory]);
     within("its first word", Duration::from_secs(15), || temperature(&sensors).is_some());
     assert!(speaks(&sensors), "{:?}", temperature(&sensors));
     assert!(runs() && standing() == Standing::On);
+    if temperature(&sensors) == Some(Err(Reason::DriverMissing)) {
+        // Board and memory have threads of their own in there, and the same to say.
+        for (kind, what) in [(Kind::Board, "fan.1"), (Kind::Memory, "temperature")] {
+            within(&format!("a word about {kind:?}"), Duration::from_secs(15), || word(&sensors, kind, what) == Some(Err(Reason::DriverMissing)));
+        }
+    }
+    sensors.want(&[Kind::Cpu]);
 
     // The switch.
     use_service(false);

@@ -8,6 +8,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Cpu,
+    /// The motherboard, with the fans that are plugged into it.
+    Board,
     Memory,
     Gpu,
     Disk,
@@ -15,7 +17,7 @@ pub enum Kind {
     Network,
 }
 impl Kind {
-    pub const ALL: [Self; 6] = [Self::Cpu, Self::Memory, Self::Gpu, Self::Disk, Self::Volume, Self::Network];
+    pub const ALL: [Self; 7] = [Self::Cpu, Self::Board, Self::Memory, Self::Gpu, Self::Disk, Self::Volume, Self::Network];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

@@ -48,7 +48,7 @@ export function discord({ known, standing, name, old }: Connection): { title: st
   }
 }
 
-/** What Windows tells administrators only, how hot the processor is, as MYLE finds it. */
+/** What Windows tells administrators only, as MYLE finds it: how warm processor, board and memory are, and how fast the fans turn. */
 export interface Temperatures {
   /** MYLE Sensors, the program that reads it: not approved, changed since, turned off, or on. */
   standing: "missing" | "outdated" | "off" | "on";
@@ -59,12 +59,22 @@ export function temperatures({ standing, driver }: Temperatures): { detail: stri
   const without = driver ? "" : " It also needs PawnIO, a driver that is not on this PC. MYLE does not install it.";
   const say = (detail: string, button = "") => ({ detail: detail + without, button, on: standing === "on", installed: standing !== "missing" });
   switch (standing) {
-    case "missing": return say("Windows tells only an administrator how hot the processor is. Approve MYLE Sensors once: a small program that can do nothing but read it.", "Turn on all temperatures");
+    case "missing": return say("Windows tells only an administrator how warm the processor, the board and the memory are, and how fast the fans turn. Approve MYLE Sensors once: a small program that only reads.", "Turn on all temperatures");
     case "outdated": return say("MYLE Sensors has changed with this version, and needs your approval once more.", "Approve it again");
-    case "on": return say("MYLE Sensors reads the processor's, and runs only while the dashboard shows it. Turn it off if a game complains about it.");
+    case "on": return say("MYLE Sensors reads them, and runs only while the dashboard shows them. Turn it off if a game complains about it.");
     case "off": return say("MYLE Sensors does not run. It stays approved.");
   }
 }
+
+/** A fan on the board, by its plug. */
+export interface Fan {
+  plug: number;
+  /** Rounds per minute; `null` while they are not known. */
+  rounds: number | null;
+  /** The one the user gave it. */
+  name: string | null;
+}
+export const rounds = ({ rounds }: Fan): string => (rounds === null ? "–" : rounds < 1 ? "Off" : `${Math.round(rounds)} rpm`);
 
 /** The screens to choose from, by where they stand on the desk: Windows' own names for them can be wrong. */
 export function choices({ screens, chosen }: Pick<Status, "screens" | "chosen">): { value: string; label: string }[] {
