@@ -3,6 +3,7 @@
 //! `docs/plans/touch-dashboard.md`.
 mod cursor;
 mod discord;
+mod earlier;
 mod environment;
 mod fans;
 mod feed;
@@ -11,7 +12,10 @@ mod guard;
 mod haste;
 mod import;
 mod life;
+mod looks;
 mod microphone;
+mod model;
+mod profiles;
 mod screens;
 mod sensors;
 mod stay;
@@ -23,6 +27,7 @@ pub(crate) use discord::*;
 pub(crate) use fans::*;
 pub(crate) use feed::*;
 pub(crate) use life::{begin, reopen_argument};
+pub(crate) use profiles::*;
 pub(crate) use sensors::*;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -57,6 +62,18 @@ const FROM_MAIN: &[&str] = &[
     "touch_dashboard_sensors_remove",
     "touch_dashboard_fans",
     "touch_dashboard_name_fan",
+    "touch_dashboard_layouts",
+    "touch_dashboard_save_profile",
+    "touch_dashboard_remove_profile",
+    "touch_dashboard_choose_profile",
+    "touch_dashboard_earlier",
+    "touch_dashboard_restore",
+    "touch_dashboard_games",
+    "touch_dashboard_devices",
+    "touch_dashboard_history",
+    "touch_dashboard_export",
+    "touch_dashboard_import",
+    "touch_dashboard_add_profiles",
 ];
 const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_feed",
@@ -79,6 +96,12 @@ const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_connect",
     "touch_dashboard_sensors_approve",
     "touch_dashboard_sensors_use",
+    "touch_dashboard_layouts",
+    "touch_dashboard_save_profile",
+    "touch_dashboard_remove_profile",
+    "touch_dashboard_choose_profile",
+    "touch_dashboard_earlier",
+    "touch_dashboard_restore",
     "touch_dashboard_set_mode",
     "touch_dashboard_drawn",
     "touch_dashboard_put_away",
@@ -108,6 +131,9 @@ pub(crate) struct Dashboard {
     called: AtomicU32,
     feed: feed::Feed,
     fans: fans::Fans,
+    /// For MYLE's own page.
+    looks: looks::Looks,
+    profiles: profiles::Profiles,
     discord: discord::Discord,
     /// The main window was closed, and MYLE stays for the dashboard alone.
     alone: AtomicBool,
@@ -193,6 +219,8 @@ pub(crate) struct Status {
     screens: Vec<screens::Screen>,
     /// The one it goes on. None: it opens as an ordinary window, or asks first.
     screen: Option<String>,
+    /// How much its page has there, in its own pixels.
+    page: Option<(f64, f64)>,
     asks: bool,
     /// The one the user chose, also while that is not there.
     chosen: Option<String>,
@@ -208,6 +236,7 @@ pub(crate) fn touch_dashboard_status(app: AppHandle) -> Status {
         open: is_open(&app),
         away: stay::away(),
         asks: matches!(pick, screens::Pick::Ask(_)),
+        page: if let screens::Pick::One(screen) = &pick { Some(fingers::page_on(screen)) } else { None },
         screen: if let screens::Pick::One(screen) = pick { Some(screen.id) } else { None },
         screens,
         chosen: settings.screen,

@@ -202,9 +202,10 @@ test("nothing on the dashboard is smaller than a finger or too small to read", (
   const css = readFileSync(new URL("../../frontend/touch-dashboard/scale.css", import.meta.url), "utf8");
   assert.ok(Number(/--touch: (\d+)px/.exec(css)[1]) >= 56);
   const names = ["xs", "sm", "md", "lg", "xl", "2xl", "3xl"];
-  const sizes = [...css.matchAll(/:root(?:\[data-text="(\w+)"\])? \{([^}]*--xs:[^}]*)\}/g)].map(([, text = "medium", rules]) => [text, names.map((name) => Number(new RegExp(`--${name}: (\\d+)px`).exec(rules)?.[1]))]);
+  const sizes = [...css.matchAll(/\.dashboard-sizes(?:\[data-text="(\w+)"\])? \{([^}]*--xs:[^}]*)\}/g)].map(([, text = "medium", rules]) => [text, names.map((name) => Number(new RegExp(`--${name}: (\\d+)px`).exec(rules)?.[1]))]);
   assert.deepEqual(sizes.map(([text]) => text), ["medium", "small", "large"]);
   for (const [text, letters] of sizes) assert.ok(letters.every((size, index) => size >= Math.max(16, letters[index - 1] ?? 0)), `${text}: ${letters}`);
   // Every size of letters that MYLE has is set anew, and only ever made larger.
   for (const name of names) assert.ok(css.includes(`--fs-${name}: calc(var(--${name}) * var(--larger, 1));`), name);
+  assert.match(readFileSync(new URL("../../frontend/touch-dashboard.html", import.meta.url), "utf8"), /<html [^>]*class="dashboard-sizes"/);
 });

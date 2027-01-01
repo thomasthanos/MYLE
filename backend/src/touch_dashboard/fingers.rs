@@ -14,9 +14,11 @@ use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2Controller};
 use windows::core::{HSTRING, w};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::Pointer::{GetPointerInfo, POINTER_FLAG_CANCELED, POINTER_INFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, WM_POINTERDOWN, WM_POINTERUP};
+use super::screens::Screen;
 
 /// A page that was loaded anew, say, never says that it got the last one.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -130,6 +132,18 @@ fn zoom(width: i32, height: i32, scale: f64) -> f64 {
     let room = (f64::from(long) / scale / MADE_FOR.0).min(f64::from(short) / scale / MADE_FOR.1);
     room.min(1.0).max(1.0 / scale.max(1.0))
 }
+/// What the page gets of a whole screen, in its own pixels.
+fn page(width: i32, height: i32, scale: f64) -> (f64, f64) {
+    let zoom = zoom(width, height, scale);
+    ((f64::from(width) / scale / zoom).round(), (f64::from(height) / scale / zoom).round())
+}
+/// The same for a screen that is there, whether or not the dashboard is on it.
+pub(super) fn page_on(screen: &Screen) -> (f64, f64) {
+    let (mut dpi, mut same) = (96, 96);
+    // SAFETY: Windows finds the screen by its place, and fills in two numbers.
+    unsafe { GetDpiForMonitor(MonitorFromPoint(POINT { x: screen.x, y: screen.y }, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+    page(screen.width.cast_signed(), screen.height.cast_signed(), f64::from(dpi.max(96)) / 96.0)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 struct Point {
@@ -210,10 +224,6 @@ mod tests {
 
     #[test]
     fn a_small_screen_gives_all_its_pixels_to_the_page() {
-        let page = |width: i32, height: i32, scale: f64| {
-            let zoom = zoom(width, height, scale);
-            ((f64::from(width) / scale / zoom).round(), (f64::from(height) / scale / zoom).round())
-        };
         for scale in [1.0, 1.25, 1.5, 2.0] {
             assert_eq!(page(1024, 600, scale), (1024.0, 600.0), "the same at every scale");
             assert_eq!(page(600, 1024, scale), (600.0, 1024.0), "upright");

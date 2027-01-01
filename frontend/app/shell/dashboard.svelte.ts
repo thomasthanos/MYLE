@@ -15,6 +15,8 @@ export interface Status {
   screens: Screen[];
   /** The one it goes on; without one it opens as an ordinary window. */
   screen: string | null;
+  /** How much its page has there, in its own pixels. */
+  page: [width: number, height: number] | null;
   /** Two take touches: it asks on both. */
   asks: boolean;
   chosen: string | null;

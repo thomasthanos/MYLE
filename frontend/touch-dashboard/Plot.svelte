@@ -1,16 +1,16 @@
 <script lang="ts">
-  /* The last five minutes of one reading: a line for the mean of each moment, and a wash up to the highest in it. */
+  /* The last five minutes of one reading, or fewer: a line for the mean of each moment, and a wash up to the highest in it. */
   import type { Series } from "./cards";
-  import { BOX, draw, extremes } from "./graph";
+  import { BOX, draw, extremes, recent } from "./graph";
   import type { History } from "./history.svelte";
   import { scale, type Units } from "./readings";
 
-  let { series, history, units }: { series: Series; history: History; units: Units } = $props();
+  let { series, history, units, minutes = 5 }: { series: Series; history: History; units: Units; minutes?: number } = $props();
 
   const paths = $derived.by(() => {
-    const points = history.of(series);
+    const span = minutes * 60_000, points = recent(history.of(series), history.at, span);
     const seen = extremes(points) ?? { lowest: 0, highest: 0 };
-    return draw(points, history.at, scale(series.device, series.metric, seen, units), history.gap);
+    return draw(points, history.at, scale(series.device, series.metric, seen, units), history.gap, span);
   });
 </script>
 

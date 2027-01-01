@@ -1,7 +1,7 @@
 pub(crate) mod atomic;
 pub(crate) mod commands;
 pub(crate) mod covers;
-mod detection;
+pub(crate) mod detection;
 // Used by Uninstall Apps (shelved/uninstall-apps); kept for when it returns.
 #[allow(unused_imports)]
 pub(crate) use detection::parse_library_paths;

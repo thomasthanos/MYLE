@@ -1,7 +1,8 @@
 // Pictures of the Touch Dashboard at every size it is made for, with made-up readings, and a check of each: nothing scrolls,
 // nothing to touch is smaller than 56 px, no letters are smaller than 16, and no words are cut off, on top of others, or
-// hard to tell from what is behind them. What has to be pressed for a picture is touched, as on the real screen. Only a
-// name that somebody gave themselves may be cut off.
+// hard to tell from what is behind them. What has to be pressed or dragged for a picture is touched, as on the real screen,
+// and where a layout is made that way, what MYLE got of it is checked. Only a name that somebody gave themselves may be cut
+// off.
 //
 //   node scripts/picture-dashboard.mjs [folder] [part of a name]
 //
@@ -19,7 +20,7 @@ const PATIENCE = 20_000;
 const SIZES = { "1024x600": [1024, 600], "800x480": [800, 480], "1280x800": [1280, 800], "1920x1080": [1920, 1080], "600x1024": [600, 1024], "1366x768": [1366, 768] };
 
 /** Runs in the page before its own code: MYLE, as far as the page asks it. */
-function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false, withheld, declined = false, fans = { 3: "Front" } }) {
+function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false, withheld, declined = false, fans = { 3: "Front" }, profiles, game = null, lost = false, refuses, earlier = 0 }) {
   const GB = 1024 ** 3, callbacks = new Map();
   let last = 0;
   const wave = (seconds, middle, swing, pace) => middle + swing * Math.sin(seconds / pace) * Math.cos(seconds / (pace * 2.7) + middle);
@@ -58,7 +59,7 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
     ["Maria (#general)", "έρχεσαι;", 1], ["Nikos", "gg", 4], ["Konstantinos-Alexandros (#a-channel-with-a-long-name)", "I will be there in ten minutes, start without me and keep a place free, if there is one left by then", 9], ["Alex", "https://example.com/a/very/long/address/that/does/not/end", 31], ["Sofia (#general)", "καλησπέρα", 55], ["Petros", "👍", 80],
   ].map(([title, words, ago], index) => ({ id: String(9 - index), title, words: full ? words : null, picture: index % 2 ? face(index * 60) : null, at: now - (index || !news ? ago * 60_000 : 1000) }));
   // Names, and what has them in it.
-  window.names = [...(names ?? []), ...Object.values(fans), "Konstantinos", "A server with a long name", "Sofia", "Αίθουσα", "The old channel", ...written.flatMap(({ title, words }) => [title, words]).filter(Boolean)];
+  window.names = [...(names ?? []), ...Object.values(fans), ...(profiles ?? []).flatMap(({ name, pages }) => [name, ...pages.map((page) => page.name)]), "Konstantinos", "A server with a long name", "Sofia", "Αίθουσα", "The old channel", ...written.flatMap(({ title, words }) => [title, words]).filter(Boolean)];
   const voice = {
     channel: "General", channelId: "10", server: "My server", ping: 24, refused: false, going: null, leaving: false, stuck: null,
     me: { name: "Θωμάς", picture: face(210), speaking: true, muted: false, deafened: false, byServer: false, ...me },
@@ -70,6 +71,12 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
   const shown = { standing: "on", old: false, faded: false, talking: false, rival: false, ...discord };
   shown.voice = "voice" in discord ? discord.voice && { ...voice, ...discord.voice } : voice;
   if (me.muted || me.deafened) voice.me.speaking = false;
+  const { layout = "", ...chosen } = options;
+  const made = { text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, messages: "names", ...chosen };
+  const first = { id: 1, name: "Everyday", when: [], pages: [{ id: 1, name: "Home", ready: layout, own: {} }] };
+  const kept = (window.kept = { profiles: profiles ?? [first], profile: 1, version: 0, game, lost, options: made, fans });
+  const keep = (what) => (given) => { if (refuses) return Promise.reject(refuses); what(given); kept.version++; setTimeout(window.tell); };
+  const before = Array.from({ length: earlier }, (_, index) => ({ at: Date.UTC(2027, 0, 2, 21, 5) - index * 7.3e6, profiles: [{ ...first, pages: [{ ...first.pages[0], ready: ["big", "discord", "readings"][index % 3] }] }, ...(index % 2 ? [{ ...first, id: 2 }] : [])] }));
   let messages = 0, tellVoice;
   /** Discord takes it, and says so. */
   const change = (what) => () => { what(); tellVoice(); };
@@ -86,12 +93,18 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
     touch_dashboard_volume: ({ person, percent }) => change(() => { shown.voice.people.find(({ id }) => id === person).volume = percent; })(),
     touch_dashboard_feed: ({ kinds, feed }) => {
       let index = 0;
-      const send = () => callbacks.get(feed.id)?.({ index: index++, message: { devices: devices().filter(({ kind }) => window.shown.includes(kind)), fans, editing: false, tookFocus: false, called: 0, trial: trial ? { touches: 12, focusChanged: 0, tookFocus: 0, refused: 0, cursorWrong: 3, answered: 21 } : null } });
+      const send = () => callbacks.get(feed.id)?.({ index: index++, message: { devices: devices().filter(({ kind }) => window.shown.includes(kind)), fans, profile: kept.profile, layouts: kept.version, editing: false, tookFocus: false, called: 0, trial: trial ? { touches: 12, focusChanged: 0, tookFocus: 0, refused: 0, cursorWrong: 3, answered: 21 } : null } });
       window.shown = kinds;
       window.tell = send;
       setTimeout(send);
-      return { onPanel: true, trial, options: { layout: "", text: "", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, messages: "names", ...options } };
+      return { onPanel: true, trial, options: made, layouts: structuredClone(kept) };
     },
+    touch_dashboard_layouts: () => structuredClone(kept),
+    touch_dashboard_save_profile: keep(({ profile }) => { kept.profiles = kept.profiles.some(({ id }) => id === profile.id) ? kept.profiles.map((one) => (one.id === profile.id ? profile : one)) : [...kept.profiles, profile]; }),
+    touch_dashboard_remove_profile: keep(({ id }) => { kept.profiles = kept.profiles.filter((one) => one.id !== id); kept.profile = kept.profiles[0].id; }),
+    touch_dashboard_choose_profile: keep(({ id }) => { kept.profile = id; }),
+    touch_dashboard_restore: keep(({ at }) => { kept.profiles = before.find((one) => one.at === at).profiles; }),
+    touch_dashboard_earlier: () => before,
     // Windows asks, and nobody has answered yet, or said no.
     touch_dashboard_sensors_approve: () => (declined ? Promise.reject("Windows did not get your OK.") : new Promise(() => {})),
     touch_dashboard_show: ({ kinds }) => { window.shown = kinds; setTimeout(window.tell); },
@@ -179,11 +192,23 @@ async function look(picture) {
   return [...new Set(problems)];
 }
 
+/** A page that was made by hand, with everything that a card can be. */
+const OWN = { "8x4": [
+  { id: 1, kind: "cpu", x: 0, y: 0, w: 2, h: 2, colour: "blue" }, { id: 2, kind: "gpu", x: 2, y: 0, w: 2, h: 1, warn: [60, 70] }, { id: 3, kind: "gpu", x: 2, y: 1, w: 2, h: 1, sensors: [{ kind: "gpu", device: "gpu:0.2", metric: "load" }] },
+  { id: 4, kind: "reading", x: 4, y: 0, w: 1, h: 1, sensors: [{ kind: "cpu", metric: "temperature" }], warn: [80, 95] }, { id: 5, kind: "reading", x: 5, y: 0, w: 1, h: 1, sensors: [{ kind: "network", metric: "down" }], colour: "cyan" },
+  { id: 6, kind: "reading", x: 6, y: 0, w: 2, h: 1, look: "bar", sensors: [{ kind: "memory", metric: "used" }], colour: "pink" }, { id: 7, kind: "reading", x: 4, y: 1, w: 2, h: 1, sensors: [{ kind: "board", metric: "fan.1" }], warn: [1500, 900] },
+  { id: 8, kind: "reading", x: 6, y: 1, w: 2, h: 1, look: "graph", minutes: 1, sensors: [{ kind: "cpu", metric: "power" }], colour: "cyan" }, { id: 9, kind: "cooling", x: 0, y: 2, w: 2, h: 2, hidden: [{ kind: "board", metric: "fan.2" }, { kind: "disk", metric: "temperature" }] },
+  { id: 10, kind: "reading", x: 2, y: 2, w: 2, h: 2, look: "graph", sensors: [{ kind: "cpu", metric: "load" }, { kind: "gpu", metric: "load" }, { kind: "gpu", metric: "temperature" }], colour: "blue" },
+  { id: 11, kind: "reading", x: 4, y: 2, w: 2, h: 2, look: "bar", sensors: [{ kind: "disk", device: "disk:c", metric: "temperature" }] }, { id: 12, kind: "reading", x: 6, y: 2, w: 2, h: 2, sensors: [{ kind: "gpu", metric: "power" }] },
+] };
+const profile = (id, name, own, more = {}) => ({ id, name, when: [], pages: [{ id: 1, name: "Home", ready: "", own }], ...more });
+const PAGES = [{ ...profile(1, "Everyday", OWN), pages: [{ id: 1, name: "Home", ready: "discord", own: {} }, { id: 2, name: "Numbers", ready: "", own: OWN }, { id: 3, name: "With a name that is long", ready: "readings", own: {} }] }];
 /** Where the button with this name is, or a friend's card, as soon as it is there. */
 const find = (text) => `(async () => {
   let found;
-  const wanted = (button) => (button.ariaLabel ?? "").startsWith(${JSON.stringify(text)}) || button.textContent.trim() === ${JSON.stringify(text)};
-  while (!(found = [...document.querySelectorAll("button, [role=slider]")].find(wanted))) await new Promise((next) => setTimeout(next, 20));
+  const wanted = (button) => (button.ariaLabel ? button.ariaLabel.startsWith(${JSON.stringify(text)}) : button.textContent.trim() === ${JSON.stringify(text)});
+  const begins = (button) => button.textContent.trim().startsWith(${JSON.stringify(`${text} `)});
+  while (!(found = [wanted, begins].map((like) => [...document.querySelectorAll("button, [role=slider]")].find(like)).find(Boolean))) await new Promise((next) => setTimeout(next, 20));
   found.scrollIntoView({ block: "nearest" });
   const { x, y, width, height } = found.getBoundingClientRect();
   return [x + width / 2, y + height / 2];
@@ -232,6 +257,7 @@ const VOICE = {
   "no-discord": without("wrongApplication"),
   "large-letters": { friends: 8, favourites: 6, options: { text: "large", messages: "full" }, me: { deafened: true } },
 };
+const GRID = { "1024x600": "8x4", "800x480": "6x3", "1280x800": "10x6", "1920x1080": "12x6", "600x1024": "4x8", "1366x768": "8x4" };
 const shots = [];
 for (const size of Object.keys(SIZES)) {
   for (const theme of ["dark", "navy"]) for (const [state, what] of Object.entries(STATES)) shots.push({ name: `${size}-${theme}-${state}`, size, theme, ...what });
@@ -253,6 +279,39 @@ for (const size of Object.keys(SIZES)) {
     shots.push({ name: `${size}-heat-${why}`, size, given: unapproved }, { name: `${size}-heat-${why}-sensors`, size, given: unapproved, then: ["Sensors"] }, { name: `${size}-heat-${why}-settings`, size, given: unapproved, then: ["Settings"] });
     shots.push({ name: `${size}-heat-${why}-asking`, size, given: unapproved, then: ["Sensors", "Turn on all temperatures"] }, { name: `${size}-heat-${why}-asking-settings`, size, given: unapproved, then: ["Settings", "Turn on"] });
   }
+  // What is made by hand, and the making of it.
+  shots.push({ name: `${size}-own`, size, given: { profiles: [profile(1, "Everyday", OWN)] } }, { name: `${size}-own-large`, size, given: { profiles: [profile(1, "Everyday", OWN)], options: { text: "large" } } });
+  shots.push({ name: `${size}-pages`, size, given: { profiles: PAGES, trial: false } }, { name: `${size}-pages-second`, size, given: { profiles: PAGES, trial: false }, then: ["Numbers"] });
+  shots.push({ name: `${size}-page-empty`, size, given: { profiles: [profile(1, "Everyday", { [GRID[size]]: [] })] } }, { name: `${size}-lost`, size, given: { lost: true, trial: false } });
+  const edit = ["Settings", "Make your own"];
+  shots.push({ name: `${size}-editor`, size, then: edit }, { name: `${size}-editor-gpu`, size, then: [...edit, "GPU, "] }, { name: `${size}-editor-cooling`, size, then: [...edit, GRID[size] === "6x3" ? "Memory, " : "Cooling, "] });
+  shots.push({ name: `${size}-editor-graph`, size, then: [...edit, "Add Graph", "One more"] }, { name: `${size}-editor-graphs`, size, then: [...edit, "Add Graph", "One more", "Temperature", "One more", "Power"] });
+  shots.push({ name: `${size}-editor-warn`, size, then: [...edit, "Add Number", "blue", "Above", "First: more"] }, { name: `${size}-editor-pages`, size, given: { profiles: PAGES }, then: [...edit, "Numbers"] });
+  // It cannot be kept: nothing of it is lost, and it says why. Nor is there room for everything.
+  shots.push({ name: `${size}-editor-refused`, size, given: { refuses: "A newer MYLE wrote the dashboard's settings. Update MYLE to change them." }, then: [...edit, "Add Number", "Done"], expect: `!!document.querySelector(".editor") && document.querySelector(".editor header p").textContent.includes("newer MYLE")` });
+  const [columns, rows] = GRID[size].split("x").map(Number);
+  // Cards as small as they can be, on every cell. On the two large grids there is always room for what one page may have.
+  const full = [{ id: 1, kind: "voice", x: 0, y: 0, w: 4, h: 1 }, ...Array.from({ length: columns * rows / 2 - 2 }, (_, index) => ({ id: index + 2, kind: index ? "cpu" : "gpu", x: (index * 2 + 4) % columns, y: Math.floor((index * 2 + 4) / columns), w: 2, h: 1 }))];
+  if (columns * rows < 48) shots.push({ name: `${size}-editor-full`, size, given: { profiles: [profile(1, "Everyday", { [GRID[size]]: full })] }, then: ["Settings", "Edit yours", "GPU, ", "L"], expect: `document.querySelector(".editor header p").textContent.includes("no room")` });
+  shots.push({ name: `${size}-editor-dragging`, size, then: [...edit, { drag: "GPU, ", by: [0, -50], hold: true }] });
+  // A whole layout with a finger alone, and what MYLE has of it in the end.
+  const grid = GRID[size], made = (rest) => `(() => {
+    const own = window.kept.profiles[0].pages[0].own[${JSON.stringify(grid)}] ?? [], [columns, rows] = ${JSON.stringify(grid)}.split("x").map(Number), cells = new Set();
+    for (const { x, y, w, h } of own) for (let at = 0; at < w * h; at++) cells.add([x + (at % w), y + Math.floor(at / w)].join());
+    const whole = cells.size === own.reduce((sum, { w, h }) => sum + w * h, 0) && own.every(({ x, y, w, h }) => x + w <= columns && y + h <= rows);
+    return (whole && !document.querySelector(".editor") && (${rest})) || JSON.stringify(window.kept.profiles[0].pages);
+  })()`;
+  const before = grid === "6x3" ? ["gpu", "memory", "voice"] : ["cooling", "gpu", "memory", "voice"];
+  shots.push({ name: `${size}-finger-makes-a-page`, size, then: [...edit, "Add Number", "Bar", "cyan", { drag: "The size of", cells: [1, 0] }, { drag: "CPU temperature, 2", cells: [1, 0] }, "Graph", "One more", "Power", "CPU, ", "Remove", "GPU, ", "Above", "Done"],
+    expect: made(`own.map(({ kind }) => kind).sort().join() === ${JSON.stringify([...before, "reading"].sort().join())} && own.some(({ kind, w, look, colour, sensors }) => kind === "reading" && w === 2 && look === "graph" && colour === "cyan" && sensors.map(({ metric }) => metric).join() === "temperature,power") && own.some(({ kind, warn }) => kind === "gpu" && warn?.join() === "80,90")`) });
+  shots.push({ name: `${size}-finger-changes-its-mind`, size, then: [...edit, "Add Graph", { drag: "GPU, ", cells: [0, -1] }, "Undo", "Undo", "Add Number", "Cancel"], expect: made("window.kept.version === 0 && !own.length") });
+  // "Cancel" by mistake: what was made is there again, as it was, and can still be kept.
+  shots.push({ name: `${size}-finger-slips`, size, then: [...edit, "Add Number", "Cancel", "Undo", "Done"], expect: made(`own.some(({ kind, look }) => kind === "reading" && look === "number") && own.length === ${grid === "6x3" ? 5 : 6}`) });
+  shots.push({ name: `${size}-finger-takes-a-ready-one`, size, then: ["Settings", "Only readings"], expect: `window.kept.profiles[0].pages[0].ready === "readings"` }, { name: `${size}-finger-takes-it-back`, size, then: ["Settings", "Only readings", "Undo"], expect: `window.kept.version === 2 && window.kept.profiles[0].pages[0].ready === ""` });
+  shots.push({ name: `${size}-finger-makes-a-second-page`, size, given: { trial: false }, then: [...edit, "Another page", "Add Memory", "Add Drives", "Done"], expect: `window.kept.profiles[0].pages.length === 2 && window.kept.profiles[0].pages[1].own[${JSON.stringify(grid)}].length === 2 && [...document.querySelectorAll("nav button")][1].ariaPressed === "true"` });
+  shots.push({ name: `${size}-finger-makes-a-profile`, size, given: { game: { steam: 4, name: "Hades II" } }, then: ["Settings", "Everyday", "One for Hades II"], expect: `window.kept.profiles.length === 2 && window.kept.profiles[1].name === "Hades II" && window.kept.profiles[1].when[0].steam === 4` });
+  shots.push({ name: `${size}-profiles`, size, given: { profiles: [...PAGES, profile(2, "Hades II", {}, { when: [{ steam: 1, name: "Hades II" }] }), profile(3, "W".repeat(24), {}, { when: [{ steam: 2, name: "x" }, { steam: 3, name: "y" }] })], game: { steam: 4, name: "Baldur's Gate 3" }, earlier: 10 }, then: ["Settings", "Everyday"] });
+  shots.push({ name: `${size}-profiles-first`, size, then: ["Settings", "Everyday"] }, { name: `${size}-settings-own`, size, given: { profiles: [profile(1, "W".repeat(24), OWN)] }, then: ["Settings"] });
   const named = { 1: "Επεξεργαστής", 2: "W".repeat(24), 3: "Front, at the bottom", 4: "Front, at the bottom" };
   shots.push({ name: `${size}-fans-named-sensors`, size, given: { fans: named }, then: ["Sensors"] }, { name: `${size}-fans-named-large`, size, given: { fans: named, options: { layout: "readings", text: "large" } } });
   // The smallest screen has no room for that card.
@@ -316,11 +375,16 @@ async function withEdge() {
       waiting.set(++last, ({ result, error }) => (error ? failed(new Error(`${method}: ${error.message}`)) : done(result)));
       socket.send(JSON.stringify({ id: last, method, params, sessionId }));
     });
-    const take = async ({ name, size, theme = "dark", given = {}, then = [] }) => {
+    /** A tab that knows nothing of the others. It is used again and again: a new one for each picture leaves more behind than Windows clears away meanwhile. */
+    const open = async () => {
       const { browserContextId } = await send("Target.createBrowserContext");
       const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
       const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-      const page = (method, params) => send(method, params, sessionId);
+      for (const part of ["Page", "Runtime", "Log"]) await send(`${part}.enable`, {}, sessionId);
+      return { sessionId, script: undefined, at: "" };
+    };
+    const take = async ({ name, size, theme = "dark", given = {}, then = [], expect }, tab) => {
+      const { sessionId } = tab, page = (method, params) => send(method, params, sessionId);
       const evaluate = async (expression) => {
         const { result, exceptionDetails } = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
         if (exceptionDetails) throw new Error(`${name}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
@@ -328,45 +392,56 @@ async function withEdge() {
       };
       const [width, height] = SIZES[size];
       said.set(sessionId, (complaints[name] = []));
-      await page("Page.enable");
-      await page("Runtime.enable");
-      await page("Log.enable");
       await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-      await page("Page.addScriptToEvaluateOnNewDocument", { source: `if (${theme === "navy"}) localStorage.setItem("myle.dark", "1"); (${pretend})(${JSON.stringify(given)});` });
+      if (tab.script) await page("Page.removeScriptToEvaluateOnNewDocument", { identifier: tab.script });
+      ({ identifier: tab.script } = await page("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.clear(); if (${theme === "navy"}) localStorage.setItem("myle.dark", "1"); (${pretend})(${JSON.stringify(given)});` }));
       const ready = new Promise((done) => loaded.set(sessionId, done));
+      tab.at = "loading";
       await page("Page.navigate", { url: address });
       await ready;
-      const settle = `new Promise((done) => setTimeout(() => document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(done))), 120))`;
+      tab.at = "its first view";
+      // Two frames later. A page that nobody looks at may have to wait for its next one, so not without an end.
+      const settle = `new Promise((done) => setTimeout(() => { setTimeout(done, 1000); document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(done))); }, 120))`;
       await evaluate(`(async () => { while (!document.querySelector("footer") || !window.tell || !document.querySelector(".view > *")) await new Promise((next) => setTimeout(next, 20)); await ${settle}; })()`);
       if (given.trial !== false) await evaluate(`(async () => { while (!${"[...document.querySelectorAll(\"footer button\")].some((button) => button.textContent.trim() === \"Trial\")"}) await new Promise((next) => setTimeout(next, 20)); })()`);
-      for (const button of then) {
-        const [x, y] = await evaluate(find(button));
+      for (const step of then) {
+        const { drag = step, cells, hold } = typeof step === "string" ? {} : step;
+        tab.at = `touching "${drag}"`;
+        const [x, y] = await evaluate(find(drag));
+        // So many cells of the page that is being made.
+        const by = step.by ?? (cells && await evaluate(`(() => { const paper = document.querySelector(".paper"), { width, height } = paper.getBoundingClientRect(), style = getComputedStyle(paper); return [${cells[0]} * width / style.getPropertyValue("--columns"), ${cells[1]} * height / style.getPropertyValue("--rows")]; })()`));
         await page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-        await page("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        for (let part = 1; by && part <= 8; part++) await page("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (by[0] * part) / 8, y: y + (by[1] * part) / 8 }] });
+        if (!hold) await page("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
         await evaluate(settle);
       }
       // The pulse of a change is over.
-      await evaluate(`Promise.all(document.getAnimations().map((animation) => animation.finished)).then(() => ${settle})`);
+      tab.at = "what moves";
+      await evaluate(`(async () => { for (let more = 100; more && document.getAnimations().some(({ playState }) => playState === "running"); more--) await new Promise((next) => setTimeout(next, 20)); await ${settle}; })()`);
+      tab.at = "the picture";
       const { data: picture } = await page("Page.captureScreenshot", { format: "png" });
       if (folder) writeFileSync(join(folder, `${name}.png`), Buffer.from(picture, "base64"));
-      const problems = await evaluate(`(${look})("${picture}")`);
-      await send("Target.disposeBrowserContext", { browserContextId });
+      const problems = await evaluate(`(${look})("${picture}")`), got = expect ? await evaluate(expect) : true;
+      if (got !== true) problems.push(`MYLE got something else: ${got}`);
+      // A finger that is still down.
+      if (then.some(({ hold }) => hold)) await page("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
       if (problems.length) {
         bad++;
         console.log(`${name}\n${problems.map((problem) => `    ${problem}`).join("\n")}`);
       }
     };
-    const inTime = (shot) => {
+    const inTime = (shot, tab) => {
       let timer;
-      const late = new Promise((_, failed) => { timer = setTimeout(() => failed(new Error([`${shot.name}: the page did not get ready.`, ...(complaints[shot.name] ?? [])].join("\n    "))), PATIENCE); });
-      return Promise.race([take(shot), late]).finally(() => clearTimeout(timer));
+      const late = new Promise((_, failed) => { timer = setTimeout(() => failed(new Error([`${shot.name}: the page did not get ready. It was at ${tab.at}.`, ...(complaints[shot.name] ?? [])].join("\n    "))), PATIENCE + 1000 * (shot.then?.length ?? 0)); });
+      return Promise.race([take(shot, tab), late]).finally(() => clearTimeout(timer));
     };
     const before = taken;
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      const tab = await open();
       while (queue.length && !ended) {
         const shot = queue.shift();
         try {
-          await inTime(shot);
+          await inTime(shot, tab);
           taken++;
         } catch (error) {
           if (!ended) throw error;

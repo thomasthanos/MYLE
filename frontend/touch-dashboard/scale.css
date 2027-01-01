@@ -2,9 +2,10 @@
  * Sizes for a finger on a 7" screen, where a pixel is about 0.15 mm. Colours
  * and shapes stay MYLE's own (styles/tokens.css); only the sizes change.
  * Nothing to touch is smaller than --touch, no letters smaller than --fs-xs.
+ * They are on the dashboard's whole page, and around its editor in MYLE's window.
  */
 /* The sizes on a 1024 × 600 screen. On a larger one they grow with the cells (--larger, from App.svelte). */
-:root {
+.dashboard-sizes {
   --xs: 16px;
   --sm: 17px;
   --md: 18px;
@@ -14,7 +15,7 @@
   --3xl: 48px;
 }
 
-:root[data-text="small"] {
+.dashboard-sizes[data-text="small"] {
   --xs: 16px;
   --sm: 16px;
   --md: 16px;
@@ -24,7 +25,7 @@
   --3xl: 42px;
 }
 
-:root[data-text="large"] {
+.dashboard-sizes[data-text="large"] {
   --xs: 18px;
   --sm: 19px;
   --md: 20px;
@@ -34,7 +35,7 @@
   --3xl: 52px;
 }
 
-:root {
+.dashboard-sizes {
   --fs-xs: calc(var(--xs) * var(--larger, 1));
   --fs-sm: calc(var(--sm) * var(--larger, 1));
   --fs-md: calc(var(--md) * var(--larger, 1));
@@ -57,7 +58,7 @@
 }
 
 /* A tap is a tap at once: no zoom, no menu, no marked words. */
-body { touch-action: pan-x pan-y; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.dashboard-sizes body { touch-action: pan-x pan-y; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 
 #touch-dashboard { height: 100%; }
 

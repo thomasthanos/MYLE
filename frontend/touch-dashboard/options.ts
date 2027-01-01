@@ -1,6 +1,6 @@
 // What can be chosen on the dashboard. MYLE keeps it (backend/src/touch_dashboard/store.rs) and does not know what the words mean.
 import type { Options } from "./api";
-import { LAYOUT_NAMES, type Layout } from "./grid";
+import type { Layout } from "./grid";
 
 export type TextSize = "small" | "medium" | "large";
 export const LAYOUT_LABELS: Record<Layout, string> = { discord: "Discord first", big: "Big CPU and GPU", readings: "Only readings" };
@@ -12,7 +12,6 @@ export const SHOWS: { value: Shows; label: string }[] = [{ value: "full", label:
 /** In percent. Darker, nobody would find the way back to it. */
 export const DARKEST = 80;
 
-export const DEFAULTS: Options = { layout: "discord", text: "medium", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, messages: "names" };
-export const layoutOf = ({ layout }: Options): Layout => LAYOUT_NAMES.find((name) => name === layout) ?? "discord";
+export const DEFAULTS: Options = { text: "medium", fahrenheit: false, bits: false, pace: 1000, dim: 0, card: null, keep: true, messages: "names" };
 export const textOf = ({ text }: Options): TextSize => TEXT_SIZES.find(({ value }) => value === text)?.value ?? "medium";
 export const showsOf = ({ messages }: Options): Shows => SHOWS.find(({ value }) => value === messages)?.value ?? "names";

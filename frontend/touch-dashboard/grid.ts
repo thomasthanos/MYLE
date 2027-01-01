@@ -1,8 +1,7 @@
-// Where each card is. Five grids, for screens from 800 × 480 up, and three ready layouts drawn for each of them.
+// Five grids, for screens from 800 × 480 up, and three ready layouts drawn for each of them. What is made of them by hand: arrange.ts.
+import type { Widget } from "./widgets";
 
 export type Part = "voice" | "cpu" | "gpu" | "memory" | "drives" | "network" | "cooling";
-/** In cells, counted from 0. */
-export interface Place { part: Part; x: number; y: number; w: number; h: number }
 /** Columns by rows. */
 export type Grid = "12x6" | "10x6" | "8x4" | "6x3" | "4x8";
 export type Layout = "discord" | "big" | "readings";
@@ -62,12 +61,13 @@ export function enlarged(grid: Grid, width: number, height: number): number {
   const one = cell(grid, width, height);
   return Math.min(1.5, Math.max(1, Math.min(one.width / 114, one.height / 118)));
 }
-export function places(layout: Layout, grid: Grid): Place[] {
-  const found = new Map<string, Place>();
+/** The cards of a ready layout, each of them once. */
+export function ready(layout: Layout, grid: Grid): Widget[] {
+  const found = new Map<string, Widget>();
   LAYOUTS[layout][grid].split(" ").forEach((row, y) => [...row].forEach((letter, x) => {
-    const place = found.get(letter);
-    if (!place) found.set(letter, { part: LETTERS[letter]!, x, y, w: 1, h: 1 });
-    else Object.assign(place, { w: Math.max(place.w, x - place.x + 1), h: y - place.y + 1 });
+    const card = found.get(letter);
+    if (!card) found.set(letter, { id: found.size + 1, kind: LETTERS[letter]!, x, y, w: 1, h: 1 });
+    else Object.assign(card, { w: Math.max(card.w, x - card.x + 1), h: y - card.y + 1 });
   }));
   return [...found.values()];
 }

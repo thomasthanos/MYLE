@@ -2,27 +2,22 @@
 //! so the user can give each the name they know it by: on MYLE's own page,
 //! where there is a keyboard, and where they turn while the names are typed.
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, MutexGuard};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
-use myle_sensors::{Kind, Sensors, What};
+use myle_sensors::{Kind, What};
 use super::{CHANGED, Dashboard, sensors, store};
 
 /// By the number of the plug, counted from 1, as the board's chip does.
 pub(crate) type Names = BTreeMap<u8, String>;
 const MOST: u8 = 32;
 const LONGEST: usize = 24;
-/// The page asks every second. When it does not any more, nothing is read for it.
-const STILL_ASKS: Duration = Duration::from_secs(4);
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 #[derive(Default)]
 pub(super) struct Fans {
-    /// While the page asks, and since when it did last.
-    looks: Arc<Mutex<Option<(Sensors, Instant)>>>,
     /// As they were chosen, for the dashboard, which is told every second.
     names: Mutex<Option<Names>>,
 }
@@ -35,32 +30,9 @@ impl Fans {
         };
         lock(&self.names).get_or_insert_with(read).clone()
     }
-    /// Rounds per minute by the plug, of each that has ever turned or has a name.
-    fn turning(&self) -> BTreeMap<u8, Option<f64>> {
-        let mut looks = lock(&self.looks);
-        if looks.is_none() {
-            let sensors = Sensors::default();
-            sensors.want(&[Kind::Board]);
-            *looks = Some((sensors, Instant::now()));
-            let looks = self.looks.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::time::sleep(STILL_ASKS / 2).await;
-                    let mut looks = lock(&looks);
-                    if looks.take_if(|(_, asked)| asked.elapsed() > STILL_ASKS).is_some() || looks.is_none() {
-                        return;
-                    }
-                }
-            });
-        }
-        let Some((sensors, asked)) = &mut *looks else { return BTreeMap::new() };
-        *asked = Instant::now();
-        let readings = sensors.now().into_iter().flat_map(|board| board.readings);
-        readings.filter(|(metric, _)| metric.what == What::Fan).map(|(metric, reading)| (metric.number, reading.value)).collect()
-    }
 }
 /// A name is short, and one that says nothing is none.
-fn tidy(name: &str) -> Option<String> {
+pub(super) fn tidy(name: &str) -> Option<String> {
     let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|letter| !letter.is_control()).take(LONGEST).collect();
     Some(name.trim_end().to_owned()).filter(|name| !name.is_empty())
 }
@@ -81,7 +53,8 @@ pub(crate) struct Fan {
 pub(crate) fn touch_dashboard_fans(state: State<'_, Dashboard>) -> Vec<Fan> {
     sensors::begin();
     let mut names = state.fans.names();
-    let mut fans: Vec<_> = state.fans.turning().into_iter().map(|(plug, rounds)| Fan { plug, rounds, name: names.remove(&plug) }).collect();
+    let readings = state.looks.now(&[Kind::Board]).into_iter().flat_map(|board| board.readings).filter(|(metric, _)| metric.what == What::Fan);
+    let mut fans: Vec<_> = readings.map(|(metric, reading)| Fan { plug: metric.number, rounds: reading.value, name: names.remove(&metric.number) }).collect();
     fans.extend(names.into_iter().map(|(plug, name)| Fan { plug, rounds: None, name: Some(name) }));
     fans.sort_by_key(|fan| fan.plug);
     fans

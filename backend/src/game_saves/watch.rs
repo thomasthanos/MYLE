@@ -86,12 +86,17 @@ pub(crate) fn full_screen() -> bool {
     // SAFETY: fills in one number.
     unsafe { SHQueryUserNotificationState(&mut state) == 0 && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN) }
 }
-/// Whether Steam has a game open.
-pub(crate) fn steam_game() -> bool {
+/// The game that Steam has open, by its number there.
+pub(crate) fn steam_app() -> Option<u32> {
     winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .open_subkey(r"Software\Valve\Steam")
         .and_then(|key| key.get_value::<u32, _>("RunningAppID"))
-        .is_ok_and(|id| id != 0)
+        .ok()
+        .filter(|id| *id != 0)
+}
+/// Whether Steam has a game open.
+pub(crate) fn steam_game() -> bool {
+    steam_app().is_some()
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

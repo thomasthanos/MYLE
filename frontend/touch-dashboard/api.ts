@@ -1,6 +1,7 @@
 // What the dashboard's window may ask of MYLE (backend/src/touch_dashboard/mod.rs), and nothing else.
 import { invoke } from "@tauri-apps/api/core";
 import { channel } from "../lib/ipc";
+import type { Game, Profile } from "./widgets";
 
 /** The parts of the PC. Only the ones the page shows are read. */
 export type Kind = "cpu" | "board" | "memory" | "gpu" | "disk" | "volume" | "network";
@@ -36,6 +37,9 @@ export interface Now {
   devices: Device[];
   /** What the user calls the fans on the board, by their plugs. */
   fans: Record<string, string>;
+  /** The profile that is to be shown, and how often the profiles have changed. */
+  profile: number;
+  layouts: number;
   /** The dashboard has the keyboard, and the game waits. */
   editing: boolean;
   /** A touch took the focus from the game, which must not happen. */
@@ -46,7 +50,6 @@ export interface Now {
 }
 /** What is chosen on the dashboard (options.ts). */
 export interface Options {
-  layout: string;
   text: string;
   fahrenheit: boolean;
   /** Network speeds in bits. */
@@ -62,7 +65,21 @@ export interface Options {
   /** How much shows of who writes to you. */
   messages: string;
 }
-export interface Begin { onPanel: boolean; trial: boolean; options: Options }
+export interface Given {
+  profiles: Profile[];
+  /** The one that is shown. */
+  profile: number;
+  version: number;
+  /** It runs, and no profile is for it. */
+  game: Game | null;
+  /** The file could not be read, and these are new ones. */
+  lost: boolean;
+  options: Options;
+  fans: Record<string, string>;
+}
+/** All profiles as they were made then. */
+export interface Earlier { at: number; profiles: Profile[] }
+export interface Begin { onPanel: boolean; trial: boolean; options: Options; layouts: Given }
 /** Seconds ago, the mean of that moment, and the highest in it. */
 export type Moment = [ago: number, mean: number, peak: number];
 
@@ -77,6 +94,14 @@ export const dashboard = {
   /** Windows asks for an approval, once: what it tells only an administrator, some temperatures and the fans. */
   approve: () => invoke<void>("touch_dashboard_sensors_approve"),
   useTemperatures: (on: boolean) => invoke<void>("touch_dashboard_sensors_use", { on }),
+  layouts: () => invoke<Given>("touch_dashboard_layouts"),
+  /** In the place of the one with its number, or as a new one. */
+  saveProfile: (profile: Profile) => invoke<void>("touch_dashboard_save_profile", { profile }),
+  removeProfile: (id: number) => invoke<void>("touch_dashboard_remove_profile", { id }),
+  chooseProfile: (id: number) => invoke<void>("touch_dashboard_choose_profile", { id }),
+  /** The last ten, the newest first. */
+  earlier: () => invoke<Earlier[]>("touch_dashboard_earlier"),
+  restore: (at: number) => invoke<void>("touch_dashboard_restore", { at }),
   setMode: (edit: boolean) => invoke<void>("touch_dashboard_set_mode", { edit }),
   drawn: () => invoke<void>("touch_dashboard_drawn"),
   /** Out of sight until it is called again from MYLE. */

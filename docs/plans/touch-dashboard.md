@@ -174,19 +174,24 @@
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
-│ Editing "Home"         [ Undo ]        [ Cancel ]        [ Done ]     │
-├─────────────────┬─────────────────┬───────────────────────────────────┤
-│ CPU           ✕ │┏━━━━━━━━━━━━━━━┓│ GPU                               │
-│                 │┃ GPU         ✕ ┃│ Size   [ S ]  [■M ]  [ L ]        │
-│                 │┃    drag       ┃│ Shows  [ RTX 5060 Ti · Load   ▾ ] │
-├─────────────────┤┃             ◢ ┃│ Look   [ Number ] [■Graph ] [Bar] │
-│ + Add           │┗━━━━━━━━━━━━━━━┛│ Colour  ● ● ● ● ● ●               │
-│                 │ ·  ·  ·  ·  ·   │ Warn me at  [ 80° ]  [ 90° ]      │
-│                 │                 │ [ ◀ ] [ ▲ ] [ ▼ ] [ ▶ ]  Move     │
-└─────────────────┴─────────────────┴───────────────────────────────────┘
+│ [■Home ] [ + ]                      [ Undo ] [ Cancel ] [ Done ]      │
+├──────────────────────────────────────────┬────────────────────────────┤
+│ ┌──────────────────────┐ ┌─────────────┐ │ GPU             [ Remove ] │
+│ │                      │ │ CPU         │ │ [ S ]    [■M ]    [ L ]    │
+│ │       Discord        │ ┏━━━━━━━━━━━━━┓ │ [ ◀ ] [ ▲ ] [ ▼ ] [ ▶ ]    │
+│ │                      │ ┃ GPU   drag  ┃ │ [■RTX 5060 Ti] [UHD 770]   │
+│ └──────────────────────┘ ┗━━━━━━━━━━━━◢┛ │ [■Power ]      [ Fan ]     │
+│  ·    ·    ·    ·    ·    ·    ·    ·    │  ●   ●   ●   ●             │
+├──────────────────────────────────────────┤ Warn me  [ Off ] [■Above]  │
+│ [+ CPU] [+ GPU] …  [+ Number] [+ Graph]  │ First    [ − ]  80°  [ + ] │
+└──────────────────────────────────────────┴────────────────────────────┘
 ```
 
 Σύρσιμο με το δάχτυλο και κούμπωμα στο πλέγμα. **Ό,τι γίνεται με σύρσιμο γίνεται και με κουμπιά**, γιατί σε 7″ το δάχτυλο κρύβει τον στόχο. Τα άλλα κάνουν χώρο. Τίποτα δεν χάνεται. Ο ίδιος editor ανοίγει και στη σελίδα του MYLE, με mouse.
+
+- **Τίποτα δεν κρατιέται πριν το «Done».** Το «Cancel» είναι δίπλα του, άρα ένα λάθος πάτημα γυρίζει πίσω με το ίδιο «Undo» που έχει κάθε άλλη αλλαγή, για 10 δευτ. Με το mouse ρωτάει πρώτα.
+- **Το παιχνίδι κρατάει το πληκτρολόγιο** όσο φτιάχνεις. Το παίρνει η οθόνη μόνο όσο γράφεις το όνομα μιας σελίδας.
+- **Κάθε μέγεθος οθόνης έχει το δικό του layout.** Σε άλλη οθόνη τα ίδια widgets τακτοποιούνται μόνα τους, μέχρι να τα αλλάξεις εκεί.
 
 ### Ρυθμίσεις
 
@@ -204,7 +209,7 @@
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
-«Ready layouts»: Discord first, Big CPU and GPU, Only readings. Αλλαγή με ένα πάτημα.
+«Ready layouts»: Discord first, Big CPU and GPU, Only readings. Αλλαγή με ένα πάτημα. Import και Export είναι μόνο στη σελίδα του MYLE, γιατί ανοίγουν παράθυρο των Windows, που παίρνει το πληκτρολόγιο από το παιχνίδι.
 
 ### Άλλες οθόνες και DPI
 
@@ -440,11 +445,11 @@ Script `scripts/measure-dashboard.ps1`, περίπου ένα λεπτό. Μία
 |---|---|---|
 | Focus | Ποτέ | Κανονικά |
 | Discord, κουμπιά, sliders, ρυθμίσεις | Ναι | Ναι |
-| Αλλαγή layout με drag & drop | Όχι | Ναι |
-| Πληκτρολόγηση, native dialogs | Όχι | Ναι |
+| Αλλαγή layout με drag & drop | Ναι | Ναι |
+| Πληκτρολόγηση | Όχι | Ναι |
 | Κέρσορας | Γυρίζει στο παιχνίδι | Ελεύθερος |
 
-Το Edit ανοίγει με το «Edit layout» ή με πάτημα σε πεδίο κειμένου, και κλείνει με «Done» ή μετά από 5 λεπτά, κρατώντας το πρόχειρο. Το focus επιστρέφει στο παράθυρο που το είχε, αν ζει ακόμη. Ο έλεγχος γίνεται και στο backend.
+Το Edit ανοίγει μόνο με πάτημα σε πεδίο κειμένου, και κλείνει όταν το αφήσεις ή μετά από 5 λεπτά. Το layout αλλάζει και χωρίς αυτό, άρα και με ανοιχτό παιχνίδι. Το focus επιστρέφει στο παράθυρο που το είχε, αν ζει ακόμη. Ο έλεγχος γίνεται και στο backend.
 
 ### Δοκιμές στην πραγματική οθόνη
 
@@ -471,16 +476,19 @@ Script `scripts/measure-dashboard.ps1`, περίπου ένα λεπτό. Μία
 
 | Widget | Μεγέθη | Επιλογές |
 |---|---|---|
-| Voice | 4×2, 6×4, 8×4 | Πυκνότητα, αγαπημένοι, μηνύματα |
-| CPU, GPU, Memory, Drives, Network, Fans | 2×1, 2×2, 4×2 | Ποια συσκευή, ποιες γραμμές |
-| Reading | 1×1, 2×1, 2×2 | Οποιοσδήποτε αισθητήρας, αριθμός ή μπάρα |
-| Graph | 2×2, 4×2 | 1 έως 3 αισθητήρες, 1 ή 5 λεπτά |
+| Voice | 4×2, 6×4, 8×4, με ελάχιστο 4×1 | Θέση και μέγεθος. Πόσα γράφουν τα μηνύματα και ποιο κανάλι είναι αγαπημένο διαλέγονται εκεί που φαίνονται |
+| CPU, GPU, Memory, Drives, Network, Cooling | 2×1, 2×2, 4×2 | Ποια συσκευή, ποιες γραμμές |
+| Number, με αριθμό ή μπάρα | 1×1, 2×1, 2×2 | Οποιοσδήποτε αισθητήρας |
+| Graph | 2×1, 2×2, 4×2 | 1 έως 3 αισθητήρες, 1 ή 5 λεπτά |
 | Media, Volume, Button, Clock | 1×1 έως 4×1 | Στάδιο 11 |
 
-- **Ειδοποιήσεις:** δύο όρια ανά widget, με υστέρηση ώστε να μην αναβοσβήνει. Μόνο χρώμα, χωρίς ήχο και χωρίς παράθυρα πάνω στο παιχνίδι.
-- **Προφίλ:** ένα σύνολο σελίδων με όνομα. Αλλάζει με το χέρι ή μόνο του, από το παιχνίδι που τρέχει (`RunningAppID` από το `watch.rs:90`, ή όνομα exe). Αν διαλέξεις με το χέρι, η αυτόματη αλλαγή περιμένει μέχρι να κλείσει το παιχνίδι.
-- **Αποθήκευση:** ατομική εγγραφή και τα 10 προηγούμενα layouts, με «Restore». Χαλασμένο αρχείο δεν αντικαθίσταται σιωπηλά.
-- **Εξαγωγή και εισαγωγή:** ένα JSON, **χωρίς** Discord, φίλους, σειριακούς αριθμούς ή paths. Στην εισαγωγή φαίνεται πρώτα προεπισκόπηση.
+- **Μεγέθη:** τα S, M, L είναι για ένα πάτημα. Με τη γωνία γίνεται όσο θέλεις, από το μικρότερο και πάνω.
+- **Χρώματα:** όπως όλα τα άλλα, ή μπλε, γαλάζιο, ροζ. Όχι έξι: τα υπόλοιπα μοιάζουν με αυτά ή με το «ζεστό», το «πολύ ζεστό» και το «μιλάει», ειδικά για όποιον βλέπει αλλιώς τα χρώματα.
+- **Όρια:** 4 σελίδες ανά προφίλ, 24 widgets ανά σελίδα, 20 προφίλ, 10 παιχνίδια ανά προφίλ.
+- **Ειδοποιήσεις:** δύο όρια ανά widget, με υστέρηση ώστε να μην αναβοσβήνει. Μόνο χρώμα, χωρίς ήχο και χωρίς παράθυρα πάνω στο παιχνίδι. Σε ανεμιστήρα προειδοποιεί όταν γυρίζει πολύ αργά. Σε άλλη σελίδα χρωματίζεται το κουμπί της.
+- **Προφίλ:** ένα σύνολο σελίδων με όνομα. Αλλάζει με το χέρι ή μόνο του, από το παιχνίδι που τρέχει (`RunningAppID` από το `watch.rs`, ή όνομα exe), μέσα σε 3 δευτ. Αν διαλέξεις με το χέρι, η αυτόματη αλλαγή περιμένει μέχρι να κλείσει το παιχνίδι.
+- **Αποθήκευση:** ατομική εγγραφή και τα 10 προηγούμενα layouts, με «Restore». Κάθε layout γράφεται και δεύτερη φορά δίπλα στα προηγούμενα, άρα μένει και το τελευταίο αν χαλάσει το αρχείο. Χαλασμένο αρχείο δεν αντικαθίσταται σιωπηλά: μένει δίπλα ως `touch-dashboard.damaged.json`, και η οθόνη το λέει μέχρι να δεις τα προηγούμενα.
+- **Εξαγωγή και εισαγωγή:** ένα JSON, **χωρίς** Discord, φίλους, σειριακούς αριθμούς ή paths. Μια συγκεκριμένη συσκευή γράφεται ως «η δεύτερη», όχι με το όνομά της. Στην εισαγωγή φαίνεται πρώτα προεπισκόπηση, και μπαίνουν δίπλα στα δικά σου.
 
 ## 9. Απογραφή λειτουργιών
 
@@ -520,7 +528,10 @@ backend/src/touch_dashboard/
   mod.rs                          κατάσταση και commands
   window.rs, screens.rs           παράθυρο, εύρεση οθόνης αφής
   environment.rs, guard.rs        host input, focus, κέρσορας
-  model.rs, store.rs, profiles.rs layouts, αποθήκευση, παιχνίδια
+  model.rs                        προφίλ, σελίδες, widgets, και τι φεύγει πριν δοθούν σε άλλον
+  store.rs, earlier.rs            αποθήκευση, τα 10 προηγούμενα
+  profiles.rs                     ποιο προφίλ δείχνει, παιχνίδια, εξαγωγή και εισαγωγή
+  looks.rs                        μετρήσεις για τη σελίδα του MYLE, όσο τις κοιτάει
   feed.rs                         ροή προς τη σελίδα, ιστορικό 5 λεπτών
   haste.rs                        κανονική προτεραιότητα στη σελίδα όσο ανοίγει
   sensors.rs                      εγκατάσταση, εκκίνηση και αφαίρεση του MYLE Sensors
@@ -533,9 +544,14 @@ backend/src/touch_dashboard/
   actions.rs, import.rs
 backend/capabilities/touch-dashboard.json
 frontend/touch-dashboard.html, touch-dashboard.ts
-frontend/touch-dashboard/         App, Bar, Card, Detail, Plots, Settings, Sensors, voice/, scale.css
+frontend/touch-dashboard/         App, Bar, Cards, Card, Reading, Detail, Plots, Settings, Sensors, voice/, scale.css
+  Editor, PickReading, Profiles   ο editor, ποιος αισθητήρας, προφίλ και προηγούμενα
   grid.ts, cards.ts, graph.ts     πλέγματα και έτοιμα layouts, τι λέει κάθε κάρτα, γραφήματα
+  widgets.ts, arrange.ts          τι μπαίνει σε μια σελίδα, και πώς κάνουν χώρο τα άλλα
+  alarm.ts, layouts.svelte.ts     τα δύο όρια με υστέρηση, το προφίλ που φαίνεται
 frontend/app/pages/touch-dashboard/   η σελίδα στο MYLE
+  Profiles, EditLayout            τα προφίλ, και ο ίδιος editor για το mouse
+  ChangeProfile, PickLayouts      όνομα και παιχνίδια, προεπισκόπηση αρχείου ή προηγούμενων
 frontend/app/shell/DashboardButton.svelte
 ```
 
@@ -561,8 +577,8 @@ frontend/app/shell/DashboardButton.svelte
 
 | Από | Commands |
 |---|---|
-| `main` | `status`, `open`, `close`, `screens`, `set_startup`, `layout`, `save_layout`, `export`, `import`, `sensors_install`, `sensors_remove`, `discord_connect`, `old_touch`, `import_old` |
-| `touch-dashboard` | `ready`, `feed`, `voice`, `show_page`, `set_mode`, `set_options`, `layout`, `save_layout`, `volume`, `mute`, `me`, `channels`, `join`, `leave`, `act`, `minimize`, `close` |
+| `main` | `status`, `open`, `close`, `screens`, `set_startup`, `layouts`, `save_profile`, `remove_profile`, `choose_profile`, `earlier`, `restore`, `games`, `devices`, `export`, `import`, `add_profiles`, `sensors_install`, `sensors_remove`, `discord_connect`, `old_touch`, `import_old` |
+| `touch-dashboard` | `ready`, `feed`, `voice`, `show_page`, `set_mode`, `set_options`, `layouts`, `save_profile`, `remove_profile`, `choose_profile`, `earlier`, `restore`, `volume`, `mute`, `me`, `channels`, `join`, `leave`, `act`, `minimize`, `close` |
 
 - Δύο ξεχωριστά `Channel`: **`feed`** για μετρήσεις, μία φορά το δευτερόλεπτο, μόνο όσα φαίνονται, περίπου 1 KB. **`voice`** για το Discord, μόνο όταν αλλάζει κάτι. Έτσι το «Speaking» δεν περιμένει τις μετρήσεις. Η παλιά έστελνε όλο το snapshot σε κάθε αλλαγή (`service.rs:231`).
 - Η σελίδα στέλνει μόνο IDs. Path, URL και γραμμή εντολών μένουν στο Rust.
@@ -570,11 +586,12 @@ frontend/app/shell/DashboardButton.svelte
 ### Μοντέλο
 
 ```rust
-struct Dashboard { schema: u32, active: ProfileId, profiles: Vec<Profile>, options: Options }
-struct Profile   { id: ProfileId, name: String, when: Vec<GameRule>, layouts: Vec<Layout> }
-struct Layout    { grid: (u8, u8), pages: Vec<Page> }
-struct Widget    { id: WidgetId, kind: Kind, at: Cells, sensors: Vec<SensorRef>, look: Look, alert: Option<Alert> }
-enum  SensorRef  { Role(Role), Exact { device: DeviceId, metric: Metric } }
+struct Settings  { schema: u32, profile: u32, profiles: Vec<Profile>, options: Options, .. }
+struct Profile   { id: u32, name: String, when: Vec<Game>, pages: Vec<Page> }
+struct Game      { steam: Option<u32>, program: Option<String>, name: String }
+struct Page      { id: u32, name: String, ready: String, own: BTreeMap<String, Vec<Widget>> }   // "8x4" και τα widgets του
+struct Widget    { id: u32, kind: String, x: u8, y: u8, w: u8, h: u8, sensors: Vec<Sensor>, hidden: Vec<Sensor>, look, minutes, colour, warn: Option<[f64; 2]> }
+struct Sensor    { kind: Kind, device: Option<String>, metric: Metric }   // χωρίς device: αυτή που μετράει για το είδος της
 
 struct Reading   { device: DeviceId, metric: Metric, value: Option<f32>, read_at: Option<Instant>, state: State }
 enum  State      { Fresh, Stale, Missing(Reason) }   // NotPresent, NotSupported, NeedsApproval, DriverMissing, Failed
@@ -707,10 +724,10 @@ struct Me        { name, picture, speaking, muted, deafened, by_server, talking_
 ### Στάδιο 10: Επεξεργασία και προφίλ
 
 - **Φτιάχνουμε:** editor σε οθόνη και σελίδα, επιλογές widget, ειδοποιήσεις, προφίλ ανά παιχνίδι, αντίγραφα, εξαγωγή και εισαγωγή.
-- **Αρχεία:** `Editor.svelte`, `grid.ts`, `store.rs`, `model.rs`, `profiles.rs`.
+- **Αρχεία:** στην οθόνη `Editor.svelte`, `Profiles.svelte`, `Cards.svelte`, `Reading.svelte`, `widgets.ts`, `arrange.ts`, `alarm.ts`, `layouts.svelte.ts`, `grid.ts`. Στο Rust `model.rs`, `store.rs`, `earlier.rs`, `profiles.rs`, `looks.rs`. Στη σελίδα `Profiles.svelte`, `EditLayout.svelte`, `ChangeProfile.svelte`, `PickLayouts.svelte`.
 - **Εξαρτήσεις:** στάδιο 6.
 - **Αποδοχή:** ολόκληρο layout φτιάχνεται μόνο με το δάχτυλο. Διακοπή στη μέση της εγγραφής δεν χάνει layout. Η εξαγωγή δεν περιέχει τίποτα προσωπικό.
-- **Δοκιμές:** μετακίνηση widgets σε πλήθος τυχαίων layouts, χαλασμένα και νεότερα αρχεία, κανόνες παιχνιδιών.
+- **Δοκιμές:** μετακίνηση widgets σε πλήθος τυχαίων layouts, χαλασμένα και νεότερα αρχεία, κανόνες παιχνιδιών. Έγιναν στις 2/1/2027: ολόκληρα layouts μόνο με αγγίγματα στα έξι μεγέθη οθόνης, και σε αθέατο αντίγραφο του MYLE ένα ψεύτικο παιχνίδι που φέρνει το προφίλ του, εξαγωγή και εισαγωγή από τα παράθυρα των Windows, και ένα αρχείο κομμένο στη μέση. Την ίδια μέρα έφτιαξες δική σου σελίδα με το δάχτυλο στην πραγματική οθόνη, και σου άρεσε. Μένει ένα πραγματικό παιχνίδι που φέρνει το δικό του προφίλ.
 - **Δυσκολία:** υψηλή.
 
 ### Στάδιο 11: Media, ένταση, κουμπιά

@@ -3,6 +3,8 @@
 /** When, by the page's clock in milliseconds; the mean of that moment, and the highest in it. */
 export type Point = readonly [at: number, mean: number, peak: number];
 export const SPAN = 5 * 60_000;
+/** The ones of the last while. */
+export const recent = (points: readonly Point[], now: number, span: number): readonly Point[] => (span < SPAN ? points.filter(([at]) => now - at <= span) : points);
 export const BOX = { width: 300, height: 100 };
 
 export interface Scale { low: number; top: number }
@@ -18,11 +20,11 @@ export function stretches(points: readonly Point[], gap: number): Point[][] {
   }
   return all;
 }
-export function draw(points: readonly Point[], now: number, { low, top }: Scale, gap: number): Paths {
-  const x = (at: number) => (BOX.width * (1 - (now - at) / SPAN)).toFixed(1);
+export function draw(points: readonly Point[], now: number, { low, top }: Scale, gap: number, span = SPAN): Paths {
+  const x = (at: number) => (BOX.width * (1 - (now - at) / span)).toFixed(1);
   const y = (value: number) => (BOX.height * (1 - Math.min(1, Math.max(0, (value - low) / (top - low))))).toFixed(1);
   const paths: Paths = { line: "", area: "", peaks: "" };
-  for (const stretch of stretches(points.filter(([at]) => now - at <= SPAN), gap)) {
+  for (const stretch of stretches(points.filter(([at]) => now - at <= span), gap)) {
     const mean = stretch.map(([at, value]) => `${x(at)} ${y(value)}`), first = x(stretch[0]![0]), last = x(stretch.at(-1)![0]);
     // One moment alone is a dot: a line without a length, with round ends.
     paths.line += `M${mean.join("L")}${mean.length === 1 ? "h0" : ""}`;

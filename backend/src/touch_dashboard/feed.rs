@@ -8,6 +8,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use myle_sensors::{Kind, Metric, Moment, Sensors, Shown};
 use super::fans::Names;
+use super::profiles::{self, Layouts};
 use super::store::{self, Options};
 use super::{Dashboard, close, guard, life, owner, trace};
 
@@ -73,6 +74,9 @@ pub(crate) struct Now {
     devices: Vec<Shown>,
     /// What the user calls the fans on the board.
     fans: Names,
+    /// The profile that is to be shown, and how often they have changed.
+    profile: u32,
+    layouts: u32,
     editing: bool,
     took_focus: bool,
     called: u32,
@@ -86,19 +90,21 @@ pub(crate) struct Begin {
     /// A debug build: the page shows what the trials need.
     trial: bool,
     options: Options,
+    layouts: Layouts,
 }
 /// The page is there, or there again, and says what it shows.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn touch_dashboard_feed(app: AppHandle, state: State<'_, Dashboard>, kinds: Vec<Kind>, feed: Channel<Now>) -> Result<Begin, String> {
     let options = store::load().options.within_bounds();
     super::sensors::begin();
     let (sensors, told) = state.feed.begin(kinds, options.pace());
+    let layouts = profiles::layouts(&app);
     std::thread::Builder::new()
         .name("touch-readings".into())
         .spawn(move || send(&app, &sensors, &feed, &told))
         .map_err(|error| error.to_string())?;
     trace::begin();
-    Ok(Begin { on_panel: guard::installed(), trial: cfg!(debug_assertions), options })
+    Ok(Begin { on_panel: guard::installed(), trial: cfg!(debug_assertions), options, layouts })
 }
 fn send(app: &AppHandle, sensors: &Sensors, feed: &Channel<Now>, told: &mpsc::Receiver<()>) {
     let state = app.state::<Dashboard>();
@@ -120,9 +126,12 @@ fn send(app: &AppHandle, sensors: &Sensors, feed: &Channel<Now>, told: &mpsc::Re
         if !owner(app) {
             return close(app);
         }
+        let (profile, layouts) = state.profiles.now(app);
         let now = Now {
             devices: sensors.now(),
             fans: state.fans.names(),
+            profile,
+            layouts,
             editing: guard::editing(),
             took_focus: guard::took_focus(),
             called: state.called.load(Ordering::SeqCst),

@@ -1,4 +1,4 @@
-<script lang="ts" generics="View extends string">
+<script lang="ts">
   /* The bar below every view: where to go, what is worth knowing, the time, and the way out. */
   import type { Component } from "svelte";
   import Mail from "@lucide/svelte/icons/mail";
@@ -6,12 +6,15 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import Undo from "@lucide/svelte/icons/undo-2";
   import X from "@lucide/svelte/icons/x";
+  import type { Level } from "./alarm";
   import type { Message, Standing } from "./voice/model";
 
   let { views, view, onturn, settings, onsettings, problem, onretry, note, onundo, standing, message, onmessage, time, onputaway, onclose }: {
-    views: { name: View; icon: Component<{ size?: number }> }[];
-    view: View;
-    onturn: (view: View) => void;
+    /** `level`: how far a card on that page is past its limits. */
+    views: { key: string; name: string; icon: Component<{ size?: number }> | number; level?: Level }[];
+    /** By its key. */
+    view: string;
+    onturn: (key: string) => void;
     /** They are in sight. */
     settings: boolean;
     onsettings: () => void;
@@ -33,9 +36,9 @@
 </script>
 
 <footer class={standing?.colour}>
-  <nav>
-    {#each views as { name, icon: Icon } (name)}
-      <button class="btn" class:primary={view === name} aria-pressed={view === name} aria-label={name} onclick={() => onturn(name)}><Icon size={22} /> <span>{name}</span></button>
+  <nav class:many={views.length > 4}>
+    {#each views as { key, name, icon: Icon, level } (key)}
+      <button class="btn" class:primary={view === key} aria-pressed={view === key} aria-label={name} data-level={view !== key && level ? level : undefined} onclick={() => onturn(key)}>{#if typeof Icon === "number"}<b>{Icon}</b>{:else}<Icon size={22} />{/if} <span>{name}</span></button>
     {/each}
   </nav>
   {#if problem}
@@ -57,9 +60,23 @@
 <style>
   footer { display: flex; align-items: center; gap: var(--gap); min-width: 0; height: var(--touch); }
 
-  nav { display: flex; flex: none; gap: 8px; }
+  /* Where even the pictures of all pages are too many, they move under the finger. */
+  nav { display: flex; flex: 0 1 auto; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 
   .btn { flex: none; font-size: var(--fs-md); }
+
+  /* Only the one in view says its name where there are more than fit. */
+  .many .btn:not(.primary) { width: 64px; padding: 0; }
+
+  .many .btn:not(.primary) span { display: none; }
+
+  .many .btn span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  nav b { min-width: 0.9em; font-size: var(--fs-lg); line-height: 1; text-align: center; }
+
+  [data-level="1"] { color: var(--warn); box-shadow: inset 0 0 0 3px var(--warn); }
+
+  [data-level="2"] { color: var(--danger); box-shadow: inset 0 0 0 3px var(--danger); }
 
   .square { width: 64px; padding: 0; }
 
@@ -87,17 +104,19 @@
   .narrow { display: none; }
 
   @media (width < 900px) {
-    .btn:not(.square, .message) :global(svg), .wide { display: none; }
+    .problem { -webkit-line-clamp: 3; line-clamp: 3; font-size: var(--fs-xs); line-height: 1.08; }
+
+    nav:not(.many) .btn :global(:is(svg, b)), footer > .btn:not(.square, .message) :global(svg), .wide { display: none; }
 
     .narrow { display: inline; }
   }
 
   @media (width < 700px) {
-    time, nav span, .beside { display: none; }
+    time, nav .btn span, .beside { display: none; }
 
     nav .btn { width: var(--touch); padding: 0; }
 
-    nav .btn:not(.square) :global(svg) { display: inline; }
+    nav:not(.many) .btn :global(:is(svg, b)) { display: inline; }
 
     :is(.muted, .deafened) p { padding: 0 8px; text-align: center; }
 

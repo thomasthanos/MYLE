@@ -10,6 +10,7 @@
   import { dashboardState as dashboard } from "../../shell/dashboard.svelte";
   import SettingRow from "../settings/SettingRow.svelte";
   import Discord from "./Discord.svelte";
+  import Profiles from "./Profiles.svelte";
   import Temperatures from "./Temperatures.svelte";
   import { AUTOMATIC, choices, standing } from "./model";
 
@@ -49,6 +50,7 @@
       <button class="btn small" disabled={!!dashboard.busy} onclick={() => dashboard.openTouchSettings()}>Open the Windows setting</button>
     </SettingRow>
   </section>
+  <Profiles page={status.page} />
   <Discord />
   <Temperatures />
 {/if}

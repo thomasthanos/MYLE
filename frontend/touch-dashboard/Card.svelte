@@ -17,7 +17,7 @@
   <span class="title">{card.title}</span>
   {#if card.big && card.beside}
     <strong class:old={card.big.old}>{card.big.text}</strong>
-    <b class:old={card.beside.old}>{card.beside.text}</b>
+    <b class="beside" class:old={card.beside.old}>{card.beside.text}</b>
     <span class="more">{card.rows.map(({ text }) => text).join(" · ")}</span>
     {@render word(card.beside)}
   {:else}
