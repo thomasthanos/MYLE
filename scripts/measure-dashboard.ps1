@@ -10,17 +10,29 @@
 
   The limits are those of docs/plans/touch-dashboard.md, section 6.
 
+  With -Hours it only looks on instead, once a minute, for as long as that: what
+  grows, and by how much. Nobody has to press anything.
+
 .PARAMETER Id
   The process of MYLE. Without it, the one that runs.
 
 .PARAMETER Once
   Only measures MYLE as it is now, and gives the numbers back.
 
+.PARAMETER Hours
+  Looks on for so long, with the dashboard open. 8 before a release.
+
+.PARAMETER Log
+  Where each minute is written, as CSV. Without it, in backend/target.
+
 .EXAMPLE
   ./scripts/measure-dashboard.ps1
+
+.EXAMPLE
+  ./scripts/measure-dashboard.ps1 -Hours 8
 #>
 [CmdletBinding()]
-param([int]$Id, [ValidateRange(5, 600)][int]$Seconds = 20, [switch]$Once)
+param([int]$Id, [ValidateRange(5, 600)][int]$Seconds = 20, [switch]$Once, [ValidateRange(0, 72)][double]$Hours, [string]$Log)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -40,6 +52,14 @@ public static ulong CyclesOf(int id) {
   ulong cycles = 0;
   if (process != IntPtr.Zero) { QueryProcessCycleTime(process, out cycles); CloseHandle(process); }
   return cycles;
+}
+[DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr process, uint kind);
+public static uint DrawingOf(int id) {
+  IntPtr process = OpenProcess(0x0400, false, (uint)id);
+  if (process == IntPtr.Zero) return 0;
+  uint drawing = GetGuiResources(process, 0) + GetGuiResources(process, 1);
+  CloseHandle(process);
+  return drawing;
 }
 [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint id);
 [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
@@ -86,6 +106,55 @@ function Measure-Myle {
   }
 }
 if ($Once) { return Measure-Myle }
+
+# One minute: the private memory of each part in MB, and what else could pile up.
+function Get-Minute([DateTime]$Begun) {
+  $ids = Get-Family $Id
+  $lines = @{}
+  Get-CimInstance Win32_Process -Property ProcessId, CommandLine | Where-Object { $_.ProcessId -in $ids } | ForEach-Object { $lines[[int]$_.ProcessId] = [string]$_.CommandLine }
+  $row = [ordered]@{ Hour = [math]::Round(((Get-Date) - $Begun).TotalHours, 3); Myle = 0.0; Browser = 0.0; Graphics = 0.0; Pages = 0.0; Other = 0.0; Sensors = 0.0; Total = 0.0; Handles = 0; Threads = 0; Drawing = [Myle.Native]::DrawingOf($Id) }
+  foreach ($process in Get-Process -Id $ids -ErrorAction SilentlyContinue) {
+    $part = if ($process.Id -eq $Id) { "Myle" } elseif ($lines[$process.Id] -match "--type=([\w-]+)") { switch ($Matches[1]) { "renderer" { "Pages" } "gpu-process" { "Graphics" } default { "Other" } } } else { "Browser" }
+    $row[$part] += $process.PrivateMemorySize64 / 1MB
+    $row.Handles += $process.HandleCount
+    $row.Threads += $process.Threads.Count
+  }
+  # Windows' own service for the temperatures, if it runs.
+  foreach ($service in Get-Process myle-sensors -ErrorAction SilentlyContinue) { $row.Sensors += $service.PrivateMemorySize64 / 1MB }
+  $row.Total = $row.Myle + $row.Browser + $row.Graphics + $row.Pages + $row.Other + $row.Sensors
+  $row.Seconds = ((Get-Date) - $Begun).TotalSeconds
+  $row.Cycles = ($ids | ForEach-Object { [Myle.Native]::CyclesOf($_) } | Measure-Object -Sum).Sum
+  [pscustomobject]$row
+}
+function Get-Middle($Rows, [string]$Column) {
+  $sorted = @($Rows | ForEach-Object { [double]$_.$Column } | Sort-Object)
+  if ($sorted.Count) { $sorted[[math]::Floor($sorted.Count / 2)] } else { 0 }
+}
+if ($Hours) {
+  if (-not $Log) { $Log = Join-Path $root "backend/target/dashboard-$(Get-Date -Format yyyyMMdd-HHmm).csv" }
+  $begun = Get-Date; $rows = [System.Collections.Generic.List[object]]::new(); $before = $null
+  # The older PowerShell would write a line of its own above it.
+  $plain = if ($PSVersionTable.PSVersion.Major -lt 6) { @{ NoTypeInformation = $true } } else { @{} }
+  while (((Get-Date) - $begun).TotalHours -lt $Hours) {
+    if (-not (Get-Process -Id $Id -ErrorAction SilentlyContinue)) { Write-Host "MYLE has ended."; break }
+    $row = Get-Minute $begun
+    # Of one core, since the minute before. A page that is opened anew begins at nothing.
+    $percent = if ($before -and $row.Cycles -gt $before.Cycles) { 100 * ($row.Cycles - $before.Cycles) / $hertz / ($row.Seconds - $before.Seconds) } else { 0 }
+    $row | Add-Member Processor ([math]::Round($percent, 2))
+    $before = $row; $rows.Add($row)
+    $row | Select-Object * -ExcludeProperty Cycles, Seconds | ForEach-Object { foreach ($one in $_.PSObject.Properties) { if ($one.Value -is [double]) { $one.Value = [math]::Round($one.Value, 2).ToString([cultureinfo]::InvariantCulture) } }; $_ } | Export-Csv $Log -Append @plain
+    Start-Sleep ([math]::Max(1, 60 - ((Get-Date) - $begun).TotalSeconds % 60))
+  }
+  # The first ten minutes everything is still being loaded. After that, the first half hour against the last one.
+  $last = $rows[$rows.Count - 1].Hour; $first = @($rows | Where-Object { $_.Hour -ge 0.17 -and $_.Hour -lt 0.67 }); $end = @($rows | Where-Object { $_.Hour -ge $last - 0.5 })
+  if ($last -lt 1.2 -or -not $first) { Write-Host "Too short to tell: $([math]::Round($last, 2)) hours. Each minute is in $Log"; return }
+  "Myle", "Browser", "Graphics", "Pages", "Other", "Sensors", "Total", "Handles", "Threads", "Drawing", "Processor" | ForEach-Object {
+    $then = Get-Middle $first $_; $now = Get-Middle $end $_
+    [pscustomobject]@{ What = $_; "At first" = $then.ToString("n1"); "At the end" = $now.ToString("n1"); Grown = ($now - $then).ToString("n1"); Limit = if ($_ -eq "Total") { "10 MB" } else { "" }; Result = if ($_ -ne "Total") { "" } elseif ($now - $then -le 10) { "ok" } else { "TOO MUCH" } }
+  } | Format-Table -AutoSize | Out-String -Width 160 | Write-Host
+  Write-Host "$([math]::Round($last, 2)) hours, $($rows.Count) looks. Each minute is in $Log"
+  return
+}
 
 Read-Host "Open the dashboard on its first view, leave it alone, and press Enter"
 $open = Measure-Myle

@@ -105,8 +105,10 @@ scripts/
   smoke-test-setup.ps1        silent install and update, then interactive uninstall (CI)
   verify-install.ps1          checks one install, or with -Removed an uninstall
   compare-readings.ps1        the Touch Dashboard's readings against nvidia-smi and Windows' counters
-  measure-dashboard.ps1       what the Touch Dashboard costs while it is open
+  compare-temperatures.ps1    the processor's temperature against LibreHardwareMonitor, on a PC that has it
+  measure-dashboard.ps1       what the Touch Dashboard costs while it is open; with -Hours 8, what grows
   picture-dashboard.mjs       pictures of it at every size, and a check that all of it can be read and touched
+  pretend-discord.mjs         a made-up Discord for trials of it, and pretend-player.mjs a silent player
   check-site.mjs              checks site/ (files, links, headers, stale references)
   android-sdk.mjs             one compileSdk for every Android plugin (mobile.yml)
   mobile-feeds.mjs            sidestore.json and mobile-latest.json for R2
@@ -121,6 +123,7 @@ frontend/                     Svelte 5 + TypeScript, the Vite root
   installer.html              setup/uninstaller window → installer/
   mobile.html                 MYLE Passwords for phones → mobile/
   notice.html                 the corner notice window → notice/
+  touch-dashboard.html        the Touch Dashboard's window → touch-dashboard/
   app/App.svelte              titlebar + sidebar + content
   app/shell/                  Titlebar, Sidebar, ContentArea
   app/pages/registry.ts       ← every page is listed here
@@ -137,7 +140,8 @@ backend/                      Rust + Tauri
   src/leaving.rs              the question before MYLE closes or restarts while it works
   src/<feature>/              account, apps, autoclicker, cleaner, cloud, disk_analyzer,
                               firmware_restart, game_saves, github_releases, maintenance, passwords,
-                              project_backups, spotify_hub, steam_automation, steam_helper
+                              project_backups, spotify_hub, steam_automation, steam_helper,
+                              touch_dashboard
   src/updater/                the updater: feed, stage (download and checks), install, state
   src/whats_new.rs            the "What's new" notes
   src/storage.rs              where settings and data live (and the one-time folder move)
@@ -147,6 +151,7 @@ backend/                      Rust + Tauri
   installer/                  setup.exe + uninstall.exe (Rust, its own Tauri window)
   vault/                      myle-vault: the Password Manager's vault, sync and account
   burned/                     myle-burned: finds subtitles in a video's picture (pixels only, built for speed)
+  sensors/                    myle-sensors: what the PC is doing, and MYLE Sensors, its small service
   mobile/                     MYLE Passwords for Android and iPhone (gen/ is made by CI)
   mobile/plugin/              its native code (Kotlin, Swift)
   catalog/                    creative-apps.json, custom-apps.json (baked into the exe)
@@ -626,16 +631,30 @@ An owner-only section behind one sidebar button, in four parts across the top: G
 - **Refunds.** A game bought in the last 14 days with under 2 hours played is left alone by card farming and the idler. Unreadable dates, or a recent licence that matches no game, count as bought recently. Games idled by hand are the owner's own choice.
 - **Selling.** Automatic selling lists duplicates only; one of each card is always kept, foils count as different cards, and nothing is sold if the Market cannot be read, because a copy on sale must never be the one kept. Selling by hand can list the last copy, asks first for anything in bulk, and never touches a locked item. A listing waiting for Steam Guard stays in the inventory. Every listing needs that confirmation, which MYLE never gives.
 - **Steam's rules.** Section 4C of the Steam Subscriber Agreement forbids automation of this kind. It is the owner's choice, on their own account, which is why this page is not offered to anyone else.
+
+### Touch Dashboard
+
+Owner-only. A second window for a small touch screen beside a game: what the PC does, Discord, and what plays. The game keeps the keyboard and the mouse. `backend/src/touch_dashboard/`, the window in `frontend/touch-dashboard/`, its page in MYLE in `frontend/app/pages/touch-dashboard/`. Design, decisions and everything that was measured: `docs/plans/touch-dashboard.md` (Greek).
+
+- **A touch takes the focus from nobody.** The window and all that WebView2 puts in it is never activated (`guard.rs`). WebView2 would take touches in a process of its own, hide the mouse cursor and ask for the focus. So the window gets an environment that differs in one answer, `AllowHostInputProcessing` (`environment.rs`), the guard keeps the touches, and `fingers.rs` gives them to the page by the DevTools protocol: real ones for the page, none for the engine around it. `cursor.rs` leaves the one mouse cursor where it was. Only while a name is typed does the window take the keyboard, for five minutes at most.
+- **Where it goes.** Windows says which screen takes touches by its digitizer, not by its name (`screens.rs`). Unplugged, it is hidden in the same step, before Windows can move it over the game, and comes back with its screen (`stay.rs`). Without such a screen it is an ordinary window.
+- **The readings** come from the crate `backend/sensors`, without administrator rights and without any other program: a thread for each source that rests while nobody looks at its part, so one that hangs holds up no other. A number that is not known is never a number on the page: it says why. The page gets what it shows once a second (`feed.rs`), and nothing while it is out of sight.
+- **MYLE Sensors** is a service for what Windows tells administrators only: the temperatures of processor, board and memory, and the fans. One approval puts `myle-sensors.exe` into Program Files, where only administrators can change it. It runs while the dashboard is open and a minute longer. It sends numbers on a pipe that one account can listen to, and never reads from it, so there is nothing to ask of it. It writes no setting to any chip: a test fails on any other write. PawnIO has to be there already; MYLE neither installs nor removes it. Updates of MYLE leave the service alone unless it has changed itself, which then takes one more approval.
+- **Discord** is talked to on its local pipe, as the user's own application there (`discord/`). Its keys are sealed with DPAPI and reach no page and no log. Discord forgets volumes as soon as the program that set them goes, so MYLE keeps them, by account number and without names. Messages are only ever in memory.
+- **Pages and profiles** (`model.rs`, `store.rs`, `profiles.rs`, `arrange.ts`, `Editor.svelte`). A profile is a set of pages, and a page has its cards for each grid it was made on. The same editor works by finger on the panel and by mouse in MYLE. Every set that the user makes is written a second time (`earlier.rs`), so the last one is there also when the settings cannot be read. A file to give away has no device, folder or name of this PC in it.
+- **What plays** (`media.rs`) is read and pressed through Windows' media controls, as by the media keys of a keyboard.
+- **The window may ask little.** `window_gate` in `lib.rs` lets this window use only the commands in `FROM_DASHBOARD`, and its capability has no opener, dialog or files. A test reads `lib.rs` and fails for a command that is on neither list.
+- **Trying it** without touching anything real: a debug build with `MYLE_COPY=<name>` and folders of its own. `MYLE_TOUCH_SCREENS=<json>` makes up the screens, `MYLE_DISCORD=pretend-discord,http://127.0.0.1:6464/` talks to `scripts/pretend-discord.mjs`, and `MYLE_MEDIA=MSEdge` sees only `scripts/pretend-player.mjs`. Such a copy never uses the real Discord, player or service. `MYLE_TOUCH_TRACE=<file>` writes down what each touch did; made-up touches prove nothing about the focus, only real ones on the panel do.
 ---
 
 ## 6. Owner-only pages
 
-GitHub Releases, Project Backups and Steam Automation are for the app's owner only (`backend/src/account/owner.rs`, the address in `OWNER_EMAIL`). The backend decides, never the page:
+GitHub Releases, Project Backups, Steam Automation, the AI Subtitle Translator and the Touch Dashboard are for the app's owner only (`backend/src/account/owner.rs`, the address in `OWNER_EMAIL`). The backend decides, never the page:
 
 - **Who.** After sign-in, and again when the window comes back after 10 minutes, the backend asks Supabase for the user (`GET /auth/v1/user` with the session's access token, so Supabase checks the token) and admits only an account whose email is the owner's (any case), confirmed, signed in with Discord (`app_metadata.provider`), with a Discord identity of that email marked verified. Nothing the webview sends counts: the page can only ask for a recheck (`account_access`).
 - **Kept.** The verdict is tied to the user id, kept in memory and sealed with DPAPI in `account-access.bin` (roaming folder), so the pages work offline for 30 days after the last check. Signing out, another account or an expired session clears it.
-- **Enforced.** `owner_gate` in `lib.rs` wraps the invoke handler: every command named `github_releases_*`, `project_backups_*` or `steam_automation_*` is refused unless the verdict admits the session's user. A test reads `lib.rs` and fails if one of those modules' commands is registered under another name.
-- **Live.** The backend sends `account-access` (true/false) on every change. On false the sidebar hides those pages (`ownerOnly` in `registry.ts`), an open one falls back to the first page (deep links and the start page too), and running builds, releases, backups and previews are cancelled.
+- **Enforced.** `owner_gate` in `lib.rs` wraps the invoke handler: every command named `github_releases_*`, `project_backups_*`, `steam_automation_*`, `subtitle_translator_*` or `touch_dashboard_*` is refused unless the verdict admits the session's user. A test reads `lib.rs` and fails if one of those modules' commands is registered under another name.
+- **Live.** The backend sends `account-access` (true/false) on every change. On false the sidebar hides those pages (`ownerOnly` in `registry.ts`), an open one falls back to the first page (deep links and the start page too), and running builds, releases, backups and previews are cancelled. The Touch Dashboard closes, and lets go of Discord and of MYLE Sensors.
 
 ---
 
@@ -649,6 +668,9 @@ GitHub Releases, Project Backups and Steam Automation are for the app's owner on
 | Internal files nobody needs to open, in a hidden folder: undo records, caches, logs, the notice window's profile, Discord Quests, Game Saves covers, owner-only app data and Uninstall Apps history | `%LOCALAPPDATA%\ThomasThanos\MakeYourLifeEasier\data\internal` (the `EBWebView`, `native-messaging`, `extension` and `steam` folders are hidden too, where they are, because other programs hold their paths; only folders are hidden, since Windows refuses to overwrite a hidden file by name) |
 | Steam Game Helper's cache, weekly picks and seen offers | `%LOCALAPPDATA%\ThomasThanos\MakeYourLifeEasier\data\steam\helper` |
 | Steam Automation's settings, sealed session, activity and library | `%LOCALAPPDATA%\ThomasThanos\MakeYourLifeEasier\data\steam\automation` |
+| The Touch Dashboard's settings, profiles and layouts | `%APPDATA%\ThomasThanos\MakeYourLifeEasier\touch-dashboard.json` |
+| Its sealed Discord connection, how loud each friend is, and the last ten layouts | `%LOCALAPPDATA%\ThomasThanos\MakeYourLifeEasier\data\internal\touch-dashboard` |
+| MYLE Sensors, once it is approved | `C:\Program Files\MYLE Sensors`, and the service `MyleSensors` |
 | Desktop shortcut | the Windows Desktop known folder (may redirect to OneDrive) · `MYLE.lnk` |
 | Start menu shortcut | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\MYLE.lnk` |
 | Launch with Windows (opt-in) | `…\Start Menu\Programs\Startup\MYLE.lnk` (with `--autostart`) |
@@ -762,6 +784,8 @@ Preview the window in a browser: `npx vite` and `http://localhost:1420/installer
 | `scripts/verify-install.ps1` | one install, or with `-Removed` one uninstall |
 | `cargo test <feature>` | one feature's tests, e.g. `cargo test project_backups` |
 | `cargo test live_steam_still_answers -- --ignored` | asks the real Steam store, for checking by hand when Steam changes something |
+| `node scripts/picture-dashboard.mjs [folder]` | the Touch Dashboard on six screens, by touches: nothing scrolls, is cut off, or is too small for a finger |
+| `scripts/measure-dashboard.ps1` | what the Touch Dashboard costs, against its limits; `-Hours 8` once before a release |
 
 Some suites only make sense on real Windows and are `#[ignore]`d or gated:
 

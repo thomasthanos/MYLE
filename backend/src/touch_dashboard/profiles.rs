@@ -410,7 +410,7 @@ mod tests {
     fn a_file_to_give_away_has_nothing_of_this_pc_or_of_discord() {
         // Everything the dashboard knows that is the user's alone, beside the profiles.
         let mut settings = serde_json::to_value(store::Settings::default()).unwrap();
-        settings["screen"] = r"\\?\DISPLAY#LEN1086#4&2c97a94a&0&UID49#{e6f07b5f}".into();
+        settings["screen"] = r"\\?\DISPLAY#ABC1234#5&1a2b3c4d&0&UID49#{e6f07b5f}".into();
         settings["fans"] = serde_json::json!({ "1": "Over Maria's desk" });
         settings["channels"] = serde_json::json!([{ "id": "812345678901234567", "name": "Secret channel", "server": "Family" }]);
         settings["profiles"] = serde_json::to_value([profile(1, "Everyday"), profile(2, "Hades")]).unwrap();

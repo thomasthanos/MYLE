@@ -57,29 +57,40 @@ function player() {
 
 writeFileSync(join(folder, "silence.wav"), silence());
 writeFileSync(join(folder, "player.html"), `<!doctype html><title>player</title><audio loop src="silence.wav"></audio><script>(${player})()</script>`);
-const edge = spawn(EDGE, ["--headless=new", "--mute-audio", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--remote-debugging-port=0", "--remote-allow-origins=*",
-  `--user-data-dir=${join(folder, "edge")}`, pathToFileURL(join(folder, "player.html")).href], { stdio: ["ignore", "ignore", "pipe"] });
+const until = Date.now() + seconds * 1000, wait = (ms) => new Promise((done) => setTimeout(done, ms));
+let edge, times = 0;
 function end() {
   edge.kill();
   try { rmSync(folder, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 }); } catch { console.log(`Left behind, because Edge still held it: ${folder}`); }
   process.exit(0);
 }
 process.on("SIGINT", end);
-const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-const port = await new Promise((found) => { let said = ""; edge.stderr.on("data", (text) => { const at = /ws:\/\/[^:]+:(\d+)/.exec((said += text)); if (at) found(at[1]); }); });
-let page;
-while (!page) { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(({ url }) => url.endsWith("player.html")); await wait(100); }
-const socket = new WebSocket(page.webSocketDebuggerUrl), waiting = new Map();
-await new Promise((open) => { socket.onopen = open; });
-let last = 0;
-socket.onmessage = ({ data }) => { const { id, result } = JSON.parse(data); waiting.get(id)?.(result?.result?.value); };
-const run = (expression) => new Promise((done) => { waiting.set(++last, done); socket.send(JSON.stringify({ id: last, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } })); });
-await run("window.begin()");
-console.log("It plays. Windows calls it MSEdge.");
-for (let said = 0, until = Date.now() + seconds * 1000; Date.now() < until;) {
-  await wait(100);
-  const pressed = await run("window.pressed");
-  for (const what of pressed.slice(said)) console.log(what);
-  said = pressed.length;
+/** Until the time is up, or Edge ends by itself, which it sometimes does. */
+async function play() {
+  // The second line: after a quarter of an hour without a window in front, Edge takes a page for forgotten, and it does not play again.
+  edge = spawn(EDGE, ["--headless=new", "--mute-audio", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--remote-debugging-port=0", "--remote-allow-origins=*",
+    "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--disable-features=CalculateNativeWinOcclusion",
+    `--user-data-dir=${join(folder, `edge-${++times}`)}`, pathToFileURL(join(folder, "player.html")).href], { stdio: ["ignore", "ignore", "pipe"] });
+  const gone = new Promise((done) => edge.on("exit", () => done()));
+  const port = await Promise.race([gone, new Promise((found) => { let said = ""; edge.stderr.on("data", (text) => { const at = /ws:\/\/[^:]+:(\d+)/.exec((said += text)); if (at) found(at[1]); }); })]);
+  let page;
+  while (!page && edge.exitCode === null) { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(({ url }) => url.endsWith("player.html")); await wait(100); }
+  const socket = new WebSocket(page.webSocketDebuggerUrl), waiting = new Map();
+  await new Promise((open) => { socket.onopen = open; });
+  let last = 0;
+  socket.onmessage = ({ data }) => { const { id, result } = JSON.parse(data); waiting.get(id)?.(result?.result?.value); waiting.delete(id); };
+  const send = (method, params) => Promise.race([gone, new Promise((done) => { waiting.set(++last, done); socket.send(JSON.stringify({ id: last, method, params })); })]);
+  const run = (expression) => send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await run("window.begin()");
+  console.log("It plays. Windows calls it MSEdge.");
+  for (let said = 0; Date.now() < until;) {
+    await wait(100);
+    const pressed = await run("window.pressed");
+    if (!pressed) return void edge.kill();
+    for (const what of pressed.slice(said)) console.log(what);
+    said = pressed.length;
+  }
 }
+while (Date.now() < until) await play().catch(({ message }) => { console.log(message); edge.kill(); return wait(1000); });
 end();
