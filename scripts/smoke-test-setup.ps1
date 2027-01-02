@@ -173,6 +173,18 @@ Assert ($choices.TaskbarPinPending -eq 1) "the taskbar request waits for the app
 # A completed/dismissed request must not clear the selected setup checkbox.
 Set-ItemProperty -LiteralPath $productKey -Name TaskbarPinPending -Value 0 -Type DWord
 
+# Turns one byte of a file around, and the second time back again. In its place: the setup hides everything but the programs
+# a user opens, and Windows refuses to write a hidden file anew.
+function Switch-Byte([string]$Path, [int]$At) {
+  $file = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite)
+  try {
+    $file.Position = $At
+    $byte = $file.ReadByte()
+    $file.Position = $At
+    $file.WriteByte($byte -bxor 0xFF)
+  } finally { $file.Dispose() }
+}
+
 # MYLE Sensors goes into Program Files only if MYLE's certificate has signed it, and all of it is as it was signed.
 # Only where Windows asks nobody, as on a CI runner: anywhere else the user would have to approve each step.
 $sensorsInstalled = $false
@@ -180,12 +192,12 @@ if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::
   $account = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $sensors = Join-Path $dir "myle-sensors.exe"
   $sensorsSigned = (Get-AuthenticodeSignature $sensors).Status -in @("Valid", "UnknownError")
-  $good = [IO.File]::ReadAllBytes($sensors)
-  $changed = [byte[]]$good.Clone()
-  $changed[600] = $changed[600] -bxor 0xFF
-  [IO.File]::WriteAllBytes($sensors, $changed)
+  $asItCame = (Get-FileHash $sensors).Hash
+  Switch-Byte $sensors 600
+  Assert ((Get-FileHash $sensors).Hash -ne $asItCame) "one byte of MYLE Sensors is another"
   Assert ((Invoke-Silently $expectedExe @("--myle-sensors", "install", $account)) -eq 22) "a changed MYLE Sensors is refused"
-  [IO.File]::WriteAllBytes($sensors, $good)
+  Switch-Byte $sensors 600
+  Assert ((Get-FileHash $sensors).Hash -eq $asItCame) "and is as it came again"
   Assert (-not (Test-Sensors) -and -not (Test-Path -LiteralPath $sensorsFolder)) "nothing of it is left"
   Assert ((Invoke-Silently $expectedExe @("--myle-sensors", "install", $account)) -eq $(if ($sensorsSigned) { 0 } else { 22 })) "MYLE Sensors is installed only when it is signed (signed: $sensorsSigned)"
   $sensorsInstalled = Test-Sensors

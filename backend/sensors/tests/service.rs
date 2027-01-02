@@ -20,6 +20,13 @@ fn windows(program: &str, arguments: &[&str]) -> String {
     let said = Command::new(Path::new(r"C:\Windows\System32").join(program)).args(arguments).output().unwrap();
     String::from_utf8_lossy(&said.stdout).into_owned()
 }
+/// Windows' own PowerShell. Under the newer one, as on a runner, it would look for its modules among those of that one,
+/// and could not load them.
+fn powershell(command: &str) -> Command {
+    let mut powershell = Command::new("powershell.exe");
+    powershell.args(["-NoProfile", "-Command", command]).env_remove("PSModulePath");
+    powershell
+}
 fn runs() -> bool {
     windows("sc.exe", &["query", NAME]).contains("RUNNING")
 }
@@ -37,7 +44,7 @@ fn speaks(sensors: &Sensors) -> bool {
 }
 /// While it does not run, anybody could take its name.
 fn nobody_else_is_believed(sensors: &Sensors) {
-    let mut impostor = Command::new("powershell.exe").args(["-NoProfile", "-Command", IMPOSTOR]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut impostor = powershell(IMPOSTOR).stdout(Stdio::piped()).spawn().unwrap();
     BufReader::new(impostor.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
     sensors.want(&[Kind::Cpu]);
     within("nobody else is believed", Duration::from_secs(10), || {
@@ -88,21 +95,24 @@ fn approved_once_it_runs_while_somebody_looks_and_leaves_nothing_behind() {
     // Windows has two letters for the administrator that a PC begins with, which a runner may be.
     let own = if account.ends_with("-500") { "LA" } else { &account };
     assert!(rule.contains(&format!("(A;;LCRPWPRC;;;{own})")), "{rule}");
+    // An administrator is also told of whom Windows writes down what they tried in vain: of everybody. That lets nobody in.
+    let lets_in = rule.split("S:").next().unwrap();
     for everybody in [";;;IU)", ";;;AU)", ";;;BU)", ";;;WD)", ";;;SU)"] {
-        assert!(!rule.contains(everybody), "nobody else may even ask for it: {rule}");
+        assert!(!lets_in.contains(everybody), "nobody else may even ask for it: {rule}");
     }
 
     // Neither the folder nor the program belongs to whoever approved it, who could otherwise change them later.
     for path in [FOLDER, &format!("{FOLDER}\\myle-sensors.exe")] {
-        let owner = Command::new("powershell.exe").args(["-NoProfile", "-Command", &format!("(Get-Acl -LiteralPath '{path}').GetOwner([Security.Principal.SecurityIdentifier]).Value")]).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&owner.stdout).trim(), "S-1-5-32-544", "{path}");
+        let owner = powershell(&format!("(Get-Acl -LiteralPath '{path}').GetOwner([Security.Principal.SecurityIdentifier]).Value")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&owner.stdout).trim(), "S-1-5-32-544", "{path}: {}", String::from_utf8_lossy(&owner.stderr));
     }
 
     // Somebody looks.
     use_service(true);
     let sensors = Sensors::default();
     sensors.want(&[Kind::Cpu, Kind::Board, Kind::Memory]);
-    within("its first word", Duration::from_secs(15), || temperature(&sensors).is_some());
+    // A program that Windows has never seen is looked at for viruses first, and then a second try may have to do it.
+    within("its first word", Duration::from_secs(30), || temperature(&sensors).is_some_and(|word| word != Err(Reason::Failed)));
     assert!(speaks(&sensors), "{:?}", temperature(&sensors));
     assert!(runs() && standing() == Standing::On);
     if temperature(&sensors) == Some(Err(Reason::DriverMissing)) {
