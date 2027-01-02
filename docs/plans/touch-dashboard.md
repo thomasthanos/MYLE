@@ -480,7 +480,8 @@ Script `scripts/measure-dashboard.ps1`, περίπου ένα λεπτό. Μία
 | CPU, GPU, Memory, Drives, Network, Cooling | 2×1, 2×2, 4×2 | Ποια συσκευή, ποιες γραμμές |
 | Number, με αριθμό ή μπάρα | 1×1, 2×1, 2×2 | Οποιοσδήποτε αισθητήρας |
 | Graph | 2×1, 2×2, 4×2 | 1 έως 3 αισθητήρες, 1 ή 5 λεπτά |
-| Media, Volume, Button, Clock | 1×1 έως 4×1 | Στάδιο 11 |
+| Media | 2×1, 2×2, 4×2 | Θέση, μέγεθος, χρώμα |
+| Clock | 2×1, 2×2, 4×2, με ελάχιστο 1×1 | Θέση, μέγεθος, χρώμα |
 
 - **Μεγέθη:** τα S, M, L είναι για ένα πάτημα. Με τη γωνία γίνεται όσο θέλεις, από το μικρότερο και πάνω.
 - **Χρώματα:** όπως όλα τα άλλα, ή μπλε, γαλάζιο, ροζ. Όχι έξι: τα υπόλοιπα μοιάζουν με αυτά ή με το «ζεστό», το «πολύ ζεστό» και το «μιλάει», ειδικά για όποιον βλέπει αλλιώς τα χρώματα.
@@ -509,7 +510,7 @@ Script `scripts/measure-dashboard.ps1`, περίπου ένα λεπτό. Μία
 | Light theme, ελεύθερο accent | **Αφαίρεση** | Dark και Navy, χρώμα ανά widget |
 | Game και Edit mode | **Διατήρηση**, αόρατα | Η πιο σημαντική λύση της παλιάς, χωρίς να πρέπει να τη σκέφτεσαι |
 
-**Τι αξίζει να προστεθεί μετά:** τι παίζει με play/pause, ένταση ανά πρόγραμμα, κουμπιά MYLE (Auto Clicker, κλείδωμα vault), push to talk και αλλαγή μικροφώνου ή ηχείων του Discord. FPS μόνο αν το ζητήσεις, γιατί θέλει δικά του δικαιώματα.
+**Τι προστέθηκε μετά [Ε]:** στις 2/1/2027 διάλεξες τι παίζει, με play και pause, και ένα μεγάλο ρολόι. Έμειναν έξω: ένταση ανά πρόγραμμα, συσκευές και push to talk του Discord, κουμπιά (αντίγραφο του save, Auto Clicker, κλείδωμα κωδικών, άνοιγμα προγράμματος) και FPS, που θέλει αλλαγή στο MYLE Sensors και νέα έγκριση. Μπορούν να μπουν αργότερα, το ένα χωρίς το άλλο.
 
 ## 10. Αρχιτεκτονική
 
@@ -541,7 +542,8 @@ backend/src/touch_dashboard/
   discord/{voice,volumes,keys}.rs το κανάλι, οι εντάσεις, η σφραγισμένη έγκριση
   discord/{channels,messages}.rs  τα κανάλια των servers, ποιος σου γράφει
   microphone.rs                   στάθμη μικροφώνου
-  actions.rs, import.rs
+  media.rs                        τι παίζει, και τα κουμπιά του
+  import.rs
 backend/capabilities/touch-dashboard.json
 frontend/touch-dashboard.html, touch-dashboard.ts
 frontend/touch-dashboard/         App, Bar, Cards, Card, Reading, Detail, Plots, Settings, Sensors, voice/, scale.css
@@ -549,6 +551,8 @@ frontend/touch-dashboard/         App, Bar, Cards, Card, Reading, Detail, Plots,
   grid.ts, cards.ts, graph.ts     πλέγματα και έτοιμα layouts, τι λέει κάθε κάρτα, γραφήματα
   widgets.ts, arrange.ts          τι μπαίνει σε μια σελίδα, και πώς κάνουν χώρο τα άλλα
   alarm.ts, layouts.svelte.ts     τα δύο όρια με υστέρηση, το προφίλ που φαίνεται
+  Playing, player.svelte.ts       τι παίζει, με τα τρία κουμπιά του
+  Clock                           η ώρα και η μέρα, όσο μεγάλα χωράνε
 frontend/app/pages/touch-dashboard/   η σελίδα στο MYLE
   Profiles, EditLayout            τα προφίλ, και ο ίδιος editor για το mouse
   ChangeProfile, PickLayouts      όνομα και παιχνίδια, προεπισκόπηση αρχείου ή προηγούμενων
@@ -578,7 +582,7 @@ frontend/app/shell/DashboardButton.svelte
 | Από | Commands |
 |---|---|
 | `main` | `status`, `open`, `close`, `screens`, `set_startup`, `layouts`, `save_profile`, `remove_profile`, `choose_profile`, `earlier`, `restore`, `games`, `devices`, `export`, `import`, `add_profiles`, `sensors_install`, `sensors_remove`, `discord_connect`, `old_touch`, `import_old` |
-| `touch-dashboard` | `ready`, `feed`, `voice`, `show_page`, `set_mode`, `set_options`, `layouts`, `save_profile`, `remove_profile`, `choose_profile`, `earlier`, `restore`, `volume`, `mute`, `me`, `channels`, `join`, `leave`, `act`, `minimize`, `close` |
+| `touch-dashboard` | `ready`, `feed`, `voice`, `show_page`, `set_mode`, `set_options`, `layouts`, `save_profile`, `remove_profile`, `choose_profile`, `earlier`, `restore`, `volume`, `mute`, `me`, `channels`, `join`, `leave`, `media`, `press`, `minimize`, `close` |
 
 - Δύο ξεχωριστά `Channel`: **`feed`** για μετρήσεις, μία φορά το δευτερόλεπτο, μόνο όσα φαίνονται, περίπου 1 KB. **`voice`** για το Discord, μόνο όταν αλλάζει κάτι. Έτσι το «Speaking» δεν περιμένει τις μετρήσεις. Η παλιά έστελνε όλο το snapshot σε κάθε αλλαγή (`service.rs:231`).
 - Η σελίδα στέλνει μόνο IDs. Path, URL και γραμμή εντολών μένουν στο Rust.
@@ -622,7 +626,7 @@ struct Me        { name, picture, speaking, muted, deafened, by_server, talking_
 3. **Capability** μόνο για αυτό το παράθυρο, χωρίς opener, dialog ή fs. Πλοήγηση μόνο μέσα στην εφαρμογή, και το ίδιο `webview_policy::harden`.
 4. **MYLE Sensors:** δικό του φάκελο, δικό του πρωτόκολλο μόνο για αριθμούς, pipe ανοιχτό μόνο στον λογαριασμό σου.
 5. Credentials και tokens του Discord δεν φτάνουν ποτέ στη σελίδα, σε log ή σε εξαγωγή.
-6. Αν το MYLE τρέχει ως διαχειριστής, τα κουμπιά εφαρμογών ανοίγουν μέσω του Explorer, ώστε το παιχνίδι να μην πάρει δικαιώματα διαχειριστή.
+6. Αν μπουν ποτέ κουμπιά που ανοίγουν προγράμματα, και το MYLE τρέχει ως διαχειριστής, ανοίγουν μέσω του Explorer, ώστε το παιχνίδι να μην πάρει δικαιώματα διαχειριστή.
 
 ### Μεταφορά από το παλιό Touch
 
@@ -730,13 +734,14 @@ struct Me        { name, picture, speaking, muted, deafened, by_server, talking_
 - **Δοκιμές:** μετακίνηση widgets σε πλήθος τυχαίων layouts, χαλασμένα και νεότερα αρχεία, κανόνες παιχνιδιών. Έγιναν στις 2/1/2027: ολόκληρα layouts μόνο με αγγίγματα στα έξι μεγέθη οθόνης, και σε αθέατο αντίγραφο του MYLE ένα ψεύτικο παιχνίδι που φέρνει το προφίλ του, εξαγωγή και εισαγωγή από τα παράθυρα των Windows, και ένα αρχείο κομμένο στη μέση. Την ίδια μέρα έφτιαξες δική σου σελίδα με το δάχτυλο στην πραγματική οθόνη, και σου άρεσε. Μένει ένα πραγματικό παιχνίδι που φέρνει το δικό του προφίλ.
 - **Δυσκολία:** υψηλή.
 
-### Στάδιο 11: Media, ένταση, κουμπιά
+### Στάδιο 11: Τι παίζει, και μεγάλο ρολόι
 
-- **Φτιάχνουμε:** όσα διαλέξεις από το τέλος του κεφαλαίου 9.
-- **Αρχεία:** `actions.rs`, αντίστοιχα widgets.
+- **Φτιάχνουμε:** όσα διάλεξες από το τέλος του κεφαλαίου 9: τι παίζει και μεγάλο ρολόι.
+- **Πώς:** τα προγράμματα λένε ήδη στα Windows τι παίζουν, για τα πλήκτρα media του πληκτρολογίου (`GlobalSystemMediaTransportControls`). Από εκεί το διαβάζουμε και από εκεί πατιούνται τα κουμπιά, άρα κανένα παράθυρο δεν έρχεται μπροστά. Από πολλά που παίζουν, η κάρτα δείχνει αυτό που έχει και τα πλήκτρα media. Όσο δεν παίζει κανένα, μένει το τελευταίο, ώστε το play να συνεχίζει αυτό που σταμάτησες. Τίποτα από αυτά δεν γράφεται πουθενά.
+- **Αρχεία:** `media.rs`, `Playing.svelte`, `Clock.svelte`, `player.svelte.ts`, `scripts/pretend-player.mjs`.
 - **Εξαρτήσεις:** στάδιο 10.
 - **Αποδοχή:** κάθε ενέργεια δουλεύει μέσα σε παιχνίδι χωρίς να πάρει focus.
-- **Δοκιμές:** έλεγχος στόχων με τα tests του παλιού `launcher.rs`, πραγματικό Spotify και παιχνίδι.
+- **Δοκιμές:** ψεύτικος αθόρυβος player, πραγματικό Spotify και παιχνίδι. Το δοκιμαστικό αντίγραφο βλέπει μόνο τον ψεύτικο, ποτέ ό,τι ακούς.
 - **Δυσκολία:** μεσαία.
 
 ### Στάδιο 12: Αντοχή και κυκλοφορία
@@ -765,7 +770,7 @@ struct Me        { name, picture, speaking, muted, deafened, by_server, talking_
 
 1. **Με ποια παιχνίδια δοκιμάζουμε.** Πριν από το στάδιο 2. Χρειάζομαι ένα borderless, ένα exclusive fullscreen, και ένα με anti-cheat αν παίζεις τέτοιο.
 2. **Τι φαίνεται από τα μηνύματα.** Πριν από το στάδιο 7. Πρόταση: μόνο το όνομα, με επιλογή για όλο το κείμενο.
-3. **Τι προσθέτουμε μετά.** Πριν από το στάδιο 11. Πρόταση: πρώτα τι παίζει με play/pause και ένταση ανά πρόγραμμα.
+3. **Τι προσθέτουμε μετά.** Αποφασίστηκε στις 2/1/2027: τι παίζει και μεγάλο ρολόι.
 
 **Ήδη αποφασισμένα [Ε]:** Owner Tools. Discord πρώτο στην αρχική. Όλο το panel πορτοκαλί ή κόκκινο σε mute ή deafen, με την εικόνα σου. Αυτόματη εύρεση οθόνης. Μία έγκριση για πάντα. Θερμοκρασίες CPU, δίσκων, μητρικής, RAM, και ανεμιστήρες. Εντάσεις, κανάλια και μηνύματα του Discord πρώτα.
 

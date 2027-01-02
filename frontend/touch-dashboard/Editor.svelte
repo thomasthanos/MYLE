@@ -55,7 +55,7 @@
   /** What can be put on a page. */
   const NEW: { name: string; kind: WidgetKind; look?: Look }[] = [
     ...(["voice", "cpu", "gpu", "memory", "drives", "network", "cooling"] as const).map((kind) => ({ name: NAMES[kind], kind })),
-    { name: "Number", kind: "reading", look: "number" }, { name: "Graph", kind: "reading", look: "graph" },
+    { name: "Number", kind: "reading", look: "number" }, { name: "Graph", kind: "reading", look: "graph" }, { name: NAMES.media, kind: "media" }, { name: NAMES.clock, kind: "clock" },
   ];
   const WAYS: { name: string; icon: typeof ArrowUp; way: [number, number] }[] = [{ name: "left", icon: ArrowLeft, way: [-1, 0] }, { name: "up", icon: ArrowUp, way: [0, -1] }, { name: "down", icon: ArrowDown, way: [0, 1] }, { name: "right", icon: ArrowRight, way: [1, 0] }];
   const NO_ROOM = "There is no room for that. Make another card smaller, or take one away.";
@@ -424,7 +424,8 @@
 
   i[data-colour="pink"] { background: rgb(226 77 139); }
 
-  .on { box-shadow: inset 0 0 0 3px var(--text-1); }
+  /* Not by its shadow: that is the same for every button that was just touched (scale.css). */
+  .on { outline: 3px solid var(--text-1); outline-offset: -3px; }
 
   .first :global(b) { color: var(--warn); }
 

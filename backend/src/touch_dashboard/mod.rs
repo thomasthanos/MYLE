@@ -13,6 +13,7 @@ mod haste;
 mod import;
 mod life;
 mod looks;
+mod media;
 mod microphone;
 mod model;
 mod profiles;
@@ -27,6 +28,7 @@ pub(crate) use discord::*;
 pub(crate) use fans::*;
 pub(crate) use feed::*;
 pub(crate) use life::{begin, reopen_argument};
+pub(crate) use media::*;
 pub(crate) use profiles::*;
 pub(crate) use sensors::*;
 
@@ -94,6 +96,8 @@ const FROM_DASHBOARD: &[&str] = &[
     "touch_dashboard_messages",
     "touch_dashboard_read_messages",
     "touch_dashboard_connect",
+    "touch_dashboard_media",
+    "touch_dashboard_press",
     "touch_dashboard_sensors_approve",
     "touch_dashboard_sensors_use",
     "touch_dashboard_layouts",
@@ -134,6 +138,7 @@ pub(crate) struct Dashboard {
     /// For MYLE's own page.
     looks: looks::Looks,
     profiles: profiles::Profiles,
+    media: media::Media,
     discord: discord::Discord,
     /// The main window was closed, and MYLE stays for the dashboard alone.
     alone: AtomicBool,
@@ -182,6 +187,7 @@ pub(crate) fn window_event(window: &tauri::Window, event: &WindowEvent) {
 fn closed(app: &AppHandle) {
     let state = app.state::<Dashboard>();
     state.feed.end();
+    state.media.end();
     state.discord.window_closed();
     let _ = app.emit_to("main", CHANGED, ());
     let main_shows = app.get_webview_window("main").is_some_and(|main| main.is_visible().unwrap_or(false));

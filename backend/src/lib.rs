@@ -350,6 +350,8 @@ pub fn run() {
             touch_dashboard::touch_dashboard_messages,
             touch_dashboard::touch_dashboard_read_messages,
             touch_dashboard::touch_dashboard_connect,
+            touch_dashboard::touch_dashboard_media,
+            touch_dashboard::touch_dashboard_press,
             touch_dashboard::touch_dashboard_discord,
             touch_dashboard::touch_dashboard_discord_connect,
             touch_dashboard::touch_dashboard_discord_use_old,

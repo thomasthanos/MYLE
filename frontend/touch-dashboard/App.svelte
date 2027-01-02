@@ -19,6 +19,7 @@
   import { History } from "./history.svelte";
   import { Layouts, widgetsOn, withPage } from "./layouts.svelte";
   import { DEFAULTS, showsOf, textOf } from "./options";
+  import { Player } from "./player.svelte";
   import Plots from "./Plots.svelte";
   import Profiles from "./Profiles.svelte";
   import Sensors from "./Sensors.svelte";
@@ -42,7 +43,7 @@
 
   const history = new History();
   const say = (text: string) => { problem = text; };
-  const discord = new LiveVoice(say), channels = new Channels(say), messages = new Messages(say), layouts = new Layouts(say);
+  const discord = new LiveVoice(say), channels = new Channels(say), messages = new Messages(say), layouts = new Layouts(say), player = new Player(say);
   let begin = $state.raw<Begin>();
   let now = $state.raw<Now>();
   let options = $state.raw<Options>(DEFAULTS);
@@ -213,6 +214,9 @@
     void where;
     if (looks) return untrack(() => channels.watch());
   });
+  $effect(() => {
+    if (begin && widgets.some(({ kind }) => kind === "media")) void player.start();
+  });
   // Another profile begins with its first page. Whatever is open meanwhile stays.
   const shownProfile = $derived(profile?.id);
   $effect(() => {
@@ -270,7 +274,7 @@
     {:else if view === "Trial" && Trial && now?.trial}
       <Trial trial={now.trial} {editing} onPanel={begin.onPanel} onproblem={(text) => { problem = text; }} />
     {:else}
-      <Cards {widgets} {grid} {devices} {history} {units} levels={page && levels[page.id]} onopen={({ id }) => { open = id; }} voice={discordCard}>
+      <Cards {widgets} {grid} {devices} {history} {units} levels={page && levels[page.id]} {player} onopen={({ id }) => { open = id; }} voice={discordCard}>
         {#if !widgets.length}<button class="glass empty" onclick={() => turnTo("Editor")}>This page is empty. Tap to put something on it.</button>{/if}
         {#if opened}<Detail card={whole(opened, devices, units)} {history} {units} onclose={() => { open = null; }} />
         {:else if person}<Close {person} actions={discord} onclose={() => { friend = null; }} />{/if}

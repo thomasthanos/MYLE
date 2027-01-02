@@ -86,14 +86,18 @@ export function step(widgets: Widget[], id: number, [across, down]: [number, num
     if (found) return found;
   }
 }
-/** What comes from a file, or was made for another grid: what does not fit gets another place, or a smaller size, and stays away only where there is none. */
+/** What comes from a file, or was made for another grid: what does not fit gets another place, or a smaller size. Where there is none left, the others make some. */
 export function mend(widgets: Widget[], grid: Grid): Widget[] {
-  const kept: Widget[] = [];
+  let kept: Widget[] = [];
+  const late: Widget[] = [];
   for (const given of widgets.filter(({ kind }) => isKind(kind)).slice(0, MOST.widgets)) {
-    const one = inside(given, grid), [w, h] = leastOf(one);
+    const own = [...kept, ...late].some(({ id }) => id === given.id) ? { ...given, id: nextId([...widgets, ...kept, ...late]) } : given;
+    const one = inside(own, grid), [w, h] = leastOf(one);
     const free = [one, inside({ ...one, w, h }, grid)].flatMap((size) => spots(size, grid)).find((spot) => !kept.some((other) => meet(other, spot)));
-    if (free) kept.push(kept.some(({ id }) => id === free.id) ? { ...free, id: nextId([...widgets, ...kept]) } : free);
+    if (free) kept.push(free);
+    else late.push(one);
   }
+  for (const one of late) kept = add(kept, one, grid) ?? kept;
   return kept;
 }
 /** A page that was made on one grid, on another: every edge moves as far as the grid grows. */

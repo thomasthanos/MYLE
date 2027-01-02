@@ -49,6 +49,7 @@ const { IN_SHORT, hint, initial, louder, missing, standing } = await import(new 
 const { Channels } = await import(new URL("voice/channels.svelte.ts", page));
 const { Messages } = await import(new URL("voice/messages.svelte.ts", page));
 const { LiveVoice } = await import(new URL("voice/live.svelte.ts", page));
+const { Player } = await import(new URL("player.svelte.ts", page));
 hooks.deregister();
 
 test("every screen of the plan gets its grid, with cells that can be read", () => {
@@ -408,6 +409,46 @@ test("a volume shows under the finger at once, and Discord gets the first and th
   asked.length = 0;
 });
 
+test("what plays is paused under the finger at once, and is as Windows says after that", async () => {
+  const song = (plays, more = {}) => ({ title: "A song", by: "Somebody", from: "Spotify", plays, can: { play: true, next: true, previous: true }, ...more });
+  const problems = [], player = new Player((text) => problems.push(text)), sent = () => asked.filter(([command]) => command === "touch_dashboard_press").map(([, { what }]) => what);
+  let index = 0;
+  asked.length = 0;
+  refuse = "It could not begin.";
+  await player.start();
+  refuse = "";
+  assert.deepEqual([player.playing, problems.splice(0)], [undefined, ["It could not begin."]], "nothing is claimed before MYLE has said something");
+  await player.start();
+  await player.start();
+  assert.deepEqual([asked.length, problems.splice(0)], [2, [""]], "once it has begun it is not asked for again");
+  const tell = (playing, picture) => callbacks.at(-1)({ index: index++, message: { playing, ...(picture === undefined ? {} : { picture }) } });
+  tell(null, null);
+  assert.deepEqual([player.playing, player.picture], [null, null]);
+  tell(song(true), "data:1");
+  tell(song(true, { title: "The same, with its whole name" }));
+  assert.deepEqual([player.playing.plays, player.picture], [true, "data:1"], "the picture stays until there is another one");
+
+  const pressed = player.press("pause");
+  assert.equal(player.playing.plays, false, "under the finger");
+  tell(song(true));
+  assert.equal(player.playing.plays, false, "a word from before the finger");
+  await pressed;
+  tell(song(false));
+  tell(song(true));
+  assert.equal(player.playing.plays, true, "somebody pressed play on the keyboard");
+  await player.press("next");
+  assert.equal(player.playing.plays, true);
+  tell(song(true), null);
+  assert.equal(player.picture, null);
+
+  refuse = "Spotify did not take that.";
+  await player.press("pause");
+  refuse = "";
+  assert.deepEqual([player.playing.plays, problems.splice(0)], [true, ["Spotify did not take that."]]);
+  await player.press("previous");
+  assert.deepEqual([problems, sent()], [[""], ["pause", "next", "pause", "previous"]]);
+  asked.length = 0;
+});
 test("the page keeps five minutes, and asks once for what was before it", async () => {
   const history = new History(), series = { device: gpu, metric: "load" };
   history.add([gpu, device("cpu", "cpu", { load: 1, "load.3": 9 })], 10_000);

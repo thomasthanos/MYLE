@@ -2,7 +2,7 @@
 import type { Kind } from "./api";
 import type { Grid, Part } from "./grid";
 
-export type WidgetKind = Part | "reading";
+export type WidgetKind = Part | "reading" | "media" | "clock";
 /** One reading: of the device that stands for its kind, or of a certain one. */
 export interface Sensor { kind: Kind; device?: string; metric: string }
 export type Look = "number" | "bar" | "graph";
@@ -35,13 +35,13 @@ export const inWords = (when: Game[]): string => (!when.length ? "When you choos
 
 type Size = [w: number, h: number];
 const CARD: Size[] = [[2, 1], [2, 2], [4, 2]];
-const SIZES: Record<WidgetKind, Size[]> = { voice: [[4, 2], [6, 4], [8, 4]], cpu: CARD, gpu: CARD, memory: CARD, drives: CARD, network: CARD, cooling: CARD, reading: [[1, 1], [2, 1], [2, 2]] };
-export const NAMES: Record<WidgetKind, string> = { voice: "Discord", cpu: "CPU", gpu: "GPU", memory: "Memory", drives: "Drives", network: "Network", cooling: "Cooling", reading: "Reading" };
+const SIZES: Record<WidgetKind, Size[]> = { voice: [[4, 2], [6, 4], [8, 4]], cpu: CARD, gpu: CARD, memory: CARD, drives: CARD, network: CARD, cooling: CARD, reading: [[1, 1], [2, 1], [2, 2]], media: CARD, clock: CARD };
+export const NAMES: Record<WidgetKind, string> = { voice: "Discord", cpu: "CPU", gpu: "GPU", memory: "Memory", drives: "Drives", network: "Network", cooling: "Cooling", reading: "Reading", media: "Media", clock: "Clock" };
 export const COLOURS: Colour[] = ["blue", "cyan", "pink"];
 /** Small, medium and large. A graph needs the room of a card. */
 export const sizesOf = ({ kind, look }: Pick<Widget, "kind" | "look">): Size[] => (kind === "reading" && look === "graph" ? CARD : SIZES[kind]);
-/** Smaller than this it would say nothing. In a single row Discord is you and your two buttons. */
-export const leastOf = (widget: Pick<Widget, "kind" | "look">): Size => (widget.kind === "voice" ? [4, 1] : sizesOf(widget)[0]!);
+/** Smaller than this it would say nothing. In a single row Discord is you and your two buttons, and a clock fits anywhere. */
+export const leastOf = (widget: Pick<Widget, "kind" | "look">): Size => (widget.kind === "voice" ? [4, 1] : widget.kind === "clock" ? [1, 1] : sizesOf(widget)[0]!);
 export const isKind = (kind: string): kind is WidgetKind => Object.hasOwn(SIZES, kind);
 
 /** More would not be found again with a finger. */

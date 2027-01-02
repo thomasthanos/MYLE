@@ -125,7 +125,9 @@ test("a page goes along to another screen", () => {
     const luck = chance(seed), from = luck.of(GRIDS), to = luck.of(GRIDS), before = made(luck, from), after = adapt(before, from, to);
     right(after, to, `from ${from}, page ${seed}`);
     if (from === to) assert.deepEqual(after, before);
-    if (size(to).columns >= size(from).columns && size(to).rows >= size(from).rows) assert.equal(after.length, before.length, "there is more room, so nobody stays away");
+    // As small as they can be, they leave a fifth of the other screen free.
+    const least = before.map(leastOf).reduce((sum, [w, h]) => sum + w * h, 0), { columns, rows } = size(to);
+    if (least <= 0.8 * columns * rows) assert.equal(after.length, before.length, `there is room for all of them: ${from} to ${to}, page ${seed}`);
   }
   const wide = adapt(ready("discord", "8x4"), "8x4", "12x6").find(({ kind }) => kind === "voice");
   assert.deepEqual([wide.x, wide.y, wide.w, wide.h], [0, 0, 9, 6], "as it is drawn for that screen");

@@ -1,16 +1,19 @@
 <script lang="ts">
-  /* The cards of a page, each in its place. What Discord is there is for whoever shows them: the page itself, or the editor. */
+  /* The cards of a page, each in its place. What Discord is there, and what plays, is for whoever shows them: the page itself, or the editor. */
   import type { Snippet } from "svelte";
   import type { Level } from "./alarm";
   import type { Device } from "./api";
   import Card from "./Card.svelte";
   import { card, type Choice } from "./cards";
+  import Clock from "./Clock.svelte";
   import { size, type Grid } from "./grid";
   import type { History } from "./history.svelte";
+  import { SAMPLE, type Player } from "./player.svelte";
+  import Playing from "./Playing.svelte";
   import Reading from "./Reading.svelte";
   import type { Widget } from "./widgets";
 
-  let { widgets, grid, devices, history, units, levels = {}, edited = false, onopen, voice, children }: {
+  let { widgets, grid, devices, history, units, levels = {}, player, edited = false, onopen, voice, children }: {
     widgets: Widget[];
     grid: Grid;
     devices: Device[];
@@ -18,6 +21,8 @@
     units: Choice;
     /** Of those that have limits, by their numbers. */
     levels?: Record<number, Level>;
+    /** Without it a card for what plays shows how it would look. */
+    player?: Player;
     /** Under the editor: they glide to another place, and answer nobody. */
     edited?: boolean;
     onopen: (widget: Widget) => void;
@@ -33,6 +38,8 @@
   {#each widgets as widget (widget.id)}
     <div class="place" inert={edited} data-colour={widget.colour} data-level={levels[widget.id] || undefined} style:--x={widget.x} style:--y={widget.y} style:--w={widget.w} style:--h={widget.h}>
       {#if widget.kind === "voice"}{@render voice(widget)}
+      {:else if widget.kind === "clock"}<Clock />
+      {:else if widget.kind === "media"}<Playing playing={player ? player.playing : SAMPLE} picture={player?.picture ?? null} onpress={(what) => void player?.press(what)} />
       {:else if widget.kind === "reading"}<Reading {widget} card={card(widget, devices, units, levels[widget.id])} {history} {units} onopen={() => onopen(widget)} />
       {:else}<Card card={card(widget, devices, units, levels[widget.id])} {history} {units} onopen={() => onopen(widget)} />{/if}
     </div>

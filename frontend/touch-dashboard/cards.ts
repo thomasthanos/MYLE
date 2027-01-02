@@ -30,6 +30,8 @@ const READS: Record<Exclude<WidgetKind, "reading">, Kind[]> = {
   drives: ["disk"],
   network: ["network"],
   cooling: ["board", "disk", "gpu", "memory"],
+  media: [],
+  clock: [],
 };
 export const readBy = (widgets: Pick<Widget, "kind" | "sensors">[]): Kind[] =>
   [...new Set(widgets.flatMap(({ kind, sensors = [] }) => (kind === "reading" ? sensors.map((sensor) => sensor.kind) : READS[kind])))].sort();

@@ -20,7 +20,7 @@ const PATIENCE = 20_000;
 const SIZES = { "1024x600": [1024, 600], "800x480": [800, 480], "1280x800": [1280, 800], "1920x1080": [1920, 1080], "600x1024": [600, 1024], "1366x768": [1366, 768] };
 
 /** Runs in the page before its own code: MYLE, as far as the page asks it. */
-function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false, withheld, declined = false, fans = { 3: "Front" }, profiles, game = null, lost = false, refuses, earlier = 0 }) {
+function pretend({ options = {}, trial = true, missing = false, friends = 4, names, me = {}, discord = {}, favourites = 4, inbox = "on", news = false, withheld, declined = false, fans = { 3: "Front" }, profiles, game = null, lost = false, refuses, earlier = 0, song = {}, cover = true }) {
   const GB = 1024 ** 3, callbacks = new Map();
   let last = 0;
   const wave = (seconds, middle, swing, pace) => middle + swing * Math.sin(seconds / pace) * Math.cos(seconds / (pace * 2.7) + middle);
@@ -58,8 +58,9 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
   const written = [
     ["Maria (#general)", "έρχεσαι;", 1], ["Nikos", "gg", 4], ["Konstantinos-Alexandros (#a-channel-with-a-long-name)", "I will be there in ten minutes, start without me and keep a place free, if there is one left by then", 9], ["Alex", "https://example.com/a/very/long/address/that/does/not/end", 31], ["Sofia (#general)", "καλησπέρα", 55], ["Petros", "👍", 80],
   ].map(([title, words, ago], index) => ({ id: String(9 - index), title, words: full ? words : null, picture: index % 2 ? face(index * 60) : null, at: now - (index || !news ? ago * 60_000 : 1000) }));
+  const plays = song && { title: "Αστέρια στον ουρανό", by: "Some band", from: "Spotify", plays: true, can: { play: true, next: true, previous: true }, ...song };
   // Names, and what has them in it.
-  window.names = [...(names ?? []), ...Object.values(fans), ...(profiles ?? []).flatMap(({ name, pages }) => [name, ...pages.map((page) => page.name)]), "Konstantinos", "A server with a long name", "Sofia", "Αίθουσα", "The old channel", ...written.flatMap(({ title, words }) => [title, words]).filter(Boolean)];
+  window.names = [...(song ? [plays.title, plays.by] : []), ...(names ?? []), ...Object.values(fans), ...(profiles ?? []).flatMap(({ name, pages }) => [name, ...pages.map((page) => page.name)]), "Konstantinos", "A server with a long name", "Sofia", "Αίθουσα", "The old channel", ...written.flatMap(({ title, words }) => [title, words]).filter(Boolean)];
   const voice = {
     channel: "General", channelId: "10", server: "My server", ping: 24, refused: false, going: null, leaving: false, stuck: null,
     me: { name: "Θωμάς", picture: face(210), speaking: true, muted: false, deafened: false, byServer: false, ...me },
@@ -77,13 +78,23 @@ function pretend({ options = {}, trial = true, missing = false, friends = 4, nam
   const kept = (window.kept = { profiles: profiles ?? [first], profile: 1, version: 0, game, lost, options: made, fans });
   const keep = (what) => (given) => { if (refuses) return Promise.reject(refuses); what(given); kept.version++; setTimeout(window.tell); };
   const before = Array.from({ length: earlier }, (_, index) => ({ at: Date.UTC(2027, 0, 2, 21, 5) - index * 7.3e6, profiles: [{ ...first, pages: [{ ...first.pages[0], ready: ["big", "discord", "readings"][index % 3] }] }, ...(index % 2 ? [{ ...first, id: 2 }] : [])] }));
-  let messages = 0, tellVoice;
+  let messages = 0, tellVoice, songs = 0, tellSong;
+  window.pressed = [];
   /** Discord takes it, and says so. */
   const change = (what) => () => { what(); tellVoice(); };
   const answers = {
     touch_dashboard_voice: ({ voice: { id } }) => {
       tellVoice = () => callbacks.get(id)?.({ index: messages++, message: structuredClone(shown) });
       setTimeout(tellVoice);
+    },
+    touch_dashboard_media: ({ media: { id } }) => {
+      tellSong = () => callbacks.get(id)?.({ index: songs, message: { playing: structuredClone(plays), ...(songs++ ? {} : { picture: song && cover ? face(20) : null }) } });
+      setTimeout(tellSong);
+    },
+    touch_dashboard_press: ({ what }) => {
+      window.pressed.push(what);
+      if (what === "play" || what === "pause") plays.plays = what === "play";
+      setTimeout(tellSong, 60);
     },
     touch_dashboard_mute: ({ on }) => change(() => Object.assign(shown.voice.me, { muted: on, speaking: false }))(),
     touch_dashboard_deafen: ({ on }) => change(() => Object.assign(shown.voice.me, { deafened: on, speaking: false }))(),
@@ -133,7 +144,7 @@ async function look(picture) {
   const name = (element) => (element.ariaLabel || element.textContent.trim() || element.className).slice(0, 40);
   const shows = (element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getClientRects().length > 0;
   for (const element of document.querySelectorAll("button, a, input:not([type=file]), select, [role=slider], label.btn")) {
-    if (!shows(element)) continue;
+    if (!shows(element) || element.closest("[inert]")) continue;
     const { width, height, left, right, top, bottom } = element.getBoundingClientRect();
     if (Math.min(width, height) < 55.5) problems.push(`too small to touch: "${name(element)}" ${Math.round(width)} x ${Math.round(height)}`);
     if (left < 0 || right > innerWidth + 1 || ((top < 0 || bottom > innerHeight + 1) && !element.closest("[data-scrolls]"))) problems.push(`off the screen: "${name(element)}"`);
@@ -202,6 +213,13 @@ const OWN = { "8x4": [
   { id: 11, kind: "reading", x: 4, y: 2, w: 2, h: 2, look: "bar", sensors: [{ kind: "disk", device: "disk:c", metric: "temperature" }] }, { id: 12, kind: "reading", x: 6, y: 2, w: 2, h: 2, sensors: [{ kind: "gpu", metric: "power" }] },
 ] };
 const profile = (id, name, own, more = {}) => ({ id, name, when: [], pages: [{ id: 1, name: "Home", ready: "", own }], ...more });
+/** What plays and what time it is, in every size. */
+const MEDIA = { "8x4": [
+  { id: 1, kind: "media", x: 0, y: 0, w: 2, h: 1 }, { id: 2, kind: "media", x: 2, y: 0, w: 4, h: 1 }, { id: 3, kind: "clock", x: 6, y: 0, w: 1, h: 1 }, { id: 4, kind: "clock", x: 7, y: 0, w: 1, h: 1, colour: "pink" },
+  { id: 5, kind: "media", x: 0, y: 1, w: 2, h: 2, colour: "cyan" }, { id: 6, kind: "media", x: 2, y: 1, w: 4, h: 2 }, { id: 7, kind: "clock", x: 6, y: 1, w: 2, h: 1 }, { id: 8, kind: "clock", x: 6, y: 2, w: 2, h: 2 },
+  { id: 9, kind: "clock", x: 0, y: 3, w: 4, h: 1 }, { id: 10, kind: "memory", x: 4, y: 3, w: 2, h: 1 },
+] };
+const MEDIA_LARGE = { "8x4": [{ id: 1, kind: "media", x: 0, y: 0, w: 5, h: 4 }, { id: 2, kind: "clock", x: 5, y: 0, w: 3, h: 2 }, { id: 3, kind: "media", x: 5, y: 2, w: 3, h: 2 }] };
 const PAGES = [{ ...profile(1, "Everyday", OWN), pages: [{ id: 1, name: "Home", ready: "discord", own: {} }, { id: 2, name: "Numbers", ready: "", own: OWN }, { id: 3, name: "With a name that is long", ready: "readings", own: {} }] }];
 /** Where the button with this name is, or a friend's card, as soon as it is there. */
 const find = (text) => `(async () => {
@@ -279,6 +297,14 @@ for (const size of Object.keys(SIZES)) {
     shots.push({ name: `${size}-heat-${why}`, size, given: unapproved }, { name: `${size}-heat-${why}-sensors`, size, given: unapproved, then: ["Sensors"] }, { name: `${size}-heat-${why}-settings`, size, given: unapproved, then: ["Settings"] });
     shots.push({ name: `${size}-heat-${why}-asking`, size, given: unapproved, then: ["Sensors", "Turn on all temperatures"] }, { name: `${size}-heat-${why}-asking-settings`, size, given: unapproved, then: ["Settings", "Turn on"] });
   }
+  for (const [name, given] of Object.entries({
+    "": {}, "-large": { own: MEDIA_LARGE }, "-large-letters": { options: { text: "large" } }, "-nothing": { song: null }, "-bare": { cover: false, song: { by: "", plays: false, can: { play: true, next: false, previous: false } } },
+    "-long": { song: { title: "A song with a name that goes on for much longer than any card on any screen could ever show", by: "Somebody and everybody else who was there that day", plays: false } },
+  })) {
+    const { own = MEDIA, ...rest } = given;
+    shots.push({ name: `${size}-media${name}`, size, given: { profiles: [profile(1, "Everyday", own)], ...rest } });
+  }
+  shots.push({ name: `${size}-media-finger-pauses`, size, given: { profiles: [profile(1, "Everyday", MEDIA)] }, then: ["Pause", "The next one", "Play", "Pause"], expect: `window.pressed.join() === "pause,next,play,pause" && !document.querySelector('[aria-label="Pause"]')` });
   // What is made by hand, and the making of it.
   shots.push({ name: `${size}-own`, size, given: { profiles: [profile(1, "Everyday", OWN)] } }, { name: `${size}-own-large`, size, given: { profiles: [profile(1, "Everyday", OWN)], options: { text: "large" } } });
   shots.push({ name: `${size}-pages`, size, given: { profiles: PAGES, trial: false } }, { name: `${size}-pages-second`, size, given: { profiles: PAGES, trial: false }, then: ["Numbers"] });
@@ -286,6 +312,7 @@ for (const size of Object.keys(SIZES)) {
   const edit = ["Settings", "Make your own"];
   shots.push({ name: `${size}-editor`, size, then: edit }, { name: `${size}-editor-gpu`, size, then: [...edit, "GPU, "] }, { name: `${size}-editor-cooling`, size, then: [...edit, GRID[size] === "6x3" ? "Memory, " : "Cooling, "] });
   shots.push({ name: `${size}-editor-graph`, size, then: [...edit, "Add Graph", "One more"] }, { name: `${size}-editor-graphs`, size, then: [...edit, "Add Graph", "One more", "Temperature", "One more", "Power"] });
+  shots.push({ name: `${size}-editor-media`, size, then: [...edit, "Add Media", "Add Clock", "cyan"] });
   shots.push({ name: `${size}-editor-warn`, size, then: [...edit, "Add Number", "blue", "Above", "First: more"] }, { name: `${size}-editor-pages`, size, given: { profiles: PAGES }, then: [...edit, "Numbers"] });
   // It cannot be kept: nothing of it is lost, and it says why. Nor is there room for everything.
   shots.push({ name: `${size}-editor-refused`, size, given: { refuses: "A newer MYLE wrote the dashboard's settings. Update MYLE to change them." }, then: [...edit, "Add Number", "Done"], expect: `!!document.querySelector(".editor") && document.querySelector(".editor header p").textContent.includes("newer MYLE")` });
